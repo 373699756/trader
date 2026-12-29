@@ -124,7 +124,7 @@ def test_signal_features_and_sequence_layout_ignore_future_outcomes(profile: Sco
 
 
 @pytest.mark.parametrize(("profile", "strategy", "sessions"), (
-    ("v1", Strategy.D25, 252), ("v2", Strategy.D25, 251), ("v3", Strategy.D25, 61),
+    ("v1", Strategy.D25, 252), ("v2", Strategy.D25, 252), ("v3", Strategy.D25, 62),
     ("v5", Strategy.D25, 62), ("v5", Strategy.TOMORROW, 62),
 ))
 def test_short_or_gapped_windows_do_not_shift_anchors(
@@ -194,7 +194,9 @@ def test_d25_prior_window_removes_a_short_peer_before_residuals_regardless_of_la
     primary = replace(primary, history=primary.history[-len(dates):])
     short = replace(peer, history=(None, *peer.history[-sessions:]), listed_sessions=sessions, d25_return_pct=None)
     rows = _population(candidate, primary, short).rows
-    assert all(row.features is not None for row in rows)
+    assert rows[0].features is not None and rows[1].features is None and rows[1].short_listing
+    assert rows[0].features == _population(candidate, primary).rows[0].features
+    assert rows[0].features != _population(candidate, primary, peer).rows[0].features
     assert study_features.CompareD25HistoryWindows(rows, candidate, dates[1:], lambda: None) is None
     audit = study_features.CompareD25HistoryWindows(rows, candidate, dates, lambda: None)
     assert audit is not None and audit.common_rows == 1 and audit.required_prior == sessions
@@ -228,7 +230,8 @@ def test_d25_prior_window_distinguishes_a_missing_first_day_from_an_aligned_valu
     valuation = AlignedMarketSession(_DATES[0], 101, 0, 101, 101, 101, 0, "estimated")
     for complete in (peer, replace(gap, valuations=((0, valuation),))):
         restored = _population(candidate, primary, complete).rows
-        assert tuple(row.features for row in restored) == tuple(row.features for row in rows)
+        assert restored[0].features != rows[0].features
+        assert restored[1].features is not None and rows[1].features is None
         result = study_features.CompareD25HistoryWindows(restored, candidate, _DATES, lambda: None)
         assert result is not None and result.common_rows == 2
         assert result.membership_hash != audit.membership_hash

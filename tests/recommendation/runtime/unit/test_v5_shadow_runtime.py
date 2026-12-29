@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
@@ -82,8 +83,7 @@ def _freezer(index, records, clock, strategy, *, production_authority=False):
 def _features(factory):
     dates = tuple(EVALUATED_AT.date() - timedelta(days=61 - index) for index in range(61))
     features = []
-    for index in range(100):
-        code = f"600{index:03d}"
+    for index, code in enumerate(SyntheticBoardCodes(100)):
         source = _verified_feature(factory(code, EVALUATED_AT - timedelta(seconds=10)))
         source = BuildModelFeature(source, offset=index / 1000.0, amihud=1.0)
         features.append(

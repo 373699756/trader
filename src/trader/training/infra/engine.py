@@ -227,7 +227,7 @@ def InspectSelectedProfile(
         plan = BuildProfileTrainingPlan(_read_profile_source(history, request))
         bounds = history.snapshot.date_upper_bounds(
             ProfileTrainingDateRequirements(plan), history_sessions=request.profile.history_sessions,
-            history_excludes_signal=request.profile.algorithm == "tcn",
+            history_excludes_signal=True,
         )
         blocked = InspectProfileDateAdmission(plan, bounds, basis="metadata_upper_bound")
         if blocked is not None:
@@ -282,7 +282,7 @@ class _ProfileTrainingAdapter:
     def date_upper_bounds(self, plan: ProfileTrainingPlan) -> tuple[TrainingDateCoverage, ...]:
         return self.history.snapshot.date_upper_bounds(
             ProfileTrainingDateRequirements(plan), history_sessions=self.request.profile.history_sessions,
-            history_excludes_signal=self.request.profile.algorithm == "tcn",
+            history_excludes_signal=True,
         )
 
     def has_industry_window(
@@ -362,11 +362,7 @@ class _ProfileTrainingAdapter:
         with _training_errors():
             request, cache = self.request, self._require_cache()
             with (
-                SQLiteTrainingSampleIndex(
-                    cache.path, cache.feature_names, prepared_split_hash=plan.split.content_hash,
-                    sequence_layout=cache.sequence_layout, sqlite_policy=self.sqlite_policy,
-                    sample_settings=request.sample_settings,
-                ) as samples,
+                cache.open_prepared(plan.split.content_hash) as samples,
                 ExitStack() as resources,
             ):
                 requested_threads = (
@@ -445,6 +441,7 @@ class _ProfileFittingAdapter:
                 self.reservation.release_cpu()
             if request.cancel_requested is not None and request.cancel_requested():
                 raise InterruptedError("d25_probability_training_cancelled")
+            self.owner._require_cache().require_unchanged()
             return self.fitted.receipt(PublishD25Probability(request.train_root.parent, self.fitted))
 
 
@@ -468,7 +465,7 @@ def _sample_cache_for(
             SEQUENCE_FORMAT if sequence_layout else "monthly_samples",
             HISTORY_ALIGNMENT_CONTRACT,
             PRODUCTION_DIAGNOSTIC_CONTRACT,
-            request.profile.history_sessions,
+            ("completed_sessions_before_signal", request.profile.history_sessions),
             request.profile.momentum_horizons,
             request.profile.market_state_momentum_horizons,
             request.profile.raw_feature_manifest.content_hash,
@@ -666,6 +663,9 @@ def _reason(exc: BaseException) -> str:
         "history_industry_split_coverage_insufficient",
         "history_industry_training_rows_insufficient",
         "history_training_data_incomplete",
+        "training_sample_cache_changed_after_inspection",
+        "training_sample_cache_changed_during_seal",
+        "training_sample_cache_not_prepared",
         "training_split_unavailable",
         "production_diagnostic_calendar_insufficient",
         "production_diagnostic_calendar_or_settings_invalid",

@@ -350,13 +350,12 @@ def Main() -> int:
     directory = args.directory.resolve()
     if not args.directory.is_absolute() or directory == _ROOT or _ROOT in directory.parents:
         parser.error("external absolute directory required")
-    directory.mkdir(parents=True, exist_ok=True)
     if args.ocr_only:
-        report = AuditCompanyOcr(source_path, directory, budget_seconds=min(1800.0, args.budget_seconds), sqlite_policy=sqlite_policy)
-        (directory / "ocr-result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        report = AuditCompanyOcr(source_path, args.directory, budget_seconds=min(1800.0, args.budget_seconds), sqlite_policy=sqlite_policy)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     if args.pipeline_only or args.pacing_only:
+        directory.mkdir(parents=True, exist_ok=True)
         print(
             json.dumps(
                 AuditCompanyPipeline(source_path, directory, budget_seconds=args.budget_seconds, sqlite_policy=sqlite_policy,

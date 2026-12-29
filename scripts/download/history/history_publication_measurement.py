@@ -67,6 +67,17 @@ class _ThreadPhases(local):
         self.parents: list[int] = []
 
 
+@dataclass
+class _ProfileWindow:
+    profiler: cProfile.Profile
+    owner: dict[str, object]
+    users: int = 1
+
+
+def _process_profiler_in_use() -> bool:
+    return sys.version_info >= (3, 12) and sys.monitoring.get_tool(sys.monitoring.PROFILER_ID) is not None
+
+
 def _process_io() -> _ProcessIo | None:
     try:
         fields = {
@@ -87,6 +98,38 @@ class HistoryPublicationMeasurement:
         self._lock = Lock()
         self._records: list[dict[str, object]] = []
         self._profiler = profiler
+        self._process_profile: _ProfileWindow | None = None
+
+    def _start_profile(self, record: dict[str, object]) -> _ProfileWindow | None:
+        if sys.getprofile() is not None:
+            return None
+        # Monitoring-based cProfile owns one interpreter-wide slot even when
+        # sys.getprofile() is empty. Only share a window installed by this worker.
+        with self._lock:
+            window = self._process_profile
+            if window is not None:
+                window.users += 1
+            else:
+                if _process_profiler_in_use():
+                    return None
+                window = _ProfileWindow(cProfile.Profile(), record)
+                window.profiler.enable()
+                record["profile_owned_here"] = True
+                if _process_profiler_in_use():
+                    self._process_profile = window
+            if self._process_profile is window:
+                record["process_profile_owner_id"] = window.owner["id"]
+            return window
+
+    def _finish_profile(self, window: _ProfileWindow) -> bool:
+        with self._lock:
+            window.users -= 1
+            if window.users:
+                return False
+            window.profiler.disable()
+            if self._process_profile is window:
+                self._process_profile = None
+            return True
 
     @contextmanager
     def phase(self, name: str, label: str, *, profile: bool = True) -> Iterator[dict[str, object]]:
@@ -94,22 +137,20 @@ class HistoryPublicationMeasurement:
         with self._lock:
             record: dict[str, object] = {
                 "id": len(self._records), "parent_id": parents[-1] if parents else None,
-                "phase": name, "file": label, "completed": False,
+                "phase": name, "file": label, "completed": False, "profile_owned_here": False,
             }
             parents.append(len(self._records))
             self._records.append(record)
         before = _process_io()
         wall, cpu = time.perf_counter(), time.process_time()
-        profiler = cProfile.Profile() if self._profiler and profile and sys.getprofile() is None else None
-        record["profile_owned_here"] = profiler is not None
-        if profiler is not None:
-            profiler.enable()
+        window = None
         try:
+            if self._profiler and profile:
+                window = self._start_profile(record)
             yield record
             record["completed"] = True
         finally:
-            if profiler is not None:
-                profiler.disable()
+            finished = window is not None and self._finish_profile(window)
             elapsed, consumed = time.perf_counter() - wall, time.process_time() - cpu
             after = _process_io()
             parents.pop()
@@ -122,9 +163,10 @@ class HistoryPublicationMeasurement:
                 "process_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
                 * (1 if sys.platform == "darwin" else 1024),
             })
-            if profiler is not None:
-                record["primitive_seconds"] = _primitive_seconds(profiler)
-                record["operation_calls"] = {
+            if window is not None and finished:
+                profiler = window.profiler
+                window.owner["primitive_seconds"] = _primitive_seconds(profiler)
+                window.owner["operation_calls"] = {
                     name: sum(
                         entry.callcount for entry in profiler.getstats()
                         if not isinstance(entry.code, str) and entry.code.co_name == name
@@ -246,6 +288,7 @@ class HistoryPublicationMeasurement:
             if self._profiler else "inclusive; parent phases include children; cProfile is disabled",
             "cache_state": "uncontrolled; use physical_read_bytes instead of assuming cold HDD",
             "io_scope": "process-wide; concurrent worker work and measurement reads may be included",
+            "profile_scope": "phases sharing a process_profile_owner_id share one inclusive set of counters on the owner",
             "phases": self._records,
         }
 

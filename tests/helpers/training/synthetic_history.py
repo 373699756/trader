@@ -9,13 +9,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from trader.download.domain.baostock_daily import BAOSTOCK_RESEARCH_IDENTITY, BaoStockCalendar
+from trader.download.domain.baostock_daily import BAOSTOCK_RESEARCH_IDENTITY, BaoStockAdjustment, BaoStockCalendar, BaoStockDailySide
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.infra.price_columns import PublishedTrainingFields
 from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def FlatDailySide(code: str, day: date, adjustment: BaoStockAdjustment) -> BaoStockDailySide:
+    raw = adjustment == "unadjusted"
+    return BaoStockDailySide(
+        code, day, adjustment, 10.0, 10.0, 10.0, 10.0, 100.0, 1000.0,
+        10.0 if raw else None, 0.0 if raw else None, 0.01 if raw else None, "trading",
+    )
 
 
 def BuildHistoryPoint(day: date, position: int, stock: int) -> HistoryTrainingPoint:

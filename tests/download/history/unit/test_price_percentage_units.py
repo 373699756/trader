@@ -10,6 +10,7 @@ import pytest
 
 from scripts.core.catalog import SelectionArguments
 from scripts.download.history import history_publication_audit as entry
+from scripts.download.history.price_audit_sources import PriceAuditBudget
 from scripts.download.history import price_percentage_units as audit
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
@@ -72,7 +73,7 @@ def _market_price(path, code, source, *, pct=0.02, close=10.2, preclose=10.0, re
 
 def _run(history, market, *, budget=None):
     return audit.AuditPricePercentageUnits(
-        history, market_path=market, sqlite_policy=SQLitePolicyFixture(), budget=budget or entry.PriceAuditBudget(15),
+        history, market_path=market, sqlite_policy=SQLitePolicyFixture(), budget=budget or PriceAuditBudget(15),
     )
 
 
@@ -100,7 +101,7 @@ def test_named_published_revision_and_only_explicit_market_sources_are_read_with
             yield connection
 
     monkeypatch.setattr(audit, "SQLiteSession", traced)
-    monkeypatch.setattr(entry.PriceAuditBudget, "connection", lambda *_: pytest.fail("no raw SQLite audit connection"))
+    monkeypatch.setattr(PriceAuditBudget, "connection", lambda *_: pytest.fail("no raw SQLite audit connection"))
     monkeypatch.setattr(entry, "_hash_file", lambda *_: pytest.fail("no file hashing"))
     report = _run(history, market)
     summary = report["summary"]
@@ -152,7 +153,7 @@ def test_fixed_cap_explicitly_retains_unvisited_evidence_and_never_claims_full_p
 def test_budget_expiry_keeps_collected_evidence_and_read_only_stat_proof(tmp_path, monkeypatch):
     history, market = _seed(tmp_path, history_codes=("600001", "600002"))
     clock = [0.0]
-    budget = entry.PriceAuditBudget(15, clock=lambda: clock[0])
+    budget = PriceAuditBudget(15, clock=lambda: clock[0])
     original = audit._classify
 
     def expire_after_first(*args):
@@ -174,7 +175,7 @@ def test_sqlite_budget_interrupt_does_not_claim_an_empty_baostock_population(tmp
             ((f"{600000 + index:06d}", _ENCODED) for index in range(1000)),
         )
 
-    class InterruptingBudget(entry.PriceAuditBudget):
+    class InterruptingBudget(PriceAuditBudget):
         def progress(self):
             self.interrupted = "budget_exhausted"
             return 1

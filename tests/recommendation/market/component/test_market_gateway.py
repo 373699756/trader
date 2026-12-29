@@ -83,7 +83,7 @@ def test_gateway_skips_both_sources_before_open() -> None:
         wall_clock=lambda: before_open,
     )
 
-    assert tuple(gateway.fetch_market()) == ()
+    assert gateway.fetch_market().quotes == ()
     assert primary.calls == backup.calls == 0
     assert gateway.canonical_snapshot() is None
 
@@ -101,7 +101,7 @@ def test_gateway_falls_back_and_tracks_health(observed_at: datetime) -> None:
         wall_clock=lambda: observed_at,
     )
 
-    fetched = tuple(gateway.fetch_market())
+    fetched = gateway.fetch_market().quotes
     assert [(item.code, item.price, item.source) for item in fetched] == [(quote.code, quote.price, "sina")]
     health = gateway.health()
 
@@ -150,7 +150,7 @@ def test_gateway_uses_composed_full_market_fetcher_for_deadline_and_cancellation
     )
 
     deadline = NOW + timedelta(seconds=1)
-    fetched = tuple(gateway.fetch_market(observed_at=NOW, deadline=deadline))
+    fetched = gateway.fetch_market(observed_at=NOW, deadline=deadline).quotes
     assert [(item.code, item.source) for item in fetched] == [(quote.code, "tencent")]
     assert calls and calls[0][0] == deadline
     assert isinstance(calls[0][1], threading.Event)
@@ -175,7 +175,7 @@ def test_full_market_fetchers_receive_their_own_route_deadlines(round_seconds, p
         wall_clock=lambda: NOW,
     )
     deadline = NOW + timedelta(seconds=round_seconds) if round_seconds is not None else None
-    fetched = gateway.fetch_market(observed_at=NOW, deadline=deadline)
+    fetched = gateway.fetch_market(observed_at=NOW, deadline=deadline).quotes
     assert [item.source for item in fetched] == ["sina"]
     assert calls == [("tencent_market", NOW + timedelta(seconds=primary_seconds)), ("sina", deadline)]
 
@@ -230,7 +230,7 @@ def test_gateway_columnar_projection_failure_preserves_scalar_market_and_marks_d
 
     monkeypatch.setattr(gateway_module.ColumnarQuoteBatch, "from_snapshot", fail_projection)
 
-    fetched = tuple(gateway.fetch_market(observed_at=NOW))
+    fetched = gateway.fetch_market(observed_at=NOW).quotes
 
     snapshot = gateway.canonical_snapshot()
     health = gateway.health()
@@ -400,8 +400,8 @@ def test_later_full_market_cycle_replaces_older_cross_source_quote() -> None:
         wall_clock=lambda: NOW + timedelta(seconds=10),
     )
 
-    first = tuple(gateway.fetch_market(observed_at=NOW))
-    second = tuple(gateway.fetch_market(observed_at=NOW + timedelta(seconds=10), force=True))
+    first = gateway.fetch_market(observed_at=NOW).quotes
+    second = gateway.fetch_market(observed_at=NOW + timedelta(seconds=10), force=True).quotes
 
     assert first[0].source == "sina"
     assert second[0].source == "tencent"
@@ -422,7 +422,7 @@ def test_gateway_marks_circuit_open_vendor_as_skipped_in_route_health() -> None:
     )
     gateway._states["tencent_market"].open_until = gateway._monotonic() + 60.0
 
-    fetched = tuple(gateway.fetch_market())
+    fetched = gateway.fetch_market().quotes
     assert [(item.code, item.price, item.source) for item in fetched] == [(quote.code, quote.price, "sina")]
     health = gateway.health()
 
@@ -480,7 +480,7 @@ def test_gateway_coalesces_concurrent_full_market_requests_into_one_physical_cal
         wall_clock=lambda: NOW,
     )
     results: list[tuple[MarketQuote, ...]] = []
-    threads = [threading.Thread(target=lambda: results.append(tuple(gateway.fetch_market()))) for _index in range(2)]
+    threads = [threading.Thread(target=lambda: results.append(gateway.fetch_market().quotes)) for _index in range(2)]
 
     try:
         pool.start()
@@ -533,7 +533,7 @@ def test_gateway_allows_one_recovery_probe_after_circuit_timeout() -> None:
 
     monotonic.value = 61.0
 
-    fetched = tuple(gateway.fetch_market())
+    fetched = gateway.fetch_market().quotes
     assert [(item.code, item.price, item.source) for item in fetched] == [("600001", 12.0, "tencent")]
     assert source.calls == 2
     assert source.probe_calls == 1
@@ -674,8 +674,8 @@ def test_gateway_full_market_cache_avoids_duplicate_physical_requests_and_report
         wall_clock=lambda: NOW,
     )
 
-    first = tuple(gateway.fetch_market(observed_at=NOW))
-    second = tuple(gateway.fetch_market(observed_at=NOW))
+    first = gateway.fetch_market(observed_at=NOW).quotes
+    second = gateway.fetch_market(observed_at=NOW).quotes
 
     assert first == second
     assert tencent_market.calls == 1
@@ -718,11 +718,13 @@ def test_gateway_negative_refresh_keeps_failure_degradation_with_last_valid_valu
     gateway.fetch_market(observed_at=NOW)
     tencent_market.fail = True
     gateway.fetch_market(observed_at=NOW, force=True)
-    gateway.fetch_market(observed_at=NOW)
+    cached = gateway.fetch_market(observed_at=NOW)
 
     snapshot = gateway.canonical_snapshot()
     assert snapshot is not None
-    assert "tencent:source_failed" in snapshot.degraded_reasons
+    assert "tencent_market:source_failed" in snapshot.degraded_reasons
+    assert cached.used_fallback and cached.failed_sources == {"tencent"}
+    assert cache.status().datasets["full_market_quotes"]["tencent_market"].negative_hit == 1
 
 
 def test_gateway_keeps_last_valid_snapshot_when_both_free_full_market_sources_fail() -> None:
@@ -742,12 +744,12 @@ def test_gateway_keeps_last_valid_snapshot_when_both_free_full_market_sources_fa
         wall_clock=lambda: NOW,
     )
 
-    baseline = tuple(gateway.fetch_market(observed_at=NOW))
-    degraded = tuple(gateway.fetch_market(observed_at=NOW, force=True))
+    baseline = gateway.fetch_market(observed_at=NOW).quotes
+    with pytest.raises(MarketDataUnavailableError, match="market data unavailable"):
+        gateway.fetch_market(observed_at=NOW, force=True)
 
-    assert degraded == baseline
     snapshot = gateway.canonical_snapshot()
-    assert snapshot is not None
+    assert snapshot is not None and snapshot.quotes == baseline
     assert "all_sources_failed:last_valid_snapshot" in snapshot.degraded_reasons
     assert "tencent_market:source_failed" in snapshot.degraded_reasons
     assert "sina:source_failed" in snapshot.degraded_reasons
@@ -984,7 +986,7 @@ def test_targeted_partial_response_keeps_missing_quotes_old_and_marks_the_gap() 
         circuit_breaker_seconds=60,
         wall_clock=lambda: current_time[0],
     )
-    previous = {quote.code: quote for quote in gateway.fetch_market(observed_at=NOW, force=True)}
+    previous = {quote.code: quote for quote in gateway.fetch_market(observed_at=NOW, force=True).quotes}
     current_time[0] = refreshed_at
 
     refreshed = {
@@ -1037,7 +1039,7 @@ def test_targeted_invalid_or_cancelled_result_preserves_last_quote(failure) -> N
         circuit_breaker_seconds=60,
         wall_clock=lambda: current_time[0],
     )
-    previous = tuple(gateway.fetch_market(observed_at=NOW, force=True))
+    previous = gateway.fetch_market(observed_at=NOW, force=True).quotes
     current_time[0] = refreshed_at - timedelta(seconds=1) if failure == "late" else refreshed_at
 
     def refresh():

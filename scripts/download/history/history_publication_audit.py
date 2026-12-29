@@ -9,12 +9,8 @@ import json
 import math
 import os
 import signal
-import stat
 import sqlite3
 import tempfile
-import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from itertools import groupby
@@ -31,18 +27,21 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate
 from trader.infra.sqlite_connection import (
     CheckSQLiteIntegrity,
-    SQLiteConnection,
     SQLiteConnectionOptions,
     SQLiteSession,
     SQLiteTransaction,
 )
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_publication import SQLiteFileStamp, SqlitePublicationError, VerifySQLiteFile
+from trader.infra.sqlite_publication import SqlitePublicationError, VerifySQLiteFile
 from trader.download.infra.price_columns import PRICE_COLUMNS, DecodePriceValues, PriceValues
 from trader.download.domain.history_control import HistoryCalendarIdentity, HistorySnapshot, HistorySnapshotPartition, HistoryUniverseIdentity
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 
 from scripts.core.reporting import EmitReport
+from scripts.download.history.price_audit_sources import (
+    CapturePriceAuditSources, CheckPriceAuditSources, PriceAuditBudget, PriceAuditInterruptedError,
+    PriceAuditSource, RequirePriceAuditFile,
+)
 
 _MAX_AUDIT_STOCKS = 12000
 _MAX_AUDIT_DATES = 20000
@@ -52,63 +51,6 @@ _NUMBER_NAMES = tuple(f"{side}_{name}" for side in ("raw", "qfq") for name in (
     "open", "high", "low", "close", "volume", "amount", "preclose", "change_pct", "turnover_pct",
 ))
 _NUMBER_POSITIONS = (*range(2, 11), *range(13, 22))
-
-
-class PriceAuditInterruptedError(RuntimeError):
-    """Only this audit's deadline or cancellation interrupted a bounded operation."""
-
-
-@dataclass
-class PriceAuditBudget:
-    seconds: float
-    cancelled: Callable[[], bool] = lambda: False
-    clock: Callable[[], float] = time.monotonic
-    phase: str = "metadata"
-    interrupted: str | None = None
-    deadline: float = field(init=False)
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(self.seconds) or not 0 < self.seconds <= 7200:
-            raise ValueError("price_audit_budget_invalid")
-        self.deadline = self.clock() + self.seconds
-
-    def check(self) -> None:
-        if self.cancelled():
-            self.interrupted = "cancelled"
-        elif self.clock() >= self.deadline:
-            self.interrupted = "budget_exhausted"
-        if self.interrupted is not None:
-            raise PriceAuditInterruptedError(self.interrupted)
-
-    def progress(self) -> int:
-        try:
-            self.check()
-        except PriceAuditInterruptedError:
-            return 1
-        return 0
-
-    @contextmanager
-    def connection(self, path: Path, policy: SQLiteIoPolicy) -> Iterator[SQLiteConnection]:
-        self.check()
-        _require_regular(path)
-        timeout = min(policy.connection_timeout_seconds, max(0.001, self.deadline - self.clock()))
-        wal = Path(str(path) + "-wal")
-        if wal.is_symlink() or wal.exists() and not wal.is_file():
-            raise ValueError("price_audit_source_path_unsafe")
-        immutable = not wal.exists() or wal.stat().st_size == 0
-        try:
-            with SQLiteSession(
-                path.resolve(), SQLiteConnectionOptions(read_only=True, immutable=immutable),
-                sqlite_policy=replace(policy, connection_timeout_seconds=timeout),
-            ) as connection:
-                connection.observe_progress(self.progress, 10_000)
-                with SQLiteTransaction(connection):
-                    yield connection
-                    self.check()
-        except sqlite3.OperationalError as exc:
-            if self.interrupted is not None and "interrupt" in str(exc).lower():
-                raise PriceAuditInterruptedError(self.interrupted) from exc
-            raise
 
 
 @dataclass(frozen=True)
@@ -158,57 +100,6 @@ class PriceAuditPlan:
     cutoff: str | None = None
     metadata_integrity: bool = False
     metadata_sources: tuple[PriceAuditSource, ...] = ()
-
-
-@dataclass(frozen=True)
-class PriceAuditSource:
-    path: str
-    database: SQLiteFileStamp
-    wal: SQLiteFileStamp | None
-
-
-def _source_stamp(path: Path, *, optional: bool = False) -> SQLiteFileStamp | None:
-    try:
-        value = path.lstat()
-    except FileNotFoundError:
-        if optional:
-            return None
-        raise ValueError("price_audit_source_missing_or_unsafe") from None
-    if not stat.S_ISREG(value.st_mode):
-        raise ValueError("price_audit_source_missing_or_unsafe")
-    return SQLiteFileStamp(value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
-
-
-def CapturePriceAuditSources(paths: tuple[Path, ...], budget: PriceAuditBudget) -> tuple[PriceAuditSource, ...]:
-    """Capture DB/WAL identities before metadata SQL; empty WAL remains distinct from absence."""
-    sources: list[PriceAuditSource] = []
-    for path in paths:
-        budget.check()
-        _require_regular(path)
-        database = _source_stamp(path)
-        if database is None:
-            raise ValueError("price_audit_source_missing_or_unsafe")
-        sources.append(PriceAuditSource(str(path.resolve()), database, _source_stamp(Path(str(path) + "-wal"), optional=True)))
-    return tuple(sources)
-
-
-def _check_metadata_sources(sources: tuple[PriceAuditSource, ...], budget: PriceAuditBudget) -> None:
-    for source in sources:
-        budget.check()
-        if _source_stamp(Path(source.path), optional=True) != source.database or _source_stamp(Path(source.path + "-wal"), optional=True) != source.wal:
-            raise ValueError("price_audit_metadata_source_changed")
-
-
-def PriceAuditSourcesUnchanged(sources: tuple[PriceAuditSource, ...]) -> bool:
-    """Finish stat protection even when the SQL audit has exhausted its deadline."""
-    try:
-        return all(
-            _source_stamp(Path(source.path), optional=True) == source.database
-            and _source_stamp(Path(source.path + "-wal"), optional=True) == source.wal
-            for source in sources
-        )
-    except (OSError, ValueError):
-        return False
 
 
 @dataclass(frozen=True)
@@ -316,14 +207,9 @@ class _UnitScan:
         )
 
 
-def _require_regular(path: Path) -> None:
-    if path.is_symlink() or not path.is_file() or any(parent.is_symlink() for parent in path.parents):
-        raise ValueError("price_audit_source_missing_or_unsafe")
-
-
 def _hash_file(path: Path, budget: PriceAuditBudget) -> _FileProof:
     budget.check()
-    _require_regular(path)
+    RequirePriceAuditFile(path)
     before = path.stat()
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -789,7 +675,7 @@ def _load_checkpoint(path: Path | None, fingerprint: str, plan: PriceAuditPlan, 
     budget.check()
     if path is None or not path.exists():
         return ()
-    _require_regular(path)
+    RequirePriceAuditFile(path)
     if path.stat().st_size > _MAX_CHECKPOINT_BYTES:
         raise ValueError("price_audit_checkpoint_size_limit")
     with path.open("rb") as source:
@@ -905,10 +791,10 @@ def AuditPriceFields(
     failure: str | None = None
     try:
         budget.phase = "metadata_source_stability"
-        _check_metadata_sources(plan.metadata_sources, budget)
+        CheckPriceAuditSources(plan.metadata_sources, budget)
         proofs = _proofs(plan, configuration, budget, sqlite_policy)
         budget.phase = "metadata_source_stability"
-        _check_metadata_sources(plan.metadata_sources, budget)
+        CheckPriceAuditSources(plan.metadata_sources, budget)
         scope = tuple((unit.name, str(unit.path.resolve()), unit.dates, unit.securities, unit.slices,
                        unit.profile, unit.sources, unit.binding_hashes, unit.declared_rows) for unit in plan.units)
         fingerprint = CanonicalDigest((plan.identity, plan.sequence, scope, proofs, sqlite_policy))
@@ -926,7 +812,7 @@ def AuditPriceFields(
             completed += (scan.result(complete=True),)
             _save_checkpoint(path, fingerprint, completed, budget)
         budget.phase = "source_stability"
-        _check_metadata_sources(plan.metadata_sources, budget)
+        CheckPriceAuditSources(plan.metadata_sources, budget)
         for proof in proofs:
             budget.check()
             source = Path(proof.path)

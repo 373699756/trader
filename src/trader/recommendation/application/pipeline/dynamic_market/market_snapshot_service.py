@@ -35,6 +35,8 @@ def BuildDynamicMarketSnapshot(
     latency_ms: int,
     exclusions: tuple[IssuerEligibilityFreeze, ...] = (),
     quote_sessions: QuoteSessionTimes = DEFAULT_QUOTE_SESSION_TIMES,
+    failed_sources: frozenset[str] = frozenset(),
+    used_fallback: bool = False,
 ) -> PipelineStageOutput[FeatureSnapshot]:
     RequirePreviousStage(source, PipelineStage.DYNAMIC_MARKET)
     requested = {item.code for item in source.records}
@@ -64,7 +66,9 @@ def BuildDynamicMarketSnapshot(
         rejected_count=len(rejected),
         pending_count=pending,
         reasons=reasons,
-        source_health=DynamicSourceHealth(loaded, as_of, sessions=quote_sessions),
+        source_health=DynamicSourceHealth(
+            loaded, as_of, sessions=quote_sessions, failed_sources=failed_sources, used_fallback=used_fallback,
+        ),
         latency_ms=latency_ms,
         output_batch_id=f"{source.snapshot.output_batch_id}:dynamic_market:{data_version}:{as_of:%Y%m%dT%H%M%S%f}",
     )
@@ -72,9 +76,11 @@ def BuildDynamicMarketSnapshot(
 
 def DynamicSourceHealth(
     features: tuple[FeatureSnapshot, ...], as_of: datetime, *, sessions: QuoteSessionTimes = DEFAULT_QUOTE_SESSION_TIMES,
+    failed_sources: frozenset[str] = frozenset(),
+    used_fallback: bool = False,
 ) -> SourceHealth:
-    """Observe accepted quote sources and their real ages; never invent a success."""
-    sources = {feature.quote.source for feature in features if feature.quote.source}
+    """Count a failed route even if a retained row still names that provider."""
+    sources = {feature.quote.source for feature in features if feature.quote.source} | failed_sources
     invalid = {
         feature.quote.source
         for feature in features
@@ -90,17 +96,17 @@ def DynamicSourceHealth(
         and QuoteFreshnessAgeSeconds(
             feature.quote.source_time, as_of, preview_context=feature.preview_context, sessions=sessions,
         ) <= 30.0
-    } - invalid
+    } - invalid - failed_sources
     state = (
         SourceHealthState.READY
-        if sources and sources == healthy
+        if sources and sources == healthy and not used_fallback
         else (SourceHealthState.DEGRADED if healthy else SourceHealthState.UNAVAILABLE)
     )
     latest = max(
         (
             feature.quote.received_time.astimezone(ZoneInfo("Asia/Shanghai"))
             for feature in features
-            if feature.quote.received_time <= as_of
+            if feature.quote.received_time <= as_of and feature.quote.source not in failed_sources
         ),
         default=None,
     )

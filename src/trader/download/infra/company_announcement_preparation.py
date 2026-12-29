@@ -6,7 +6,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from trader.download.domain.company_announcement_normalization import NormalizeCompanyAnnouncementFacts, RecheckCompanyRiskLink
+from trader.download.domain.company_announcement_normalization import (
+    IsCompanyContractLink, NormalizeCompanyAnnouncementFacts, RecheckCompanyEventLink,
+)
 from trader.download.domain.company_descriptions import CompanyReviewDescription
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant, CompanyRiskNeedsRecheck
@@ -228,7 +230,8 @@ def PrepareCompanyAnnouncements(
             reproofs.append(reproof)
     candidates = []
     verified_candidate_ids = []
-    pending_links = {review.evidence_id for review in previous.review_reasons if review.reason_code == "resolution_unlinked"}
+    pending_links = {review.evidence_id for review in previous.review_reasons
+                     if review.reason_code in {"resolution_unlinked", "progress_unlinked", "cancellation_unlinked"}}
     pending_links.difference_update(document.disclosure.identity for document in documents)
     for row in collected.run("""SELECT link.payload,d.source,d.source_key,d.record_hash,d.body_hash,d.published_at,d.title,
         c.code,d.url,d.kind FROM document_link_candidates link
@@ -240,12 +243,14 @@ def PrepareCompanyAnnouncements(
         candidate = DecodeCompanyLink(row[0])
         if candidate.evidence_id != row[2] or candidate.published_at.isoformat() != row[5]:
             raise ValueError("company_announcement_link_identity_invalid")
-        if candidate.closures and candidate.evidence_id in pending_links and CompanyRiskNeedsRecheck(row[6]):
+        if candidate.evidence_id in pending_links and (
+            candidate.closures and CompanyRiskNeedsRecheck(row[6]) or IsCompanyContractLink(candidate)
+        ):
             text = read_document(row[4])
             if hashlib.sha256(text.encode()).digest() != row[4]:
                 raise ValueError("company_announcement_body_hash_mismatch")
             retained = CompanyDocument(DecodeCompanyDisclosure(row), text, True)
-            candidate = RecheckCompanyRiskLink(candidate, retained, cutoff, event_policy)
+            candidate = RecheckCompanyEventLink(candidate, retained, cutoff, event_policy)
         candidates.append(candidate)
         receipt = formal.run("""SELECT policy_id FROM company_input_receipt WHERE code=? AND source=? AND source_key=?
             AND record_hash=? AND body_hash=? AND extraction_hash=? AND outcome='valid' AND published_at<=?""",

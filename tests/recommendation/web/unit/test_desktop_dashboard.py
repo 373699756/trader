@@ -34,7 +34,7 @@ def test_chrome_profile_cleanup_retries_a_bounded_filesystem_race() -> None:
 
 
 @pytest.mark.parametrize("engine", ("chrome", "firefox"))
-@pytest.mark.parametrize("state", ("ready", "not_ready", "wrong_view", "long_quote_missing", "codes_mismatch"))
+@pytest.mark.parametrize("state", ("ready", "not_ready", "wrong_view", "long_quote_missing", "codes_mismatch", "empty", "price_mismatch"))
 def test_live_probe_checks_every_enabled_view_and_rejects_unready_empty_results(monkeypatch, state, engine):
     from scripts.recommendation.web import browser_refresh
 
@@ -63,9 +63,10 @@ def test_live_probe_checks_every_enabled_view_and_rejects_unready_empty_results(
             elif "return (async" in script:
                 return {"profile": "v3" if state == "wrong_view" else self.profile, "strategy": self.strategy,
                         "matched": state != "codes_mismatch", "stream": "实时", "status": state if state == "not_ready" else "ready",
-                        "rows": 1 if self.strategy == "long" else 0,
-                        "expected_rows": 1 if self.strategy == "long" else 0,
-                        "quotes_complete": not (self.strategy == "long" and state == "long_quote_missing"),
+                        "rows": 0 if self.strategy != "long" and state == "empty" else 1,
+                        "expected_rows": 0 if self.strategy != "long" and state == "empty" else 1,
+                        "quotes_complete": not (self.strategy == "long" and state == "long_quote_missing")
+                                           and not (self.strategy != "long" and state == "price_mismatch"),
                         "browser_errors": 0}
             return True
 

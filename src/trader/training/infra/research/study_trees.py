@@ -17,7 +17,7 @@ from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 from trader.training.infra.research.study_algorithms import (
     MARKET_HALF_LIVES, RECENT_HALF_LIFE,
-    Check, DailyGroups, Features, IndustryFitCollector, Scores, StudyAlgorithmUnavailableError, StudyIndustryGroups,
+    Check, DailyGroups, Features, HeadPairs, IndustryFitCollector, Scores, StudyAlgorithmUnavailableError, StudyIndustryGroups,
     RankFitCollector, StudyMatrix, TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.sample_index import TrainingSampleMatrix
@@ -260,20 +260,6 @@ def _relative_grades(part: StudyMatrix, groups: tuple[int, ...], check: Check) -
         grades[rows] = np.searchsorted((0.50, 0.80, 0.90, 0.95, 0.99), ranks, side="right")
         start += count
     return grades
-
-
-def HeadPairs(labels: NDArray[np.int8], scores: Scores) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """Pair every leading positive with negatives and every displaced positive with leading negatives."""
-    top = np.argsort(-scores, kind="stable")[:6]
-    positive = np.flatnonzero(labels == 1)
-    negative = np.flatnonzero(labels == 0)
-    leading = top[labels[top] == 1]
-    contenders = top[labels[top] == 0]
-    displaced = np.setdiff1d(positive, leading, assume_unique=True)
-    return (
-        np.concatenate((np.repeat(leading, len(negative)), np.repeat(displaced, len(contenders)))).astype(np.int64),
-        np.concatenate((np.tile(negative, len(leading)), np.tile(contenders, len(displaced)))).astype(np.int64),
-    )
 
 
 def _head_objective(scores: Scores, data: lgb.Dataset) -> tuple[Scores, Scores]:

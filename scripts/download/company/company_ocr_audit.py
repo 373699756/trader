@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.download.company.output_paths import RequireNewOcrDirectory
 
 import time
 import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -21,6 +23,7 @@ from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSessio
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.regular_file import OpenRegularFile
+from trader.infra.serialization.sealing import PublishImmutable
 
 
 def _copy_local_pdf(
@@ -53,6 +56,21 @@ def _copy_local_pdf(
 
 
 def AuditCompanyOcr(
+    path: Path, directory: Path, *, budget_seconds: float, sqlite_policy: SQLiteIoPolicy,
+) -> dict[str, object]:
+    """Own one fresh work tree, including progress files and the zero-sample report."""
+    RequireNewOcrDirectory(directory)
+    try:
+        directory.mkdir(parents=True, exist_ok=False)
+    except FileExistsError as exc:
+        raise ValueError("company_ocr_audit_directory_exists") from exc
+    report = _audit_samples(path, directory, budget_seconds=budget_seconds, sqlite_policy=sqlite_policy)
+    if not PublishImmutable(directory / "ocr-result.json", json.dumps(report, ensure_ascii=False, indent=2) + "\n"):
+        raise ValueError("company_ocr_audit_result_exists")
+    return report
+
+
+def _audit_samples(
     path: Path, directory: Path, *, budget_seconds: float, sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
     with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:

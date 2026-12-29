@@ -29,6 +29,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
 from trader.training.infra.memory_admission import TrainingMemoryBudget
+from trader.training.infra.research import study_trees
 from trader.training.infra.research.study_algorithms import StudyMatrix
 from trader.training.infra.research.study_history import StudyHistory, _company
 from trader.training.infra.research_settings import LoadResearchPlan
@@ -158,7 +159,7 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         calls.append("weighted")
         return -prediction[:, 0].astype(np.float64)
 
-    monkeypatch.setattr(tomorrow_loss_weight, "TreeScores", weighted)
+    monkeypatch.setattr(study_trees, "TreeScores", weighted)
     monkeypatch.setattr(tomorrow_downside, "FitStudyScores", losses)
     read = Mock()
     source = _history(monkeypatch, read, calendar)
@@ -409,11 +410,11 @@ def test_actual_weighted_tree_changes_only_the_loss_class_and_rejects_misaligned
     fitting = StudyMatrix(features, labels, returns, indices, indices, np.zeros(80, dtype=np.int8))
     losses = np.tile(np.array([0, 1, 0, 0], dtype=np.int8), 20)
     fit = tomorrow_loss_weight.PrepareLossWeightedTree(fitting, losses)
-    control = tomorrow_loss_weight.TreeScores("lightgbm", fitting, features[:1], lambda: None)
-    weighted = tomorrow_loss_weight.TreeScores("lightgbm", fitting, features[:1], lambda: None, sample_weight=fit.weights)
+    control = study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None)
+    weighted = study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None, sample_weight=fit.weights)
     np.testing.assert_allclose(control, np.log(1 / 3))
     np.testing.assert_allclose(weighted, np.log(1 / 4))
     with pytest.raises(ValueError, match="loss_rows_misaligned"):
         tomorrow_loss_weight.PrepareLossWeightedTree(fitting, losses[::-1])
     with pytest.raises(ValueError, match="tree_weights_invalid"):
-        tomorrow_loss_weight.TreeScores("lightgbm", fitting, features[:1], lambda: None, sample_weight=fit.weights[1:])
+        study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None, sample_weight=fit.weights[1:])

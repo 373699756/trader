@@ -7,7 +7,8 @@ import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.download.history_fixtures import RunHistoryFixture
-from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, BuildHistoryConfiguration, BuildCodeDownload
+from tests.helpers.download.history.history_supplier_router import HistorySyncAfter
+from tests.helpers.download.history.infra.history_sync import FakeSupplier, BuildHistoryConfiguration, BuildCodeDownload
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.infra.history_direct_prices import HistoryDirectPrices, HistoryPriceResult
 from trader.download.domain.history_download import HistoryDownloadTask
@@ -86,9 +87,12 @@ def test_explicit_candidate_finishes_a_real_isolated_incremental_pipeline(tmp_pa
     first = (date(2026, 9, 7), date(2026, 9, 8), date(2026, 9, 9))
     second = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
     configuration = BuildHistoryConfiguration(tmp_path)
-    assert RunHistoryFixture(configuration, FakeSupplier(first), clock=lambda: NOW).state == "completed"
-    status = RunHistoryFixture(configuration, FakeSupplier(second), clock=lambda: NOW, batched_price_reads=True)
-    assert status.state == "completed", status.reason
+    initial = RunHistoryFixture(configuration, FakeSupplier(first), clock=lambda: HistorySyncAfter(first[-1]))
+    assert initial.state == "completed" and initial.data_cutoff == first[-1], initial.reason
+    status = RunHistoryFixture(
+        configuration, FakeSupplier(second), clock=lambda: HistorySyncAfter(second[-1]), batched_price_reads=True,
+    )
+    assert status.state == "completed" and status.data_cutoff == second[-1], status.reason
     prices = _prices(tmp_path, sequence=2)
     for code in ("600001", "600002"):
         assert prices.read(code, second) == BuildCodeDownload(code, second).batch.cells

@@ -19,7 +19,6 @@ from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
 from scripts.training.models.d25_market_metrics import MarketPairMetrics
 from scripts.training.models.study_implementation import StudyImplementationIdentity
 from scripts.training.output_paths import RequireIndependentOutput
-from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
@@ -68,7 +67,7 @@ def MarketPeriods(calendar: tuple[date, ...], plan: ResearchExecutionPlan) -> tu
         ("replication", (base, *repeat), dates[185:], 2),
     ):
         splits = RollingStudySplits(base, calendar, days, folds, plan)
-        if len(splits) != folds or calendar.index(splits[0].fitting[0]) < 250:
+        if len(splits) != folds or calendar.index(splits[0].fitting[0]) < base.lookback:
             raise ValueError("market_recency_history_insufficient")
         periods.append(MarketPeriod(name, family, splits))
     return tuple(periods)
@@ -160,6 +159,8 @@ def _implementation() -> str:
 
 
 def _study(config: Path, runtime: RuntimeSettings, deadline: float, progress: Callable[[str], None]) -> dict[str, object]:
+    from trader.bootstrap import BuildSQLitePolicy
+
     implementation = _implementation()
     plan = LoadResearchPlan(config.parent, runtime.strategy_config_path)
     capacity = min(3 * 1024**3, FittingMemoryCapacity(

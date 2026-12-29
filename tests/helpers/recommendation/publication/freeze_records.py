@@ -26,6 +26,7 @@ def BuildFreezeReadCache(*, capacity: int = 72, group_bytes: int = 1_000_000) ->
             for dataset in ("published_recommendation_view", "published_date_index")
         },
         groups={"projection": CacheGroupPolicy(group_bytes)},
+        unallocated_bytes=0,
         total_bytes=group_bytes,
         runtime_reserve_bytes=1024,
         pool_total_bytes=group_bytes + 1024,

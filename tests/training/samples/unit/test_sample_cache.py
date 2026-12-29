@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
+from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
 from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteSession
 from trader.training.domain.training_dates import BuildTrainingDateSplit, TrainingDateSplit
 from trader.training.infra.sample_cache import PruneEmptySampleDirectories, TrainingSampleCache
@@ -233,6 +234,62 @@ def _sealed_matrix_cache(root: Path) -> TrainingSampleCache:
         cache.seal(samples)
     assert cache.inspect()
     return cache
+
+
+@pytest.mark.parametrize("open_for_fit", [False, True])
+@pytest.mark.parametrize("changed", ["labels", "manifest"])
+def test_preflight_change_aborts_without_rebuilding_or_reading_changed_labels(tmp_path, changed, open_for_fit):
+    cache = _sealed_matrix_cache(tmp_path)
+    with cache.open(inspected=True) as samples:
+        assert samples.count() == 3
+    if changed == "labels":
+        with SQLiteSession(cache.path) as connection:
+            connection.run("UPDATE samples SET target_d25_hit=0")
+        stamp = cache.path.stat()
+        os.utime(cache.path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000_000))
+    else:
+        AtomicWriteJson(cache.manifest, {**AtomicReadJson(cache.manifest), "identity": "other"})
+    with pytest.raises(ValueError, match="changed_after_inspection"):
+        if open_for_fit:
+            cache.open_prepared(cache.split_hash)
+        else:
+            cache.open(inspected=True)
+    assert cache.path.exists() and cache.manifest.exists()
+    assert not cache.inspect()
+    with cache.open(inspected=True) as samples:
+        assert not cache.reused and samples.count() == 0
+
+
+def test_sealed_sample_pins_the_generation_before_the_fitting_reopen(tmp_path):
+    cache, split = _matrix_cache(tmp_path)
+    with cache.open() as samples:
+        samples.prepare_for_model_fitting(split)
+        cache.seal(samples)
+    with cache.open_prepared(split.content_hash) as prepared:
+        assert prepared.count() == 0
+    cache.manifest.unlink()
+    with pytest.raises(ValueError, match="changed_after_inspection"):
+        cache.open_prepared(split.content_hash)
+
+
+def test_preflight_rejects_replacement_even_if_size_and_modification_date_match(tmp_path):
+    cache = _sealed_matrix_cache(tmp_path)
+    before = cache.path.stat()
+    replacement = tmp_path / "replacement.sqlite3"
+    replacement.write_bytes(cache.path.read_bytes())
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    replacement.replace(cache.path)
+    with pytest.raises(ValueError, match="changed_after_inspection"):
+        cache.open(inspected=True)
+
+
+@pytest.mark.parametrize("digest", ("g" * 64, "A" * 64))
+def test_sample_cache_rejects_noncanonical_digest_without_a_content_scan(tmp_path, monkeypatch, digest):
+    cache = _sealed_matrix_cache(tmp_path)
+    assert cache.inspect() and cache.audit()
+    AtomicWriteJson(cache.manifest, {**AtomicReadJson(cache.manifest), "sha256": digest})
+    monkeypatch.setattr("trader.training.infra.sample_cache._digest", lambda *_args: pytest.fail("invalid digest"))
+    assert not cache.inspect() and not cache.audit()
 
 
 def _crash_fitting_mapping(root: Path) -> None:

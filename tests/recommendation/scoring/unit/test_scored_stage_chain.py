@@ -6,6 +6,7 @@ from itertools import count
 
 import pytest
 
+from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
 from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
@@ -90,10 +91,11 @@ def test_full_population_places_former_121st_input_third_and_veto_never_refills(
         data_version="research:full",
     )
     features = []
-    scores = {"600000": 81.0, "600001": 80.0, "600120": 79.0, "600002": 78.0, "300000": 77.0, "688000": 76.0}
+    main = SyntheticBoardCodes(130)
+    former_121st = main[120]
+    scores = {"600000": 81.0, "600001": 80.0, former_121st: 79.0, "600002": 78.0, "300000": 77.0, "688000": 76.0}
     for prefix, board in (("600", Board.MAIN), ("300", Board.CHINEXT), ("688", Board.STAR)):
-        for index in range(130):
-            code = f"{prefix}{index:03d}"
+        for code in SyntheticBoardCodes(130, prefix=prefix):
             feature = _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
             features.append(
                 replace(
@@ -107,10 +109,10 @@ def test_full_population_places_former_121st_input_third_and_veto_never_refills(
     assert len(projection.selection.scored_candidates) == 390
     assert projection.stages.local_risk.snapshot.output_count == 390
     assert projection.stages.fixed_selection.snapshot.not_selected_count == 384
-    expected = ("600000", "600001", "600120", "600002", "300000", "688000")
+    expected = ("600000", "600001", former_121st, "600002", "300000", "688000")
     assert tuple(item.code for item in VisibleScoredSeats(projection.local)) == expected
     assert tuple(item.local_score for item in VisibleScoredSeats(projection.local)) == (81, 80, 79, 78, 77, 76)
-    assert "600120" in {item.code for item in projection.review_candidates}
+    assert former_121st in {item.code for item in projection.review_candidates}
     fact = RiskFact(
         "risk:official",
         "regulatory_risk",
@@ -122,18 +124,18 @@ def test_full_population_places_former_121st_input_third_and_veto_never_refills(
         evidence_ids=("official-risk",),
         veto=True,
     )
-    reviewed = replace(BuildDeepSeekReview("600120", 100), completed_at=EVALUATED_AT, risk_facts=(fact,))
+    reviewed = replace(BuildDeepSeekReview(former_121st, 100), completed_at=EVALUATED_AT, risk_facts=(fact,))
     hybrid = BuildScoredHybrid(
         PrepareScoredReviewDraft(projection),
         policy,
-        {"600120": reviewed},
+        {former_121st: reviewed},
         review_deadline=EVALUATED_AT + timedelta(minutes=1),
     )
     assert hybrid is not None and hybrid.freeze is not None
     assert hybrid.stages.fixed_selection is projection.stages.fixed_selection
     assert tuple(item.code for item in VisibleScoredSeats(hybrid.freeze)) == expected
     assert tuple(item.code for item in VisibleScoredSeats(FormalScoredFreeze(hybrid.freeze))) == expected
-    vetoed = next(item for item in hybrid.freeze.items if item.code == "600120")
+    vetoed = next(item for item in hybrid.freeze.items if item.code == former_121st)
     assert vetoed.action.value == "unavailable" and vetoed.selected and vetoed.rank == 3
     assert vetoed.final_score == vetoed.local_score == 79.0
     review_counts = {reason.code: reason.count for reason in hybrid.stages.risk_review.snapshot.reasons}
@@ -151,8 +153,8 @@ def test_full_population_places_former_121st_input_third_and_veto_never_refills(
 
 def _features(factory):
     return tuple(
-        _with_model_features(_verified_feature(factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10))), index)
-        for index in range(100)
+        _with_model_features(_verified_feature(factory(code, EVALUATED_AT - timedelta(seconds=10))), index)
+        for index, code in enumerate(SyntheticBoardCodes(100))
     )
 
 

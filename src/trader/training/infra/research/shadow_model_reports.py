@@ -7,11 +7,7 @@ from pathlib import Path
 
 from trader.infra.serialization.canonical import CanonicalJsonText, ContentHash
 from trader.infra.serialization.sealing import PublishImmutable
-from trader.training.application.shadow_model_report import (
-    ShadowFoldRecord,
-    ShadowModelReport,
-    ShadowPrediction,
-)
+from trader.training.application.shadow_model_report import ProjectShadowReport, ShadowModelReport
 
 
 class ShadowModelReportConflictError(RuntimeError):
@@ -25,7 +21,7 @@ class ShadowModelReportIndex:
     def seal(self, report: ShadowModelReport) -> str:
         window = f"{report.training_window_start.isoformat()}_{report.training_window_end.isoformat()}"
         path = self._root / report.spec_hash / window / "shadow-report.json"
-        expected = _report_payload(report)
+        expected = ProjectShadowReport(report)
         if ContentHash(expected) != report.content_hash:
             raise ShadowModelReportConflictError("shadow report hash or schema is invalid")
         if path.exists():
@@ -50,59 +46,6 @@ def _verify(path: Path, expected_hash: str, expected_payload: dict[str, object])
             raise ValueError("shadow artifact payload mismatch")
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise ShadowModelReportConflictError("shadow report hash or schema is invalid") from exc
-
-
-def _report_payload(report: ShadowModelReport) -> dict[str, object]:
-    return {
-        "spec_hash": report.spec_hash,
-        "feature_hash": report.feature_hash,
-        "training_window_start": report.training_window_start.isoformat(),
-        "training_window_end": report.training_window_end.isoformat(),
-        "random_seed": report.random_seed,
-        "cost_bps": report.cost_bps,
-        "status": report.status,
-        "production_authority": report.production_authority,
-        "folds": tuple(_fold_payload(item) for item in report.folds),
-        "predictions": tuple(_prediction_payload(item) for item in report.predictions),
-    }
-
-
-def _fold_payload(item: ShadowFoldRecord) -> dict[str, object]:
-    return {
-        "horizon": item.horizon,
-        "window_mode": item.window_mode,
-        "prediction_date": item.prediction_date.isoformat(),
-        "model_family": item.model_family,
-        "train_start": item.train_start.isoformat(),
-        "train_end": item.train_end.isoformat(),
-        "validation_start": item.validation_start.isoformat(),
-        "validation_end": item.validation_end.isoformat(),
-        "calibration_start": item.calibration_start.isoformat(),
-        "calibration_end": item.calibration_end.isoformat(),
-        "train_date_count": item.train_date_count,
-        "net_model_hash": item.net_model_hash,
-        "severe_model_hash": item.severe_model_hash,
-    }
-
-
-def _prediction_payload(item: ShadowPrediction) -> dict[str, object]:
-    return {
-        "prediction_date": item.prediction_date.isoformat(),
-        "code": item.code,
-        "board": item.board,
-        "industry": item.industry,
-        "horizon": item.horizon,
-        "window_mode": item.window_mode,
-        "feature_batch_hash": item.feature_batch_hash,
-        "estimated_cost": item.estimated_cost,
-        "actual_net_excess": item.actual_net_excess,
-        "actual_severe_loss": item.actual_severe_loss,
-        "linear_net_excess": item.linear_net_excess,
-        "lightgbm_net_excess": item.lightgbm_net_excess,
-        "linear_severe_probability": item.linear_severe_probability,
-        "lightgbm_severe_probability": item.lightgbm_severe_probability,
-        "uncertainty": item.uncertainty,
-    }
 
 
 __all__ = ["ShadowModelReportConflictError", "ShadowModelReportIndex"]

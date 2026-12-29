@@ -52,7 +52,7 @@ def D25PublicationFixture(
     snapshot_hash: str, industry: CurrentIndustrySnapshot, source_cutoff: date, label_cutoff: date,
     contract_hash: str = "9" * 64,
 ) -> D25Publication:
-    days = tuple(label_cutoff + timedelta(days=offset) for offset in range(-135, 5))
+    days = tuple(label_cutoff + timedelta(days=offset) for offset in range(-136, 5))
     binding = D25ProbabilityBinding(
         PredictionTarget(Strategy.D25, 100), BuildTrainingInputHash(snapshot_hash, industry.content_hash),
         contract_hash, source_cutoff, label_cutoff, snapshot_hash, industry.content_hash, "d" * 64, industry,

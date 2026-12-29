@@ -28,7 +28,7 @@ from trader.training.domain.evaluation.research_registration import (
     ValidateDailyModelRanks,
     ValidateResearchBoard,
 )
-from trader.training.domain.evaluation.baseline import PopulationSpearman, ReturnNdcgAtSix
+from trader.training.domain.evaluation.baseline import MeasureSeatTurnover, PopulationSpearman, ReturnNdcgAtSix
 from trader.training.domain.evaluation.constrained_oracle import (
     ConstrainedOracle,
     ConstrainedOracleCandidate,
@@ -354,7 +354,8 @@ class SelectionExperimentMetrics:
     ndcg_at_6: float | None
     win_rate_20bp: float
     maximum_drawdown_20bp: float
-    turnover: float
+    turnover_pairs: int
+    turnover: float | None
     severe_loss_rate: float | None
     mean_mae_atr20: float | None
     exit_untradable_rate: float | None
@@ -376,6 +377,8 @@ class SelectionExperimentMetrics:
         if (
             self.selected_rows > self.evaluated_trade_dates * 6
             or self.empty_portfolio_days > self.evaluated_trade_dates
+            or self.turnover_pairs != max(0, self.evaluated_trade_dates - 1)
+            or (self.turnover is None) != (self.turnover_pairs == 0)
         ):
             raise ValueError("selection experiment count relationships are invalid")
         if any(len(values) != 3 for values in (self.mean_six_slot_net_excess_returns, self.paired_control_increments)):
@@ -385,13 +388,13 @@ class SelectionExperimentMetrics:
             *self.paired_control_increments,
             self.win_rate_20bp,
             self.maximum_drawdown_20bp,
-            self.turnover,
             self.mean_execution_capacity,
             self.selected_oracle_top6_recall,
             *self.horizon_mean_net_excess_returns_20bp,
             *self.mean_selected_net_excess_returns,
         )
         optional = (
+            self.turnover,
             self.rank_ic,
             self.ndcg_at_6,
             self.severe_loss_rate,
@@ -680,7 +683,7 @@ def _evaluate_variant(
         _mean(tuple(accumulator.ndcgs)) if len(accumulator.ndcgs) == len(grouped) else None,
         sum(item[0] > 0.0 for item in accumulator.daily_returns) / len(accumulator.daily_returns),
         MaximumExcessDrawdown(tuple(item[0] for item in accumulator.daily_returns)),
-        _turnover(accumulator.selection_sets),
+        *MeasureSeatTurnover(accumulator.selection_sets),
         _mean(tuple(accumulator.severe)) if accumulator.severe else None,
         _mean(tuple(accumulator.maes)) if accumulator.maes else None,
         _mean(tuple(accumulator.untradable)) if accumulator.untradable else None,
@@ -972,15 +975,6 @@ def MaximumExcessDrawdown(values: tuple[float, ...]) -> float:
         peak = max(peak, cumulative)
         maximum = max(maximum, peak - cumulative)
     return maximum
-
-
-def _turnover(sets: list[frozenset[str]]) -> float:
-    previous: frozenset[str] = frozenset()
-    values: list[float] = []
-    for current in sets:
-        values.append(len(current - previous) / 6.0)
-        previous = current
-    return _mean(tuple(values))
 
 
 def _mean(values: tuple[float, ...]) -> float:

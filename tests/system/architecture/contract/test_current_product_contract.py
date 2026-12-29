@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.python_source import ReadSourceText
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.infra.research.h1_point_in_time_snapshot import SQLiteH1PointInTimeSnapshot
 from trader.training.infra.research.historical_screening_snapshot import SQLiteHistoricalScreeningSnapshot
 
@@ -52,6 +56,16 @@ def test_strategy_contract_distinguishes_current_profile_authority_from_return_v
     assert "正式 0.2.0 release 尚未声明" not in compact
 
 
+def test_status_documentation_preserves_the_read_only_boundary() -> None:
+    design = ReadSourceText(ROOT / "docs/b_系统设计.md")
+    rows = [tuple(cell.strip() for cell in line.split("|")[1:-1]) for line in design.splitlines()
+            if line.startswith("|") and line.split("|")[1].strip() == "`/api/status`"]
+    assert len(rows) == 1
+    _, description, constraint = rows[0]
+    assert "内存状态和诊断摘要" in description
+    assert "不读库、文件或网络" in constraint
+
+
 def test_release_guides_expose_only_unified_api_and_desktop_gate() -> None:
     readme = ReadSourceText(ROOT / "README.md")
     operations = ReadSourceText(ROOT / "docs/b_系统设计.md")
@@ -61,7 +75,6 @@ def test_release_guides_expose_only_unified_api_and_desktop_gate() -> None:
         assert "trader-cli perf-check" not in content
     assert "scripts/tools.py" in readme
     assert "scripts/tools.py" in operations
-    assert "| `/api/status` | 内存状态和诊断摘要 | 不读库、文件或网络 |" in operations
     assert "使用当前稳定版Chrome、Edge或Firefox，实际渲染、交互、模型身份、同轮诊断、历史及Long一致且可读" in operations
     assert "chokepoint/future_growth/low_price_potential" in operations
     download_design = ReadSourceText(ROOT / "docs/d_下载设计.md")
@@ -80,25 +93,37 @@ def test_release_guides_expose_only_unified_api_and_desktop_gate() -> None:
     assert not (ROOT / "tests/performance/run_chrome_dashboard.py").exists()
 
 
-def test_database_dictionary_covers_all_profiles_and_separates_research_schemas(tmp_path: Path) -> None:
-    download_design = ReadSourceText(ROOT / "docs/d_下载设计.md")
+@pytest.mark.parametrize(("path", "section"), (
+    ("metadata/company_st.sqlite3", "db-reference"),
+    ("metadata/industry.sqlite3", "db-industry"),
+    ("history/catalog.sqlite3", "db-catalog"),
+    ("history/prices_<year>.sqlite3", "db-prices"),
+    ("daily_window.sqlite3", "db-market"),
+    ("company/company_published.sqlite3", "db-company-published"),
+    ("company/company_sources.sqlite3", "db-company-sources"),
+    ("company/company_sync.sqlite3", "db-company-sync"),
+))
+def test_download_database_has_a_dictionary_and_consumer(path: str, section: str) -> None:
+    design = ReadSourceText(ROOT / "docs/d_下载设计.md")
+    entries = re.findall(r"^\|\s*\[`" + re.escape(path) + r"`\]\(#([^)]+)\)[^|]*\|([^|]+)\|", design, re.M)
+    assert len(entries) == 1
+    anchor, consumers = entries[0]
+    assert anchor == section and f'id="{section}"' in design
+    assert consumers.strip()
+
+
+def test_training_dictionary_identifies_persistent_and_temporary_samples() -> None:
     training_design = ReadSourceText(ROOT / "docs/e_训练设计.md")
-    scoring = ReadSourceText(ROOT / "docs/c_评分设计.md")
-    for path in (
-        "metadata/company_st.sqlite3",
-        "metadata/industry.sqlite3",
-        "history/catalog.sqlite3",
-        "history/prices_<year>.sqlite3",
-        "daily_window.sqlite3",
-        "company/company_published.sqlite3",
-        "company/company_sources.sqlite3",
-        "company/company_sync.sqlite3",
-    ):
-        assert f"| `{path}` |" in download_design
     assert "`data/train/maintenance.sqlite3`" in training_design
-    assert "V2/V3/V5在 `data/train/samples/<profile>/` 保存 `samples.sqlite3`" in training_design
+    assert re.search(r"^\| D25 V2/V3/V5 \| [^|]*`data/train/samples/<profile>/samples.sqlite3`", training_design, re.M)
     assert "V1临时样本位于 `data/train/samples/v1/.temporary-training/" in training_design
-    assert "profile为v1/v2/v3/v5" in scoring
+
+
+def test_scoring_dictionary_covers_all_profiles() -> None:
+    scoring = ReadSourceText(ROOT / "docs/c_评分设计.md")
+    profiles = re.search(r"`<profile>` 为 ([^。]+)", scoring)
+    assert profiles is not None
+    assert tuple(re.findall(r"`(v\d+)`", profiles[1])) == SCORING_PROFILE_IDS
     for path in (
         "data/recommendation/<profile>/freeze.sqlite3",
         "data/recommendation/<profile>/publication_state.sqlite3",
@@ -108,6 +133,8 @@ def test_database_dictionary_covers_all_profiles_and_separates_research_schemas(
     ):
         assert f"`{path}`" in scoring
 
+
+def test_research_schemas_have_independent_directories(tmp_path: Path) -> None:
     policy = SQLitePolicyFixture()
     screening = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=policy)
     point_in_time = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=policy)

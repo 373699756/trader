@@ -310,8 +310,15 @@ def test_topk_quote_lane_uses_reserved_urgent_worker_while_candidate_quotes_are_
         pool.stop(wait=True, cancel_futures=True)
 
 
-def test_topk_quote_refresh_uses_reserved_urgent_worker() -> None:
+@pytest.mark.parametrize("force", (False, True))
+def test_topk_quote_refresh_uses_reserved_urgent_worker(force: bool) -> None:
     reference = PreparedFixture(NOW)
+    runtime = LoadRuntimeSettings(Path(__file__).parents[4] / "config" / "runtime.json")
+    cache: BoundedLruCache[object] = BoundedLruCache(
+        runtime.market_data.cache_policy,
+        cadence_seconds=runtime.pipeline.cadence_seconds,
+        wall_clock=lambda: NOW,
+    )
     pool = BoundedExecutor(
         worker_count=2,
         urgent_worker_count=1,
@@ -335,6 +342,9 @@ def test_topk_quote_refresh_uses_reserved_urgent_worker() -> None:
         circuit_breaker_seconds=60,
         worker_pool=pool,
         source_lanes=lanes,
+        cache=cache,
+        source_contracts=runtime.market_data.source_contracts,
+        config_version=runtime.config_version,
         wall_clock=lambda: NOW,
     )
     service = BuildMarketService(
@@ -356,12 +366,16 @@ def test_topk_quote_refresh_uses_reserved_urgent_worker() -> None:
         refreshed = service.refresh_topk_quotes(
             ("600001",),
             NOW,
+            force=force,
             deadline=NOW + timedelta(seconds=1),
         )
+        assert gateway.health().sources["tencent"].success_count == 1
+        assert not cache.status().datasets
     finally:
         release.set()
         lanes.stop(wait=True, timeout_seconds=1.0)
         pool.stop()
+        cache.stop()
 
     assert [feature.quote.code for feature in refreshed] == ["600001"]
 
@@ -503,7 +517,7 @@ def test_source_lane_waits_for_primary_refresh_without_starting_backup() -> None
 
     def fetch_again() -> None:
         try:
-            results.append(tuple(gateway.fetch_market(observed_at=NOW)))
+            results.append(gateway.fetch_market(observed_at=NOW).quotes)
         except BaseException as exc:
             errors.append(exc)
         finally:

@@ -22,13 +22,13 @@ from scripts.download.history.history_sqlite_performance import InspectHistorySQ
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.qfq import PublishWindows
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
+from tests.helpers.training.synthetic_history import FlatDailySide
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockCodeBatch,
     BaoStockCodeDownload,
     BaoStockDailyCell,
     BaoStockDailyFact,
-    BaoStockDailySide,
     BaoStockIndustryInterval,
     BaoStockSourceVersions,
 )
@@ -79,24 +79,6 @@ from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput
 NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
-def _side(code: str, day: date, adjustment: str) -> BaoStockDailySide:
-    return BaoStockDailySide(
-        code,
-        day,
-        adjustment,  # type: ignore[arg-type]
-        10.0,
-        10.0,
-        10.0,
-        10.0,
-        100.0,
-        1000.0,
-        10.0 if adjustment == "unadjusted" else None,
-        0.0 if adjustment == "unadjusted" else None,
-        0.01 if adjustment == "unadjusted" else None,
-        "trading",
-    )
-
-
 class _Supplier:
     def __init__(self, dates: tuple[date, ...]) -> None:
         self._dates = dates
@@ -116,8 +98,8 @@ class _Supplier:
                 security.code,
                 day,
                 "complete",
-                _side(security.code, day, "unadjusted"),
-                _side(security.code, day, "qfq"),
+                FlatDailySide(security.code, day, "unadjusted"),
+                FlatDailySide(security.code, day, "qfq"),
             )
             for day in dates
         )
@@ -938,7 +920,7 @@ def test_training_due_expands_revision_cache_invalidation_to_the_selected_profil
     _publish_exit_revision(history_root, baseline, dates[0], 10.40)
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
     bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
-    for profile, sessions in ((V2_D25_PROFILE, 250), (V3_D25_PROFILE, 60), (V5_D25_PROFILE, 61)):
+    for profile, sessions in ((V2_D25_PROFILE, 251), (V3_D25_PROFILE, 61), (V5_D25_PROFILE, 61)):
         query = HistoryTrainingDueQuery(
             history_root,
             tmp_path / "train",
@@ -967,14 +949,19 @@ def test_normal_new_label_day_keeps_cadence_instead_of_forcing_snapshot_rebind(
         reference_root=(history_root).parent / "reference",
     )
     first_dates = tuple(date(2026, 9, day) for day in range(1, 10))
-    RunHistoryFixture(configuration, _Supplier(first_dates), clock=lambda: NOW)
+    first = RunHistoryFixture(configuration, _Supplier(first_dates), clock=lambda: NOW - timedelta(days=1))
+    assert first.state == "completed"
     baseline = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
-    assert baseline is not None
+    assert baseline is not None and baseline.data_cutoff == first_dates[-1]
     contract_hash = "9" * 64
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
     bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, first_dates[-6])
     later_dates = (*first_dates, date(2026, 9, 10))
-    RunHistoryFixture(configuration, _Supplier(later_dates), clock=lambda: NOW)
+    later = RunHistoryFixture(configuration, _Supplier(later_dates), clock=lambda: NOW)
+    assert later.state == "completed"
+    current = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    assert current is not None and current.data_cutoff == later_dates[-1]
+    assert current.content_hash != baseline.content_hash
     monkeypatch.setattr(due_module, "_current_bundle", lambda _root, _profile, _strategy: (bundle, False))
     monkeypatch.setattr(due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile.profile_id == "v3" else ((), "missing"))
     projection = PublishedTrainingState(

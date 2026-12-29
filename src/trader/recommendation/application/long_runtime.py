@@ -12,11 +12,11 @@ from typing import Literal
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.ports.long import LongRefreshRequest
-from trader.recommendation.application.ports.market_data import MarketDataUnavailableError, QuoteReaderPort
+from trader.recommendation.application.ports.market_data import LongQuoteReaderPort, TargetedQuotes
 from trader.recommendation.application.runtime.latest_wins import LatestWinsStatus, LatestWinsWorker
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.application.runtime.trading_session import SessionGuard, StaleSessionError
-from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
+from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.quote_freshness import (
     DEFAULT_QUOTE_SESSION_TIMES, QuoteFreshnessAgeSeconds, QuoteSessionTimes,
 )
@@ -30,7 +30,7 @@ from trader.recommendation.domain.publication.preview import PreviewContext
 class LongRuntimeDependencies:
     next_sequence: Callable[[], int] = field(kw_only=True)
     quote_max_age_seconds: float = field(kw_only=True)
-    quotes: QuoteReaderPort
+    quotes: LongQuoteReaderPort
     index: UnifiedFreezeIndex
     now: Callable[[], datetime]
     publish_projection: Callable[[LongProjection], object] = lambda _projection: None
@@ -177,26 +177,28 @@ class LongRuntime:
                 return
         degraded_reasons: list[str] = []
         try:
-            features = tuple(
-                self._quotes.refresh_long_quotes(
-                    self._codes,
-                    request.observed_at,
-                    force=request.force,
-                    deadline=request.deadline,
-                    preview_context=request.preview_context,
-                )
+            result = self._quotes.refresh_long_quotes(
+                self._codes,
+                request.observed_at,
+                force=request.force,
+                deadline=request.deadline,
+                preview_context=request.preview_context,
             )
-        except (MarketDataUnavailableError, OSError, RuntimeError, TypeError, ValueError):
-            features = ()
-            degraded_reasons.append("long_quote_unavailable")
+        except (OSError, RuntimeError, TypeError, ValueError):
+            result = TargetedQuotes((), failed_codes=frozenset(self._codes))
+        if result.failed_codes:
+            unavailable = result.failed_codes.issuperset(self._codes)
+            if unavailable:
+                degraded_reasons.append("long_quote_unavailable")
             with SessionGuard(request.session), self._lock:
                 self._fetch_failure_count += 1
-                self._last_error_code = "long_quote_unavailable"
+                self._last_error_code = "long_quote_unavailable" if unavailable else "long_quotes_partial"
         with SessionGuard(request.session):
             completed_at = max(request.observed_at, _shanghai(self._now()))
-            fresh = _fresh_quotes(features, frozenset(self._codes), completed_at, request.preview_context)
+            available = _validated_quotes(result.quotes, frozenset(self._codes), completed_at, request.preview_context)
             items, next_retained, live_count, retained_count, missing_count = self._projection_items(
-                fresh,
+                available,
+                result.failed_codes,
                 completed_at,
                 request.preview_context,
             )
@@ -227,11 +229,13 @@ class LongRuntime:
                 expected_version=expected.version if expected is not None else None,
             )
             with SessionGuard(request.session), self._lock:
-                self._live_count = live_count
-                self._retained_count = retained_count
-                self._missing_count = missing_count
-                self._degraded_reasons = projection.degraded_reasons
                 if published.accepted:
+                    self._live_count = live_count
+                    self._retained_count = retained_count
+                    self._missing_count = missing_count
+                    self._degraded_reasons = projection.degraded_reasons
+                    if not result.failed_codes:
+                        self._last_error_code = ""
                     self._retained_trade_date = completed_at.date()
                     self._retained_quotes = next_retained
                     self._last_observed_at = request.observed_at
@@ -245,7 +249,8 @@ class LongRuntime:
 
     def _projection_items(
         self,
-        fresh: dict[str, MarketQuote],
+        available: dict[str, MarketQuote],
+        failed_codes: frozenset[str],
         observed_at: datetime,
         preview_context: PreviewContext | None,
     ) -> tuple[tuple[LongProjectionItem, ...], dict[str, MarketQuote], int, int, int]:
@@ -253,7 +258,12 @@ class LongRuntime:
         with self._lock:
             retained = dict(self._retained_quotes) if self._retained_trade_date == trade_date else {}
         accepted_fresh: dict[str, MarketQuote] = {}
-        for code, candidate_quote in fresh.items():
+        for code, candidate_quote in available.items():
+            if code in failed_codes:
+                # A shared earlier cut can supply a price on a cold Long start,
+                # but cannot replace Long's own last successful observation.
+                retained.setdefault(code, candidate_quote)
+                continue
             previous = retained.get(code)
             if previous is None:
                 retained[code] = candidate_quote
@@ -342,15 +352,14 @@ def _group_ownership(
     return ownership
 
 
-def _fresh_quotes(
-    features: tuple[FeatureSnapshot, ...],
+def _validated_quotes(
+    quotes: tuple[MarketQuote, ...],
     allowed_codes: frozenset[str],
     observed_at: datetime,
     preview_context: PreviewContext | None = None,
 ) -> dict[str, MarketQuote]:
     candidates: dict[str, list[MarketQuote]] = {}
-    for feature in features:
-        quote = feature.quote
+    for quote in quotes:
         try:
             source_time = _shanghai(quote.source_time)
             received_time = _shanghai(quote.received_time)

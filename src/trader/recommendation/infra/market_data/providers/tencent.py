@@ -21,6 +21,7 @@ from trader.infra.workers import (
     BoundedExecutor,
     InjectedExecutor,
     SubmitOrReject,
+    WorkerResourceRejectedError,
 )
 from trader.recommendation.domain.market.eligibility import HasStOrDelistingName
 from trader.recommendation.domain.market.models import MarketQuote
@@ -108,6 +109,11 @@ class TencentClient:
                     failures.append(exc)
         self._ensure_running(monotonic_deadline, cancel_event)
         if not quotes:
+            for failure in failures:
+                if isinstance(failure, WorkerResourceRejectedError) or (
+                    isinstance(failure, HttpStatusError) and failure.status_code == 429
+                ):
+                    raise failure
             if failures:
                 raise RuntimeError("all Tencent quote shards failed") from failures[0]
             raise RuntimeError("tencent returned no usable candidate quotes")

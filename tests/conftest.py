@@ -11,8 +11,6 @@ if TYPE_CHECKING:
     from _pytest.terminal import TerminalReporter
     from xdist.workermanage import WorkerController
 
-pytest_plugins = ("tests.helpers.recommendation.domain_fixtures",)
-
 _TEST_DIRECTORY_MARKERS = frozenset({"unit", "component", "integration", "contract", "performance", "js"})
 _BUSINESS_DIRECTORY_MARKERS = {
     "download": "history",

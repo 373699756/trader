@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.pipeline_helpers import ObservedMarketBatch
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
@@ -200,7 +201,7 @@ def test_candidate_refresh_keeps_population_watermark_but_checks_raw_quote_age(
 ) -> None:
     observed_at = datetime(2026, 8, 12, 10, 0, tzinfo=SHANGHAI)
     refresh_at = observed_at + timedelta(seconds=45)
-    features = tuple(application_feature_factory(f"600{index:03d}", observed_at) for index in range(121))
+    features = tuple(application_feature_factory(code, observed_at) for code in SyntheticBoardCodes(121))
 
     class LaterQuotesMarket(MarketFixture):
         def refresh_candidate_quotes(self, codes, observed_at, *, force=False, deadline=None, round_inputs=None):

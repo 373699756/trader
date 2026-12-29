@@ -219,8 +219,9 @@ def test_first_production_fitting_date_requires_the_full_prior_warmup(tmp_path, 
     plan = BuildProductionDiagnosticDatePlan(
         history.snapshot.calendar.open_dates, source_cutoff=history.snapshot.source_cutoff,
         fit_sessions=settings.fit_dates, early_stopping_sessions=20 if profile.algorithm == "lambdarank" else 0,
-        history_sessions=profile.history_sessions,
+        history_sessions=profile.history_sessions, history_excludes_signal=True,
     )
+    assert len(plan.warmup_dates) == (251 if profile.profile_id == "v2" else 61)
     original = history.iter_training_rows
 
     def rows(dates, progress=None):

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.cycle_fixture import CycleFixtureDependencies, BuildCycleFixture
 from tests.helpers.recommendation.runtime.input_runtime import (
     CycleRequestFixture,
@@ -391,14 +392,14 @@ def test_production_adapter_accepts_exactly_ninety_nine_percent_history_coverage
     observed_at = datetime(2026, 8, 12, 14, 40, tzinfo=SHANGHAI)
     features = tuple(
         replace(
-            application_feature_factory(f"600{index:03d}", observed_at - timedelta(seconds=1)),
+            application_feature_factory(code, observed_at - timedelta(seconds=1)),
             quote=replace(
-                application_feature_factory(f"600{index:03d}", observed_at).quote,
+                application_feature_factory(code, observed_at).quote,
                 board=Board.MAIN,
             ),
             history_days=19 if index == 0 else 60,
         )
-        for index in range(100)
+        for index, code in enumerate(SyntheticBoardCodes(100))
     )
     adapter = BuildCycleFixture(
         MarketFixture(features),

@@ -113,7 +113,7 @@ def test_preview_rejects_unqualified_full_market_before_replacing_valid_snapshot
         wall_clock=lambda: observed,
     )
     gateway.prepare_preview(context)
-    valid = tuple(gateway.fetch_market(observed_at=observed))
+    valid = gateway.fetch_market(observed_at=observed).quotes
     assert len(valid) == 1
     primary._quotes = (replace(quote, source_time=context.market_as_of + source_offset),)
     with pytest.raises(MarketDataUnavailableError, match="preview_close_quotes_unavailable"):
@@ -167,14 +167,14 @@ def test_long_service_reads_close_without_preparing_short_model_preview(applicat
         FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
         wall_clock=lambda: observed,
     )
-    features = service.refresh_long_quotes((quote.code,), observed, preview_context=context)
+    result = service.refresh_long_quotes((quote.code,), observed, preview_context=context)
     if source_offset == timedelta():
-        assert len(features) == 1
-        assert features[0].quote.source_time == context.market_as_of
-        assert features[0].quote.received_time == observed
-        assert features[0].quote.pct_change == -1.25
+        assert len(result.quotes) == 1
+        assert result.quotes[0].source_time == context.market_as_of
+        assert result.quotes[0].received_time == observed
+        assert result.quotes[0].pct_change == -1.25
     else:
-        assert features == ()
+        assert result.quotes == ()
     # Long carries its own context; the shared short-strategy mode stays unchanged.
     assert gateway._preview_context is None
 
@@ -216,7 +216,7 @@ def test_service_prepares_shared_preview_collection_and_feature_builder(applicat
         wall_clock=lambda: observed,
     )
     service.prepare_preview(context)
-    fetched = gateway.fetch_market(observed_at=observed)
+    fetched = gateway.fetch_market(observed_at=observed).quotes
     assert len(fetched) == 1 and fetched[0].source_time == context.market_as_of
     features = service.quotes.build_market_features(
         fetched, history.cached((quote.code,), observed_at=observed), observed, action_restrictions={}
@@ -227,7 +227,7 @@ def test_service_prepares_shared_preview_collection_and_feature_builder(applicat
     anchor = history.entries()[quote.code].context.anchor_price(1, NOW.date().isoformat())
     assert features[0].optional_value("qfq_return_1d") == pytest.approx(quote.price / anchor - 1.0)
     service.prepare_preview(None)
-    assert gateway.fetch_market(observed_at=observed) == ()
+    assert gateway.fetch_market(observed_at=observed).quotes == ()
 
 
 def test_preview_minute_provider_preserves_receipt_time_and_excludes_other_sessions():

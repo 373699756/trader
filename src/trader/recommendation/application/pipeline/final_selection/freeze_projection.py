@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import time as wall_time
 from datetime import datetime
+from types import MappingProxyType
 
 from trader.recommendation.application.pipeline.downside_action.downside_protection import (
     RiskControlPort,
@@ -70,6 +71,7 @@ from trader.recommendation.domain.publication.freeze_identity import (
 )
 from trader.recommendation.domain.publication.models import (
     RecommendationAction,
+    ScoredDisposition,
     ScoredSelectionResult,
     ScoredStockEvaluation,
     Strategy,
@@ -221,16 +223,28 @@ class ScoredProjectionInputs:
     monotonic: Callable[[], float] = field(default=time.monotonic, kw_only=True)
 
 
-def BuildScoredLocal(
+@dataclass(frozen=True, slots=True)
+class _AdmittedModel:
+    native_input: ScoredNativeInput
+    model_stage: PipelineStageOutput[FeatureSnapshot]
+    execution_gate_reasons: Mapping[str, str]
+    candidate_qualifications: DirectedCandidateQualifications
+    batch: ModelScoreBatch | None
+    eligible_codes: frozenset[str] | None
+    minimum_history_sessions: int
+    production_authority: bool
+    model_rank: bool
+    predicts_close_gain: bool
+    official_close_evidence: str | None
+    target: PredictionTarget | None
+    scoring_profile: str | None
+
+
+def _admit_model(
     native_input: ScoredNativeInput,
     policy: RecommendationPolicy,
-    *,
-    sequence: int,
-    runtime: ScoredProjectionInputs | None = None,
-) -> ScoredLocalProjection:
-    if sequence < 1:
-        raise ValueError("scored freeze sequence must be positive")
-    runtime = runtime if runtime is not None else ScoredProjectionInputs()
+    runtime: ScoredProjectionInputs,
+) -> _AdmittedModel:
     model_scoring = runtime.model_scoring
     profile_status = model_scoring.status() if model_scoring is not None else None
     head_status = profile_status.heads.get(native_input.strategy) if profile_status is not None else None
@@ -238,98 +252,36 @@ def BuildScoredLocal(
     predicts_close_gain = head_status is not None and head_status.predicts_tomorrow_gain
     target = head_status.prediction_target if head_status is not None else None
     requires_close_event = predicts_close_gain or target is not None
-    if runtime.quality_batch is None:
-        minimum_history = (
-            model_scoring.history_required_sessions(native_input.strategy)
-            if model_scoring is not None
-            and (native_input.phase != "close_fallback" or model_rank or requires_close_event)
-            and model_scoring.uses_model(native_input.strategy)
-            else 20
-        )
-        quality_batch = PrepareNativeQualityBatch(native_input, policy.hard_filter, minimum_history, runtime.monotonic)
-    else:
-        quality_batch = runtime.quality_batch
-        if quality_batch.native_input != native_input:
-            raise ValueError("scoring context does not match its quality batch")
-    native_input = quality_batch.native_input
-    official_close_evidence = (
-        _official_close_evidence(native_input, quality_batch.output.records)
-        if requires_close_event else None
-    )
-    if requires_close_event and native_input.phase == "close_fallback" and official_close_evidence is None:
-        raise ValueError(f"{native_input.strategy.value}_closing_evidence_pending")
-    population_qualifications = runtime.population_qualifications
-    if population_qualifications is not None:
-        ValidatePopulationQualifications(
-            population_qualifications,
-            native_input.market_features,
-            evaluated_at=native_input.evaluated_at,
-            hard_filter=policy.hard_filter,
-            strategy=native_input.strategy,
-            max_age_seconds=native_input.preselect_max_age_seconds,
-        )
-    quality_codes = frozenset(item.quote.code for item in quality_batch.output.records)
-    if len(quality_codes) != len(quality_batch.output.records):
-        raise ValueError("scored native candidate feature codes must be unique")
-    started = runtime.monotonic()
     strategy = native_input.strategy
-    freeze_policy = BuildScoredFreezePolicy(policy, strategy, phase=native_input.phase)
-    risk_control = runtime.risk_control if runtime.risk_control is not None else RiskControlService()
-    ranking_selection = (
-        runtime.ranking_selection if runtime.ranking_selection is not None else RankingSelectionService(monotonic=runtime.monotonic)
-    )
-    population = native_input.market_features
-    if population_qualifications is None:
-        population = tuple(PreselectionReplayFeature(feature, hard_filter=policy.hard_filter) for feature in population)
     uses_model = (
         model_scoring is not None
         and (native_input.phase != "close_fallback" or model_rank or requires_close_event)
         and model_scoring.uses_model(strategy)
     )
-    candidate_qualifications = (
-        DirectedCandidateQualifications(
-            native_input.candidate_features,
-            strategy,
-            evaluated_at=native_input.evaluated_at,
-            max_age_seconds=native_input.score_max_age_seconds,
-            hard_filter=policy.hard_filter,
-        )
-        if uses_model else None
+    minimum_history = (
+        model_scoring.history_required_sessions(strategy) if model_scoring is not None and uses_model else 20
+    )
+    quality_batch, quality_codes, official_close_evidence = _qualify_scoring_inputs(
+        native_input, policy, runtime, minimum_history, requires_close_event=requires_close_event,
+    )
+    native_input = quality_batch.native_input
+    started = runtime.monotonic()
+    candidate_qualifications = DirectedCandidateQualifications(
+        native_input.candidate_features,
+        strategy,
+        evaluated_at=native_input.evaluated_at,
+        max_age_seconds=native_input.score_max_age_seconds,
+        hard_filter=policy.hard_filter,
     )
     prediction_inputs = (
         candidate_qualifications.prediction_inputs(quality_batch.output.records)
-        if candidate_qualifications is not None else ()
+        if uses_model else ()
     )
     model_batch = (
         model_scoring.score(
-            strategy,
-            prediction_inputs,
-            context=replace(
-                runtime.scoring_context or ModelScoringContext(),
-                population_features=(
-                    QualifiedPopulationFeatures(population_qualifications)
-                    if population_qualifications is not None
-                    else _model_eligible_features(
-                        native_input.market_features,
-                        policy,
-                        evaluated_at=(
-                            _market_population_watermark(native_input.market_features)
-                            if native_input.market_features
-                            else native_input.evaluated_at
-                        ),
-                        max_age_seconds=native_input.preselect_max_age_seconds,
-                    )
-                ),
-                population_identity=(
-                    f"{native_input.trade_date.isoformat()}:{native_input.phase}:{native_input.config_version}"
-                ),
-            ),
+            strategy, prediction_inputs, context=_prediction_context(native_input, policy, runtime),
         )
-        if model_scoring is not None and uses_model
-        else None
-    )
-    minimum_history_sessions = (
-        model_scoring.history_required_sessions(strategy) if model_scoring is not None and uses_model else 20
+        if model_scoring is not None and uses_model else None
     )
     production_authority = (
         head_status.production_authority
@@ -356,25 +308,112 @@ def BuildScoredLocal(
         if model_scoring is not None and uses_model
         else None
     )
-    missing_model_codes = frozenset(
-        feature.quote.code
-        for feature in quality_batch.output.records
-        if uses_model and (model_batch is None or feature.quote.code not in model_batch.diagnostics)
+    model_stage, gate_reasons = _model_filter_stage(
+        quality_batch, quality_codes, candidate_qualifications, model_batch, uses_model, runtime.monotonic, started,
     )
-    model_records = tuple(
-        feature
-        for feature in quality_batch.output.records
-        if feature.quote.code not in missing_model_codes
+    return _AdmittedModel(
+        native_input=quality_batch.native_input,
+        model_stage=model_stage,
+        execution_gate_reasons=gate_reasons,
+        candidate_qualifications=candidate_qualifications,
+        batch=model_batch,
+        eligible_codes=model_input_eligible_codes,
+        minimum_history_sessions=minimum_history,
+        production_authority=production_authority,
+        model_rank=model_rank,
+        predicts_close_gain=predicts_close_gain,
+        official_close_evidence=official_close_evidence,
+        target=target,
+        scoring_profile=(
+            head_status.profile_id
+            if predicts_close_gain and head_status is not None and (target is not None or not model_rank) else None
+        ),
     )
-    missing_model_reasons = {
-        feature.quote.code: (
-            feature.model_history_quality.failure
-            if feature.model_history_quality is not None and feature.model_history_quality.failure
-            else "production_model_features_missing"
+
+
+def _prediction_context(
+    native_input: ScoredNativeInput, policy: RecommendationPolicy, runtime: ScoredProjectionInputs,
+) -> ModelScoringContext:
+    population = native_input.market_features
+    if runtime.population_qualifications is not None:
+        features = QualifiedPopulationFeatures(runtime.population_qualifications)
+    else:
+        features = _model_eligible_features(
+            population, policy,
+            evaluated_at=_market_population_watermark(population) if population else native_input.evaluated_at,
+            max_age_seconds=native_input.preselect_max_age_seconds,
         )
-        for feature in quality_batch.output.records
-        if feature.quote.code in missing_model_codes
-    }
+    return replace(
+        runtime.scoring_context or ModelScoringContext(),
+        population_features=features,
+        population_identity=f"{native_input.trade_date.isoformat()}:{native_input.phase}:{native_input.config_version}",
+    )
+
+
+def _qualify_scoring_inputs(
+    native_input: ScoredNativeInput,
+    policy: RecommendationPolicy,
+    runtime: ScoredProjectionInputs,
+    minimum_history: int,
+    *,
+    requires_close_event: bool,
+) -> tuple[QualityScoringBatch, frozenset[str], str | None]:
+    if runtime.quality_batch is None:
+        quality_batch = PrepareNativeQualityBatch(native_input, policy.hard_filter, minimum_history, runtime.monotonic)
+    else:
+        quality_batch = runtime.quality_batch
+        if quality_batch.native_input != native_input:
+            raise ValueError("scoring context does not match its quality batch")
+    native_input = quality_batch.native_input
+    official_close_evidence = (
+        _official_close_evidence(native_input, quality_batch.output.records)
+        if requires_close_event else None
+    )
+    if requires_close_event and native_input.phase == "close_fallback" and official_close_evidence is None:
+        raise ValueError(f"{native_input.strategy.value}_closing_evidence_pending")
+    population_qualifications = runtime.population_qualifications
+    if population_qualifications is not None:
+        ValidatePopulationQualifications(
+            population_qualifications,
+            native_input.market_features,
+            evaluated_at=native_input.evaluated_at,
+            hard_filter=policy.hard_filter,
+            strategy=native_input.strategy,
+            max_age_seconds=native_input.preselect_max_age_seconds,
+        )
+    quality_codes = frozenset(item.quote.code for item in quality_batch.output.records)
+    if len(quality_codes) != len(quality_batch.output.records):
+        raise ValueError("scored native candidate feature codes must be unique")
+    return quality_batch, quality_codes, official_close_evidence
+
+
+def _model_filter_stage(
+    quality_batch: QualityScoringBatch,
+    quality_codes: frozenset[str],
+    qualifications: DirectedCandidateQualifications,
+    model_batch: ModelScoreBatch | None,
+    uses_model: bool,
+    monotonic: Callable[[], float],
+    started: float,
+) -> tuple[PipelineStageOutput[FeatureSnapshot], Mapping[str, str]]:
+    native_input = quality_batch.native_input
+    rejected: Counter[str] = Counter()
+    pending: dict[str, str] = {}
+    model_records: list[FeatureSnapshot] = []
+    for feature in quality_batch.output.records:
+        code = feature.quote.code
+        evaluation = qualifications.evaluation(code)
+        # A replay may supply a complete row that was excluded from prediction
+        # by a hard rule. It must never become a missing prediction or a seat.
+        if evaluation.disposition is ScoredDisposition.REJECT:
+            rejected[evaluation.filter_reasons[0].code] += 1
+        elif evaluation.filter_reasons:
+            pending[code] = evaluation.filter_reasons[0].code
+        elif uses_model and (model_batch is None or code not in model_batch.diagnostics):
+            history = feature.model_history_quality
+            pending[code] = history.failure if history and history.failure else "production_model_features_missing"
+        else:
+            model_records.append(feature)
     model_stage = MeasuredOutput(
         StageOutput(
             PipelineStage.MODEL_FILTER,
@@ -382,16 +421,40 @@ def BuildScoredLocal(
             input_batch_id=quality_batch.output.snapshot.output_batch_id,
             as_of=native_input.evaluated_at,
             input_count=len(quality_batch.output.records),
-            rejected_count=0,
-            pending_count=len(missing_model_codes),
-            reasons=ReasonAggregates(Counter(missing_model_reasons.values())),
+            rejected_count=sum(rejected.values()),
+            pending_count=len(pending),
+            reasons=ReasonAggregates(rejected + Counter(pending.values())),
             source_health=quality_batch.output.snapshot.source_health,
             latency_ms=0,
         ),
         started,
-        runtime.monotonic,
+        monotonic,
     )
+    reasons = {
+        feature.quote.code: "input_quality_pending"
+        for feature in native_input.candidate_features
+        if feature.quote.code not in quality_codes
+    }
+    reasons.update(pending)
+    return model_stage, MappingProxyType(reasons)
+
+
+def _rank_qualified_candidates(
+    policy: RecommendationPolicy,
+    runtime: ScoredProjectionInputs,
+    admission: _AdmittedModel,
+    sequence: int,
+) -> tuple[ScoredSelectionResult, PipelineStageOutput[ScoredStockEvaluation]]:
     started = runtime.monotonic()
+    native_input = admission.native_input
+    strategy = native_input.strategy
+    population_qualifications = runtime.population_qualifications
+    ranking_selection = (
+        runtime.ranking_selection if runtime.ranking_selection is not None else RankingSelectionService(monotonic=runtime.monotonic)
+    )
+    population = native_input.market_features
+    if population_qualifications is None:
+        population = tuple(PreselectionReplayFeature(feature, hard_filter=policy.hard_filter) for feature in population)
     ranking_result = ranking_selection.select(
         population,
         policy,
@@ -403,40 +466,36 @@ def BuildScoredLocal(
             phase=native_input.phase,
             # The quality batch also retains directed inputs for rejected/pending
             # audit records; they cannot become a scoring output (checked below).
-            candidate_features=quality_batch.native_input.candidate_features,
-            candidate_qualifications=candidate_qualifications,
+            candidate_features=native_input.candidate_features,
+            candidate_qualifications=admission.candidate_qualifications,
             strategy=strategy,
-            minimum_history_sessions=minimum_history_sessions,
-            model_input_eligible_codes=model_input_eligible_codes,
-            require_profile_history_window=not predicts_close_gain,
+            minimum_history_sessions=admission.minimum_history_sessions,
+            model_input_eligible_codes=admission.eligible_codes,
+            require_profile_history_window=not admission.predicts_close_gain,
         ),
         ScoredSelectionIdentity(
             trade_date=native_input.trade_date,
             data_version=native_input.data_version,
             merge_epoch=native_input.input_version,
         ),
-        execution_gate_reasons={
-            **{
-                feature.quote.code: "input_quality_pending"
-                for feature in native_input.candidate_features
-                if feature.quote.code not in quality_codes
-            },
-            **missing_model_reasons,
-        },
+        execution_gate_reasons=admission.execution_gate_reasons,
         population_qualifications=population_qualifications,
     )
     selection = ranking_result.selection
     scored_stage = _local_score_stage(
-        model_stage, selection, runtime.monotonic, started, f"{native_input.input_version}:{sequence}",
+        admission.model_stage, selection, runtime.monotonic, started, f"{native_input.input_version}:{sequence}",
         operation_durations=ranking_result.operation_durations,
     )
-    started = runtime.monotonic()
-    selection = ApplySelectionRisks(
-        selection,
-        LocalRiskPolicy(policy.risk_rules, policy.fusion.local_risk_cap, policy.company_scoring),
-        native_input.evaluated_at,
-        strategy,
-    )
+    return selection, scored_stage
+
+
+def _apply_ranking_signals(
+    selection: ScoredSelectionResult, admission: _AdmittedModel,
+) -> ScoredSelectionResult:
+    model_batch = admission.batch
+    model_rank = admission.model_rank
+    predicts_close_gain = admission.predicts_close_gain
+    production_authority = admission.production_authority
     if model_rank or predicts_close_gain or not production_authority:
         ranked = {}
         for item in selection.scored_candidates:
@@ -458,6 +517,36 @@ def BuildScoredLocal(
             scored_candidates=tuple(ranked[item.code] for item in selection.scored_candidates),
             observations=tuple(ranked[item.code] for item in selection.observations),
         )
+    return selection
+
+
+def BuildScoredLocal(
+    native_input: ScoredNativeInput,
+    policy: RecommendationPolicy,
+    *,
+    sequence: int,
+    runtime: ScoredProjectionInputs | None = None,
+) -> ScoredLocalProjection:
+    if sequence < 1:
+        raise ValueError("scored freeze sequence must be positive")
+    runtime = runtime if runtime is not None else ScoredProjectionInputs()
+    admission = _admit_model(native_input, policy, runtime)
+    native_input = admission.native_input
+    model_batch = admission.batch
+    production_authority = admission.production_authority
+    official_close_evidence = admission.official_close_evidence
+    strategy = native_input.strategy
+    freeze_policy = BuildScoredFreezePolicy(policy, strategy, phase=native_input.phase)
+    risk_control = runtime.risk_control if runtime.risk_control is not None else RiskControlService()
+    selection, scored_stage = _rank_qualified_candidates(policy, runtime, admission, sequence)
+    started = runtime.monotonic()
+    selection = ApplySelectionRisks(
+        selection,
+        LocalRiskPolicy(policy.risk_rules, policy.fusion.local_risk_cap, policy.company_scoring),
+        native_input.evaluated_at,
+        strategy,
+    )
+    selection = _apply_ranking_signals(selection, admission)
     risk_stage = MeasuredOutput(
         StageOutput(
             PipelineStage.LOCAL_RISK,
@@ -475,7 +564,7 @@ def BuildScoredLocal(
         native_input,
         selection,
         ScoredInputQualityOptions(
-            minimum_history_sessions=minimum_history_sessions,
+            minimum_history_sessions=admission.minimum_history_sessions,
             industry_model_missing_codes=model_batch.industry_model_missing_codes if model_batch else frozenset(),
             candidate_stage_counts=runtime.candidate_stage_counts,
             preselection_transient_invalid=runtime.preselection_transient_invalid,
@@ -498,7 +587,6 @@ def BuildScoredLocal(
         sequence=sequence,
         config_version=native_input.config_version,
         strategy_version=policy.strategy_version,
-
         market_epoch_version=f"native-market:{input_version}",
         candidate_epoch_version=(f"native-candidate:{input_version}" if native_input.candidate_features else None),
         research_epoch_version=None,
@@ -509,7 +597,7 @@ def BuildScoredLocal(
         policy=freeze_policy,
     )
     reviewed = CompleteReviewStages(
-        (model_stage.snapshot, scored_stage.snapshot, risk_stage.snapshot),
+        (admission.model_stage.snapshot, scored_stage.snapshot, risk_stage.snapshot),
         ScoredStageContext(
             freeze_policy,
             native_input.evaluated_at,
@@ -521,10 +609,26 @@ def BuildScoredLocal(
         runtime.monotonic,
     )
     stages = ScoredStageChain(
-        model_stage, scored_stage, risk_stage, fixed, reviewed.risk_review, reviewed.action_publish, reviewed.entries,
+        admission.model_stage, scored_stage, risk_stage, fixed, reviewed.risk_review, reviewed.action_publish, reviewed.entries,
     )
     epoch = BuildScoredFreezeEpoch(freeze_request, entries=stages.entries)
-    model_version = model_batch.model_version if model_batch is not None else None
+    context = _FreezeProjectionContext(
+        input_version=native_input.input_version,
+        strategy=strategy,
+        freeze_policy=freeze_policy,
+        quality_counts=SnapshotQualityCounts(native_input, selection, quality, policy),
+        score_model_version=model_batch.model_version if model_batch is not None else None,
+        model_diagnostics=model_batch.diagnostics if model_batch is not None else None,
+        score_scale=model_batch.score_scale if model_batch is not None else WEIGHTED_EVIDENCE_SCORE_SCALE,
+        score_model_id=model_batch.score_model_id if model_batch is not None else None,
+        score_contract_hash=model_batch.score_contract_hash if model_batch is not None else None,
+        production_authority=production_authority,
+        rank_population_version=model_batch.rank_population_version if model_batch is not None else None,
+        preview_context=native_input.preview_context,
+        official_close_evidence=official_close_evidence,
+        prediction_target=admission.target,
+        scoring_profile=admission.scoring_profile,
+    )
     return ScoredLocalProjection(
         native_input=native_input,
         stages=stages,
@@ -532,36 +636,14 @@ def BuildScoredLocal(
         input_quality=quality,
         review_candidates=candidates,
         local_epoch=epoch,
-        local=_scored_freeze(
-            epoch,
-            _FreezeProjectionContext(
-                input_version=native_input.input_version,
-                strategy=strategy,
-                freeze_policy=freeze_policy,
-                quality_counts=SnapshotQualityCounts(native_input, selection, quality, policy),
-                score_model_version=model_version,
-                model_diagnostics=model_batch.diagnostics if model_batch is not None else None,
-                score_scale=model_batch.score_scale if model_batch is not None else WEIGHTED_EVIDENCE_SCORE_SCALE,
-                score_model_id=model_batch.score_model_id if model_batch is not None else None,
-                score_contract_hash=model_batch.score_contract_hash if model_batch is not None else None,
-                production_authority=production_authority,
-                rank_population_version=model_batch.rank_population_version if model_batch is not None else None,
-                preview_context=native_input.preview_context,
-                official_close_evidence=official_close_evidence,
-                prediction_target=target,
-                scoring_profile=(
-                    head_status.profile_id
-                    if predicts_close_gain and head_status is not None and (target is not None or not model_rank) else None
-                ),
-            ),
-        ),
-        score_model_version=model_version,
+        local=_scored_freeze(epoch, context),
+        score_model_version=context.score_model_version,
         model_diagnostics=tuple(sorted(model_batch.diagnostics.items())) if model_batch is not None else (),
-        score_scale=model_batch.score_scale if model_batch is not None else WEIGHTED_EVIDENCE_SCORE_SCALE,
-        score_model_id=model_batch.score_model_id if model_batch is not None else None,
-        score_contract_hash=model_batch.score_contract_hash if model_batch is not None else None,
-        production_authority=production_authority,
-        rank_population_version=model_batch.rank_population_version if model_batch is not None else None,
+        score_scale=context.score_scale,
+        score_model_id=context.score_model_id,
+        score_contract_hash=context.score_contract_hash,
+        production_authority=context.production_authority,
+        rank_population_version=context.rank_population_version,
     )
 
 

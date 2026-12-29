@@ -22,7 +22,6 @@ from scripts.training.models.d25_window_metrics import WindowComparison, WindowI
 from scripts.training.models.d25_window_seats import WindowSeats
 from scripts.training.models.study_implementation import StudyImplementationIdentity
 from scripts.training.output_paths import RequireIndependentOutput
-from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
@@ -101,6 +100,8 @@ def _study(
     progress: Callable[[str], None],
     clock: Callable[[], datetime] = _now,
 ) -> dict[str, object]:
+    from trader.bootstrap import BuildSQLitePolicy
+
     def check() -> None:
         if time.monotonic() >= deadline:
             raise TimeoutError("d25_window_timeout")

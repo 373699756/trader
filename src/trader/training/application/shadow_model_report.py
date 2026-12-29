@@ -199,7 +199,7 @@ class ShadowModelReport:
             raise ValueError("shadow report prediction date is outside its training identity")
         object.__setattr__(self, "folds", folds)
         object.__setattr__(self, "predictions", predictions)
-        object.__setattr__(self, "content_hash", _canonical_hash(_shadow_report_payload(self)))
+        object.__setattr__(self, "content_hash", _canonical_hash(ProjectShadowReport(self)))
 
 
 def ShadowSpecHash() -> str:
@@ -229,7 +229,8 @@ def ShadowSpecHash() -> str:
     )
 
 
-def _shadow_report_payload(report: ShadowModelReport) -> dict[str, object]:
+def ProjectShadowReport(report: ShadowModelReport) -> dict[str, object]:
+    """Canonical report fields used for both content identity and immutable publication."""
     return {
         "spec_hash": report.spec_hash,
         "feature_hash": report.feature_hash,
@@ -303,6 +304,7 @@ __all__ = [
     "SHADOW_RANDOM_SEED",
     "SHADOW_ROLLING_DATES",
     "SHADOW_VALIDATION_DATES",
+    "ProjectShadowReport",
     "ShadowFoldRecord",
     "ShadowHorizon",
     "ShadowLabeledDay",

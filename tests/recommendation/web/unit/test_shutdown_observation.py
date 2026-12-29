@@ -17,7 +17,8 @@ import pytest
 from scripts.core.cli import Main as ToolMain
 from scripts.core.process import RunBoundedCommand
 from scripts.core.paths import PROJECT_ROOT
-from scripts.recommendation.web.shutdown import ObserveShutdown, Run, ShutdownObservationError, ShutdownObservationOptions
+from scripts.recommendation.web.shutdown_cli import Run
+from scripts.recommendation.web.shutdown import ObserveShutdown, ShutdownObservationError, ShutdownObservationOptions
 from trader.infra.linux_process import LinuxProcessIdentity, ReadLinuxProcessIdentity
 from trader.infra.process_family import ProcessFamily
 

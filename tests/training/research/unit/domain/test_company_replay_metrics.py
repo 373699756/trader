@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from fractions import Fraction
 
 import pytest
 
@@ -13,6 +14,11 @@ from trader.training.domain.evaluation.company_replay import (
 
 _FIRST = "600001"
 _SECOND = "300002"
+
+
+def test_binary_float_cannot_enter_the_exact_profit_gate() -> None:
+    with pytest.raises(ValueError, match="horizons are invalid"):
+        CompanyReplayOutcome(_FIRST, False, True, False, False, (0.002,))
 
 
 def _day(
@@ -34,7 +40,7 @@ def _day(
 
 
 def _outcome(code: str, excess: float) -> CompanyReplayOutcome:
-    return CompanyReplayOutcome(code, False, True, False, False, (excess,))
+    return CompanyReplayOutcome(code, False, True, False, False, (Fraction(str(excess)),))
 
 
 def test_cash_days_count_in_six_slots_but_have_no_per_selection_mean() -> None:
@@ -87,7 +93,7 @@ def test_unknown_returns_break_the_drawdown_path_and_exclude_only_incomplete_pai
 
 def test_failed_entry_stays_in_the_denominator_and_d25_exit_valuation_pays_cost_once() -> None:
     blocked = CompanyReplayOutcome(_FIRST, False, False, None, None, None)
-    held = CompanyReplayOutcome(_SECOND, True, True, True, False, (0.01, 0.02, 0.03, 0.04))
+    held = CompanyReplayOutcome(_SECOND, True, True, True, False, tuple(Fraction(i, 100) for i in range(1, 5)))
     report = EvaluateCompanyReplay((_day(6, (_FIRST, _SECOND), (_SECOND,), (blocked, held)),))
     baseline = report.seats[0]
     assert baseline.untradable_entries == baseline.untradable_exits == 1

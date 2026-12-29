@@ -32,7 +32,7 @@ def _model(profile: str) -> Mock:
     return model
 
 
-def _measure(tmp_path: Path, model: Mock, *, shortest: bool = False) -> dict[str, object]:
+def _measure(tmp_path: Path, model: Mock, *, shortest: bool = False, late: bool = False) -> dict[str, object]:
     plan = Mock(
         fitting_dates=(_FIRST, _SECOND),
         early_stopping_dates=(_EARLY,) if model.profile == "v3" else (),
@@ -43,7 +43,7 @@ def _measure(tmp_path: Path, model: Mock, *, shortest: bool = False) -> dict[str
     snapshot = history.snapshot
     snapshot.calendar.open_dates = _CALENDAR[1:] if shortest else _CALENDAR
     extra = _CALENDAR[0 if model.profile == "v2" else 190]
-    listing = extra if model.profile == "v5" else extra + timedelta(days=1)
+    listing = extra + timedelta(days=1) if late else extra
     industries = {"600000": "A", "600001": "A", "600002": "A", "600003": "A", "600004": "B"}
     snapshot.industry_snapshot.members = tuple(
         Mock(code=code, reference=Mock(industry_id=industry)) for code, industry in industries.items()
@@ -87,13 +87,14 @@ def _measure(tmp_path: Path, model: Mock, *, shortest: bool = False) -> dict[str
     return result
 
 
-def test_first_day_distinguishes_short_listings_from_unresolved_history(tmp_path: Path) -> None:
+def test_first_day_distinguishes_confirmed_from_unresolved_history(tmp_path: Path) -> None:
     report = _measure(tmp_path, _model("v2"))
     training = report["partitions"]["training"]
     assert training["all"] == {"rows": 5, "labeled": 4, "hits": 2}
-    assert training["prior_upper"] == {"rows": 3, "labeled": 3, "hits": 1}
+    assert training["prior_upper"] == training["all"]
     assert training["prior_lower"] == {"rows": 2, "labeled": 2, "hits": 1}
-    assert training["smaller_labeled_days"] == training["uncertain_labeled_days"] == 1
+    assert training["smaller_labeled_days"] == 0
+    assert training["uncertain_labeled_days"] == 1
     assert report["lost_industries"] == [] and report["uncertain_industries"] == ["A"]
     assert training["missing_days_upper"] == []
     assert training["missing_days_lower"] == [_FIRST.isoformat(), _SECOND.isoformat()]
@@ -102,12 +103,15 @@ def test_first_day_distinguishes_short_listings_from_unresolved_history(tmp_path
     assert validation["covered"] == {"rows": 3, "labeled": 2, "hits": 1}
 
 
-def test_shortest_original_calendar_keeps_first_day_in_original_denominator(tmp_path: Path) -> None:
-    report = _measure(tmp_path, _model("v2"), shortest=True)
-    training = report["partitions"]["training"]
-    assert training["all"]["rows"] == 5
-    assert training["prior_upper"] == training["prior_lower"] == {"rows": 1, "labeled": 1, "hits": 0}
-    assert _FIRST.isoformat() in training["missing_days_upper"]
+def test_short_calendar_cannot_verify_the_first_signal(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="sealed_sample_calendar_mismatch"):
+        _measure(tmp_path, _model("v2"), shortest=True)
+
+
+@pytest.mark.parametrize("profile", ("v2", "v3", "v5"))
+def test_listing_one_day_short_conflicts_with_the_sealed_sample(tmp_path: Path, profile: str) -> None:
+    with pytest.raises(ValueError, match="sealed_sample_listing_mismatch"):
+        _measure(tmp_path, _model(profile), late=True)
 
 
 def test_sparse_extra_days_are_read_as_continuous_runs_with_no_cross_gap_carry() -> None:

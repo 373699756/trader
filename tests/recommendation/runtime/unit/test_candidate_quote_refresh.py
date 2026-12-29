@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
 
+from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.runtime.input_runtime import (
     CycleRequestFixture,
@@ -21,7 +23,7 @@ from trader.recommendation.application.ports.runtime import (
 )
 from trader.recommendation.application.runtime.cadence import PipelineTask
 from trader.recommendation.application.runtime.schedule import SHANGHAI
-from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.models import Board, FeatureSnapshot
 from trader.recommendation.domain.publication.models import Strategy
 
 pytestmark = [pytest.mark.slow_runtime]
@@ -165,46 +167,54 @@ def test_complete_population_is_requested_for_each_supported_board(
     assert {code[:3] for code in market.requested_codes} == {"600", "300", "688"}
 
 
+def _ranked_feature(
+    factory: Callable[[str, datetime], FeatureSnapshot],
+    observed_at: datetime,
+    code: str,
+    score: float,
+    *,
+    is_st: bool = False,
+) -> FeatureSnapshot:
+    feature = factory(code, observed_at)
+    return replace(
+        feature,
+        quote=replace(
+            feature.quote,
+            board=Board.MAIN,
+            is_st=is_st,
+            board_source="security_master",
+            board_reliability="verified",
+            listing_age_sessions=100,
+            change_5m=1.0,
+            speed=1.0,
+            volume_ratio=2.0,
+        ),
+        values={
+            **feature.values,
+            "amount_percentile_20d": score,
+            "speed_percentile": score,
+            "relative_strength_5d": score,
+            "trend_score": score,
+            "low_volatility_score": score,
+            "low_drawdown_score": score,
+            "turnover_shock_score": score,
+            "amount_shock_score": score,
+            "capacity_score": score,
+            "moderate_amplitude": score,
+            "price_executability": score,
+        },
+    )
+
+
 def test_qualification_precedes_one_complete_quote_request_without_refill(
     application_feature_factory,
 ) -> None:
     observed_at = datetime(2026, 8, 12, 10, 0, tzinfo=SHANGHAI)
 
-    def ranked(code: str, score: float, *, is_st: bool = False):
-        feature = application_feature_factory(code, observed_at)
-        return replace(
-            feature,
-            quote=replace(
-                feature.quote,
-                board=Board.MAIN,
-                is_st=is_st,
-                board_source="security_master",
-                board_reliability="verified",
-                listing_age_sessions=100,
-                change_5m=1.0,
-                speed=1.0,
-                volume_ratio=2.0,
-            ),
-            values={
-                **feature.values,
-                "amount_percentile_20d": score,
-                "speed_percentile": score,
-                "relative_strength_5d": score,
-                "trend_score": score,
-                "low_volatility_score": score,
-                "low_drawdown_score": score,
-                "turnover_shock_score": score,
-                "amount_shock_score": score,
-                "capacity_score": score,
-                "moderate_amplitude": score,
-                "price_executability": score,
-            },
-        )
-
     features = (
-        ranked("600001", 100.0, is_st=True),
-        ranked("600002", 90.0),
-        ranked("600003", 80.0),
+        _ranked_feature(application_feature_factory, observed_at, "600001", 100.0, is_st=True),
+        _ranked_feature(application_feature_factory, observed_at, "600002", 90.0),
+        _ranked_feature(application_feature_factory, observed_at, "600003", 80.0),
     )
 
     class MissingFirstQuoteMarket(MarketFixture):
@@ -232,29 +242,36 @@ def test_qualification_precedes_one_complete_quote_request_without_refill(
     assert all(item.pipeline.stage("market_features").pending_count == 2 for item in statuses.values())
 
 
-def test_all_121_inputs_are_requested_once_even_when_first_quote_fails(
-    application_feature_factory,
-) -> None:
-    observed_at = datetime(2026, 8, 12, 10, 0, tzinfo=SHANGHAI)
-    features = tuple(
+def _verified_population(
+    factory: Callable[[str, datetime], FeatureSnapshot], observed_at: datetime, codes: tuple[str, ...],
+) -> tuple[FeatureSnapshot, ...]:
+    return tuple(
         replace(
-            application_feature_factory(f"600{index:03d}", observed_at),
+            feature,
             quote=replace(
-                application_feature_factory(f"600{index:03d}", observed_at).quote,
+                feature.quote,
                 board=Board.MAIN,
                 board_source="security_master",
                 board_reliability="verified",
                 listing_age_sessions=100,
             ),
         )
-        for index in range(121)
+        for feature in (factory(code, observed_at) for code in codes)
     )
+
+
+def test_all_121_inputs_are_requested_once_even_when_first_quote_fails(
+    application_feature_factory,
+) -> None:
+    observed_at = datetime(2026, 8, 12, 10, 0, tzinfo=SHANGHAI)
+    codes = SyntheticBoardCodes(121)
+    features = _verified_population(application_feature_factory, observed_at, codes)
 
     class RankOneFailureMarket(MarketFixture):
         def refresh_candidate_quotes(self, codes, observed_at, *, force=False, deadline=None, round_inputs=None):
             refreshed = super().refresh_candidate_quotes(codes, observed_at, force=force, deadline=deadline)
             if self.candidate_quote_refresh_count == 1:
-                return tuple(item for item in refreshed if item.quote.code != "600000")
+                return tuple(item for item in refreshed if item.quote.code != codes[0])
             return refreshed
 
     market = RankOneFailureMarket(features)
@@ -267,10 +284,10 @@ def test_all_121_inputs_are_requested_once_even_when_first_quote_fails(
     adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
     adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
 
-    assert market.candidate_requests == [tuple(f"600{index:03d}" for index in range(121))]
+    assert market.candidate_requests == [codes]
     assert len(tuple(code for wave in market.candidate_requests for code in wave)) == 121
     assert len(set(code for wave in market.candidate_requests for code in wave)) == 121
-    assert adapter.market_inputs._strategy_requested_codes[Strategy.TOMORROW] == tuple(f"600{index:03d}" for index in range(121))
+    assert adapter.market_inputs._strategy_requested_codes[Strategy.TOMORROW] == codes
 
 
 def test_candidate_refresh_retains_unrequested_history_pending_reasons(application_feature_factory) -> None:
@@ -298,19 +315,7 @@ def test_deadline_stops_refresh_and_preserves_the_last_complete_candidate_batch(
 ) -> None:
     observed_at = datetime(2026, 8, 12, 10, 0, tzinfo=SHANGHAI)
     current_time = [observed_at]
-    features = tuple(
-        replace(
-            application_feature_factory(f"600{index:03d}", observed_at),
-            quote=replace(
-                application_feature_factory(f"600{index:03d}", observed_at).quote,
-                board=Board.MAIN,
-                board_source="security_master",
-                board_reliability="verified",
-                listing_age_sessions=100,
-            ),
-        )
-        for index in range(121)
-    )
+    features = _verified_population(application_feature_factory, observed_at, SyntheticBoardCodes(121))
 
     class DeadlineMarket(MarketFixture):
         def refresh_candidate_quotes(self, codes, observed_at, *, force=False, deadline=None, round_inputs=None):
@@ -318,7 +323,7 @@ def test_deadline_stops_refresh_and_preserves_the_last_complete_candidate_batch(
             if self.candidate_quote_refresh_count == 2:
                 assert deadline is not None
                 current_time[0] = deadline
-                return tuple(item for item in refreshed if item.quote.code != "600000")
+                return tuple(item for item in refreshed if item.quote.code != codes[0])
             if self.candidate_quote_refresh_count > 2:
                 raise AssertionError("candidate refill must stop after its deadline")
             return refreshed
@@ -452,40 +457,9 @@ def test_stale_candidate_quote_stays_pending_without_a_replacement(
 ) -> None:
     observed_at = datetime(2026, 8, 12, 10, 0, tzinfo=SHANGHAI)
 
-    def ranked(code: str, score: float, *, is_st: bool = False):
-        feature = application_feature_factory(code, observed_at)
-        return replace(
-            feature,
-            quote=replace(
-                feature.quote,
-                board=Board.MAIN,
-                is_st=is_st,
-                board_source="security_master",
-                board_reliability="verified",
-                listing_age_sessions=100,
-                change_5m=1.0,
-                speed=1.0,
-                volume_ratio=2.0,
-            ),
-            values={
-                **feature.values,
-                "amount_percentile_20d": score,
-                "speed_percentile": score,
-                "relative_strength_5d": score,
-                "trend_score": score,
-                "low_volatility_score": score,
-                "low_drawdown_score": score,
-                "turnover_shock_score": score,
-                "amount_shock_score": score,
-                "capacity_score": score,
-                "moderate_amplitude": score,
-                "price_executability": score,
-            },
-        )
-
-    first = ranked("600001", 100.0, is_st=True)
+    first = _ranked_feature(application_feature_factory, observed_at, "600001", 100.0, is_st=True)
     stale_source = observed_at - timedelta(minutes=1)
-    valid_first = ranked("600002", 90.0)
+    valid_first = _ranked_feature(application_feature_factory, observed_at, "600002", 90.0)
     stale = replace(
         valid_first,
         observed_at=stale_source,
@@ -495,9 +469,9 @@ def test_stale_candidate_quote_stays_pending_without_a_replacement(
             received_time=stale_source,
         ),
     )
-    valid_second = ranked("600003", 85.0)
+    valid_second = _ranked_feature(application_feature_factory, observed_at, "600003", 85.0)
     invalid = replace(valid_second, quote=replace(valid_second.quote, price=None))
-    successor = ranked("600004", 80.0)
+    successor = _ranked_feature(application_feature_factory, observed_at, "600004", 80.0)
 
     class StaleFirstCandidateMarket(MarketFixture):
         def refresh_candidate_quotes(self, codes, observed_at, *, force=False, deadline=None, round_inputs=None):

@@ -25,7 +25,7 @@ from trader.recommendation.application.pipeline.static_market.static_market_cach
     StaticMarketCache,
 )
 from trader.recommendation.application.ports.eligibility import IssuerEligibilityPort
-from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
+from trader.recommendation.application.ports.market_data import FullMarketQuotes, MarketDataUnavailableError
 from trader.recommendation.application.ports.static_reference import StaticReferenceRead
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.pipeline import (
@@ -50,7 +50,7 @@ from trader.recommendation.domain.market.eligibility import (
     IssuerEligibilityState,
     ResolveIssuerEligibility,
 )
-from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
+from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.market.static import NormalizeStaticIssuer, StaticIssuer
 
 
@@ -244,10 +244,10 @@ class StaticMarketPipeline:
         *,
         as_of: datetime,
         latency_ms: int,
-        quotes: tuple[MarketQuote, ...],
+        collection: FullMarketQuotes,
     ) -> PipelineStageOutput[FeatureSnapshot]:
         exclusions = list(self.eligibility.exclusions(as_of))
-        for quote in quotes:
+        for quote in collection.quotes:
             if QuoteStReasons(quote):
                 exclusions.append(ResolveIssuerEligibility(EligibilityFactsFromQuote(quote, observed_at=as_of), quote.code, as_of))
         return BuildDynamicMarketSnapshot(
@@ -258,12 +258,16 @@ class StaticMarketPipeline:
                 "dynamic_stage",
                 (
                     self._versions.features("dynamic", features),
+                    tuple(sorted(collection.failed_sources)),
+                    collection.used_fallback,
                     tuple(sorted((item.code, item.reason.value) for item in exclusions if item.reason is not None)),
                 ),
             ),
             latency_ms=latency_ms,
             exclusions=tuple(exclusions),
             quote_sessions=self._quote_sessions,
+            failed_sources=collection.failed_sources,
+            used_fallback=collection.used_fallback,
         )
 
 

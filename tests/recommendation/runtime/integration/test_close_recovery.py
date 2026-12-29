@@ -904,7 +904,7 @@ def test_close_retry_uses_security_coverage_across_market_row_threshold(
                 (item.quote.code, item.quote.source_time, item.quote.price, item.quote.amount) for item in formal.freeze.items
             ] == [(code, ready.source_time, ready.price, ready.amount)]
         assert len(sealing.close_fallback_calls) == 2 and set(candidate_reads) == {(code,)}
-        assert len(gateway.fetch_market(observed_at=clock.current, force=True)) == excluded + 1
+        assert len(gateway.fetch_market(observed_at=clock.current, force=True).quotes) == excluded + 1
         assert source.calls == (1 if scenario == "ready" else len(batches) + 1)
     finally:
         runtime.stop(ShutdownDeadline.start(5))

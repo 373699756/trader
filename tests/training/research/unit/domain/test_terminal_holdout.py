@@ -419,7 +419,7 @@ def test_turnover_failure_names_even_a_single_additional_trade() -> None:
     rows[1] = replace(rows[1], selected=False)
     rows[15] = replace(rows[15], selected=True)
     report = EvaluateTerminalHoldout(replace(evaluation, rows=tuple(rows)))
-    assert report.metrics.turnover - report.metrics.baseline_turnover == pytest.approx(1 / 1200)
+    assert report.metrics.turnover - report.metrics.baseline_turnover == pytest.approx(1 / (199 * 6))
     assert "turnover_increased" in report.failure_reasons
 
 

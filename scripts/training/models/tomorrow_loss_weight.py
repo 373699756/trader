@@ -13,7 +13,6 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.study_inputs import StudyDay
 from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyMatrix
-from trader.training.infra.research.study_trees import TreeScores
 
 LOSS_WEIGHT_CHANGE = "loss_weight_2x"
 LAST_OBSERVED = date(2026, 12, 25)
@@ -127,6 +126,8 @@ class LossWeightedTree:
             or np.any(prediction.labels != -1) or not np.isnan(prediction.returns_pct).all()
         ):
             raise StudyAlgorithmUnavailableError("selection_weighted_fit_invalid")
+        from trader.training.infra.research.study_trees import TreeScores
+
         return TreeScores(algorithm, fitting, prediction.features, check, sample_weight=self.weights)
 
 

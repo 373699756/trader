@@ -5,12 +5,15 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.history_training_due import D25PublicationFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.application.tomorrow_training import ProductionTrainingWindow, TomorrowTrainingWindow
 from trader.training.domain.production_diagnostic_dates import (
     BuildProductionDiagnosticDatePlan,
     TrainingSampleDatePartitions,
 )
+from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.d25.v3.contracts import V3_D25_HEAD
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
@@ -26,6 +29,36 @@ def _plan(calendar: tuple[date, ...], *, early: int = 20, excludes_signal: bool 
         calendar, source_cutoff=calendar[-1], fit_sessions=61, early_stopping_sessions=early,
         history_sessions=history, history_excludes_signal=excludes_signal,
     )
+
+
+@pytest.mark.parametrize("algorithm, fit, prior", (("lightgbm", 750, 251), ("lambdarank", 500, 61), ("tcn", 120, 61)))
+def test_d25_first_signal_requires_every_preceding_session(algorithm, fit: int, prior: int) -> None:
+    calendar = _calendar(fit + prior + 80)
+    plan = BuildProfileDiagnosticPlan(
+        calendar, source_cutoff=calendar[-1], fit_sessions=fit, history_sessions=prior, algorithm=algorithm,
+    )
+    assert plan.warmup_dates == calendar[:prior]
+    assert plan.fitting_dates[0] == calendar[prior]
+    with pytest.raises(ValueError, match="production_diagnostic_calendar_insufficient"):
+        BuildProfileDiagnosticPlan(
+            calendar[1:], source_cutoff=calendar[-1], fit_sessions=fit, history_sessions=prior, algorithm=algorithm,
+        )
+
+
+def test_d25_publication_cannot_reuse_a_run_bound_to_a_shorter_warmup() -> None:
+    calendar = _calendar(142)
+    binding = D25PublicationFixture(
+        "a" * 64, CurrentIndustrySnapshotFixture(("600001",)), calendar[-1], calendar[-6],
+    ).binding
+    old = BuildProductionDiagnosticDatePlan(
+        binding.training_calendar, source_cutoff=binding.source_cutoff, fit_sessions=1,
+        early_stopping_sessions=20, history_sessions=61, history_excludes_signal=False,
+    )
+    old_run = ProfileTrainingRunId("v3", binding.input_hash, binding.target, old, binding.training_contract_hash)
+    fitting = old.fitting_dates + old.early_stopping_dates
+    binding.check_dates("v3", fitting, old.calibration_dates, old.validation_dates)
+    with pytest.raises(ValueError, match="d25_probability_training_run_mismatch"):
+        replace(binding, training_run_hash=old_run).check_dates("v3", fitting, old.calibration_dates, old.validation_dates)
 
 
 @pytest.mark.parametrize("early", (0, 20))

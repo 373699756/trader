@@ -10,6 +10,7 @@ from typing import Literal
 
 import pytest
 
+from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.pipeline_helpers import ObservedInputStages, ObservedQualityInput
 
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
@@ -98,13 +99,36 @@ def test_model_eligibility_reuses_known_boards_but_preserves_freshness_and_board
     assert not _model_eligible_features((feature,), policy, evaluated_at=EVALUATED_AT, max_age_seconds=1)
 
 
+@pytest.mark.parametrize("with_model", (False, True))
+def test_complete_blacklisted_row_is_rejected_once_before_scoring(
+    application_feature_factory: _FeatureFactory, with_model: bool,
+) -> None:
+    policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
+    allowed, blocked = SyntheticBoardCodes(2)
+    policy = replace(policy, hard_filter=replace(policy.hard_filter, blacklist_codes=frozenset({blocked})))
+    features = tuple(
+        _with_model_features(_verified_feature(application_feature_factory(code, EVALUATED_AT)), i)
+        for i, code in enumerate((allowed, blocked))
+    )
+    projection = BuildScoredLocal(
+        _native_input(features), policy, sequence=1,
+        runtime=ScoredProjectionInputs(model_scoring=BuildModelRouter(_ProductionPredictor()) if with_model else None),
+    )
+    stage = projection.stages.model_filter.snapshot
+    assert (stage.input_count, stage.output_count, stage.rejected_count, stage.pending_count) == (2, 1, 1, 0)
+    assert [(item.code, item.count) for item in stage.reasons] == [("blacklisted", 1)]
+    assert projection.stages.local_score.snapshot.input_count == 1
+    assert [item.code for item in projection.selection.scored_candidates] == [allowed]
+    assert projection.input_quality.candidate_rejected_count == 1
+
+
 def test_quality_batch_membership_is_linear_and_checks_complete_values(
     application_feature_factory: _FeatureFactory, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for index in range(40)
+        _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
+        for code in SyntheticBoardCodes(40)
     )
     native = _native_input(features)
     _, quality = ObservedQualityInput(features, policy, EVALUATED_AT)
@@ -144,10 +168,10 @@ def test_fourteenth_stage_cannot_select_beyond_the_global_score_six(
     policy = replace(policy, selection=replace(policy.selection, thresholds={"tomorrow": 0.0, "d25": 0.0}))
     features = tuple(
         _with_model_features(
-            _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10))),
+            _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10))),
             0,
         )
-        for index in range(7)
+        for code in SyntheticBoardCodes(7)
     )
     native = _native_input(features)
     _, quality = ObservedQualityInput(features, policy, EVALUATED_AT)
@@ -199,8 +223,8 @@ def test_native_local_and_valid_facts_publish_one_parented_hybrid(
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for index in range(100)
+        _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
+        for code in SyntheticBoardCodes(100)
     )
     model_features = tuple(_with_model_features(feature, index) for index, feature in enumerate(features))
     projection = BuildScoredLocal(
@@ -545,8 +569,8 @@ def test_configured_action_floors_reach_freeze_projection(
     }
     policy = replace(policy, board_local_strategy_weights={**policy.board_local_strategy_weights, strategy: weights})
     features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for index in range(100)
+        _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
+        for code in SyntheticBoardCodes(100)
     )
     features = tuple(
         replace(
@@ -600,11 +624,11 @@ def test_d25_close_reports_the_47_history_window_skips_without_tail_or_seat_attr
     close = EVALUATED_AT.replace(hour=15, minute=0)
     rows = tuple(
         replace(
-            _verified_feature(application_feature_factory(f"600{index:03d}", close)),
+            _verified_feature(application_feature_factory(code, close)),
             history_days=60,
             model_history_quality=ModelHistoryQuality("history_window_insufficient" if index else None),
         )
-        for index in range(48)
+        for index, code in enumerate(SyntheticBoardCodes(48))
     )
     source = D25NativeInput(
         trade_date=TRADE_DATE, phase="close_fallback", evaluated_at=close,
@@ -613,7 +637,7 @@ def test_d25_close_reports_the_47_history_window_skips_without_tail_or_seat_attr
         preselect_max_age_seconds=30.0, score_max_age_seconds=30.0,
     )
     freeze = BuildScoredLocal(source, policy, sequence=1).local
-    assert [item.code for item in freeze.items] == ["600000"]
+    assert [item.code for item in freeze.items] == [rows[0].quote.code]
     assert "strategy_history_coverage_partial" in freeze.degraded_reasons
     assert freeze.selection_diagnostics is not None
     counts = dict(freeze.selection_diagnostics.quality_counts)
@@ -627,8 +651,8 @@ def test_d25_native_local_and_valid_facts_publish_one_parented_hybrid(
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for index in range(100)
+        _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
+        for code in SyntheticBoardCodes(100)
     )
     projection = BuildScoredLocal(_native_input(features, D25NativeInput), policy, sequence=1)
     assert projection.review_candidates
@@ -687,7 +711,7 @@ def test_native_projection_scores_fresh_candidates_against_their_coherent_older_
     market_at = EVALUATED_AT - timedelta(seconds=90)
     candidate_at = EVALUATED_AT - timedelta(seconds=5)
     market_features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", market_at)) for index in range(100)
+        _verified_feature(application_feature_factory(code, market_at)) for code in SyntheticBoardCodes(100)
     )
     market_features = tuple(
         replace(
@@ -702,7 +726,7 @@ def test_native_projection_scores_fresh_candidates_against_their_coherent_older_
         for feature in market_features
     )
     candidate_features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", candidate_at)) for index in range(100)
+        _verified_feature(application_feature_factory(code, candidate_at)) for code in SyntheticBoardCodes(100)
     )
     native_input = native_type(
         trade_date=TRADE_DATE,
@@ -735,7 +759,7 @@ def test_native_projection_does_not_treat_stale_candidate_quotes_as_fresh_popula
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     market_at = EVALUATED_AT - timedelta(seconds=90)
     market_features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", market_at)) for index in range(100)
+        _verified_feature(application_feature_factory(code, market_at)) for code in SyntheticBoardCodes(100)
     )
     native_input = TomorrowNativeInput(
         trade_date=TRADE_DATE,
@@ -860,8 +884,8 @@ def test_supply_status_rejects_selection_without_immutable_stage_facts(
 def test_review_completed_after_1448_cannot_create_hybrid(application_feature_factory: _FeatureFactory) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for index in range(100)
+        _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
+        for code in SyntheticBoardCodes(100)
     )
     projection = BuildScoredLocal(_native_input(features), policy, sequence=1)
     code = projection.review_candidates[0].code
@@ -882,8 +906,8 @@ def test_review_completed_after_1448_cannot_create_hybrid(application_feature_fa
 def test_review_completed_at_1448_cannot_create_hybrid(application_feature_factory: _FeatureFactory) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for index in range(100)
+        _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
+        for code in SyntheticBoardCodes(100)
     )
     projection = BuildScoredLocal(_native_input(features), policy, sequence=1)
     code = projection.review_candidates[0].code

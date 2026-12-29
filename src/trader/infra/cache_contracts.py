@@ -92,6 +92,7 @@ class CacheGroupPolicy:
 class CachePolicy:
     datasets: Mapping[str, CacheDatasetPolicy]
     groups: Mapping[str, CacheGroupPolicy]
+    unallocated_bytes: int
     total_bytes: int
     runtime_reserve_bytes: int
     pool_total_bytes: int
@@ -106,8 +107,11 @@ class CachePolicy:
             raise ValueError("cache policy requires datasets and groups")
         if any(policy.group not in group_copy for policy in dataset_copy.values()):
             raise ValueError("cache dataset references an unknown group")
-        if self.total_bytes <= 0 or sum(group.max_bytes for group in group_copy.values()) != self.total_bytes:
-            raise ValueError("cache group byte limits must sum to total_bytes")
+        if {policy.group for policy in dataset_copy.values()} != set(group_copy):
+            raise ValueError("cache groups must have active datasets")
+        allocated = sum(group.max_bytes for group in group_copy.values())
+        if self.unallocated_bytes < 0 or allocated + self.unallocated_bytes != self.total_bytes:
+            raise ValueError("cache group limits and unallocated bytes must sum to total_bytes")
         if self.runtime_reserve_bytes <= 0 or self.pool_total_bytes != self.total_bytes + self.runtime_reserve_bytes:
             raise ValueError("cache pools and runtime reserve must sum to pool_total_bytes")
         object.__setattr__(self, "datasets", MappingProxyType(dataset_copy))

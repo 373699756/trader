@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.download.company.options import CompanyOptions
+from scripts.download.company.output_paths import RequireNewOcrDirectory
 from scripts.download.market.market_factor_budget import MARKET_SOURCE_LOOP_LIMIT_SECONDS, MARKET_TASK_LIMIT_SECONDS
 
 
@@ -141,6 +142,9 @@ def BuildParser(
 
 
 def ParseOptions(args: argparse.Namespace) -> CompanyOptions:
+    if args.company_ocr_audit and args.company_replay_directory is not None:
+        # ExternalPath resolves even a dangling link, losing the original output name.
+        RequireNewOcrDirectory(args.company_replay_directory.expanduser())
     if args.company_field_replay_keys and args.company_replay_directory is None:
         raise ValueError("field replay requires a new external --company-replay-directory")
     if args.company_field_replay_keys and args.company_replay_directory is not None:

@@ -194,6 +194,8 @@ vm.runInNewContext(fs.readFileSync(errorDrawerPath, "utf8"), sandbox, { filename
 vm.runInNewContext(fs.readFileSync(statusViewPath, "utf8"), sandbox, { filename: statusViewPath });
 vm.runInNewContext(fs.readFileSync(releaseContractPath, "utf8"), sandbox, { filename: releaseContractPath });
 vm.runInNewContext(streamSource, sandbox, { filename: streamPath });
+const freezePayloadPath = path.join(path.dirname(dashboardPath), "freeze_payload.js");
+vm.runInNewContext(fs.readFileSync(freezePayloadPath, "utf8"), sandbox, { filename: freezePayloadPath });
 vm.runInNewContext(source.replace(suffix, `
   window.TraderDashboardTest = Object.freeze({
     normalizeFreezePayload, configuredScoringProfile, state,
@@ -245,6 +247,7 @@ const missingPatchSandbox = {
   window: { addEventListener() {} },
 };
 missingPatchSandbox.window.TraderSelection = sandbox.window.TraderSelection;
+missingPatchSandbox.window.TraderFreezePayload = sandbox.window.TraderFreezePayload;
 vm.runInNewContext(fs.readFileSync(formattersPath, "utf8"), missingPatchSandbox, { filename: formattersPath });
 vm.runInNewContext(source, missingPatchSandbox, { filename: dashboardPath });
 assert.deepStrictEqual(

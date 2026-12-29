@@ -138,7 +138,7 @@ def test_owned_launch_rejects_formal_output_paths_before_creating_files(tmp_path
     ["--runtime-config", "config/runtime.json", "--pid", "1", "--birth-ticks", "0"],
 ])
 def test_launch_mode_never_infers_permission_or_an_external_target(tmp_path, arguments):
-    from scripts.recommendation.web.shutdown import Run
+    from scripts.recommendation.web.shutdown_cli import Run
 
     with pytest.raises(SystemExit) as caught:
         Run("shutdown", ["--shutdown-log", str(tmp_path / "run.log"), *arguments])

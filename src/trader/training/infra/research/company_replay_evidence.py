@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
+from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, cast
@@ -743,7 +744,7 @@ def _outcome(raw: Mapping[str, object], horizon_count: int) -> CompanyReplayOutc
         items = _items(raw, "pre_cost_excess_returns")
         if len(items) != horizon_count:
             raise ValueError("company replay outcome does not contain all expected horizons")
-        returns = tuple(Number({"return": item}, "return") for item in items)
+        returns = tuple(Fraction(str(Number({"return": item}, "return"))) for item in items)
     return CompanyReplayOutcome(
         code=Text(raw, "code"),
         hit=_optional_flag(raw, "hit"),

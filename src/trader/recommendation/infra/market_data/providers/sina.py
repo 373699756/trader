@@ -7,7 +7,7 @@ import re
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, wait
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, TypedDict
@@ -98,7 +98,8 @@ class SinaClient:
         cancel_event: threading.Event | None = None,
     ) -> tuple[MarketQuote, ...]:
         self._ensure_running(deadline, cancel_event)
-        with self._session_factory() as session:
+        with ExitStack() as sessions:
+            session = sessions.enter_context(self._session_factory())
             total_text = self._get_text(
                 COUNT_URL,
                 {"node": "hs_a"},
@@ -113,7 +114,10 @@ class SinaClient:
             page_count = max(1, math.ceil(total / self._page_size))
             pages: dict[int, _SinaPage] = {}
             pool = InjectedExecutor(self._worker_pool)
-            futures: dict[Future[_SinaPage], int] = {}
+            # One exclusive transport per in-flight page. Reuse it only after
+            # completion so Requests' per-handle lock cannot serialize pages.
+            available = [session]
+            futures: dict[Future[_SinaPage], tuple[int, HttpTransport]] = {}
             next_page = 1
             possible_rows = 0
             undated_rows = 0
@@ -121,19 +125,21 @@ class SinaClient:
                 while next_page <= page_count or futures:
                     while next_page <= page_count and len(futures) < self._workers:
                         self._ensure_running(deadline, cancel_event)
+                        transport = available.pop() if available else sessions.enter_context(self._session_factory())
                         future = SubmitOrReject(
                             pool,
                             self._fetch_page,
                             next_page,
-                            session=session,
+                            session=transport,
                             deadline=deadline,
                             cancel_event=cancel_event,
                         )
-                        futures[future] = next_page
+                        futures[future] = next_page, transport
                         next_page += 1
                     completed, _ = wait(futures, return_when=FIRST_COMPLETED)
                     for future in completed:
-                        page = futures.pop(future)
+                        page, transport = futures.pop(future)
+                        available.append(transport)
                         payload = future.result()
                         pages[page] = payload
                         # A clock alone can never become dated by waiting for the last page.

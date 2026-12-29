@@ -4,6 +4,18 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Iterable
+from itertools import pairwise
+
+
+def MeasureSeatTurnover(days: Iterable[frozenset[str] | None]) -> tuple[int, float | None]:
+    """Count entrants per six seats across adjacent observations. Missing days break the chain."""
+    pairs = entrants = 0
+    for previous, current in pairwise(days):
+        if previous is not None and current is not None:
+            pairs += 1
+            entrants += len(current - previous)
+    return pairs, entrants / (pairs * 6) if pairs else None
 
 
 def StockNetContribution(
@@ -92,4 +104,6 @@ def _finite(values: tuple[float, ...]) -> None:
         raise ValueError("research metric inputs must be finite")
 
 
-__all__ = ["MeanRankIc", "PopulationSpearman", "QuantileBucket", "ReturnNdcgAtSix", "StockNetContribution"]
+__all__ = [
+    "MeanRankIc", "MeasureSeatTurnover", "PopulationSpearman", "QuantileBucket", "ReturnNdcgAtSix", "StockNetContribution",
+]

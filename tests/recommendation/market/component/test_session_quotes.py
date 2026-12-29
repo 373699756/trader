@@ -106,7 +106,7 @@ def test_directed_issuer_warning_precedes_history_and_minutes(
 ):
     build, gateway, directed, minutes, history = directed_market
     service = build()
-    old, = gateway.fetch_market(observed_at=AFTERNOON, force=True)
+    old, = gateway.fetch_market(observed_at=AFTERNOON, force=True).quotes
     current = replace(directed.quotes[0], name=name, is_st=is_st, price=price, is_suspended=suspended)
     directed.quotes = (current,)
     codes = (current.code,)
@@ -180,9 +180,9 @@ def test_expired_or_future_issuer_warning_cannot_exclude_an_unknown_stock(direct
 def test_trading_day_before_open_has_no_quote_requests_or_scheduled_acquisition(hour, minute, second):
     at = [datetime(2026, 11, 10, hour, minute, second, tzinfo=_SHANGHAI)]
     gateway, market, backup, directed = _gateway(at, at[0])
-    assert tuple(gateway.fetch_market(observed_at=at[0], force=True)) == ()
+    assert gateway.fetch_market(observed_at=at[0], force=True).quotes == ()
     assert tuple(gateway.fetch_candidates(("600001",), observed_at=at[0], force=True)) == ()
-    assert tuple(gateway.fetch_long_quotes(("600001",), observed_at=at[0], force=True)) == ()
+    assert gateway.fetch_long_quotes(("600001",), observed_at=at[0], force=True).quotes == ()
     assert (market.calls, backup.calls, directed.calls) == (0, 0, 0)
     settings = LoadRuntimeSettings(Path("config/runtime.json"))
     planner = CadencePlanner(CadencePolicy.from_seconds(settings.pipeline.cadence_seconds), started_at=at[0])
@@ -197,14 +197,24 @@ def test_fixed_session_reuses_canonical_quotes_across_market_candidate_and_long(
     at = [datetime(2026, 11, 10, hour, minute, tzinfo=_SHANGHAI)]
     source = at[0].replace(hour=source_hour, minute=source_minute)
     gateway, market, backup, directed = _gateway(at, source)
-    first = tuple(gateway.fetch_market(observed_at=at[0], force=True))
+    first = gateway.fetch_market(observed_at=at[0], force=True).quotes
     assert len(first) == 1
     for _ in range(3):
-        assert tuple(gateway.fetch_market(observed_at=at[0], force=True)) == first
+        assert gateway.fetch_market(observed_at=at[0], force=True).quotes == first
         assert tuple(gateway.fetch_candidates(("600001",), observed_at=at[0], force=True)) == first
-        assert tuple(gateway.fetch_long_quotes(("600001",), observed_at=at[0], force=True)) == first
+        assert gateway.fetch_long_quotes(("600001",), observed_at=at[0], force=True).quotes == first
     assert first[0].source_time == source
     assert (market.calls, backup.calls, directed.calls) == (1, 0, 0)
+
+
+def test_fixed_lunch_snapshot_reuses_the_backup_and_its_route_failure():
+    at = [datetime(2026, 11, 10, 12, 0, tzinfo=_SHANGHAI)]
+    primary = SequenceMarketClient((RuntimeError("offline"),))
+    gateway, _, backup, _ = _gateway(at, at[0].replace(hour=11, minute=30), market=primary)
+    first = gateway.fetch_market(observed_at=at[0], force=True)
+    assert first.used_fallback and first.failed_sources == {"tencent"}
+    assert gateway.fetch_market(observed_at=at[0], force=True) == first
+    assert (primary.calls, backup.calls) == (1, 1)
 
 
 def test_afternoon_open_resumes_physical_collection_and_replaces_lunch_quote():
@@ -214,10 +224,10 @@ def test_afternoon_open_resumes_physical_collection_and_replaces_lunch_quote():
     reopened = replace(lunch, source_time=reopened_at, received_time=reopened_at, price=11.0, high=11.0)
     market = SequenceMarketClient(((lunch,), (reopened,)))
     gateway, _, _, _ = _gateway(at, lunch.source_time, market=market)
-    first = tuple(gateway.fetch_market(observed_at=at[0], force=True))
+    first = gateway.fetch_market(observed_at=at[0], force=True).quotes
     assert first[0].source_time == lunch.source_time
     at[0] = reopened.source_time
-    second = tuple(gateway.fetch_market(observed_at=at[0], force=True))
+    second = gateway.fetch_market(observed_at=at[0], force=True).quotes
     assert market.calls == 2
     assert second[0].source_time == reopened.source_time
     assert second[0].price == 11.0
@@ -229,7 +239,7 @@ def test_directed_quotes_alone_cannot_replace_a_full_market_snapshot():
     gateway, market, _, directed = _gateway(at, source)
     assert tuple(gateway.fetch_candidates(("600001",), observed_at=at[0]))
     assert directed.calls == 1 and market.calls == 0
-    assert tuple(gateway.fetch_market(observed_at=at[0]))
+    assert gateway.fetch_market(observed_at=at[0]).quotes
     assert market.calls == 1
 
 
@@ -237,7 +247,7 @@ def test_fixed_quote_reuse_keeps_expired_request_restricted_without_new_io():
     at = [datetime(2026, 11, 10, 12, 0, tzinfo=_SHANGHAI)]
     source = at[0].replace(hour=11, minute=30)
     gateway, market, _, directed = _gateway(at, source)
-    assert tuple(gateway.fetch_market(observed_at=at[0]))
+    assert gateway.fetch_market(observed_at=at[0]).quotes
     retained = tuple(gateway.fetch_candidates(("600001",), observed_at=at[0], deadline=at[0]))
     assert retained[0].source_time == source
     assert "market_data_degraded" in retained[0].execution_restrictions
@@ -251,12 +261,12 @@ def test_close_boundary_collects_actual_close_instead_of_pinning_last_intraday_q
     close = replace(intraday, source_time=closed_at, received_time=closed_at, price=11.0, high=11.0)
     market = SequenceMarketClient(((intraday,), (close,)))
     gateway, _, _, _ = _gateway(at, intraday.source_time, market=market)
-    assert tuple(gateway.fetch_market(observed_at=at[0]))[0].source_time == intraday.source_time
+    assert gateway.fetch_market(observed_at=at[0]).quotes[0].source_time == intraday.source_time
     at[0] = closed_at
-    result = tuple(gateway.fetch_market(observed_at=at[0]))
+    result = gateway.fetch_market(observed_at=at[0]).quotes
     assert market.calls == 2
     assert result[0].source_time == closed_at
-    assert tuple(gateway.fetch_market(observed_at=at[0])) == result
+    assert gateway.fetch_market(observed_at=at[0]).quotes == result
     assert market.calls == 2
 
 
@@ -275,17 +285,17 @@ def test_close_retry_replaces_retained_intraday_price_even_when_other_rows_meet_
     confirmed_peer = replace(peer, source_time=final.source_time, received_time=final.received_time)
     market = SequenceMarketClient(((early,), (early, peer), (final, confirmed_peer)))
     gateway, _, _, _ = _gateway(at, early.source_time, market=market)
-    assert gateway.fetch_market(observed_at=at[0], force=True)[0].source_time == early.source_time
+    assert gateway.fetch_market(observed_at=at[0], force=True).quotes[0].source_time == early.source_time
     at[0] = close
-    partial = gateway.fetch_market(observed_at=at[0], force=True)
+    partial = gateway.fetch_market(observed_at=at[0], force=True).quotes
     assert {row.code: row.source_time for row in partial} == {early.code: early.source_time, peer.code: close}
     at[0] = final.received_time
-    recovered = gateway.fetch_market(observed_at=at[0], force=True)
+    recovered = gateway.fetch_market(observed_at=at[0], force=True).quotes
     row = next(row for row in recovered if row.code == final.code)
     assert (row.source_time, row.received_time, row.price, row.amount) == (
         final.source_time, final.received_time, final.price, final.amount,
     )
-    assert gateway.fetch_market(observed_at=at[0], force=True) == recovered
+    assert gateway.fetch_market(observed_at=at[0], force=True).quotes == recovered
     assert market.calls == 3
 
 
@@ -300,11 +310,11 @@ def test_forced_close_refresh_rechecks_first_provider_ticks(second):
     )
     market = SequenceMarketClient(((first,), (final,)))
     gateway, _, _, _ = _gateway(at, close, market=market)
-    assert gateway.fetch_market(observed_at=at[0], force=True)[0].price == first.price
+    assert gateway.fetch_market(observed_at=at[0], force=True).quotes[0].price == first.price
     at[0] = final.received_time
-    refreshed = gateway.fetch_market(observed_at=at[0], force=True)
+    refreshed = gateway.fetch_market(observed_at=at[0], force=True).quotes
     assert (refreshed[0].price, refreshed[0].amount) == (final.price, final.amount)
-    assert gateway.fetch_market(observed_at=at[0], force=True) == refreshed
+    assert gateway.fetch_market(observed_at=at[0], force=True).quotes == refreshed
     assert market.calls == 2
 
 
@@ -313,12 +323,12 @@ def test_long_never_adopts_a_new_preclose_response_after_close_and_reuses_actual
     early = at[0].replace(hour=14, minute=59, second=59)
     gateway, _, _, directed = _gateway(at, early)
     codes = ("600001",)
-    assert not gateway.fetch_long_quotes(codes, observed_at=at[0], force=True)
+    assert not gateway.fetch_long_quotes(codes, observed_at=at[0], force=True).quotes
     close = at[0].replace(second=0)
     directed.quotes = (replace(directed.quotes[0], source_time=close),)
-    actual = tuple(gateway.fetch_long_quotes(codes, observed_at=at[0], force=True))
+    actual = gateway.fetch_long_quotes(codes, observed_at=at[0], force=True).quotes
     assert len(actual) == 1 and actual[0].source_time == close
-    assert tuple(gateway.fetch_long_quotes(codes, observed_at=at[0], force=True)) == actual
+    assert gateway.fetch_long_quotes(codes, observed_at=at[0], force=True).quotes == actual
     assert directed.calls == 2
 
 
@@ -327,10 +337,10 @@ def test_custom_sessions_reach_collection_merge_filters_and_source_health(applic
     at = [datetime(2026, 11, 10, 9, 45, tzinfo=_SHANGHAI)]
     source = at[0].replace(hour=12, minute=10)
     gateway, market, _, _ = _gateway(at, source, quote_sessions=sessions)
-    assert tuple(gateway.fetch_market(observed_at=at[0])) == ()
+    assert gateway.fetch_market(observed_at=at[0]).quotes == ()
     assert market.calls == 0
     at[0] = at[0].replace(hour=13, minute=20)
-    quotes = tuple(gateway.fetch_market(observed_at=at[0], force=True))
+    quotes = gateway.fetch_market(observed_at=at[0], force=True).quotes
     assert len(quotes) == 1 and quotes[0].source_time == source
     feature = replace(application_feature_factory("600001", at[0]), quote=quotes[0])
     policy = replace(HardFilterPolicyFixture(), quote_sessions=sessions)
@@ -347,8 +357,8 @@ def test_nontrading_day_acquires_previous_close_and_reuses_it_without_date_rewri
     context = PreviewContext("previous-close", date(2026, 11, 6), at[0])
     gateway, market, _, directed = _gateway(at, close)
     gateway.prepare_preview(context)
-    first = tuple(gateway.fetch_market(observed_at=at[0], force=True))
+    first = gateway.fetch_market(observed_at=at[0], force=True).quotes
     assert first and first[0].source_time == close
-    assert tuple(gateway.fetch_market(observed_at=at[0])) == first
-    assert tuple(gateway.fetch_long_quotes(("600001",), observed_at=at[0], preview_context=context)) == first
+    assert gateway.fetch_market(observed_at=at[0]).quotes == first
+    assert gateway.fetch_long_quotes(("600001",), observed_at=at[0], preview_context=context).quotes == first
     assert market.calls == 1 and directed.calls == 0

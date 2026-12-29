@@ -1,4 +1,4 @@
-"""Measure the extra prior-session requirement against sealed production sample keys."""
+"""Verify the completed-session window against sealed production sample keys."""
 
 from __future__ import annotations
 
@@ -7,15 +7,18 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from itertools import groupby
+from typing import TYPE_CHECKING
 
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.probability_model import D25ProbabilityModel
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.sample_schema import D25_HIT_COLUMN
+
+if TYPE_CHECKING:
+    from trader.training.infra.d25.probability_model import D25ProbabilityModel
 
 
 class HistoryCoverageError(ValueError):
@@ -109,8 +112,7 @@ def _read_days(
     observed = tuple((DecodeDate(day), name) for day, name in connection.run(
         "SELECT trade_date,split_name FROM sample_split_dates ORDER BY trade_date"
     ))
-    original_prior = prior if already_prior else prior - 1
-    if observed != expected or positions.get(expected[0][0], -1) < original_prior:
+    if observed != expected or not expected or any(positions.get(day, -1) < prior for day, _ in expected):
         raise HistoryCoverageError("sealed_sample_calendar_mismatch")
 
     days: list[_Day] = []
@@ -119,7 +121,7 @@ def _read_days(
     for day, partition in expected:
         check()
         position = positions[day]
-        extra = calendar[position - prior] if position >= prior else None
+        extra = calendar[position - prior]
         groups: dict[str, _Window] = defaultdict(_Window)
         for code, industry, label in connection.run(
             f"SELECT code,industry,{D25_HIT_COLUMN} FROM samples WHERE trade_date=? ORDER BY code",
@@ -128,18 +130,13 @@ def _read_days(
             if code not in listings or industry != industries.get(code) or label not in (0, 1, None):
                 raise HistoryCoverageError("sealed_sample_membership_mismatch")
             start, end = listings[code]
-            if start > calendar[position - prior + 1] or (end is not None and day >= end):
+            if start > extra or (end is not None and day >= end):
                 raise HistoryCoverageError("sealed_sample_listing_mismatch")
             group = groups[industry]
             group.original.add(label)
             last = previous.get(code)
             previous[code] = position
-            if extra is None or start > extra:
-                if already_prior:
-                    raise HistoryCoverageError("sealed_sequence_window_mismatch")
-                continue
-            # Today's sealed sample proves [T-N+1, T]. A prior sample ending in
-            # [T-N, T-1] covers T-N, even across embargoes and pending labels.
+            # An earlier sample or a full sequence also witnesses T-N.
             if already_prior or last is not None and last >= position - prior:
                 group.upper.add(label)
                 group.lower.add(label)

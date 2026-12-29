@@ -6,9 +6,10 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime
-from itertools import pairwise
+from fractions import Fraction
 from typing import Literal
 
+from trader.training.domain.evaluation.baseline import MeasureSeatTurnover
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS, MaximumExcessDrawdown
 
 CompanyReplayArm = Literal["baseline", "risk", "financial", "combined"]
@@ -66,7 +67,7 @@ class CompanyReplayOutcome:
     entry_tradable: bool | None
     exit_untradable: bool | None
     severe_loss: bool | None
-    pre_cost_excess_returns: tuple[float, ...] | None
+    pre_cost_excess_returns: tuple[Fraction, ...] | None
 
     def __post_init__(self) -> None:
         if len(self.code) != 6 or not self.code.isascii() or not self.code.isdigit():
@@ -78,14 +79,14 @@ class CompanyReplayOutcome:
             raise ValueError("company replay outcome flags require explicit evidence")
         if self.pre_cost_excess_returns is not None and (
             len(self.pre_cost_excess_returns) not in {1, 4}
-            or any(not math.isfinite(value) for value in self.pre_cost_excess_returns)
+            or any(not isinstance(value, Fraction) or not math.isfinite(value) for value in self.pre_cost_excess_returns)
         ):
             raise ValueError("company replay outcome horizons are invalid")
 
     @property
-    def pre_cost_return(self) -> float | None:
+    def pre_cost_return(self) -> Fraction | None:
         values = self.pre_cost_excess_returns
-        return None if values is None else math.fsum(values) / len(values)
+        return None if values is None else sum(values, Fraction()) / len(values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,7 +336,7 @@ def _seat_day(codes: tuple[str, ...], outcomes: dict[str, CompanyReplayOutcome])
     known = tuple(outcomes[code] for code in codes if code in outcomes)
     if len(known) != len(codes):
         return _SeatDay(selected, known, None)
-    pre_cost_returns: list[float] = []
+    pre_cost_returns: list[Fraction] = []
     for outcome in known:
         if outcome.entry_tradable is False:
             # Keep this seat in the selection count, with no trade and no cost.
@@ -348,13 +349,13 @@ def _seat_day(codes: tuple[str, ...], outcomes: dict[str, CompanyReplayOutcome])
     return _SeatDay(selected, known, _net_totals(pre_cost_returns))
 
 
-def _net_totals(pre_cost_returns: list[float]) -> CompanyReplayCosts:
-    gross = math.fsum(pre_cost_returns)
+def _net_totals(pre_cost_returns: list[Fraction]) -> CompanyReplayCosts:
+    gross = sum(pre_cost_returns, Fraction())
     count = len(pre_cost_returns)
     return (
-        gross - count * SELECTION_COST_BPS[0] / 10_000,
-        gross - count * SELECTION_COST_BPS[1] / 10_000,
-        gross - count * SELECTION_COST_BPS[2] / 10_000,
+        float(gross - Fraction(count * SELECTION_COST_BPS[0], 10_000)),
+        float(gross - Fraction(count * SELECTION_COST_BPS[1], 10_000)),
+        float(gross - Fraction(count * SELECTION_COST_BPS[2], 10_000)),
     )
 
 
@@ -365,8 +366,7 @@ def _seat_metrics(
     returns = tuple(day.net_totals for day in days if day.net_totals is not None)
     seats = sum(len(day.codes) for day in days)
     selected_count = sum(len(day.codes) for day in days if day.net_totals is not None)
-    pairs = len(days) - 1
-    entrants = sum(len(current.codes - previous.codes) for previous, current in pairwise(days))
+    pairs, turnover = MeasureSeatTurnover(day.codes for day in days)
     return CompanyReplaySeatMetrics(
         arm=arm,
         seat_group=seat_group,
@@ -388,7 +388,7 @@ def _seat_metrics(
         mean_selected_net_excess_returns=_mean_costs(returns, selected_count),
         maximum_drawdowns=_maximum_drawdowns(returns) if len(returns) == len(days) else None,
         turnover_pairs=pairs,
-        turnover=entrants / (pairs * _SEATS) if pairs else None,
+        turnover=turnover,
     )
 
 
@@ -488,7 +488,7 @@ def _risk_effect(
         comparison=comparison,
         newly_rejected_seats=rejected,
         known_profit_outcomes=len(comparable_returns),
-        profitable_at_20bp=sum(value > SELECTION_COST_BPS[0] / 10_000 for value in comparable_returns),
+        profitable_at_20bp=sum(value > Fraction(SELECTION_COST_BPS[0], 10_000) for value in comparable_returns),
         known_risk_outcomes=sum(outcome.severe_loss is not None for outcome in observed),
         severe_losses=sum(outcome.severe_loss is True for outcome in observed),
         reason_counts=tuple(sorted(reasons.items())),

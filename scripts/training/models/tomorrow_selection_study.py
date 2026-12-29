@@ -28,7 +28,6 @@ from scripts.training.models.tomorrow_loss_weight import (
 )
 from scripts.training.models.tomorrow_rank_metrics import RankAdmission
 from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, SelectionComparison, VolatilityDay
-from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
@@ -435,6 +434,8 @@ class SelectionRunner(StudyFitRunner):
 
 
 def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) -> dict[str, object]:
+    from trader.bootstrap import BuildSQLitePolicy
+
     def check() -> None:
         if time.monotonic() >= deadline:
             raise StudyAlgorithmUnavailableError("selection_timeout")

@@ -26,22 +26,11 @@ from trader.infra.settings.parser import (
 _CACHE_DATASETS = frozenset(
     {
         "full_market_quotes",
-        "model_publication_metadata",
         "candidate_quotes",
         "intraday_minutes",
         "security_master_calendar",
-        "canonical_market_snapshot",
-        "canonical_candidate_snapshot",
-        "current_quote_index",
-        "candidate_feature_batch",
-        "hard_filter_batch",
-        "board_cross_section",
         "market_cross_section",
         "quote_factor_inputs",
-        "candidate_preselection",
-        "board_score_batch",
-        "global_local_draft",
-        "competition_group_mapping",
         "raw_deepseek_review",
         "strategy_deepseek_review",
         "deepseek_seen_codes",
@@ -50,7 +39,7 @@ _CACHE_DATASETS = frozenset(
     }
 )
 _CACHE_GROUPS = frozenset(
-    {"observation", "canonical_snapshots", "feature_batches", "local_scoring", "review", "projection"}
+    {"observation", "feature_batches", "review", "projection"}
 )
 _LATENCY_BUDGETS = frozenset(
     {
@@ -86,6 +75,7 @@ def ParseCachePolicy(raw: Mapping[str, object]) -> CachePolicy:
         {
             "datasets",
             "groups",
+            "unallocated_bytes",
             "total_bytes",
             "runtime_reserve_bytes",
             "pool_total_bytes",
@@ -102,6 +92,7 @@ def ParseCachePolicy(raw: Mapping[str, object]) -> CachePolicy:
         return CachePolicy(
             datasets=datasets,
             groups=groups,
+            unallocated_bytes=Integer(raw, "unallocated_bytes", minimum=0),
             total_bytes=Integer(raw, "total_bytes", minimum=1),
             runtime_reserve_bytes=Integer(raw, "runtime_reserve_bytes", minimum=1),
             pool_total_bytes=Integer(raw, "pool_total_bytes", minimum=1),

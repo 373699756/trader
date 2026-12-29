@@ -6,10 +6,10 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.recommendation.publication.freeze_identity import SHANGHAI
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.research.baseline_freezes import BuildBaselineRecord, WriteBaselineFreeze
 from tests.helpers.training.research.baseline_training import BaselineModelIdentity, WriteBaselineTraining
@@ -341,7 +341,7 @@ def test_read_missing_empty_and_partially_settled_days_are_distinct(tmp_path: Pa
 
 def test_unsettled_seats_keep_frozen_quality_without_creating_evidence(tmp_path: Path) -> None:
     quality = ModelQuality(
-        datetime(2026, 8, 14, 18, tzinfo=SHANGHAI), date(2026, 8, 14), date(2026, 8, 13),
+        datetime(2026, 8, 14, 18, tzinfo=ZoneInfo("Asia/Shanghai")), date(2026, 8, 14), date(2026, 8, 13),
         ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 200, 40, 0.2, False),
         date(2026, 7, 17), date(2026, 8, 13), 200, 0.14, 0.16, True,
     )
@@ -356,7 +356,7 @@ def test_unsettled_seats_keep_frozen_quality_without_creating_evidence(tmp_path:
     assert not (tmp_path / "research").exists()
 
     next_day = DAY + timedelta(days=1)
-    late = datetime(2026, 8, 18, 15, 1, tzinfo=SHANGHAI)
+    late = datetime(2026, 8, 18, 15, 1, tzinfo=ZoneInfo("Asia/Shanghai"))
     record = BuildBaselineRecord("v1", TOMORROW, next_day, "c" * 64, (0.4,), replace(quality, trained_at=late))
     use = record.freeze.model_use
     assert use is not None

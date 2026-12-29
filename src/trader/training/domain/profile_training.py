@@ -86,7 +86,7 @@ def BuildProfileDiagnosticPlan(
         fit_sessions=fit_sessions,
         early_stopping_sessions=20 if algorithm == "lambdarank" else 0,
         history_sessions=history_sessions,
-        history_excludes_signal=algorithm == "tcn",
+        history_excludes_signal=True,
     )
 
 

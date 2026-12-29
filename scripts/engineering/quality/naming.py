@@ -253,6 +253,13 @@ def _contract_member(path: str, symbol: Symbol) -> str | None:
             return "WSGIRequestHandler.log"
     if symbol.kind not in {"method", "attribute"}:
         return None
+    if (
+        path == "src/trader/infra/http_transport.py"
+        and symbol.scope == "_IPv4FirstPool"
+        and symbol.kind == "attribute"
+        and symbol.name == "ConnectionCls"
+    ):
+        return "urllib3.connectionpool.HTTPSConnectionPool.ConnectionCls"
     if path in {"src/trader/infra/process_family.py", "src/trader/infra/atomic_files/json.py"}:
         if symbol.scope == "_WindowsCtypes" and symbol.name in {"WinDLL", "WinError"}:
             return "ctypes"

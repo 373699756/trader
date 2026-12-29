@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
+from tests.helpers.download.history.price_partition import PartitionPriceSide
+from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.infra.price_columns import PriceCellFromColumns, PriceColumnValues
@@ -26,27 +27,9 @@ from trader.recommendation.infra.market_data.aligned_history_bars import BuildAl
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
 
 
-def _side(day: date, adjustment: str, close: float) -> BaoStockDailySide:
-    return BaoStockDailySide(
-        "600001",
-        day,
-        adjustment,  # type: ignore[arg-type]
-        close,
-        close + 0.5,
-        close - 0.5,
-        close,
-        100.0,
-        1000.0,
-        close - 0.1 if adjustment == "unadjusted" else None,
-        0.01 if adjustment == "unadjusted" else None,
-        0.02 if adjustment == "unadjusted" else None,
-        "trading",
-    )
-
-
 def _revision(day: date, sequence: int, close: float) -> HistoryRevision:
-    raw = _side(day, "unadjusted", close)
-    qfq = _side(day, "qfq", close - 1.0)
+    raw = PartitionPriceSide(day, "unadjusted", close)
+    qfq = PartitionPriceSide(day, "qfq", close - 1.0)
     return HistoryRevision(
         sequence,
         "main",
@@ -310,8 +293,8 @@ def test_pending_incomplete_observation_can_gain_a_complete_pair(tmp_path: Path,
     month = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SQLitePolicyFixture())
     month.initialize()
     day = date(2026, 9, 10)
-    raw = _side(day, "unadjusted", 10.0) if status == "qfq_missing" else None
-    qfq = _side(day, "qfq", 9.0) if status == "unadjusted_missing" else None
+    raw = PartitionPriceSide(day, "unadjusted", 10.0) if status == "qfq_missing" else None
+    qfq = PartitionPriceSide(day, "qfq", 9.0) if status == "unadjusted_missing" else None
     incomplete = HistoryRevision(1, "main", BaoStockDailyCell("600001", day, status, raw, qfq), None, None, None)
     with closing(month.open_write_session(fresh=True)) as session:
         session.save_revision_batches((incomplete,))
@@ -579,7 +562,7 @@ def test_training_suspended_valuation_matches_online_and_keeps_estimated_days_di
     first = _revision(dates[0], 1, 11.0)
     sides = tuple(
         replace(
-            _side(dates[1], adjustment, 8.0), open_price=suspended_close, high_price=suspended_close,
+            PartitionPriceSide(dates[1], adjustment, 8.0), open_price=suspended_close, high_price=suspended_close,
             low_price=suspended_close, close_price=suspended_close, volume=0.0, amount=0.0,
             preclose=None, pct_change=None, turnover=None, trading_status="suspended",
         )

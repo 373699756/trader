@@ -126,12 +126,12 @@ def test_model_audit_preserves_the_denominator_when_a_new_listing_leaves_the_cro
     report = json.loads(raw)
     assert "601500" not in raw and not report["fit_requested"] and not report["terminal_holdout_opened"]
     controls = {(r["profile"], r["strategy"]): r["input_audit"] for r in report["results"] if r["change"] == "control"}
-    for profile, required, complete in (("v2", 251, 2), ("v3", 61, 3)):
+    for profile, required, complete in (("v2", 251, 1), ("v3", 61, 2)):
         assert controls[profile, "tomorrow"]["completed_history"] is None
         audit = controls[profile, "d25"]
         assert (audit["retained"], audit["complete_features"]) == (4, complete)
         comparison = audit["completed_history"]
-        assert (comparison["required_prior"], comparison["common_rows"]) == (required, complete - 1)
+        assert (comparison["required_prior"], comparison["common_rows"]) == (required, complete)
         assert comparison["removed_short_listing"] == 1 and comparison["removed_gaps"] == 0
         assert (comparison["removed_hits"], comparison["removed_pending"]) == ((1, 0) if profile == "v2" else (0, 1))
         day, = comparison["daily"]
@@ -153,7 +153,7 @@ def test_model_audit_does_not_compare_partial_calendar_coverage(source, capsys):
     assert Main([*_ARGUMENTS, "research-models", "--profiles", "v3", "--dates", *dates]) == 1
     report = json.loads(capsys.readouterr().out)
     audit, = (r["input_audit"] for r in report["results"] if r["change"] == "control" and r["strategy"] == "d25")
-    assert audit["days"] == audit["complete_features"] == 2
+    assert audit["days"] == 2 and audit["complete_features"] == 1
     assert audit["completed_history"] is None
 
 

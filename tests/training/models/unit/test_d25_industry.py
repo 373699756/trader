@@ -22,6 +22,7 @@ from trader.recommendation.application.ports.loaded_profile import ModelInput, M
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
+from trader.training.infra.d25 import probability_model
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.labels import D25HitLabel
 from trader.training.infra.d25.probability_model import D25ProbabilityModelInvalidError
@@ -80,8 +81,8 @@ def test_industry_rebuild_checks_original_dates_and_probability_evidence(
     head = Mock()
     head.predictor.predict = predict
     loaded = Mock(heads={Strategy.D25: head}, publications=(Mock(),))
-    monkeypatch.setattr(study, "LoadD25ScoringProfile", Mock(return_value=loaded))
-    monkeypatch.setattr(study, "ReadD25ProbabilityModel", Mock(return_value=model))
+    monkeypatch.setattr(probability_model, "LoadD25ScoringProfile", Mock(return_value=loaded))
+    monkeypatch.setattr(probability_model, "ReadD25ProbabilityModel", Mock(return_value=model))
     monkeypatch.setattr(study.SQLiteHistoryTrainingInputSnapshot, "open", Mock(return_value=history))
     report = study._replay(RuntimeSettingsFixture(), profile, tmp_path / "samples.sqlite3")
     assert calls == 40 and report["validation_scored_settled"] == 120
@@ -142,7 +143,7 @@ def test_market_model_requires_raw_ranks_for_all_industries(monkeypatch: pytest.
     day = date(2026, 12, 1)
     model = Mock(profile="v3", industry_models=(("", Mock()),), features=("first",))
     model.binding.training_calendar = (day,)
-    monkeypatch.setattr(study, "ReadD25ProbabilityModel", Mock(return_value=model))
+    monkeypatch.setattr(probability_model, "ReadD25ProbabilityModel", Mock(return_value=model))
     connection = Mock()
     connection.run.return_value = [("000001", "A", "main", 0.1, 0), ("000002", "B", "main", 0.2, -1)]
     head = Mock()

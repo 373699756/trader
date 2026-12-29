@@ -6,6 +6,7 @@ from datetime import timedelta, timezone
 
 import pytest
 
+from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input, _verified_feature
@@ -240,7 +241,7 @@ def test_production_rank_allows_qualified_actions_and_review_preserves_ranking(
     features = tuple(
         replace(
             base,
-            quote=replace(base.quote, code=f"600{index:03d}"),
+            quote=replace(base.quote, code=code),
             values={
                 **base.values,
                 "completed_return_1d": float(index),
@@ -249,7 +250,7 @@ def test_production_rank_allows_qualified_actions_and_review_preserves_ranking(
                 "max_drawdown_20d": -2.0,
             },
         )
-        for index in range(100)
+        for index, code in enumerate(SyntheticBoardCodes(100))
     )
     projection = BuildScoredLocal(
         _native_input(features, native_type),

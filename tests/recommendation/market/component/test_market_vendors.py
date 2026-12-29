@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from tests.helpers.recommendation.market_data import (
@@ -45,7 +46,8 @@ from tests.helpers.recommendation.market_data import (
     timedelta,
     timezone,
 )
-from trader.infra.http_contracts import HttpCancelled, HttpConnectionError, HttpStatusError, HttpTimeout
+from trader.infra.http_contracts import HttpCancelled, HttpConnectionError, HttpRequest, HttpResponse, HttpStatusError, HttpTimeout
+from trader.infra.http_transport import RequestsHttpTransport
 from trader.recommendation.infra.market_data.providers.tencent import TencentFullMarketSource
 from trader.recommendation.domain.outcomes.models import OutcomeBar, OutcomePrice, OutcomeTradingStatus
 from trader.recommendation.domain.candidate.filters import HardFilter
@@ -470,6 +472,7 @@ def test_tencent_receipt_time_is_captured_after_the_response() -> None:
 def test_tencent_targeted_quotes_use_three_bounded_shards() -> None:
     state = {"running_count": 0, "maximum": 0, "urls": []}
     lock = threading.Lock()
+    all_shards = threading.Barrier(3, timeout=3)
 
     class ConcurrentSession:
         def __enter__(self):
@@ -484,7 +487,7 @@ def test_tencent_targeted_quotes_use_three_bounded_shards() -> None:
                 state["maximum"] = max(state["maximum"], state["running_count"])
                 state["urls"].append(url)
             try:
-                time.sleep(0.02)
+                all_shards.wait()
                 records = []
                 for symbol in url.split("q=", 1)[1].split(","):
                     fields = [""] * 50
@@ -781,62 +784,51 @@ def test_sina_market_request_uses_injected_transport() -> None:
     assert quotes[0].volume == 25_000_000.0
 
 
-def test_sina_full_market_pages_are_fetched_with_bounded_parallelism() -> None:
-    class ConcurrentSinaSession:
-        def __init__(self, state) -> None:
-            self._state = state
+@pytest.mark.parametrize("fail_last", [False, True])
+def test_sina_full_market_pages_are_fetched_with_bounded_parallelism(fail_last: bool) -> None:
+    # Enter the injected executor downstream of the real transport lock.
+    # One shared transport would deadlock on the first three pages.
+    first_pages = threading.Barrier(3, timeout=3)
+    transports: list[RequestsHttpTransport] = []
+    calls: list[int] = []
 
-        def __enter__(self):
-            return self
+    def execute(request: HttpRequest) -> HttpResponse:
+        if "getHQNodeStockCount" in request.url:
+            return HttpResponse(200, b"80")
+        page = int(parse_qs(urlsplit(request.url).query)["page"][0])
+        calls.append(page)
+        if page <= 3:
+            first_pages.wait()
+        elif fail_last:
+            return HttpResponse(504, b"")
+        rows = [
+            {"symbol": f"sh{600000 + (page - 1) * 20 + i}", "trade": "12.00", "ticktime": NOW.isoformat()}
+            for i in range(20)
+        ]
+        return HttpResponse(200, json.dumps(rows).encode())
 
-        def __exit__(self, *_args) -> None:
-            return None
-
-        def get(self, url, **kwargs):
-            if "getHQNodeStockCount" in url:
-                return FakeResponse(b"201")
-            page = int(kwargs["params"]["page"])
-            with self._state["lock"]:
-                self._state["running_count"] += 1
-                self._state["maximum"] = max(self._state["maximum"], self._state["running_count"])
-            time.sleep(0.02)
-            with self._state["lock"]:
-                self._state["running_count"] -= 1
-            return FakeResponse(
-                [
-                    {
-                        "symbol": f"sh{600000 + (page - 1) * 100 + index:06d}",
-                        "name": "测试股份",
-                        "trade": "12.00",
-                        "ticktime": NOW.isoformat(),
-                    }
-                    for index in range(100 if page < 3 else 1)
-                ]
-            )
-
-    state = {"running_count": 0, "maximum": 0, "factory_calls": 0, "lock": threading.Lock()}
-
-    def session_factory():
-        state["factory_calls"] += 1
-        return ConcurrentSinaSession(state)
+    def session_factory() -> RequestsHttpTransport:
+        transport = RequestsHttpTransport(execute_request=execute)
+        transports.append(transport)
+        return transport
 
     pool = BoundedExecutor(worker_count=3, queue_capacity=3, thread_name_prefix="sina-pages-test")
     client = SinaClient(
-        worker_pool=pool,
-        timeout_seconds=2,
-        workers=3,
-        session_factory=session_factory,
+        worker_pool=pool, timeout_seconds=5, workers=3, page_size=20, session_factory=session_factory,
     )
-
     pool.start()
     try:
-        quotes = client.fetch_market(NOW)
+        if fail_last:
+            with pytest.raises(RuntimeError, match="sina request failed after 2 attempts"):
+                client.fetch_market(NOW)
+        else:
+            assert [q.code for q in client.fetch_market(NOW)] == [str(600000 + i) for i in range(80)]
     finally:
         pool.stop()
 
-    assert len(quotes) == 201
-    assert state["maximum"] >= 2
-    assert state["factory_calls"] == 1
+    assert sorted(calls) == [1, 2, 3, 4] + ([4] if fail_last else [])
+    assert len(transports) == 3
+    assert all(transport.is_closed() for transport in transports)
 
 
 def test_sina_refills_a_free_worker_before_the_slowest_page_finishes() -> None:
@@ -1037,7 +1029,7 @@ def test_gateway_primary_success_does_not_start_sina_backup() -> None:
     )
 
     try:
-        result = tuple(gateway.fetch_market(observed_at=NOW))
+        result = gateway.fetch_market(observed_at=NOW).quotes
     finally:
         lanes.stop(wait=True, timeout_seconds=1.0)
         pool.stop(wait=True, cancel_futures=True)
@@ -1072,12 +1064,10 @@ def test_gateway_starts_sina_after_primary_timeout_and_cancellation_cleanup() ->
 
     started = time.monotonic()
     try:
-        result = tuple(
-            gateway.fetch_market(
-                observed_at=NOW,
-                deadline=NOW + timedelta(seconds=0.5),
-            )
-        )
+        result = gateway.fetch_market(
+            observed_at=NOW,
+            deadline=NOW + timedelta(seconds=0.5),
+        ).quotes
         elapsed = time.monotonic() - started
     finally:
         eastmoney.release.set()
@@ -1126,7 +1116,7 @@ def test_late_primary_does_not_overwrite_sina_backup_quote() -> None:
     deadline = observed_at + timedelta(seconds=0.5)
 
     try:
-        result = tuple(gateway.fetch_market(observed_at=observed_at, deadline=deadline))
+        result = gateway.fetch_market(observed_at=observed_at, deadline=deadline).quotes
         time.sleep(0.1)
         tencent_market.release.set()
         assert completed.wait(1.0)

@@ -17,7 +17,8 @@ import trader.download.infra.history_partition_repack as repack_module
 import trader.training.infra.history.history_training_due as due_module
 import trader.training.infra.history.repack_training_evidence as training_evidence_module
 from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
-from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
+from tests.helpers.download.history.price_partition import PartitionPriceSide
+from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import (
     HistoryCalendarIdentity,
@@ -129,24 +130,6 @@ def test_repack_rejects_target_that_differs_from_configuration(tmp_path, monkeyp
         VerifyHistoryRepackTraining(tmp_path, path, snapshot_hash, PredictionTarget(Strategy.D25, 200))
 
 
-def _side(day: date, adjustment: str, close: float) -> BaoStockDailySide:
-    return BaoStockDailySide(
-        "600001",
-        day,
-        adjustment,  # type: ignore[arg-type]
-        close,
-        close + 0.5,
-        close - 0.5,
-        close,
-        100.0,
-        1000.0,
-        close - 0.1 if adjustment == "unadjusted" else None,
-        0.01 if adjustment == "unadjusted" else None,
-        0.02 if adjustment == "unadjusted" else None,
-        "trading",
-    )
-
-
 def _revision(day: date, sequence: int, close: float) -> HistoryRevision:
     return HistoryRevision(
         sequence,
@@ -155,8 +138,8 @@ def _revision(day: date, sequence: int, close: float) -> HistoryRevision:
             "600001",
             day,
             "complete",
-            _side(day, "unadjusted", close),
-            _side(day, "qfq", close - 1.0),
+            PartitionPriceSide(day, "unadjusted", close),
+            PartitionPriceSide(day, "qfq", close - 1.0),
         ),
         False,
         "bank",

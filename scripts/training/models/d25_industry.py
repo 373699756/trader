@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
@@ -25,7 +25,6 @@ from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.samples.d25_history_coverage import HistoryCoverageError, HistoryWindowCoverage
 from scripts.training.samples.d25_listing_impact import ListingEvidenceError, ListingImpact
 from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
-from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.history_partition_repack import HistoryPartitionRepackError, RequireHistoryRepackIdle
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.infra.sqlite_codec import EncodeDate
@@ -39,8 +38,6 @@ from trader.training.application.tomorrow_training import ProductionTrainingWind
 from trader.training.application.training_progress import TrainingProgress
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.probability_model import D25ProbabilityModel, LoadD25ScoringProfile, ReadD25ProbabilityModel
-from trader.training.infra.engine import ProfileTrainingRequest, _sample_cache_for
 from trader.training.infra.history.history_training_input import HistoryTrainingInputError, SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
 from trader.training.infra.research_settings import LoadEvaluationCostScenarios
@@ -53,6 +50,9 @@ from trader.training.infra.sample_sequences import SampleSequenceReader
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
 from trader.training.infra.training_settings import LoadD25TrainingSettings
+
+if TYPE_CHECKING:
+    from trader.training.infra.d25.probability_model import D25ProbabilityModel
 
 
 class _ReplayMismatch(ValueError):
@@ -109,6 +109,8 @@ def _score(
     reader: SampleSequenceReader | None,
     progress: _Progress,
 ) -> IndustryScores:
+    from trader.training.infra.d25.probability_model import ReadD25ProbabilityModel
+
     model = ReadD25ProbabilityModel(loaded)
     calendar = model.binding.training_calendar
     predictor = loaded.heads[Strategy.D25].predictor
@@ -198,6 +200,10 @@ def _replay(
         raise _ReplayMismatch("industry_listing_requires_separate_sealed_run")
     if rank_returns and sealed is None:
         raise _ReplayMismatch("industry_replay_returns_require_sealed_samples")
+    from trader.bootstrap import BuildSQLitePolicy
+    from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, ReadD25ProbabilityModel
+    from trader.training.infra.engine import ProfileTrainingRequest, _sample_cache_for
+
     progress = _Progress()
     paths = runtime.data_paths
     policy = BuildSQLitePolicy(runtime)
@@ -271,7 +277,10 @@ def _replay(
         details["target_identity"] = target.identity
         with source as connection:
             try:
-                details["listing_impact"] = ListingImpact(connection, history, model, progress.check)
+                evidence = ListingImpact(connection, history, model, progress.check)
+                details["listing_impact"] = evidence
+                if evidence["short_listing_rows"]:
+                    details["reason"] = "listing_interval_mismatch"
             except ListingEvidenceError as exc:
                 # Keep member evidence only after both the seal and publication guards have run.
                 details.update(reason=str(exc), listing_impact=exc.evidence())

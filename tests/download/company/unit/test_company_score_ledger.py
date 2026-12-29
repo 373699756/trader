@@ -518,6 +518,27 @@ def test_investigation_closure_requires_an_effective_decision_for_the_same_case(
     assert IsCompanyRiskEffective(event, later) is not resolved
 
 
+@pytest.mark.parametrize(("title", "statement"), (
+    ("撤销退市决定", "未收到证券交易所已撤销退市决定的通知"),
+    ("撤销退市决定", "收到证券交易所通知，未予以撤销退市决定"),
+    ("撤销退市决定", "收到证券交易所通知，未正式撤销退市决定"),
+    ("撤销退市决定", "收到证券交易所通知，决定撤销退市决定。该决定已被撤销"),
+    ("撤销退市决定", "收到证券交易所通知，决定撤销退市决定，决定下月生效"),
+    ("撤销退市决定", "收到证券交易所通知，决定撤销退市决定。上述消息系谣言"),
+    ("撤销退市决定", "已撤销退市决定"),
+    ("解除资金占用", "申请解除资金占用"),
+    ("资金占用全部归还", "如资金占用已全部归还，另行通知"),
+    ("资金占用全部归还", "资金占用已全部归还，仍有未清偿余额"),
+    ("资金占用全部归还", "资金占用已全部归还，系误传"),
+    ("资金占用全部归还", "子公司资金占用已全部归还"),
+))
+def test_disputed_closure_cannot_supply_a_link_or_a_clear_conclusion(title, statement):
+    notice = BuildCompanyDocument("disputed", f"关于{title}的公告", f"本公司就〔2026〕12号事项{statement}。")
+    assert ExtractCompanyLinkCandidate(notice, AT, CompanyEventPolicy()) is None
+    result = ExtractCompanyEvents((notice,), AT, CompanyEventPolicy())
+    assert [reason.reason_code for reason in result.reviews] == ["conclusion_unverified"]
+
+
 def test_another_subject_cannot_resolve_an_issuer_case_even_when_case_number_matches():
     initial = BuildCompanyDocument("case", "收到立案告知书", "本公司收到证监会立案告知书〔2026〕调查1号。")
     previous = ExtractCompanyEvents((initial,), AT, CompanyEventPolicy())

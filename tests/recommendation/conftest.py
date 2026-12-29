@@ -5,6 +5,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.helpers.shared.market_features import (
+    application_feature_factory as application_feature_factory,
+    feature_factory as feature_factory,
+    observed_at as observed_at,
+)
 from trader.infra.workers import BoundedExecutor
 from tests.helpers.shared.worker_cleanup import StopFixtureWorkers
 

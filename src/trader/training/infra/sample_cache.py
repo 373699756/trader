@@ -18,6 +18,7 @@ from typing import Literal
 from uuid import uuid4
 
 from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
+from trader.infra.serialization.fields import IsSha256Text
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.sample_sequences import SampleSequenceLayout
 from trader.training.infra.sample_schema import SampleFormatId
@@ -87,19 +88,48 @@ class TrainingSampleCache:
 
     def open(self, *, inspected: bool = False) -> SQLiteTrainingSampleIndex:
         self._require_cache_files()
-        _clear_fitting_workspaces(self.root)
-        if not inspected:
+        if inspected:
+            # Planning may already have skipped the price scan. Never turn a
+            # stale hit into an empty rebuild without replanning the input.
+            if not self._inspected:
+                raise ValueError("training_sample_cache_not_prepared")
+            self.require_unchanged()
+        else:
             self.inspect()
-        if not self.reused:
-            self.clear()
-            self.root.mkdir(parents=True, exist_ok=True)
+        _clear_fitting_workspaces(self.root)
+        if self.reused:
+            return self.open_prepared(self.split_hash)
+        self.require_unchanged()
+        self.clear()
+        self.root.mkdir(parents=True, exist_ok=True)
         return SQLiteTrainingSampleIndex(
             self.path,
             self.feature_names,
-            prepared_split_hash=self.split_hash if self.reused else None,
             sequence_layout=self.sequence_layout, sqlite_policy=self._sqlite_policy,
             sample_settings=self.sample_settings,
         )
+
+    def require_unchanged(self) -> None:
+        self._require_cache_files()
+        if self._signature() != self._inspection_signature:
+            raise ValueError("training_sample_cache_changed_after_inspection")
+
+    def open_prepared(self, split_hash: str) -> SQLiteTrainingSampleIndex:
+        """Open the same inspected or freshly sealed generation without rebuilding it."""
+        self.require_unchanged()
+        if (self._inspected and not self.reused) or split_hash != self.split_hash:
+            raise ValueError("training_sample_cache_not_prepared")
+        samples = SQLiteTrainingSampleIndex(
+            self.path, self.feature_names, prepared_split_hash=split_hash,
+            sequence_layout=self.sequence_layout, sqlite_policy=self._sqlite_policy,
+            sample_settings=self.sample_settings,
+        )
+        try:
+            self.require_unchanged()
+        except BaseException:
+            samples.close()
+            raise
+        return samples
 
     def seal(self, samples: SQLiteTrainingSampleIndex) -> None:
         samples.require_split_hash(self.split_hash)
@@ -111,15 +141,21 @@ class TrainingSampleCache:
             os.fsync(handle.fileno())
         digest = _digest(self.path, self._checkpoint, self._report_bytes("sealing"))
         stamp = self.path.stat()
-        if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns):
+        if (before.st_ino, size, before.st_mtime_ns, before.st_ctime_ns) != (
+            stamp.st_ino, stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns,
+        ):
             raise ValueError("training_sample_cache_changed_during_seal")
         AtomicWriteJson(self.manifest, {
             "identity": self.identity, "sha256": digest, "sample_format": self.format_id, "split_hash": self.split_hash,
             "size_bytes": stamp.st_size, "modified_ns": stamp.st_mtime_ns,
         })
+        signature = self._signature()
+        if signature[0] != (stamp.st_ino, size, stamp.st_mtime_ns, stamp.st_ctime_ns) or signature[1] is None:
+            raise ValueError("training_sample_cache_changed_during_seal")
+        self._inspection_signature = signature
+        self._inspected = False
         if self._progress:
             self._progress("sealing", "completed", size, size)
-        self._inspected = False
 
     def _signature(self) -> tuple[tuple[int, int, int, int] | None, ...]:
         result: list[tuple[int, int, int, int] | None] = []
@@ -142,7 +178,8 @@ class TrainingSampleCache:
     def audit(self) -> bool:
         """Explicit full-byte verification; normal reuse checks the sealed metadata."""
         self._require_cache_files()
-        return self._matches(verify_content=True)
+        signature = self._signature()
+        return self._matches(verify_content=True) and signature == self._signature()
 
     def _matches(self, *, verify_content: bool = False) -> bool:
         if not self.manifest.is_file() or not self.path.is_file():
@@ -159,10 +196,11 @@ class TrainingSampleCache:
             stamp = self.path.stat()
             size = stamp.st_size
             if (
-                value.get("size_bytes") != size
+                type(value.get("size_bytes")) is not int
+                or type(value.get("modified_ns")) is not int
+                or value.get("size_bytes") != size
                 or value.get("modified_ns") != stamp.st_mtime_ns
-                or not isinstance(value.get("sha256"), str)
-                or len(value["sha256"]) != 64
+                or not IsSha256Text(value.get("sha256"))
             ):
                 return False
             units = size if verify_content else 1
@@ -198,6 +236,7 @@ class TrainingSampleCache:
         paths = self._require_cache_files()
         self.reused = False
         self._inspected = False
+        self._inspection_signature = ()
         # Readiness goes first: interruption must never bless partial bytes.
         for path in paths:
             path.unlink(missing_ok=True)

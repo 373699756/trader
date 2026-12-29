@@ -11,12 +11,7 @@ from trader.download.infra.history_source_capability import FreeHistorySourceCap
 from trader.entrypoints.cli import Main as cli_main
 from trader.infra.http_contracts import HttpResponse
 from trader.training.application.point_in_time_data_qualification import QualifyPointInTimeData
-from trader.training.domain.evaluation.historical_industry_facts import (
-    BuildHistoricalIndustryDatasetReport,
-    BuildHistoricalIndustrySourceAudit,
-    HistoricalIndustrySourceContract,
-    MergeHistoricalIndustryFacts,
-)
+from tests.helpers.training.research.industry_evidence import EmptyIndustryReport
 from trader.training.entrypoints.research_evidence_projection import ProjectPointInTimeDataQualification
 from trader.training.infra.research import command_evidence
 from trader.training.infra.research.command_evidence import HistoricalIndustryEvidenceReader
@@ -37,28 +32,9 @@ class _Session:
         return _response({"rc": 0, "data": {"klines": []}})
 
 
-def _industry_report():
-    source = BuildHistoricalIndustrySourceAudit(
-        HistoricalIndustrySourceContract(
-            "baostock_archived_industry",
-            "00.9.30",
-            True,
-            True,
-            True,
-            True,
-            True,
-            False,
-            True,
-        ),
-        (),
-        (),
-    )
-    return BuildHistoricalIndustryDatasetReport("a" * 64, (source,), MergeHistoricalIndustryFacts(()))
-
-
 def test_script_assembles_sanitized_fail_closed_report_without_downloading(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
-        command_evidence, "AuditPublishedHistoricalIndustryFacts", lambda _root, **_kw: _industry_report()
+        command_evidence, "AuditPublishedHistoricalIndustryFacts", lambda _root, **_kw: EmptyIndustryReport()
     )
     report = QualifyPointInTimeData(
         lambda: InspectHistorySnapshot(tmp_path, verify_partitions=True, sqlite_policy=SQLitePolicyFixture()),

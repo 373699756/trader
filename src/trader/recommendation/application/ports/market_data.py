@@ -13,7 +13,7 @@ from trader.recommendation.application.ports.json_values import JsonObject
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, PipelineStage, PipelineStageSnapshot
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot as _MarketDataPlaneSnapshot
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityBatch
-from trader.recommendation.domain.market.models import FeatureSnapshot, LiveQuote, MarketQuote
+from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
 from trader.recommendation.domain.market.refresh import IntradayRefreshResult
 from trader.recommendation.domain.publication.preview import PreviewContext
 
@@ -82,6 +82,23 @@ class MarketSnapshotMetadata:
         object.__setattr__(self, "failure_categories", tuple(sorted(set(self.failure_categories))))
 
 
+@dataclass(frozen=True, slots=True)
+class FullMarketQuotes:
+    """One shared read, including route failures that have no winning quote."""
+
+    quotes: tuple[MarketQuote, ...]
+    failed_sources: frozenset[str] = frozenset()
+    used_fallback: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TargetedQuotes:
+    """A retained price can coexist with a failed refresh for that code."""
+
+    quotes: tuple[MarketQuote, ...]
+    failed_codes: frozenset[str] = frozenset()
+
+
 @dataclass(frozen=True)
 class FullMarketFeatureBatch:
     """One immutable full-market read and its level-one eligibility result."""
@@ -91,6 +108,7 @@ class FullMarketFeatureBatch:
     static_stages: tuple[PipelineStageSnapshot, ...]
     dynamic_stage: PipelineStageOutput[FeatureSnapshot]
     raw_quotes: tuple[MarketQuote, ...] = ()
+    used_fallback: bool = False
 
     def __post_init__(self) -> None:
         codes = tuple(item.quote.code for item in self.features)
@@ -160,15 +178,7 @@ class CandidateFeatureReaderPort(Protocol):
     ) -> Sequence[FeatureSnapshot]: ...
 
 
-class QuoteReaderPort(Protocol):
-    def refresh_candidate_quotes(
-        self, codes: Sequence[str], observed_at: datetime, *, force: bool = False, deadline: datetime | None = None
-    ) -> Sequence[FeatureSnapshot]: ...
-
-    def refresh_topk_quotes(
-        self, codes: Sequence[str], observed_at: datetime, *, force: bool = False, deadline: datetime | None = None
-    ) -> Sequence[FeatureSnapshot]: ...
-
+class LongQuoteReaderPort(Protocol):
     def refresh_long_quotes(
         self,
         codes: Sequence[str],
@@ -177,9 +187,7 @@ class QuoteReaderPort(Protocol):
         force: bool = False,
         deadline: datetime | None = None,
         preview_context: PreviewContext | None = None,
-    ) -> Sequence[FeatureSnapshot]: ...
-
-    def current_quotes(self, codes: Sequence[str]) -> Mapping[str, LiveQuote]: ...
+    ) -> TargetedQuotes: ...
 
 
 class ResearchReaderPort(Protocol):

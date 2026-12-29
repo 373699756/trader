@@ -9,13 +9,13 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.download.published_history import PublishHistoryFixture
+from tests.helpers.training.synthetic_history import FlatDailySide
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockCodeBatch,
     BaoStockCodeDownload,
     BaoStockDailyCell,
     BaoStockDailyFact,
-    BaoStockDailySide,
     BaoStockIndustryInterval,
     BaoStockSourceVersions,
 )
@@ -25,24 +25,6 @@ from trader.download.domain.history_sync import HistorySupplierContext
 from trader.training.infra.research.historical_industry_evidence import AuditPublishedHistoricalIndustryFacts
 
 NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
-
-
-def _side(code: str, day: date, adjustment: str) -> BaoStockDailySide:
-    return BaoStockDailySide(
-        code,
-        day,
-        adjustment,  # type: ignore[arg-type]
-        10.0,
-        10.0,
-        10.0,
-        10.0,
-        100.0,
-        1000.0,
-        10.0 if adjustment == "unadjusted" else None,
-        0.0 if adjustment == "unadjusted" else None,
-        0.01 if adjustment == "unadjusted" else None,
-        "trading",
-    )
 
 
 class _Supplier:
@@ -78,8 +60,8 @@ class _Supplier:
                 security.code,
                 day,
                 "complete",
-                _side(security.code, day, "unadjusted"),
-                _side(security.code, day, "qfq"),
+                FlatDailySide(security.code, day, "unadjusted"),
+                FlatDailySide(security.code, day, "qfq"),
             )
             for day in dates
         )

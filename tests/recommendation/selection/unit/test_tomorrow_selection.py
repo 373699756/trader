@@ -15,7 +15,11 @@ from trader.recommendation.domain.selection.scored_selection import (
     ScoredSelectionRequest,
     SelectScored,
 )
-from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture, HardFilterPolicyFixture
+from tests.helpers.recommendation.configuration import (
+    CompanyScoringPolicyFixture,
+    HardFilterPolicyFixture,
+    SyntheticBoardCodes,
+)
 
 import hashlib
 import pytest
@@ -95,8 +99,7 @@ def _selection_policy(*, candidate_limit: int = 120, top_k: int = 10) -> ScoredS
 
 def _features(application_feature_factory, count: int = 125):
     result = []
-    for index in range(count):
-        code = f"600{index:03d}"
+    for index, code in enumerate(SyntheticBoardCodes(count)):
         feature = application_feature_factory(code, NOW, industry=f"industry-{index}")
         result.append(
             replace(
@@ -191,7 +194,7 @@ def test_tomorrow_selection_deducts_local_risk_once_and_is_stable(
 
     forward = SelectScored(_request(tuple(features), policy))
     reverse = SelectScored(_request(tuple(reversed(features)), policy))
-    risky = next(item for item in forward.scored_candidates if item.code == "600104")
+    risky = next(item for item in forward.scored_candidates if item.code == features[-1].quote.code)
 
     assert risky.local_risk_penalty == 5.0
     assert risky.local_score == round(risky.local_base_score - 5.0, 2)
@@ -461,12 +464,12 @@ def test_explicit_candidate_ranking_does_not_apply_discarded_population_policy(
 ) -> None:
     features = list(_features(application_feature_factory, 315))
     for offset, (board, prefix) in enumerate(((Board.MAIN, "600"), (Board.CHINEXT, "300"), (Board.STAR, "688"))):
-        for local in range(105):
+        for local, code in enumerate(SyntheticBoardCodes(105, prefix=prefix)):
             index = offset * 105 + local
             feature = features[index]
             features[index] = replace(feature, quote=replace(
                 feature.quote,
-                code=f"{prefix}{local:03d}",
+                code=code,
                 board=board,
                 exchange_limit_pct=10.0 if board is Board.MAIN else 20.0,
             ))

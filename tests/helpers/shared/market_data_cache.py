@@ -67,6 +67,7 @@ def BuildCachePolicy(*, capacity: int = 2, group_bytes: int = 100_000) -> CacheP
             "realtime_observations": CacheGroupPolicy(max_bytes=group_bytes),
             "history_minutes_research": CacheGroupPolicy(max_bytes=group_bytes),
         },
+        unallocated_bytes=0,
         total_bytes=group_bytes * 2,
         runtime_reserve_bytes=1,
         pool_total_bytes=group_bytes * 2 + 1,

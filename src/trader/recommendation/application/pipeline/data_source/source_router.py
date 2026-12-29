@@ -406,7 +406,7 @@ class MarketInputCoordinator(DataRefreshPort):
             data_version,
             changed_codes if changed else (),
             completed_at,
-            _uses_fallback(features, expected_source=None),
+            market_batch.used_fallback or _uses_fallback(features, expected_source=None),
         )
 
     def _refresh_candidates(

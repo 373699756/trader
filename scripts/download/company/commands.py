@@ -11,7 +11,7 @@ from scripts.core.catalog import WorkerArguments
 from scripts.core.contracts import DiagnosticCommand
 from scripts.download.company.options import CompanyOptions
 from scripts.download.company.source_queries import BuildCompanySourceQuery
-from scripts.download.company.output_paths import RequireIsolatedReplay
+from scripts.download.company.output_paths import RequireIsolatedReplay, RequireNewOcrDirectory
 from scripts.core.paths import PROJECT_ROOT
 
 
@@ -34,6 +34,8 @@ def BuildCommands(
             RequireIsolatedReplay(options.company_replay_directory, (
                 PROJECT_ROOT, runtime.project_root, paths.root, runtime.runtime_dir,
             ))
+            if options.company_ocr_audit:
+                RequireNewOcrDirectory(options.company_replay_directory)
         options = replace(
             options,
             company_evidence_database=options.company_evidence_database or paths.company,

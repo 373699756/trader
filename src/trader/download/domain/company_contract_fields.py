@@ -7,6 +7,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from enum import Enum
 
 from trader.download.domain.company_events import ContractMeasurements
 from trader.download.domain.company_field_results import CompanyFieldName, CompanyFieldUnit
@@ -25,6 +26,15 @@ _BINDING_NEGATION = (
     r"(?:尚未|并未|未曾|没有|不会|并非|不是|未|不|拟|计划|预计|将|如果|如(?!下)|若|一旦|是否|能否)[^。；;，,]{0,40}$"
 )
 _BINDING_BOUNDARY = r"[。；;！？!?]|公告如下[：:]|情况如下[：:]"
+_BINDING_DISPUTE = (
+    r"框架协议|意向协议|中标候选"
+    r"|(?:未|不|没有|尚待|待)(?:能|曾|正式|实际|予以|完全)?生效"
+    r"|(?:尚需|须经|需经|尚待|有待|将于|预计|拟于|待批准|待审批)[^。；;]{0,40}生效"
+    r"|(?:批准|审批|核准|审议通过|获批|备案)(?:通过)?(?:之日(?:起)?|后)(?:方可|才能|才|始|正式)?生效"
+    r"|(?:不|未|无|没有)(?:具有?|具备|产生|发生|构成|形成)?(?:任何|实际|正式)?(?:法律)?(?:约束力|效力)"
+    r"|(?:合同|协议)(?:已|已经|仍|尚)?(?:无效|失效|被撤销|被解除)"
+    r"|(?:生效条件|生效前提)(?:仍|尚)?未(?:满足|达成|成就)"
+)
 _CURRENT_CONTRACT = (
     r"(?:^|(?<=[，,。；;：:！？!?]))(?:本次|此次|本|新|该)?(?:签[署订]的?)?"
     r"(?:正式|重大|日常经营|经营)?(?:合同|协议)"
@@ -37,7 +47,7 @@ _REVENUE_RATIO = re.compile(
 )
 _CHINESE_DIGITS = str.maketrans("零一二三四五六七八九", "0123456789")
 COMPANY_CONTRACT_BINDING_DIGEST = hashlib.sha256(
-    (_BINDING_PATTERN + "\0" + _BINDING_NEGATION + "\0" + _BINDING_BOUNDARY).encode("utf-8"),
+    "\0".join((_BINDING_PATTERN, _BINDING_NEGATION, _BINDING_BOUNDARY, _BINDING_DISPUTE)).encode("utf-8"),
 ).digest()
 
 
@@ -54,6 +64,66 @@ class CompanyContractFields:
     fields: tuple[CompanyContractField, ...]
 
 
+_CONTRACT_ACTOR = re.compile(
+    r"(?P<outside>子公司|参股公司)|"
+    r"(?P<issuer>(?:本公司|上市公司|(?:^|[，,：:])公司)"
+    r"(?=已|于|拟|与|将|根据|就|决定|经|近日|最近|签署|签订|订立|采购|购买|订购|中标|承包|承接|终止|解除|撤销|取消|履行|"
+    r"收到[^。；;]{0,80}中标|被确定为[^。；;]{0,80}中标|为[^。；;]{0,120}中标))|"
+    r"(?P<action>合同(?:已生效|自签署之日起生效)|签署|签订|订立|采购|购买|订购|中标|承包|承接|终止|解除|撤销|取消|履行合同)"
+)
+
+
+class CompanyContractActor(Enum):
+    ISSUER = "issuer"
+    OUTSIDE = "outside"
+    UNVERIFIED = "unverified"
+
+
+def IdentifyCompanyContractActor(title: str, body: str) -> CompanyContractActor:
+    if any(marker in title for marker in ("公司及", "公司与", "公司和")):
+        return CompanyContractActor.UNVERIFIED
+    issuer, outside = False, False
+    for sentence in re.split(r"[。；;！？!?]", body):
+        actor: CompanyContractActor | None = None
+        issuer_action = False
+        has_subsidiary = False
+        for token in _CONTRACT_ACTOR.finditer(sentence):
+            if token.lastgroup == "action" and token.group() in {"签署", "签订"} and re.match(
+                r"方|主体|概况|情况|事宜|流程|程序", sentence[token.end():]
+            ):
+                continue
+            if token.lastgroup == "outside":
+                prefix = sentence[max(0, token.start() - 24):token.start()]
+                if actor is CompanyContractActor.ISSUER:
+                    return CompanyContractActor.UNVERIFIED
+                if re.search(r"(?:公司|本公司|上市公司)(?:及|与|和)(?:其)?(?:全资|控股)?$", prefix):
+                    return CompanyContractActor.UNVERIFIED
+                if re.search(r"(?:不是|并非|不属于|不涉及|不含|不包括|未涉及)[^，,]{0,8}$", prefix):
+                    return CompanyContractActor.UNVERIFIED
+                actor = CompanyContractActor.OUTSIDE
+                has_subsidiary = True
+            elif token.lastgroup == "issuer":
+                actor = CompanyContractActor.ISSUER
+            elif actor is CompanyContractActor.OUTSIDE:
+                outside = True
+            elif actor is CompanyContractActor.ISSUER:
+                issuer, issuer_action = True, True
+            elif re.search(
+                r"公司(?:于[^。；;]{0,30}|已|拟|与[^。；;]{0,30})?$",
+                sentence[max(0, token.start() - 64):token.start()],
+            ):
+                # A legal name or undeclared alias is not proof that every
+                # contract belongs to the previously mentioned subsidiary.
+                return CompanyContractActor.UNVERIFIED
+        if issuer_action and has_subsidiary:
+            # Roles in a shared sentence may be counterparties or co-signers.
+            # Its numeric fields cannot safely share one issuer scope.
+            return CompanyContractActor.UNVERIFIED
+    if issuer and not outside:
+        return CompanyContractActor.ISSUER
+    return CompanyContractActor.OUTSIDE if outside and not issuer else CompanyContractActor.UNVERIFIED
+
+
 def ExtractCompanyContractFields(body: str, published: datetime) -> CompanyContractFields:
     """Parse verified, whitespace-compacted subject text and retain its statements."""
     if published.utcoffset() is None:
@@ -61,8 +131,7 @@ def ExtractCompanyContractFields(body: str, published: datetime) -> CompanyContr
     binding = any(
         re.search(_BINDING_NEGATION, re.split(_BINDING_BOUNDARY, body[:match.start()])[-1]) is None
         for match in re.finditer(_BINDING_PATTERN, body)
-    ) and not any(marker in body for marker in ("框架协议", "意向协议", "中标候选", "尚未生效"))
-    binding = binding and re.search(r"(?:尚需|须经|需经)[^。；]{0,40}生效", body) is None
+    ) and re.search(_BINDING_DISPUTE, body) is None
     amount = _single_amount(
         rf"{_CURRENT_CONTRACT}的?(?:额|总?金额)(?:[（(](?:不含税|含税)[）)])?"
         r"(?:为|约为)?[：:]?人民币([0-9]+(?:[,，][0-9]{3})*(?:\.[0-9]+)?)(亿|万)?元", body,
@@ -194,6 +263,8 @@ def _amount_unit(unit: str | None) -> int:
 __all__ = [
     "COMPANY_CONTRACT_BINDING_DIGEST",
     "COMPANY_CONTRACT_FIELD_RULES",
+    "CompanyContractActor",
+    "IdentifyCompanyContractActor",
     "CompanyContractField",
     "CompanyContractFields",
     "ExtractCompanyContractFields",

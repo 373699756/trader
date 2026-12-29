@@ -30,7 +30,7 @@ def BuildTrainingContractHash(
             "implementation_identity": LaneTrainingImplementationIdentity(Strategy.D25, profile.profile_id),
             "dependencies": {name: version(name) for name in profile.dependency_names},
             "profile_id": profile.profile_id,
-            "history_sessions": profile.history_sessions,
+            "completed_sessions_before_signal": profile.history_sessions,
             "feature_day_axis": HISTORY_ALIGNMENT_CONTRACT,
             "fit_dates": settings.fit_dates,
             "algorithm": profile.algorithm,

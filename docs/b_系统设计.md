@@ -398,7 +398,7 @@ flowchart TD
 
 ### 7.3 完整配置清点与身份边界
 
-随仓 `config/` 顶层有 21 个 JSON 文件。第7.1节按文件列出字段字典所在章节，历史月份行情的五项配置见第8.1节。数组按元素结构或具名选择器说明。`config/performance_fixture/manifest.json` 位于子目录，供 g 第4.5节的性能夹具验收使用。
+随仓 `config/` 顶层有 22 个 JSON 文件。第7.1节按文件列出字段字典所在章节，历史月份行情的五项配置见第8.1节。数组按元素结构或具名选择器说明。`config/performance_fixture/manifest.json` 位于子目录，供 g 第4.5节核对性能夹具。`fixture_id` 为夹具名称，`seed` 为整数种子。两者只标识对照输入，不控制生产采集、拟合或发布。
 
 解析是输入边界，最终消费者决定参数是否实际起作用。`runtime_loader._configuration_identity`包含合并runtime配置，但排除`sqlite_policy`和`pipeline.history_preload`；`factor_validation._strategy_contract_identity`包含完整strategy合并配置（包括描述性因子字段和关闭的公司奖励参数）。组合根再合并runtime、strategy和cost身份。改因子文义会形成新的运行配置身份，不重写旧冻结记录，也不改模型工件特征manifest身份。
 
@@ -595,6 +595,8 @@ flowchart TD
 
 ### 7.4 cache.json：数据集、容量和预算
 
+模型发布元数据由轮外观察任务每 30 秒读取，按档位和策略保留状态。共享缓存只列实际参与读写或常驻计量的 11 个数据集。行情列批次、板内参考、资格与本地草稿仍由各自业务持有，名称相同的特征或诊断不构成缓存读写。外部配置须按下表同步更新 `cache.json`，启动拒绝旧键。现有模型、样本和冻结文件无需为此更改。
+
 来源：`config/cache.json.cache_policy`；`market_policy.ParseCachePolicy`解析为不可变`CachePolicy`，`bootstrap`创建同一有界缓存，`infra/cache.py`控制容量/年龄/组字节和总池预算，具体语义失效见c第13及16.8节。启动生效，进入runtime身份；`persisted=false`表示不落盘，不代表对应业务没有正式数据库。
 
 每个`datasets.<名称>`都必须有以下八个叶子，下面逐数据集给出全部当前值。TTL和动作年龄为可空非负秒，capacity为正条数，group须存在于groups，persisted为严格布尔；cadence_task为调度任务名或null，multiplier为正倍数或null。引用cadence的两组用对应任务有效间隔作为刷新TTL，再乘3作为动作最大年龄（当前10/30秒）。缓存复用保留原source_time，TTL不授予新来源时间。
@@ -618,18 +620,8 @@ flowchart TD
 | `security_master_calendar` | `259200` | `259200` | `null` | `null` | `300` | `12000` | `"observation"` | `false` |
 | `quote_factor_inputs` | `86400` | `86400` | `null` | `null` | `60` | `12000` | `"feature_batches"` | `false` |
 | `market_cross_section` | `86400` | `86400` | `null` | `null` | `60` | `4` | `"feature_batches"` | `false` |
-| `board_cross_section` | `86400` | `86400` | `null` | `null` | `60` | `24` | `"feature_batches"` | `false` |
-| `candidate_preselection` | `86400` | `86400` | `null` | `null` | `60` | `4` | `"feature_batches"` | `false` |
-| `competition_group_mapping` | `86400` | `86400` | `null` | `null` | `60` | `2` | `"feature_batches"` | `false` |
 | `raw_deepseek_review` | `600` | `600` | `null` | `null` | `60` | `2000` | `"review"` | `false` |
 | `strategy_deepseek_review` | `600` | `600` | `null` | `null` | `60` | `2000` | `"review"` | `false` |
-| `canonical_market_snapshot` | `60` | `180` | `null` | `null` | `10` | `3` | `"canonical_snapshots"` | `false` |
-| `canonical_candidate_snapshot` | `30` | `90` | `null` | `null` | `10` | `6` | `"canonical_snapshots"` | `false` |
-| `current_quote_index` | `30` | `90` | `null` | `null` | `10` | `3` | `"canonical_snapshots"` | `false` |
-| `candidate_feature_batch` | `86400` | `86400` | `null` | `null` | `60` | `24` | `"feature_batches"` | `false` |
-| `hard_filter_batch` | `86400` | `86400` | `null` | `null` | `60` | `24` | `"feature_batches"` | `false` |
-| `board_score_batch` | `86400` | `86400` | `null` | `null` | `60` | `24` | `"local_scoring"` | `false` |
-| `global_local_draft` | `86400` | `86400` | `null` | `null` | `60` | `4` | `"local_scoring"` | `false` |
 | `deepseek_seen_codes` | `600` | `600` | `null` | `null` | `60` | `6000` | `"review"` | `false` |
 | `published_recommendation_view` | `86400` | `86400` | `null` | `null` | `60` | `72` | `"projection"` | `false` |
 | `published_date_index` | `86400` | `86400` | `null` | `null` | `60` | `3` | `"projection"` | `false` |
@@ -637,9 +629,8 @@ flowchart TD
 | cache_policy下其它叶子 | 当前值 | 中文作用/类型及范围 |
 | --- | --- | --- |
 | `groups.observation` | `276824064` | 对应组逻辑字节上限，正整数 |
-| `groups.canonical_snapshots` | `121634816` | 对应组逻辑字节上限，正整数 |
 | `groups.feature_batches` | `51380224` | 对应组逻辑字节上限，正整数 |
-| `groups.local_scoring` | `34603008` | 对应组逻辑字节上限，正整数 |
+| `unallocated_bytes` | `156237824` | 原快照及本地评分空组的 149 MiB 保持未分配，不转给其他组。四个活动组上限与未分配额度之和必须等于 `total_bytes` |
 | `groups.review` | `26214400` | 对应组逻辑字节上限，正整数 |
 | `groups.projection` | `26214400` | 对应组逻辑字节上限，正整数 |
 | `total_bytes` | `536870912` | 业务缓存逻辑总上限，正整数字节 |
@@ -723,9 +714,17 @@ Tomorrow 和 D25 的 V1 均显示已扣风险的本地分作为排序分，达�
 
 页面按策略校验当前快照。Long 使用`current`视图及`not_applicable`评分状态，读取报价与选入锚点。Tomorrow和D25校验其`frozen`字段。
 
+看板在 `dashboard.js` 之前加载 `freeze_payload.js`，由后者统一整理冻结及历史回执。正式模板直接加载分拆的样式表。公司台账的独立浏览器诊断通过 `dashboard.css` 导入共用样式，两条入口均随 wheel 交付。
+
+短线共享行情把本轮尝试结果和最后可展示报价分开。腾讯失败、新浪成功时标记降级并记录健康来源 1／2，未请求的备用源不计失败。两源都失败时保留上一有效批和原时刻，不以旧价产生新批。负缓存抑制再试期间同样不把旧价算作新采集成功。新浪分页受原并发上限约束，每个在途页独占一个连接句柄，完成后可复用，退出时等待回收。
+
+显式 TopK 报价请求直接走有界行情通道，按紧急队列、同请求合并、超时和限流处理，不用未注册的缓存键。调度器继续跳过已停用的 TopK 自动刷新。
+
 Tomorrow／D25 的日期区常驻“今天”按钮和独立历史日历图标，历史模式旁显所选日期。“今天”一键返回当前推荐视图并保留档位和策略，不依赖今日冻结记录；已在当前视图时不重复请求。历史图标打开按月日历，定位所选日期月份或上海时区本月；今天以下划线标记，历史选中日期用边框标记。所选评分档位和策略下有正式冻结记录的日期标红，点击日期只读显示该日记录。日历只标记数据库中实际存在的正式日期，不补造历史；月份切换按年月读取，不受最近31条日期目录限制。当前结果仍展示真实快照日期与年龄，不把保留的旧快照标成今日数据；Long 隐藏日期操作区。
 
 Long报价按第3章的时段合同判断有效年龄：午休扣除休市交集，同日有效收盘报价沿用至24:00；真实来源时间及诊断墙钟年龄不变。有效年龄超过scheduler配置上限时以retained展示，保留价格及source_time，并报告long_quotes_stale/long_quotes_partial；收到响应不会刷新来源年龄。年龄在本次刷新完成时按最终展示报价计算：请求失败或缺价后沿用的报价也须检查，被拒绝的较旧响应不能给较新的保留报价误加超龄标记。非交易日预览仍按PreviewContext核验前一交易日最后收盘报价，不把合法的历史预览当成实时超龄。
+
+Long 本轮请求失败或缺码时，即使旧价尚未超龄，也按股标记 `retained` 或 `missing`。失败批只累计一次 `fetch_failure_count`，部分缺失报告 `long_quotes_partial`，整批失败另报 `long_quote_unavailable`，超龄另报 `long_quotes_stale`。恢复完整报价后清除本轮降级提示，保留累计次数。Long 的采集状态不影响短线资格。
 
 本地评分沿同一资格和算术owner分别计量candidate_preparation_and_qualification、board_reference_build、candidate_policy_and_ranking及local_component_scoring，统一放入LOCAL_SCORE阶段的operation_durations。板内参考构建只使用完整合格总体，后续策略投影及排名使用与它绑定的不可变资格输入；计量不进入正式冻结身份，也不表示新增缓存或优化已启用。
 

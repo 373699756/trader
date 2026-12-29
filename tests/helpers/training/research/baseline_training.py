@@ -52,7 +52,7 @@ def _tomorrow(profile: ScoringProfileId, target: PredictionTarget) -> dict[str, 
 def _d25(profile: ScoringProfileId, target: PredictionTarget) -> dict[str, object]:
     split = BuildProductionDiagnosticDatePlan(
         _DAYS, source_cutoff=_TRAINED.date(), fit_sessions=61, early_stopping_sessions=20 if profile == "v3" else 0,
-        history_sessions=61, history_excludes_signal=profile == "v5",
+        history_sessions=251 if profile in {"v1", "v2"} else 61, history_excludes_signal=True,
     )
     validation = split.validation_dates
     evidence = D25ProbabilityAssessment(validation, validation, 240, 220, 200, 40, 1000, 200, 0.14, 0.16)

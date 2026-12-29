@@ -1,3 +1,5 @@
+"""Synthetic quotes and feature inputs shared by download, training and delivery tests."""
+
 from __future__ import annotations
 
 from datetime import datetime, timezone

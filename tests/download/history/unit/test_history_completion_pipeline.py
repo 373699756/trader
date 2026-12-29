@@ -288,8 +288,10 @@ class _SampleSink:
         assert not samples
 
 
-def _sample_state(profile, days):
-    return _SampleBuildState(
+def _sample_before_gap(profile):
+    # A complete lookback ends at T-1. Reserve T as the signal anchor, then T+1 and T+2.
+    days = tuple(date(2025, 1, 1) + timedelta(days=i) for i in range(profile.history_sessions + 3))
+    state = _SampleBuildState(
         index=_SampleSink(),
         profile=profile,
         progress=None,
@@ -298,16 +300,18 @@ def _sample_state(profile, days):
         allowed_codes=frozenset(("600001",)),
         d25_target=PredictionTarget(Strategy.D25, 100),
     )
+    for day in days[:-3]:
+        state.accept(HistoryTrainingRow("600001", day, "main", "industry", HistoryTrainingPoint(day, 10.0, 1000.0)))
+    assert not state.pending_days[-1].samples
+    signal = days[-3]
+    state.accept(HistoryTrainingRow("600001", signal, "main", "industry", HistoryTrainingPoint(signal, 10.0, 1000.0)))
+    return state, days, state.pending_days[-1].samples["600001"]
 
 
 @pytest.mark.parametrize("profile", [V2_D25_PROFILE, V3_D25_PROFILE])
 @pytest.mark.parametrize("explicit_suspension", [True, False])
 def test_unaligned_price_gap_resets_features_and_preserves_d25_positions(profile, explicit_suspension):
-    days = tuple(date(2025, 1, 1) + timedelta(days=i) for i in range(profile.history_sessions + 2))
-    state = _sample_state(profile, days)
-    for day in days[:-2]:
-        state.accept(HistoryTrainingRow("600001", day, "main", "industry", HistoryTrainingPoint(day, 10.0, 1000.0)))
-    candidate = state.pending_days[-1].samples["600001"]
+    state, days, candidate = _sample_before_gap(profile)
     if explicit_suspension:
         state.accept(HistoryTrainingRow("600001", days[-2], "main", "industry", None))
     state.accept(
@@ -320,11 +324,7 @@ def test_unaligned_price_gap_resets_features_and_preserves_d25_positions(profile
 
 @pytest.mark.parametrize("profile", [V2_D25_PROFILE, V3_D25_PROFILE])
 def test_inferred_suspension_preserves_trade_bar_features_and_d25_positions(profile):
-    days = tuple(date(2025, 1, 1) + timedelta(days=i) for i in range(profile.history_sessions + 2))
-    state = _sample_state(profile, days)
-    for day in days[:-2]:
-        state.accept(HistoryTrainingRow("600001", day, "main", "industry", HistoryTrainingPoint(day, 10.0, 1000.0)))
-    candidate = state.pending_days[-1].samples["600001"]
+    state, days, candidate = _sample_before_gap(profile)
     state.accept(
         HistoryTrainingRow(
             "600001",
@@ -338,7 +338,7 @@ def test_inferred_suspension_preserves_trade_bar_features_and_d25_positions(prof
     state.accept(
         HistoryTrainingRow("600001", days[-1], "main", "industry", HistoryTrainingPoint(days[-1], 11.0, 1000.0, raw_close_price=11.0), "complete")
     )
-    assert len(state.rolling_codes["600001"].points) == profile.history_sessions
+    assert len(state.rolling_codes["600001"].points) == profile.history_sessions + 1
     assert state.pending_days[-1].samples["600001"].trade_date == days[-1]
     assert candidate.future_d25_closes == [11.0, None, None, None]
 

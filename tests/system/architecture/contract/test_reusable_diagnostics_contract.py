@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,20 @@ REMOVED_DIAGNOSTIC_WRAPPERS = (
     ROOT / "scripts" / "runtime_migration.py",
     ROOT / "scripts" / "repack_history_partitions.py",
 )
+
+
+def test_script_inventory_has_one_owner_and_consumer_per_file() -> None:
+    root = ROOT / "scripts"
+    inventory = ReadSourceText(root / "README.md").split("## 全量文件去留与消费者清点", 1)[1].split("\n## ", 1)[0]
+    listed = []
+    for row in inventory.splitlines():
+        cells = [cell.strip() for cell in row.split("|")[1:-1]]
+        if cells and (match := re.fullmatch(r"`([^`]+\.py)`", cells[0])):
+            assert len(cells) == 4 and all(cells), cells[0]
+            listed.append(match[1])
+    assert sorted(listed) == sorted(path.relative_to(root).as_posix() for path in root.rglob("*.py"))
+
+
 def test_unified_tool_is_the_only_public_parameterized_script() -> None:
     source = ReadSourceText(UNIFIED_TOOL)
     assert len(source.splitlines()) < 40

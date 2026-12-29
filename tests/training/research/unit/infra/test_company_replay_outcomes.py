@@ -13,6 +13,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.company_replay import (
     COMPANY_REPLAY_ARMS,
     CompanyReplayDay,
+    CompanyReplayRejection,
     CompanyReplaySelection,
     EvaluateCompanyReplay,
     FallbackPrediction,
@@ -85,6 +86,20 @@ def _settle(
 
 def _paths() -> list[dict[str, object]]:
     return [_path("600001", (10.5,)), _path("600002", (10.1,)), _path("600003", (11.0,), blocked=True)]
+
+
+@pytest.mark.parametrize("first, second, net", (
+    (10.22, 10.18, 0.0), (10.21, 10.17, 0.0), (10.23, 10.18, 0.0005), (10.21, 10.18, -0.0005),
+))
+def test_rejected_seat_must_strictly_beat_20bp_after_tradable_benchmark(
+    first: float, second: float, net: float,
+) -> None:
+    paths = [_path("600001", (first,)), _path("600002", (second,)), _paths()[-1]]
+    day = _settle(_raw(_TOMORROW, paths))
+    rejected = CompanyReplaySelection("risk", (), (), (CompanyReplayRejection("600001", ("risk",)),))
+    metrics = EvaluateCompanyReplay((replace(day, selections=(_ARMS[0], rejected, *_ARMS[2:])),))
+    assert metrics.risk_effects[0].profitable_at_20bp == int(net > 0)
+    assert metrics.seats[0].mean_selected_net_excess_returns[0] == net
 
 
 def test_fallback_uses_locked_members_and_exact_closes_without_trade_or_benchmark_assumptions() -> None:

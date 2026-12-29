@@ -168,9 +168,7 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
         calendar.open_dates,
         revised_dates,
         strategy=strategy,
-        dependency_sessions=(
-            profile.history_sessions if profile.algorithm == "tcn" else profile.history_sessions - 1
-        ),
+        dependency_sessions=profile.history_sessions,
     )
     due_identity = _due_identity(
         query,
@@ -473,13 +471,10 @@ class PublishedTrainingState:
         owned_profile: ScoringProfileId,
         load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
         wall_clock: Callable[[], datetime], sqlite_policy: SQLiteIoPolicy,
-        d25_only: bool = False,
         prediction_targets: PredictionTargets | None = None,
         tomorrow_settings: TomorrowFitSettings | None = None,
         startup_inspections: StartupProfileInspections | None = None,
     ) -> None:
-        if prediction_targets is not None and not d25_only:
-            raise ValueError("training_publication_requires_current_scoring_targets")
         if (prediction_targets is None) != (tomorrow_settings is None) or (
             tomorrow_settings is not None and tomorrow_settings.profile != owned_profile
         ):
@@ -671,12 +666,19 @@ class PublishedTrainingState:
             refreshed.append(self._tomorrow_status(
                 tomorrow_identity, failure, previous.get((self._owned_profile, Strategy.TOMORROW)),
             ))
-        if cancelled():
-            return
-        updated = tuple(self._with_attempt(item) for item in refreshed)
-        if not cancelled():
-            with self._lock:
-                self._status = updated
+        self._commit_observation(refreshed, cancelled)
+
+    def _commit_observation(
+        self, refreshed: list[HeadTrainingStatus], cancelled: Callable[[], bool],
+    ) -> None:
+        updated = []
+        for item in refreshed:
+            if cancelled():
+                return
+            updated.append(self._with_attempt(item))
+        with self._lock:
+            if not cancelled():
+                self._status = tuple(updated)
 
     def _with_attempt(self, item: HeadTrainingStatus) -> HeadTrainingStatus:
         if not item.owned:
@@ -696,28 +698,22 @@ class PublishedTrainingState:
         if cancelled() or not self._initialization_lock.acquire(blocking=False):
             return
         try:
-            for profile in self._profiles():
+            refreshed = []
+            for item in self.status():
                 if cancelled():
                     return
-                identities, failure = self._read_d25(profile.profile_id, cancelled)
-                self._record_publication_observation(profile.profile_id, identities, failure, cancelled)
-            if self._owned_profile == "v1" and not cancelled():
-                identities, failure = self._read_d25("v1", cancelled)
-                self._record_publication_observation("v1", identities, failure, cancelled)
-            if self._tomorrow_target is not None and not cancelled():
-                identity, failure = self._read_tomorrow(cancelled)
-                if not cancelled():
-                    with self._lock:
-                        self._status = tuple(
-                            self._tomorrow_status(identity, failure, item.disk)
-                            if item.strategy is Strategy.TOMORROW and item.owned else item for item in self._status
-                        )
-            if not cancelled():
-                with self._lock:
-                    current = self._status
-                updated = tuple(self._with_attempt(item) for item in current)
-                with self._lock:
-                    self._status = updated
+                if item.strategy is Strategy.TOMORROW:
+                    identity, failure = self._read_tomorrow(cancelled)
+                    refreshed.append(self._tomorrow_status(identity, failure, item.disk))
+                    continue
+                identities, failure = self._read_d25(item.profile_id, cancelled)
+                disk = item.disk
+                if failure in {None, D25_PROBABILITY_TARGET_MISMATCH}:
+                    disk = next((entry for entry in identities if entry.strategy is item.strategy and (
+                        self._tomorrow_target is None or entry.probability_ready
+                    )), None)
+                refreshed.append(replace(item, disk=disk, publication_observation_failure=failure))
+            self._commit_observation(refreshed, cancelled)
         finally:
             self._initialization_lock.release()
 
@@ -768,29 +764,6 @@ class PublishedTrainingState:
             None if identity is not None else "tomorrow_probability_model_unavailable",
             loaded, True, failure,
         )
-
-    def _record_publication_observation(
-        self,
-        profile_id: ScoringProfileId,
-        identities: tuple[ModelPublicationIdentity, ...],
-        failure: str | None,
-        cancelled: Callable[[], bool],
-    ) -> None:
-        if cancelled():
-            return
-        with self._lock:
-            self._status = tuple(
-                replace(
-                    item,
-                    disk=next((identity for identity in identities if identity.strategy is item.strategy and (
-                        self._tomorrow_target is None or identity.probability_ready
-                    )), None)
-                    if failure in {None, D25_PROBABILITY_TARGET_MISMATCH} else item.disk,
-                    publication_observation_failure=failure,
-                )
-                if item.profile_id == profile_id and item.strategy in self._strategies else item
-                for item in self._status
-            )
 
     def status(self) -> tuple[HeadTrainingStatus, ...]:
         with self._lock:

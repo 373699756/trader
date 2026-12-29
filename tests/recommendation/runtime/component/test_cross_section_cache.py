@@ -199,7 +199,7 @@ def test_population_cache_is_bounded_and_budget_rejection_keeps_outputs(cache, p
     assert stats.eviction == 2
     policy = LoadRuntimeSettings(Path("config/runtime.json")).market_data.cache_policy
     groups = {**policy.groups, "feature_batches": replace(policy.groups["feature_batches"], max_bytes=1)}
-    total = sum(group.max_bytes for group in groups.values())
+    total = policy.unallocated_bytes + sum(group.max_bytes for group in groups.values())
     tiny = BoundedLruCache(
         replace(policy, groups=groups, total_bytes=total, pool_total_bytes=total + policy.runtime_reserve_bytes),
         wall_clock=lambda: NOW,

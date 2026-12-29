@@ -23,7 +23,7 @@ from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequ
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
-from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
+from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.d25.calibration import (
@@ -56,7 +56,8 @@ from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, Traini
 
 _TARGET = PredictionTarget(Strategy.D25, 100)
 _OTHER = PredictionTarget(Strategy.D25, 150)
-_CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=index) for index in range(-20, 320))
+# The longest lane needs 251 completed sessions, ten fitting dates and the 80-day diagnostic tail.
+_CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=index) for index in range(-21, 320))
 _INDUSTRY = CurrentIndustrySnapshotFixture(tuple(f"{600000 + index:06d}" for index in range(16)))
 _BINDING = D25ProbabilityBinding(
     _TARGET, BuildTrainingInputHash("a" * 64, _INDUSTRY.content_hash), "b" * 64,
@@ -294,10 +295,12 @@ def test_v1_logistic_uses_mature_close_labels_and_reloads(
 
 
 def test_v3_ranker_groups_complete_days_across_industries_and_sql_batches(tmp_path: Path) -> None:
-    contract = StandardD25Profile("v3").heads[0]
+    profile = StandardD25Profile("v3")
+    contract = profile.heads[0]
     width = len(contract.feature_positions)
-    split = BuildProductionDiagnosticDatePlan(
-        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=2, early_stopping_sessions=20, history_sessions=61,
+    split = BuildProfileDiagnosticPlan(
+        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=2,
+        algorithm=profile.algorithm, history_sessions=profile.history_sessions,
     )
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3", contract.feature_manifest.names,
@@ -329,10 +332,13 @@ def test_d25_releases_industry_arrays_before_allocating_the_next_matrix(
 ) -> None:
     from trader.training.infra import sample_index
 
-    contract = StandardD25Profile("v2").heads[0]
-    split = BuildProductionDiagnosticDatePlan(
-        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10, early_stopping_sessions=0, history_sessions=61,
+    profile = StandardD25Profile("v2")
+    contract = profile.heads[0]
+    split = BuildProfileDiagnosticPlan(
+        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10,
+        algorithm=profile.algorithm, history_sessions=profile.history_sessions,
     )
+    assert split.warmup_dates == _CALENDAR[:251] and split.fitting_dates[0] == _CALENDAR[251]
     parameters = LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, None, 63, 16, 7)
     request = D25EventFitRequest("v2", contract, split, parameters, 1, BindDiagnosticRun("v2", _BINDING))
     allocate = sample_index._empty_matrix
@@ -373,11 +379,14 @@ def test_d25_releases_industry_arrays_before_allocating_the_next_matrix(
 def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
     tmp_path: Path, profile_id: ScoringProfileId, single_class: bool,
 ) -> None:
-    contract = StandardD25Profile(profile_id).heads[0]
+    profile = StandardD25Profile(profile_id)
+    contract = profile.heads[0]
     width = len(contract.feature_positions)
-    split = BuildProductionDiagnosticDatePlan(
-        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10, early_stopping_sessions=20 if profile_id == "v3" else 0, history_sessions=61,
+    split = BuildProfileDiagnosticPlan(
+        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10,
+        algorithm=profile.algorithm, history_sessions=profile.history_sessions,
     )
+    assert len(split.warmup_dates) == (251 if profile_id == "v2" else 61)
     industry = "capco:J66货币金融服务"
     labels = (0,) * 8 + (1,) * 8
 

@@ -9,7 +9,8 @@ from numpy.typing import NDArray
 
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.study_schedule import StudyCalibrationDays
-from trader.training.infra.research.study_algorithms import FitStudyScores, StudyAlgorithmUnavailableError, StudyMatrix
+from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyMatrix
+from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 
 

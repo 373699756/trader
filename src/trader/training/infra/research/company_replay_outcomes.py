@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import math
+import sys
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -29,9 +29,9 @@ _SHANGHAI = ZoneInfo("Asia/Shanghai")
 @dataclass(frozen=True)
 class _Entry:
     qfq_close: Decimal | None
-    anchor_qfq: Decimal | None
+    anchor_qfq: Fraction | None
     tradable: bool | None
-    atr20_qfq: Decimal | None
+    atr20_qfq: Fraction | None
     raw_close: Decimal | None
     suspended: bool | None
 
@@ -51,7 +51,7 @@ class _Session:
 class _Evidence:
     entry: _Entry
     sessions: tuple[_Session, ...]
-    returns: tuple[float, ...] | None
+    returns: tuple[Fraction, ...] | None
     hit: bool | None
     close_return_pct: Fraction | None
 
@@ -350,10 +350,10 @@ def _entry(row: Mapping[str, object], day: date, signal: ReplaySignal) -> _Entry
         raise ValueError("company replay closing quote differs from the signal raw close")
     anchor = None
     if raw_anchor is not None and raw_close is not None and qfq_close is not None:
-        anchor = raw_anchor * qfq_close / raw_close
+        anchor = Fraction(raw_anchor) * Fraction(qfq_close) / Fraction(raw_close)
     atr = None
     if anchor is not None and signal.atr20_pct is not None and signal.atr20_pct > 0:
-        atr = anchor * Decimal(str(signal.atr20_pct)) / 100
+        atr = anchor * Fraction(str(signal.atr20_pct)) / 100
     return _Entry(qfq_close, anchor, None if blocked is None else not blocked, atr, raw_close, suspended)
 
 
@@ -377,11 +377,11 @@ def _session(row: Mapping[str, object], day: date) -> _Session:
 
 def _returns(
     entry: _Entry, sessions: tuple[_Session, ...], intervals: tuple[int, ...],
-) -> tuple[float, ...] | None:
+) -> tuple[Fraction, ...] | None:
     if entry.tradable is not True or entry.anchor_qfq is None:
         return None
     previous: Decimal | None = entry.qfq_close
-    result: list[float] = []
+    result: list[Fraction] = []
     for offset, session in enumerate(sessions, start=1):
         # Carry only for a positively identified inability to sell. A carried
         # valuation cannot supply a missing label, a low or a trading status.
@@ -391,8 +391,8 @@ def _returns(
             continue
         if previous is None or session.untradable is None:
             return None
-        value = float(previous / entry.anchor_qfq - 1)
-        if not math.isfinite(value):
+        value = Fraction(previous) / entry.anchor_qfq - 1
+        if abs(value) > sys.float_info.max:
             raise ValueError("company replay return out of range")
         result.append(value)
     return tuple(result)
@@ -400,8 +400,8 @@ def _returns(
 
 def _benchmark(
     observations: Mapping[str, _Evidence], codes: tuple[str, ...],
-) -> tuple[float, ...] | None:
-    members: list[tuple[float, ...]] = []
+) -> tuple[Fraction, ...] | None:
+    members: list[tuple[Fraction, ...]] = []
     for code in codes:
         record = observations[code]
         if record.entry.tradable is False:
@@ -411,12 +411,13 @@ def _benchmark(
         members.append(record.returns)
     if not members:
         return None
-    return tuple(math.fsum(value / len(members) for value in period) for period in zip(*members, strict=True))
+    # Subtract the tradable mean and costs before any rounding at the reporting boundary.
+    return tuple(sum(period, Fraction()) / len(members) for period in zip(*members, strict=True))
 
 
 def _evaluate(
     entry: _Entry, sessions: tuple[_Session, ...], target: PredictionTarget, intervals: tuple[int, ...],
-    *, returns: tuple[float, ...] | None,
+    *, returns: tuple[Fraction, ...] | None,
 ) -> _Evidence:
     first = sessions[0]
     exits = tuple(sessions[offset - 1] for offset in intervals)
@@ -439,7 +440,7 @@ def _evaluate(
     return _Evidence(entry, sessions, returns, hit, None if change is None else change * 100)
 
 
-def _adverse_move(record: _Evidence) -> Decimal | None:
+def _adverse_move(record: _Evidence) -> Fraction | None:
     entry = record.entry
     if entry.tradable is not True or entry.anchor_qfq is None:
         return None
@@ -447,7 +448,7 @@ def _adverse_move(record: _Evidence) -> Decimal | None:
     for session in record.sessions:
         if session.qfq_low is None:
             return None
-        low = min(low, session.qfq_low)
+        low = min(low, Fraction(session.qfq_low))
     return low - entry.anchor_qfq
 
 
@@ -461,7 +462,7 @@ def _severe_loss(record: _Evidence, strategy: Strategy) -> bool | None:
 
 def _outcome(
     code: str, record: _Evidence, target: PredictionTarget, intervals: tuple[int, ...],
-    benchmark: tuple[float, ...] | None,
+    benchmark: tuple[Fraction, ...] | None,
 ) -> CompanyReplayOutcome:
     exits = tuple(record.sessions[offset - 1].untradable for offset in intervals)
     excess = None

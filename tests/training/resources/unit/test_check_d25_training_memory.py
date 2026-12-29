@@ -5,9 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.training.resources import memory as check_d25_training_memory
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from trader.infra.settings import LoadRuntimeSettings
 from trader.training.infra.history.repack_training_evidence import ReadD25TrainingMemoryEvidence
+from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
 
 @pytest.mark.parametrize("change", ("timestamp", "model_values", "readback", "report"))
@@ -16,9 +17,12 @@ def test_d25_training_memory_gate_requires_matching_rebuilds_and_reports_peak_rs
 ) -> None:
     observed: list[tuple[Path, Path]] = []
     generations = []
+    project = Path(__file__).resolve().parents[4]
+    runtime = LoadRuntimeSettings(project / "config/runtime.json")
+    expected = LoadTrainingResourceSettings(project, runtime.disk_medium or "unknown").samples
 
     def train(request, *, sqlite_policy):
-        assert request.sample_settings == TrainingSampleSettingsFixture()
+        assert request.sample_settings == expected
         assert request.sample_root == tmp_path / "samples"
         assert request.expected_history_snapshot_hash == "a" * 64
         assert request.d25_target.strategy.value == "d25"

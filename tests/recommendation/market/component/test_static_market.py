@@ -85,7 +85,7 @@ def test_startup_binds_published_security_facts_before_preview_quotes_are_merged
     )
     service.initialize_published_inputs(lambda: False, model_version="fixture", config_version="fixture")
     service.prepare_preview(context)
-    merged = gateway.fetch_market(observed_at=observed)
+    merged = gateway.fetch_market(observed_at=observed).quotes
     assert len(merged) == 1
     assert merged[0].listing_date == reference.official_universe[0].listed_on
     assert merged[0].listing_age_sessions > 250

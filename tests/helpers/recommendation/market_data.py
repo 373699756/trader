@@ -36,6 +36,7 @@ from trader.infra.workers import BoundedExecutor, InjectedExecutor
 from trader.recommendation.application.pipeline.static_market.static_market_cache import StaticMarketCache
 from trader.recommendation.application.pipeline.static_market.static_pipeline import StaticMarketPipeline
 from trader.recommendation.application.ports.market_data import (
+    FullMarketQuotes,
     MarketDataDeadlineExceededError,
     MarketDataFailedError,
     MarketDataNoDataError,
@@ -553,7 +554,7 @@ class StaticGateway:
         return self._quotes
 
     def fetch_market(self, **_kwargs):
-        return self._quotes
+        return FullMarketQuotes(tuple(self._quotes))
 
     def current_quotes(self, codes):
         requested = set(codes)

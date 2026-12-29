@@ -538,7 +538,7 @@ class StudyHistory:
                 if self._observed.setdefault((day, signal_only), result.qualification) != result.qualification:
                     raise ValueError("study_daily_evidence_changed")
                 yield result
-                if lookback == 250 and offset + 1 < len(dates) and self._positions[dates[offset + 1]] == index + 1:
+                if lookback == 251 and offset + 1 < len(dates) and self._positions[dates[offset + 1]] == index + 1:
                     tails = {
                         row.code: _HistoryTail(row.history, row.turnover_history_pct, row.valuations)
                         for row in result.rows

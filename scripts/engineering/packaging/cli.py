@@ -39,7 +39,7 @@ def _verify_wheel_install(*, dist_dir: Path, runtime_config: Path, use_environme
         temporary = Path(temporary_name)
         environment = temporary / "venv"
         venv.EnvBuilder(with_pip=not use_environment_pip, system_site_packages=True).create(environment)
-        python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
         cli = environment / ("Scripts/trader-cli.exe" if os.name == "nt" else "bin/trader-cli")
         dependency_site = Path(sysconfig.get_paths()["purelib"]).resolve()
         installed_site = subprocess.run(
@@ -59,6 +59,7 @@ def _verify_wheel_install(*, dist_dir: Path, runtime_config: Path, use_environme
                 "-m",
                 "pip",
                 "install",
+                "--no-index",
                 "--disable-pip-version-check",
                 "--no-deps",
                 str(wheel),
@@ -184,16 +185,19 @@ import trader
 
 repository = Path(sys.argv[1]).resolve()
 installed = Path(trader.__file__).resolve()
-required = (
-    ("trader.web", "templates/index.html"),
-    ("trader.web", "static/dashboard.css"),
-    ("trader.web", "static/dashboard.js"),
-    ("trader.web", "static/trader-mark.svg"),
+web = repository / "src" / "trader" / "web"
+required = {"templates/index.html", "static/dashboard.css", "static/dashboard.js", "static/freeze_payload.js"}
+required.update(
+    path.relative_to(web).as_posix()
+    for path in (web / "static").rglob("*")
+    if path.is_file() and path.suffix in {".css", ".js", ".svg"}
 )
-for package, relative in required:
-    resource = resources.files(package).joinpath(relative)
-    if not resource.read_bytes():
-        raise RuntimeError(f"wheel resource is empty: {package}/{relative}")
+for relative in sorted(required):
+    content = resources.files("trader.web").joinpath(relative).read_bytes()
+    if not content or content != (web / relative).read_bytes():
+        raise RuntimeError(f"wheel resource is empty or stale: trader.web/{relative}")
+if not resources.files("trader.http_api").joinpath("py.typed").is_file():
+    raise RuntimeError("wheel is missing the HTTP API type marker")
 try:
     installed.relative_to(repository)
     outside = False

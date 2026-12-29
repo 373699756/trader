@@ -3,6 +3,7 @@
 import os
 from dataclasses import replace
 from datetime import datetime
+from threading import Event
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -14,6 +15,7 @@ from trader.infra.regular_file import ReadRegularFile
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.domain.model_publication import TrainingAttempt
 from trader.training.infra.d25 import model_document
 from trader.training.infra.d25.probability_model import (
     D25ProbabilityModelInvalidError, LoadD25ScoringProfile, PublishD25Probability, ReadD25Metadata,
@@ -123,7 +125,7 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
 
     def new_state(publications):
         return PublishedTrainingState(
-            tmp_path / "history", tmp_path, publications, owned_profile="v3", d25_only=True,
+            tmp_path / "history", tmp_path, publications, owned_profile="v3",
             prediction_targets=LoadPredictionTargets(RuntimeSettingsFixture().strategy_config_path),
             tomorrow_settings=LoadTomorrowFitSettings(RuntimeSettingsFixture().project_root, "v3"),
             maintenance_path=tmp_path / "maintenance.sqlite3", load_expectation=HistoryTrainingExpectationFixture,
@@ -208,7 +210,7 @@ def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp
         with pytest.raises(ValueError, match="training_contract_mismatch"):
             LoadTomorrowProbabilityModel(tmp_path, "v3", target, project_root=project)
     state = PublishedTrainingState(
-        tmp_path / "history", tmp_path, (loaded.publication,), owned_profile="v3", d25_only=True,
+        tmp_path / "history", tmp_path, (loaded.publication,), owned_profile="v3",
         prediction_targets=LoadPredictionTargets(RuntimeSettingsFixture().strategy_config_path),
         tomorrow_settings=LoadTomorrowFitSettings(project, "v3"),
         maintenance_path=tmp_path / "maintenance.sqlite3",
@@ -313,6 +315,28 @@ def test_model_observation_updates_restart_hint_and_preserves_loaded_identity_on
     assert tuple(item.loaded for item in withdrawn) == loaded
     assert all(item.disk is None and item.publication_observation_failure is None and item.restart_required
                for item in withdrawn)
+
+
+def test_cancel_during_attempt_read_discards_the_entire_observation(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 29, tzinfo=ZoneInfo("Asia/Shanghai"))
+    state = PublishedTrainingState(
+        tmp_path / "history", tmp_path / "models", (), maintenance_path=tmp_path / "maintenance.sqlite3",
+        owned_profile="v2", load_expectation=HistoryTrainingExpectationFixture,
+        wall_clock=lambda: now, sqlite_policy=SQLitePolicyFixture(),
+    )
+    cancelled = Event()
+    attempt = TrainingAttempt(now, None, "failed", "sample_error")
+    before = state.status()
+
+    def read_attempt(*_args):
+        cancelled.set()
+        return attempt
+
+    monkeypatch.setattr("trader.training.infra.history.history_training_due.ReadTrainingAttempt", read_attempt)
+    state.observe_publication(cancelled.is_set)
+    assert cancelled.is_set() and state.status() == before
+    state.observe_publication(lambda: False)
+    assert [item.latest_attempt for item in state.status() if item.owned] == [attempt]
 
 
 def test_startup_maintenance_cancels_between_profiles_without_publishing_partial_status(tmp_path, monkeypatch):

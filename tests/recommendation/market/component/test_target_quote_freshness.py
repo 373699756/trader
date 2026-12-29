@@ -17,7 +17,8 @@ from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.runtime.tomorrow_freezing import TomorrowFreezeClock
 from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.infra.http_contracts import HttpConnectionError, HttpTimeout
+from trader.infra.http_contracts import HttpConnectionError, HttpStatusError, HttpTimeout
+from trader.infra.workers import WorkerResourceRejectedError
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredLocal,
     ScoredProjectionInputs,
@@ -69,6 +70,8 @@ def _gateway(source_time, outcome, *, target_price="12.00", target_time=_OBSERVE
     response = {
         "empty": b"", "failure": HttpConnectionError("controlled_target_failure"),
         "timeout": HttpTimeout("controlled_target_timeout"), "missing": _tencent_payload("600002"),
+        "rate_limited": HttpStatusError(429),
+        "resource_rejected": WorkerResourceRejectedError("resource_rejected: quote worker queue full"),
         "fresh": _tencent_payload(),
         "invalid": _tencent_payload(price=target_price, source_time=target_time),
     }[outcome]
@@ -96,8 +99,22 @@ def _gateway(source_time, outcome, *, target_price="12.00", target_time=_OBSERVE
     gateway.update_reference_observations((reference,))
     # Keep the full-market quote as display/discovery input. Eligibility must
     # still use supplier time when the directed collection cannot replace it.
-    market = tuple(gateway.fetch_market())
+    market = gateway.fetch_market().quotes
     return gateway, market, tencent_session
+
+
+@pytest.mark.parametrize("reason", ("rate_limited", "resource_rejected"))
+def test_topk_rejection_retains_restricted_price_and_does_not_retry_past_circuit(reason):
+    gateway, market, session = _gateway(_OBSERVED_AT, reason)
+    retained = gateway.fetch_topk_quotes((_CODE,), observed_at=_OBSERVED_AT, force=True)
+    assert len(retained) == 1
+    assert replace(retained[0], execution_restrictions=market[0].execution_restrictions) == market[0]
+    assert "market_data_degraded" in retained[0].execution_restrictions
+    assert gateway.health().sources["tencent"].last_error_code == reason
+    assert f"tencent:{reason}" in gateway.canonical_snapshot().degraded_reasons
+    assert gateway.fetch_topk_quotes((_CODE,), observed_at=_OBSERVED_AT, force=True) == retained
+    assert len(session.calls) == 1
+    assert gateway.health().sources["tencent"].circuit_skipped_count == 1
 
 
 def _project_and_freeze(quotes, native_type, feature_factory, tmp_path):

@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 from tests.helpers.training.research.registrations import CandidateRegistrationFixture
 
+from trader.training.domain.evaluation.baseline import MeasureSeatTurnover
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
 from trader.training.domain.evaluation.selection_experiment import (
     EvaluatePairedSelectionExperiment,
@@ -626,10 +627,22 @@ def test_model_gate_moves_before_fixed_seats_but_action_and_veto_never_refill() 
     assert "688007" not in production.days[0].selected_codes
 
 
+def test_turnover_counts_adjacent_entrants_without_an_initial_position() -> None:
+    full = frozenset(_CODES[:6])
+    empty: frozenset[str] = frozenset()
+    assert MeasureSeatTurnover((full,)) == (0, None)
+    assert MeasureSeatTurnover((full, full)) == (1, 0.0)
+    assert MeasureSeatTurnover((full, empty)) == (1, 0.0)
+    assert MeasureSeatTurnover((empty, full)) == (1, 1.0)
+    assert MeasureSeatTurnover((empty, None, full)) == (0, None)
+    assert MeasureSeatTurnover((empty, full, empty)) == (2, 0.5)
+
+
 def test_empty_day_and_selected_mean_keep_distinct_denominators_and_cost_once() -> None:
     rows = tuple(replace(row, risk_eligible=False) for row in _rows())
     empty = EvaluatePairedSelectionExperiment(_specification(), rows).results[0]
     assert empty.metrics.empty_portfolio_days == 1
+    assert empty.metrics.turnover_pairs == 0 and empty.metrics.turnover is None
     assert empty.metrics.mean_six_slot_net_excess_returns == (0.0, 0.0, 0.0)
     assert empty.metrics.mean_selected_net_excess_returns == ()
     high = ProductionSelectionEvidence(True, 1.0, None)

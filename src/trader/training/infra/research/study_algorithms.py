@@ -1,4 +1,4 @@
-"""CPU-only research scores from disjoint fitting, early and blind prediction periods."""
+"""Shared study matrices, algorithm contracts, ranking pairs and CPU logistic scores."""
 
 from __future__ import annotations
 
@@ -9,18 +9,15 @@ from typing import TypeAlias
 
 import numpy as np
 from numpy.typing import NDArray
-from threadpoolctl import threadpool_limits
 
 from trader.recommendation.domain.market.factors import AverageRankPercentiles
-from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FEATURE_NAMES
-from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.research_commands import KronosEvidence
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_schedule import (
-    INTERACTION_FACTORS, INTERACTION_PAIRS, LOGISTIC_BATCH_ROWS, TCN_BATCH_ROWS,
+    INTERACTION_PAIRS, LOGISTIC_BATCH_ROWS, TCN_BATCH_ROWS,
 )
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 
@@ -29,7 +26,7 @@ Scores: TypeAlias = NDArray[np.float64]
 Check: TypeAlias = Callable[[], None]
 IndustryFitCollector: TypeAlias = Callable[[int, NDArray[np.intp], str | None], None]
 RankFitCollector: TypeAlias = Callable[[int, tuple[float, ...]], None]
-_Collector: TypeAlias = Callable[[StudyCoefficients], None]
+CoefficientCollector: TypeAlias = Callable[[StudyCoefficients], None]
 DAILY_LOGISTIC_ALGORITHMS = ("logistic_daily_zscore", "logistic_daily_percentile")
 RECENT_HALF_LIFE = 250
 MARKET_HALF_LIVES: MappingProxyType[str, int | None] = MappingProxyType({
@@ -151,51 +148,21 @@ def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str,
     raise StudyAlgorithmUnavailableError("study_profile_invalid")
 
 
-def FitStudyScores(
-    profile: ScoringProfileId, strategy: Strategy, algorithm: str,
-    fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix,
-    *, check: Check, kronos: FrozenKronosMini | None = None,
-    collect_coefficients: _Collector | None = None,
-    collect_industry: IndustryFitCollector | None = None,
-    collect_rank: RankFitCollector | None = None,
-) -> Scores:
-    """Return uncalibrated logits or rank scores in original row order. Missing coverage stays NaN."""
-    check()
-    if algorithm not in StudyAlgorithms(profile, strategy):
-        raise StudyAlgorithmUnavailableError("study_algorithm_invalid")
-    _validate_splits(profile, strategy, algorithm, fitting, early, prediction, check)
-    if algorithm == "logistic_interactions":
-        base = TOMORROW_FEATURE_NAMES if strategy is Strategy.TOMORROW else LEARNED_RANK_FEATURE_IDS
-        if (
-            fitting.features.shape[1] != len(base) + len(fitting.factor_names)
-            or not set(INTERACTION_FACTORS).issubset(fitting.factor_names)
-        ):
-            raise StudyAlgorithmUnavailableError("study_interaction_columns_missing")
-    if algorithm == "kronos_mini":
-        if kronos is None:
-            raise StudyAlgorithmUnavailableError("kronos_artifact_missing")
-        kronos.verify(int(fitting.dates[0]))
-    try:
-        with threadpool_limits(limits=1, user_api="blas"):
-            scores = _scores(
-                profile, strategy, algorithm, fitting, early, prediction, check, kronos, collect_coefficients,
-                collect_industry, collect_rank,
-            )
-    except (StudyAlgorithmUnavailableError, InterruptedError, TimeoutError):
-        raise
-    except (ImportError, OSError) as exc:
-        raise StudyAlgorithmUnavailableError("study_runtime_unavailable") from exc
-    except (ValueError, RuntimeError, FloatingPointError, np.linalg.LinAlgError) as exc:
-        raise StudyAlgorithmUnavailableError("study_fit_failed") from exc
-    check()
-    if scores.shape != (len(prediction.features),) or np.isinf(scores).any():
-        raise StudyAlgorithmUnavailableError("study_scores_invalid")
-    if strategy is Strategy.D25:
-        scores[prediction.industries < 0] = np.nan
-    return scores
+def HeadPairs(labels: NDArray[np.int8], scores: Scores) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Pair every leading positive with negatives and every displaced positive with leading negatives."""
+    top = np.argsort(-scores, kind="stable")[:6]
+    positive = np.flatnonzero(labels == 1)
+    negative = np.flatnonzero(labels == 0)
+    leading = top[labels[top] == 1]
+    contenders = top[labels[top] == 0]
+    displaced = np.setdiff1d(positive, leading, assume_unique=True)
+    return (
+        np.concatenate((np.repeat(leading, len(negative)), np.repeat(displaced, len(contenders)))).astype(np.int64),
+        np.concatenate((np.tile(negative, len(leading)), np.tile(contenders, len(displaced)))).astype(np.int64),
+    )
 
 
-def _validate_splits(
+def ValidateStudySplits(
     profile: ScoringProfileId, strategy: Strategy, algorithm: str,
     fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check,
 ) -> None:
@@ -258,7 +225,7 @@ def StudyIndustryGroups(
             collect(int(key), positions, reason)
 
 
-def _regime_groups(
+def StudyRegimeGroups(
     fitting: StudyMatrix, prediction: StudyMatrix, check: Check,
 ) -> Iterator[tuple[int, NDArray[np.intp]]]:
     for key in np.unique(prediction.regimes):
@@ -266,61 +233,6 @@ def _regime_groups(
         positions = np.flatnonzero(fitting.regimes == key)
         if _both_labels(fitting.labels[positions]):
             yield int(key), positions
-
-
-def _scores(
-    profile: ScoringProfileId, strategy: Strategy, algorithm: str,
-    fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check, kronos: FrozenKronosMini | None,
-    collect: _Collector | None,
-    collect_industry: IndustryFitCollector | None,
-    collect_rank: RankFitCollector | None,
-) -> Scores:
-    if profile == "v1" and algorithm != "logistic_experts":
-        return _logistic(algorithm, fitting, prediction.features, prediction.dates, check, collect)
-    industry_specific = UsesStudyIndustryModels(profile, strategy, algorithm)
-    if profile == "v2" and strategy is Strategy.D25:
-        from trader.training.infra.research.study_trees import D25TreeScores
-        return D25TreeScores(algorithm, fitting, prediction, check, collect_industry)
-    if algorithm == "logistic_experts":
-        output = np.full(len(prediction.regimes), np.nan, dtype=np.float64)
-        for key, selected in _regime_groups(fitting, prediction, check):
-            focus = prediction.regimes == key
-            subset = StudyMatrix(
-                fitting.features[selected], fitting.labels[selected], fitting.returns_pct[selected],
-                fitting.dates[selected], fitting.industries[selected], fitting.regimes[selected], fitting.factor_names,
-            )
-            part = _logistic(algorithm, subset, prediction.features[focus], prediction.dates[focus], check, collect)
-            if not np.isfinite(part).all():
-                raise StudyAlgorithmUnavailableError("study_scores_invalid")
-            output[focus] = part
-            del subset
-        return output
-    if profile == "v3" and algorithm != "rankglu":
-        from trader.training.infra.research.study_trees import RankScores
-        return RankScores(strategy, algorithm, fitting, early, prediction.features, check, collect_rank)
-    if profile == "v2" and algorithm not in {"lightgbm", "lightgbm_recent", "catboost"}:
-        from trader.training.infra.research.study_trees import TomorrowTreeScores
-        return TomorrowTreeScores(algorithm, fitting, early, prediction, check)
-    if profile == "v2":
-        from trader.training.infra.research.study_trees import TreeScores
-        return TreeScores(algorithm, fitting, prediction.features, check)
-    try:
-        from trader.training.infra.research.study_networks import NetworkScores
-    except (ImportError, OSError) as exc:
-        raise StudyAlgorithmUnavailableError("study_torch_unavailable") from exc
-    industries = prediction.industries if industry_specific else None
-    return NetworkScores(
-        algorithm,
-        fitting,
-        prediction.features,
-        prediction.regimes,
-        prediction.dates,
-        check,
-        kronos,
-        industries,
-        collect_industry,
-        prediction.sequences,
-    )
 
 
 def _day_slices(dates: NDArray[np.int32]) -> Iterator[slice]:
@@ -355,9 +267,9 @@ def _settled_design(design: Scores, labels: NDArray[np.int8], check: Check) -> t
     return design[:cursor], labels[settled].astype(np.float64)
 
 
-def _logistic(
+def StudyLogisticScores(
     algorithm: str, fitting: StudyMatrix, prediction: Features,
-    prediction_dates: NDArray[np.int32], check: Check, collect: _Collector | None,
+    prediction_dates: NDArray[np.int32], check: Check, collect: CoefficientCollector | None,
 ) -> Scores:
     width = fitting.features.shape[1]
     offset = width - len(fitting.factor_names)

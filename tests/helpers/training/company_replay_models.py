@@ -10,7 +10,7 @@ from pathlib import Path
 import lightgbm as lgb
 import numpy as np
 
-from tests.helpers.download.company.company_startup import _AT
+from tests.helpers.training.company_replay import REPLAY_CALENDAR
 from tests.helpers.training.configuration import TcnFittingParametersFixture, V1TrainingSettingsFixture
 from tests.helpers.training.history_training_due import BindDiagnosticRun
 from tests.helpers.training.profiles.v3.profile import TreeModelFixture
@@ -53,7 +53,7 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
     settings = LoadTomorrowFitSettings(directory, profile)
     windows = TomorrowWindows(settings)
     end = windows.fitting + windows.reserve
-    calendar = tuple(_AT.date() - timedelta(days=i) for i in reversed(range(end + 1)))
+    calendar = tuple(REPLAY_CALENDAR.previous_at.date() - timedelta(days=i) for i in reversed(range(end + 1)))
     fit, early, calibration = (
         calendar[start:stop] for start, stop in windows.partitions(end, PRODUCTION_CALIBRATION_DAYS)
     )
@@ -78,7 +78,7 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
         template, profile=profile, training_contract_hash=settings.identity, fit_settings_hash=settings.fitting_identity,
         logistic=logistic, lightgbm=tree, tcn=tcn, windows=windows, training_calendar=calendar,
         fitting_dates=fit, early_stopping_dates=early, calibration_dates=calibration, source_cutoff=calendar[-1],
-        trained_at=_AT, diagnostic=replace(
+        trained_at=REPLAY_CALENDAR.previous_at, diagnostic=replace(
             template.diagnostic, fitting_dates=diagnostic[0], early_stopping_dates=diagnostic[1],
             calibration_dates=diagnostic[2], assessment_dates=calendar[fit_end:end],
             hits=None if profile == "v1" else 0, seats=None if profile == "v1" else 1,

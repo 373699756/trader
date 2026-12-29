@@ -211,7 +211,7 @@ def _construct_samples(
             early_stopping_sessions=20,
             history_sessions=profile.history_sessions,
             recent_fit=profile.profile_id in ("v3", "v5"),
-            history_excludes_signal=profile.algorithm == "tcn",
+            history_excludes_signal=True,
         )
         path = root / f"{profile.profile_id}.sqlite3"
         started = time.perf_counter()

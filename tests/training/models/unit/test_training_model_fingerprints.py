@@ -28,7 +28,8 @@ from trader.training.infra.d25.tree import D25TreeModel
 
 
 def _tree_model(profile, tree):
-    days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(-250, 100))
+    lane = StandardD25Profile(profile)
+    days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(-lane.history_sessions, 100))
     snapshot = CurrentIndustrySnapshotFixture(("600001", "600002"), sectors=(("J66", "银行"), ("I65", "软件")))
     binding = D25ProbabilityBinding(
         PredictionTarget(Strategy.D25, 100), BuildTrainingInputHash("a" * 64, snapshot.content_hash),
@@ -39,7 +40,7 @@ def _tree_model(profile, tree):
     validation = days[-25:-5]
     fitting = days[-100:-80] + (days[-75:-55] if profile == "v3" else ())
     return D25ProbabilityModel(
-        profile, BindDiagnosticRun(profile, binding), StandardD25Profile(profile).heads[0].feature_manifest.names,
+        profile, BindDiagnosticRun(profile, binding), lane.heads[0].feature_manifest.names,
         fitting, days[-50:-30],
         ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False),
         tuple((industry, D25TreeModel(tree)) for industry in industries),

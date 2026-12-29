@@ -401,6 +401,10 @@ class DirectedCandidateQualifications:
         )
         object.__setattr__(self, "_filtered", filtered)
 
+    def evaluation(self, code: str) -> ScoredStockEvaluation:
+        """Read the exact directed decision used for model admission and ranking."""
+        return self._filtered.evaluations[code]
+
     def prediction_inputs(self, quality: tuple[FeatureSnapshot, ...]) -> tuple[FeatureSnapshot, ...]:
         """Keep the quality stage's order and the filter's normalized board."""
         evaluations = self._filtered.evaluations

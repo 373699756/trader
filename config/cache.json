@@ -1,16 +1,6 @@
 {
   "cache_policy": {
     "datasets": {
-      "model_publication_metadata": {
-        "refresh_ttl_seconds": 86400,
-        "action_max_age_seconds": 86400,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 10,
-        "capacity": 16,
-        "group": "observation",
-        "persisted": false
-      },
       "full_market_quotes": {
         "refresh_ttl_seconds": null,
         "action_max_age_seconds": null,
@@ -71,36 +61,6 @@
         "group": "feature_batches",
         "persisted": false
       },
-      "board_cross_section": {
-        "refresh_ttl_seconds": 86400,
-        "action_max_age_seconds": 86400,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 60,
-        "capacity": 24,
-        "group": "feature_batches",
-        "persisted": false
-      },
-      "candidate_preselection": {
-        "refresh_ttl_seconds": 86400,
-        "action_max_age_seconds": 86400,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 60,
-        "capacity": 4,
-        "group": "feature_batches",
-        "persisted": false
-      },
-      "competition_group_mapping": {
-        "refresh_ttl_seconds": 86400,
-        "action_max_age_seconds": 86400,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 60,
-        "capacity": 2,
-        "group": "feature_batches",
-        "persisted": false
-      },
       "raw_deepseek_review": {
         "refresh_ttl_seconds": 600,
         "action_max_age_seconds": 600,
@@ -119,76 +79,6 @@
         "negative_ttl_seconds": 60,
         "capacity": 2000,
         "group": "review",
-        "persisted": false
-      },
-      "canonical_market_snapshot": {
-        "refresh_ttl_seconds": 60,
-        "action_max_age_seconds": 180,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 10,
-        "capacity": 3,
-        "group": "canonical_snapshots",
-        "persisted": false
-      },
-      "canonical_candidate_snapshot": {
-        "refresh_ttl_seconds": 30,
-        "action_max_age_seconds": 90,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 10,
-        "capacity": 6,
-        "group": "canonical_snapshots",
-        "persisted": false
-      },
-      "current_quote_index": {
-        "refresh_ttl_seconds": 30,
-        "action_max_age_seconds": 90,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 10,
-        "capacity": 3,
-        "group": "canonical_snapshots",
-        "persisted": false
-      },
-      "candidate_feature_batch": {
-        "refresh_ttl_seconds": 86400,
-        "action_max_age_seconds": 86400,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 60,
-        "capacity": 24,
-        "group": "feature_batches",
-        "persisted": false
-      },
-      "hard_filter_batch": {
-        "refresh_ttl_seconds": 86400,
-        "action_max_age_seconds": 86400,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 60,
-        "capacity": 24,
-        "group": "feature_batches",
-        "persisted": false
-      },
-      "board_score_batch": {
-        "refresh_ttl_seconds": 86400,
-        "action_max_age_seconds": 86400,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 60,
-        "capacity": 24,
-        "group": "local_scoring",
-        "persisted": false
-      },
-      "global_local_draft": {
-        "refresh_ttl_seconds": 86400,
-        "action_max_age_seconds": 86400,
-        "cadence_task": null,
-        "action_max_age_multiplier": null,
-        "negative_ttl_seconds": 60,
-        "capacity": 4,
-        "group": "local_scoring",
         "persisted": false
       },
       "deepseek_seen_codes": {
@@ -224,12 +114,11 @@
     },
     "groups": {
       "observation": 276824064,
-      "canonical_snapshots": 121634816,
       "feature_batches": 51380224,
-      "local_scoring": 34603008,
       "review": 26214400,
       "projection": 26214400
     },
+    "unallocated_bytes": 156237824,
     "total_bytes": 536870912,
     "runtime_reserve_bytes": 8388608,
     "pool_total_bytes": 545259520,

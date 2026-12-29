@@ -189,6 +189,18 @@ LIGHTGBM_MODEL = "Lightgbm"
     assert any(item.severity == "error" for item in Audit(SourceFile("src/trader/other.py", definition)))
 
 
+def test_connection_override_name_is_reserved_for_urllib3_pool() -> None:
+    path = "src/trader/infra/http_transport.py"
+    declaration = b"class _IPv4FirstPool:\n    ConnectionCls = object\n"
+    findings = Audit(SourceFile(path, declaration))
+    assert [(item.rule, item.severity) for item in findings] == [("NAME008", "review")]
+    for other in (
+        SourceFile("src/trader/other.py", declaration),
+        SourceFile(path, declaration.replace(b"_IPv4FirstPool", b"OtherPool")),
+    ):
+        assert any(item.rule == "NAME008" and item.severity == "error" for item in Audit(other))
+
+
 def test_naming_audit_distinguishes_scopes_and_keeps_common_abbreviations() -> None:
     source = SourceFile("tests/example.py", b"""from concurrent.futures import TimeoutError as FutureTimeoutError
 Row = tuple[str, int]

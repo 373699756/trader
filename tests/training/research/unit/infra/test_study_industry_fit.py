@@ -19,8 +19,9 @@ from trader.training.domain.evaluation.study_schedule import StudyCandidate, Stu
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research import study_fit, study_trees
 from trader.training.infra.research.study_algorithms import (
-    MARKET_RECENCY_ALGORITHMS, FitStudyScores, StudyAlgorithms, StudyIndustryGroups, StudyMatrix, UsesStudyIndustryModels,
+    MARKET_RECENCY_ALGORITHMS, StudyAlgorithms, StudyIndustryGroups, StudyMatrix, UsesStudyIndustryModels,
 )
+from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research.study_features import StudyFeatureRow, StudyPopulation
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory

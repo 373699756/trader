@@ -151,6 +151,7 @@ def _measure(
         assert report["initial_gaps"] == {"supplier_marked_suspended": 1}
         assert report["prefix_dates"] == (20 if fault == "seed_limit" else 2)
     (day,) = cast(list[dict[str, object]], report["daily"])
+    assert report["short_listing_rows"] == cast(dict[str, int], day["removed"])["rows"]
     return day
 
 

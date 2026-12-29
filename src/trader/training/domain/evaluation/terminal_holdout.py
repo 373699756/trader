@@ -14,7 +14,7 @@ from typing import Literal
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.market.factors import RoundScore
-from trader.training.domain.evaluation.baseline import PopulationSpearman, ReturnNdcgAtSix
+from trader.training.domain.evaluation.baseline import MeasureSeatTurnover, PopulationSpearman, ReturnNdcgAtSix
 from trader.training.domain.evaluation.constrained_oracle import ConstrainedOraclePolicy
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
 from trader.recommendation.domain.scoring.profile_identity import (
@@ -1128,14 +1128,10 @@ def _empty_metrics() -> TerminalHoldoutMetrics:
 
 
 def _turnover(sets: list[frozenset[str]]) -> float:
-    if not sets:
-        return 0.0
-    previous: frozenset[str] = frozenset()
-    values: list[float] = []
-    for current in sets:
-        values.append(len(current - previous) / 6.0)
-        previous = current
-    return _mean(tuple(values))
+    _, turnover = MeasureSeatTurnover(sets)
+    if turnover is None:
+        raise ValueError("terminal turnover requires adjacent observations")
+    return turnover
 
 
 def _mean(values: tuple[float, ...]) -> float:

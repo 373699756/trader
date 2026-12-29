@@ -228,7 +228,7 @@ def test_nonfinite_unused_input_preserves_original_calculation_and_raw_prices_re
 def test_shared_budget_rejection_calculates_without_allocating_another_cache():
     policy = LoadRuntimeSettings(Path("config/runtime.json")).market_data.cache_policy
     groups = {**policy.groups, "feature_batches": replace(policy.groups["feature_batches"], max_bytes=1)}
-    total = sum(group.max_bytes for group in groups.values())
+    total = sum(group.max_bytes for group in groups.values()) + policy.unallocated_bytes
     tiny = BoundedLruCache(
         replace(policy, groups=groups, total_bytes=total, pool_total_bytes=total + policy.runtime_reserve_bytes),
         wall_clock=lambda: NOW,

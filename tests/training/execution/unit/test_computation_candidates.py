@@ -146,7 +146,7 @@ def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_pa
         history_sessions=profile.history_sessions,
         early_stopping_sessions=20,
         recent_fit=profile.profile_id in ("v3", "v5"),
-        history_excludes_signal=profile.algorithm == "tcn",
+        history_excludes_signal=True,
     )
     results = []
     for label in ("baseline", "combined"):

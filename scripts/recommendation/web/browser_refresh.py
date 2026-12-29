@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure production scheduler-to-SSE-to-Firefox DOM refresh intervals with deterministic quotes."""
+"""Measure local snapshot, freeze event and Firefox paint latency with deterministic publications."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from typing import Any, Literal, Protocol
 
 from werkzeug.serving import WSGIRequestHandler, make_server
 
-from scripts.core.reporting import EmitReport
+from scripts.core.reporting import EmitReport, SummarizeLatencyMs
 from scripts.recommendation.web.browser_session import ChromeSession
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 
@@ -253,6 +253,9 @@ class _NoopResearchRuntime:
 
 
 class _Sealing:
+    def retry_pending_restores(self, trade_date: date) -> tuple[Strategy, ...]:
+        return ()
+
     def freeze(self, strategy: Strategy, at: datetime, current: object) -> bool:
         raise AssertionError(f"unexpected freeze during interval measurement: {strategy.value}:{at}:{current}")
 
@@ -304,7 +307,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _validate(args: argparse.Namespace) -> datetime:
-    if args.duration_seconds <= 0.0:
+    if not math.isfinite(args.duration_seconds) or args.duration_seconds <= 0.0:
         raise ValueError("--duration-seconds must be positive")
     if args.minimum_updates < 1:
         raise ValueError("--minimum-updates must be positive")
@@ -371,7 +374,7 @@ def _publish_freeze_replacement(
     events: UnifiedFreezeEventStream,
     strategy: Strategy,
     observed_at: datetime,
-) -> None:
+) -> tuple[str, float, str]:
     current = index.snapshot(strategy).current
     if not isinstance(current, ScoredFreeze):
         raise RuntimeError("measurement freeze parent is unavailable")
@@ -409,7 +412,13 @@ def _publish_freeze_replacement(
     published = index.publish_scored(replacement, overlay, expected_version=current.version)
     if not published.accepted or published.event is None:
         raise RuntimeError(f"cannot publish measurement freeze patch: {published.reason}")
+    started = time.monotonic()
     events.publish_committed(published.event)
+    elapsed_ms = (time.monotonic() - started) * 1000
+    quote = replacement.items[0].quote
+    if quote is None or quote.price is None:
+        raise RuntimeError("measurement price is missing")
+    return replacement.version, elapsed_ms, f"{quote.price:.2f}"
 
 
 def _free_port() -> int:
@@ -505,6 +514,12 @@ def _numeric_field(record: dict[str, object], field: str) -> float:
     return float(value)
 
 
+def _budget_result(samples: list[float], limit: float) -> dict[str, object]:
+    summary = SummarizeLatencyMs(samples, precision=None)
+    p95 = summary["p95_ms"]
+    return {"summary": summary, "budget_ms": limit, "passed": p95 is not None and p95 <= limit}
+
+
 def _run(
     args: argparse.Namespace,
     simulated_start: datetime,
@@ -523,7 +538,9 @@ def _run(
         _seed(index, strategy, simulated_start - timedelta(seconds=1), code)
     market_refresh = _RecordingMarketRefresh()
     events = UnifiedFreezeEventStream(history_size=64, client_queue_size=16, subscriber_limit=4)
-    measurement_started = 0.0
+    published_prices: list[str] = []
+    publication_ms: list[float] = []
+    api_ms: list[float] = []
 
     runtime_settings = LoadRuntimeSettings(args.runtime_config)
     cadence = CadencePlanner(
@@ -601,6 +618,7 @@ def _run(
     driver: subprocess.Popen[bytes] | None = None
     session_id: str | None = None
     supervisor_started = False
+    cleanup_failures: list[str] = []
     browser_records: list[dict[str, object]] = []
     diagnostics: dict[str, object] = {}
     try:
@@ -636,22 +654,22 @@ def _run(
             f'document.querySelector(".strategy-tab[data-strategy={target_strategy.value}]").click(); return true;',
         )
         code = target_codes[target_strategy]
-        price_cell_index = 2 if target_strategy is Strategy.LONG else 3
         _wait(
             lambda: bool(
-                _execute(base, f"return document.querySelector('#table-body tr[data-code=\"{code}\"]') !== null;")
+                _execute(base, f"""return document.querySelector('#table-body tr[data-code="{code}"] [data-field="price"]') !== null;""")
             )
         )
+        _wait(lambda: events.status().subscriber_count > 0)
         _execute(
             base,
             f"""
             window.__intervalRecords = [];
-            const initialRow = document.querySelector('#table-body tr[data-code="{code}"]');
-            window.__intervalLast = initialRow.cells[{price_cell_index}].textContent.trim();
+            const selector = '#table-body tr[data-code="{code}"] [data-field="price"]';
+            window.__intervalLast = document.querySelector(selector).textContent.trim();
             window.__intervalObserver = new MutationObserver(() => {{
-              const row = document.querySelector('#table-body tr[data-code="{code}"]');
-              if (!row) return;
-              const price = row.cells[{price_cell_index}].textContent.trim();
+              const cell = document.querySelector(selector);
+              if (!cell) return;
+              const price = cell.textContent.trim();
               if (price === window.__intervalLast) return;
               window.__intervalLast = price;
               window.__intervalRecords.push({{epochMs: Date.now(), perfMs: performance.now(), price}});
@@ -662,11 +680,32 @@ def _run(
         )
         clock.start()
         measurement_started = time.monotonic()
-        _publish_freeze_replacement(index, events, target_strategy, clock.now())
         if not supervisor.start():
             raise RuntimeError("runtime supervisor did not start")
         supervisor_started = True
-        time.sleep(args.duration_seconds)
+        # The scheduler records refresh attempts separately. Only this isolated
+        # fixture publishes prices. Never present their timing as production cadence.
+        deadline = measurement_started + args.duration_seconds
+        url = f"http://127.0.0.1:{app_port}/api/freezes/{target_strategy.value}/current"
+        while time.monotonic() < deadline:
+            iteration = time.monotonic()
+            version, elapsed, price = _publish_freeze_replacement(index, events, target_strategy, clock.now())
+            published_prices.append(price)
+            publication_ms.append(elapsed)
+            requested = time.monotonic()
+            snapshot = _request_json(url, timeout=5.0)
+            api_ms.append((time.monotonic() - requested) * 1000)
+            if snapshot.get("freeze_version") != version or snapshot.get("strategy") != target_strategy.value:
+                raise RuntimeError("snapshot does not match the published freeze")
+            time.sleep(max(0.0, min(deadline, iteration + 1.0) - time.monotonic()))
+        # The final mutation may precede its animation frame, particularly
+        # when the requested interval ends in a fractional second.
+        _wait(
+            lambda: bool(_execute(
+                base, f"return window.TraderDashboardDiagnostics.snapshot().patchToPaint.sample_count >= {len(published_prices)};",
+            )),
+            timeout_seconds=2.0,
+        )
         raw_records = _execute(base, "return window.__intervalRecords;")
         raw_diagnostics = _execute(base, "return window.TraderDashboardDiagnostics.snapshot();")
         if isinstance(raw_records, list):
@@ -676,14 +715,16 @@ def _run(
     finally:
         try:
             if supervisor_started:
-                supervisor.stop(ShutdownDeadline.start(5.0))
+                shutdown = supervisor.stop(ShutdownDeadline.start(5.0))
+                if not shutdown.completed or shutdown.forced:
+                    cleanup_failures.append("supervisor_shutdown")
         finally:
             try:
                 if session_id is not None:
                     try:
-                        _request_json(f"http://127.0.0.1:{driver_port}/session/{session_id}", method="DELETE")
+                        _request_json(f"http://127.0.0.1:{driver_port}/session/{session_id}", method="DELETE", timeout=5.0)
                     except (OSError, RuntimeError):
-                        pass
+                        cleanup_failures.append("webdriver_session")
             finally:
                 try:
                     if driver is not None:
@@ -691,6 +732,7 @@ def _run(
                         try:
                             driver.wait(timeout=5.0)
                         except subprocess.TimeoutExpired:
+                            cleanup_failures.append("driver_timeout")
                             driver.kill()
                             driver.wait(timeout=5.0)
                 finally:
@@ -699,21 +741,19 @@ def _run(
                     server.server_close()
                     if server_started:
                         server_thread.join(timeout=5.0)
+                        if server_thread.is_alive():
+                            cleanup_failures.append("web_server_thread")
 
     refresh_calls = market_refresh.snapshot()
-    # The current scheduler does not publish overlays from scored cycles.
-    # Keep this legacy diagnostic's empty measurements explicit.
-    overlay_events: list[dict[str, object]] = []
+    limits = runtime_settings.performance_budgets.latency_p95_ms
+    snapshot_api = _budget_result(api_ms, limits["snapshot_api"])
+    sse_publish = _budget_result(publication_ms, limits["sse_publish"])
     target_refreshes = [
         _numeric_field(call, "wall") for call in refresh_calls if call["strategy"] == target_strategy.value
     ]
-    target_events = [
-        _numeric_field(event, "wall") for event in overlay_events if event["strategy"] == target_strategy.value
-    ]
-    browser_epochs = [_numeric_field(record, "epochMs") for record in browser_records]
+    browser_times = [_numeric_field(record, "perfMs") for record in browser_records]
     refresh_intervals = _intervals(target_refreshes)
-    event_intervals = _intervals(target_events)
-    browser_intervals = _intervals(browser_epochs, divisor=1000.0)
+    browser_intervals = _intervals(browser_times, divisor=1000.0)
     browser_summary = _interval_summary(browser_intervals)
     observed_maximum = browser_summary["maximum_seconds"]
     retention_margin = (
@@ -727,12 +767,15 @@ def _run(
         isinstance(patch_p95, (int, float))
         and not isinstance(patch_p95, bool)
         and float(patch_p95) <= patch_to_paint_budget_ms
+        and patch_latency.get("sample_count") == len(published_prices)
+        and diagnostics.get("patchToPaintDroppedSamples") == 0
     )
     recommendation_patches = diagnostics.get("recommendationPatchesApplied")
     direct_freeze_patch_passed = (
         isinstance(recommendation_patches, int)
         and not isinstance(recommendation_patches, bool)
-        and recommendation_patches >= 1
+        and recommendation_patches == len(published_prices)
+        and [record.get("price") for record in browser_records] == published_prices
         and diagnostics.get("resyncRequests") == 0
     )
     passed = (
@@ -743,9 +786,14 @@ def _run(
         and retention_margin > 0
         and patch_latency_passed
         and direct_freeze_patch_passed
+        and snapshot_api["passed"] is True
+        and sse_publish["passed"] is True
+        and not cleanup_failures
     )
     return {
         "passed": passed,
+        "fixture": True,
+        "cleanup_failures": cleanup_failures,
         "strategy": target_strategy.value,
         "simulated_start": simulated_start.isoformat(),
         "duration_seconds": args.duration_seconds,
@@ -754,11 +802,9 @@ def _run(
             "intervals_seconds": refresh_intervals,
             "summary": _interval_summary(refresh_intervals),
         },
-        "sse_overlay": {
-            "timestamps_seconds": [round(value - measurement_started, 3) for value in target_events],
-            "intervals_seconds": event_intervals,
-            "summary": _interval_summary(event_intervals),
-        },
+        "fixture_publications": len(published_prices),
+        "sse_publish": sse_publish,
+        "snapshot_api": snapshot_api,
         "browser_dom": {
             "records": browser_records,
             "intervals_seconds": browser_intervals,
@@ -901,9 +947,17 @@ def _live_browser(url: str) -> dict[str, object]:
                   let codes = rows.map(r => r.dataset.code);
                   const expected = (current.items || []).map(item => item.code);
                   let visitedGroups = 0;
-                  let longQuotes = true;
+                  const pricesMatch = (row, quote) => {
+                    const price = quote?.price;
+                    const cell = row.querySelector('[data-field="price"]');
+                    return typeof price === 'number' && Number.isFinite(price) && price > 0
+                      && cell?.firstChild?.textContent.trim() === price.toLocaleString('zh-CN',
+                        {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                  };
+                  let quotesMatch = rows.every((row, index) => pricesMatch(row, current.items?.[index]?.quote));
+                  let retained = 0;
                   if (strategy === 'long') {
-                    longQuotes = expected.length > 0 && current.coverage?.available_quote_count === expected.length;
+                    quotesMatch = expected.length > 0 && current.coverage?.available_quote_count === expected.length;
                     const byCode = new Map((current.items || []).map(item => [item.code, item]));
                     const visited = new Set();
                     for (const scope of document.querySelectorAll('#long-scope-tabs button[data-scope]')) {
@@ -913,17 +967,19 @@ def _live_browser(url: str) -> dict[str, object]:
                       for (const group of groups) {
                         const button = Array.from(document.querySelectorAll('#long-industry-tabs button[data-group]'))
                           .find(item => item.dataset.group === group.key);
-                        if (!button) { longQuotes = false; continue; }
+                        if (!button) { quotesMatch = false; continue; }
                         button.click();
                         visitedGroups += 1;
                         const visible = Array.from(document.querySelectorAll('#table-body tr[data-code]'));
-                        longQuotes = longQuotes && JSON.stringify(visible.map(row => row.dataset.code).sort())
+                        quotesMatch = quotesMatch && JSON.stringify(visible.map(row => row.dataset.code).sort())
                           === JSON.stringify([...group.codes].sort());
                         for (const row of visible) {
-                          const price = byCode.get(row.dataset.code)?.quote?.price;
-                          longQuotes = longQuotes && typeof price === 'number'
-                            && row.children[2]?.textContent.trim() === price.toLocaleString('zh-CN',
-                              {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                          const quote = byCode.get(row.dataset.code)?.quote;
+                          const label = row.querySelector('[data-field="price"] .stock-code');
+                          const isRetained = quote?.status === 'retained';
+                          if (isRetained && !visited.has(row.dataset.code)) retained += 1;
+                          quotesMatch = quotesMatch && pricesMatch(row, quote)
+                            && (label?.textContent.trim() === '保留行情') === isRetained;
                           visited.add(row.dataset.code);
                         }
                       }
@@ -935,7 +991,7 @@ def _live_browser(url: str) -> dict[str, object]:
                     : JSON.stringify(codes) === JSON.stringify(expected);
                   return {profile, strategy, status: current.status, rows: codes.length,
                     expected_rows: expected.length, matched: sameCodes,
-                    quotes_complete: longQuotes,
+                    quotes_complete: quotesMatch, retained_quotes: retained,
                     visited_groups: visitedGroups,
                     available_quote_count: current.coverage?.available_quote_count ?? null,
                     publication: document.querySelector('#publication-status')?.textContent,
@@ -949,10 +1005,12 @@ def _live_browser(url: str) -> dict[str, object]:
                 time.sleep(0.1)
             if isinstance(result, dict):
                 result["requested_view_matched"] = result.get("profile") == profile and result.get("strategy") == strategy
+                result["nonempty"] = type(result.get("rows")) is int and result["rows"] > 0
             results.append(result)
         passed = all(isinstance(row, dict) and row.get("matched") and row.get("browser_errors") == 0
                      and row.get("stream") == "实时" and row.get("requested_view_matched")
-                     and row.get("status") == "ready" and row.get("quotes_complete") for row in results)
+                     and row.get("status") == "ready" and row.get("quotes_complete") and row.get("nonempty")
+                     for row in results)
         return { "passed": passed,
                 "summary": {"fixture": False, "browser": browser_name, "profiles": profiles, "strategies": results}}
 

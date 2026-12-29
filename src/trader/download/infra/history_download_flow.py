@@ -144,7 +144,9 @@ class HistoryDownloadFlow:
         repair = HistoryPriceRepair(
             resources.configuration.history_root, sqlite_policy=self._sqlite_policy,
         )
-        allowed_codes = frozenset(item.code for item in resources.context.universe)
+        # The immutable supplier context already guarantees one security per code.
+        self._securities = {item.code: item for item in resources.context.universe}
+        allowed_codes = frozenset(self._securities)
         self._baostock_codes = repair.source_codes("baostock") & allowed_codes
         self._tencent_codes = repair.source_codes("tencent") & allowed_codes
         self._recheck_codes = repair.recheck_due(self._baostock_codes, resources.context.calendar.open_dates)
@@ -194,7 +196,10 @@ class HistoryDownloadFlow:
         return result
 
     def _security(self, code: str) -> ListedSecurity:
-        return next(item for item in self._resources.context.universe if item.code == code)
+        try:
+            return self._securities[code]
+        except KeyError:
+            raise StopIteration from None
 
     def _prepare(self, result: _TencentResult) -> HistoryPriceResult:
         task, window = result.task, result.window

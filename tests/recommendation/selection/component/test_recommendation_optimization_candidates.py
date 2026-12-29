@@ -11,7 +11,7 @@ import pytest
 from tests.helpers.recommendation.market_data import BuildHistoryBars
 from tests.helpers.download.company.company_score_ledger import BuildCompanyFacts
 from tests.helpers.recommendation.runtime.recommendation_boundaries import BuildRecommendationFeatures, BuildRuntimePolicy
-from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _verified_feature
+from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT
 from trader.infra.cache import BoundedLruCache
 from trader.recommendation.domain.market.history_metrics import BuildHistoryContext
 from trader.infra.settings import LoadRuntimeSettings
@@ -104,7 +104,7 @@ def test_scoring_reuse_coalesces_and_budget_rejection_keeps_full_result(scoring_
 
 
 def test_directed_ranking_matches_for_complete_and_reference_only_sections(application_feature_factory):
-    population = BuildRecommendationFeatures(application_feature_factory)[:100]
+    population = BuildRecommendationFeatures(application_feature_factory, prefixes=("600",))
     selected = replace(population[2], quote=replace(population[2].quote, speed=1.25))
     options = ScoredSelectionOptions(evaluated_at=EVALUATED_AT, max_age_seconds=30.0, candidate_features=(selected,))
     filtered = FilterFeatureCandidates(
@@ -269,10 +269,7 @@ def test_frozen_population_replays_risk_inputs_and_preserves_qualified_denominat
     application_feature_factory, risk_field, risk_state,
 ):
     policy = BuildRuntimePolicy()
-    original = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for index in range(40)
-    )
+    original = BuildRecommendationFeatures(application_feature_factory, prefixes=("600",), per_board=40)
     value = policy.hard_filter.structured_risk_thresholds[risk_field] + 1.0 if risk_state == "positive" else (
         None if risk_state == "unknown" else 0.0
     )
@@ -320,10 +317,7 @@ def test_frozen_population_replays_risk_inputs_and_preserves_qualified_denominat
 
 def test_frozen_population_keeps_candidate_supplement_and_review_risk_separate(application_feature_factory):
     policy = BuildRuntimePolicy()
-    original = tuple(
-        _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for index in range(40)
-    )
+    original = BuildRecommendationFeatures(application_feature_factory, prefixes=("600",), per_board=40)
     identity = ScoredSelectionIdentity(EVALUATED_AT.date(), "batch", "epoch")
     qualifications = FilterFeatureCandidates(
         original,

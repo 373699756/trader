@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _verified_feature
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import (
@@ -52,11 +53,16 @@ from trader.recommendation.domain.selection.scored_selection import FilteredCand
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 
 
-def BuildRecommendationFeatures(factory: Callable[[str, datetime], FeatureSnapshot]) -> tuple[FeatureSnapshot, ...]:
+def BuildRecommendationFeatures(
+    factory: Callable[[str, datetime], FeatureSnapshot],
+    *,
+    prefixes: tuple[str, ...] = ("600", "300", "688"),
+    per_board: int = 100,
+) -> tuple[FeatureSnapshot, ...]:
     return tuple(
-        _verified_feature(factory(f"{prefix}{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
-        for prefix in ("600", "300", "688")
-        for index in range(100)
+        _verified_feature(factory(code, EVALUATED_AT - timedelta(seconds=10)))
+        for prefix in prefixes
+        for code in SyntheticBoardCodes(per_board, prefix=prefix)
     )
 
 

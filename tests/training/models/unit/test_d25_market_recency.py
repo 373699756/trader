@@ -29,7 +29,8 @@ from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research import study_fit
-from trader.training.infra.research.study_algorithms import FitStudyScores, StudyMatrix
+from trader.training.infra.research.study_algorithms import StudyMatrix
+from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research.study_features import StudyFeatureRow, StudyPopulation
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
@@ -159,7 +160,7 @@ def test_market_folds_share_read_only_blind_scores_and_forbid_new_industries(mon
     computed: list[date] = []
 
     def days(dates: tuple[date, ...], *, lookback: int) -> Iterator[StudyDay]:
-        assert lookback == 250
+        assert lookback == 251
         for day in dates:
             point = HistoryTrainingPoint(day, 100, 100)
             rows = tuple(StudySecurity(
@@ -199,7 +200,7 @@ def test_market_folds_share_read_only_blind_scores_and_forbid_new_industries(mon
     runner.run_market_folds(tuple((s, family) for s in splits), Mock(), observations.append, consume)
     union = sorted(set(splits[0].dates + splits[1].dates))
     assert [item.trade_date for item in observations] == computed == union
-    source.days.assert_called_once_with(tuple(union), lookback=250)
+    source.days.assert_called_once_with(tuple(union), lookback=251)
     assert matrices[0] is matrices[1] and matrices[2] is matrices[3] and matrices[0] is not matrices[2]
     report = json.loads(json.dumps(_period_report(period, arms, "test", Mock()), allow_nan=False))
     pair = report["paired"]["lightgbm_recent_market"]

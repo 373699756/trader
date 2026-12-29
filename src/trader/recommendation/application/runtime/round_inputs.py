@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Generic, TypeVar
 
+from trader.recommendation.application.ports.market_data import FullMarketQuotes
 from trader.recommendation.domain.market.history_metrics import DailyBar, HistoryContext
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.price_basis import HistoryPriceBasis
@@ -102,7 +103,7 @@ class RoundFactors:
 class RoundInputs:
     def __init__(self, profiles: tuple[str, ...], remaining: Callable[[], float]) -> None:
         self._remaining = remaining
-        self.market = RoundCollection[tuple[MarketQuote, ...]](profiles, remaining)
+        self.market = RoundCollection[FullMarketQuotes](profiles, remaining)
         self.candidates = RoundCollection[tuple[MarketQuote, ...]](profiles, remaining)
         self.minutes = RoundCollection[IntradayRefreshResult](profiles, remaining)
         self.factors = RoundFactors() if len(profiles) > 1 else None

@@ -17,6 +17,7 @@ import pytest
 from scripts.core.catalog import SelectionArguments
 from scripts.core.cli import Main as ToolsMain
 from scripts.download.history import history_publication_audit as audit
+from scripts.download.history.price_audit_sources import PriceAuditBudget, PriceAuditInterruptedError
 from scripts.download.history.qfq_sqlite import AuditQfqPriceFields
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
@@ -50,7 +51,7 @@ def _edit(path: Path, sql: str, arguments: tuple[object, ...] = ()) -> None:
 
 def _history_report(root: Path, checkpoint: Path | None = None):
     return audit.AuditHistoryPriceFields(
-        root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint,
+        root, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30), checkpoint=checkpoint,
     )["summary"]["field_audit"]
 
 
@@ -190,7 +191,7 @@ def test_no_wal_metadata_read_does_not_create_its_own_source_drift(tmp_path):
 def test_history_scan_does_not_substitute_manifest_row_count(tmp_path, monkeypatch):
     root = tmp_path / "history"
     _seed_history(root)
-    plan = audit._history_plan(root, audit.PriceAuditBudget(30), SQLitePolicyFixture())
+    plan = audit._history_plan(root, PriceAuditBudget(30), SQLitePolicyFixture())
     declared = replace(plan, units=tuple(replace(unit, declared_rows=23) for unit in plan.units))
     monkeypatch.setattr(audit, "_history_plan", lambda *_args: declared)
 
@@ -296,7 +297,7 @@ def test_history_closed_date_observation_is_invalid_only_inside_published_window
 def test_history_observations_are_extracted_once_not_queried_per_revision(tmp_path, monkeypatch):
     root = tmp_path / "history"
     _seed_history(root)
-    original = audit.PriceAuditBudget.connection
+    original = PriceAuditBudget.connection
     statements: list[str] = []
     opened: list[SQLiteConnection] = []
 
@@ -313,7 +314,7 @@ def test_history_observations_are_extracted_once_not_queried_per_revision(tmp_pa
             connection.observe_statements(statements.append)
             yield connection
 
-    monkeypatch.setattr(audit.PriceAuditBudget, "connection", traced)
+    monkeypatch.setattr(PriceAuditBudget, "connection", traced)
     monkeypatch.setattr(audit, "SQLiteSession", session)
     fields = _history_report(root)
     observation_queries = [statement for statement in statements if "FROM daily_price_observation" in statement]
@@ -366,13 +367,13 @@ def test_checkpoint_rejects_changed_configuration_bytes(tmp_path):
     configuration.parent.mkdir()
     configuration.write_text('{"sample":1}', encoding="utf-8")
     checkpoint = tmp_path / "checkpoint.json"
-    first = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint, configuration=(configuration,))
+    first = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30), checkpoint=checkpoint, configuration=(configuration,))
     assert first["summary"]["field_audit"]["complete"] is True
     saved = json.loads(checkpoint.read_text())
     assert "schema_version" not in saved
     configuration.write_text('{"sample":2}', encoding="utf-8")
 
-    changed = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint, configuration=(configuration,))
+    changed = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30), checkpoint=checkpoint, configuration=(configuration,))
 
     assert changed["summary"]["field_audit"]["failure"] == "price_audit_checkpoint_fingerprint_mismatch"
 
@@ -396,7 +397,7 @@ def test_expired_budget_checks_before_missing_source_and_preserves_partial_repor
     unit = audit.PriceAuditUnit("missing", tmp_path / "missing.sqlite3", (1,), (audit.PriceAuditSecurity("600001", 0, None),))
     plan = audit.PriceAuditPlan("fixture", (unit,), ((unit.path, False),))
     ticks = iter((0.0, 2.0))
-    fields = audit.AuditPriceFields(plan, budget=audit.PriceAuditBudget(1, clock=lambda: next(ticks)), sqlite_policy=SQLitePolicyFixture())
+    fields = audit.AuditPriceFields(plan, budget=PriceAuditBudget(1, clock=lambda: next(ticks)), sqlite_policy=SQLitePolicyFixture())
     assert fields["complete"] is False and fields["failure"] == "price_audit_budget_exhausted"
     assert not unit.path.exists()
 
@@ -415,7 +416,7 @@ def test_cancellation_keeps_completed_unit_and_never_checkpoints_partial_unit(tm
         budget.check()
 
     monkeypatch.setattr(audit, "_scan_unit", interrupt)
-    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
+    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
     fields = report["summary"]["field_audit"]
     assert fields["complete"] is False and fields["failure"] == "price_audit_cancelled"
     assert fields["actual_selected_rows"] == 6 and fields["completed_units"] == 0
@@ -440,7 +441,7 @@ def test_cancelled_second_year_resumes_only_after_completed_first_year(tmp_path,
         original(scan, budget, policy)
 
     monkeypatch.setattr(audit, "_scan_unit", interrupt)
-    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
+    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
     partial = report["summary"]["field_audit"]
     assert partial["complete"] is False and partial["completed_units"] == 1
     assert len(json.loads(checkpoint.read_text())["completed_units"]) == 1
@@ -461,10 +462,10 @@ def test_sql_progress_cancels_only_this_audits_interruption(tmp_path):
         calls += 1
         return calls > 1
 
-    budget = audit.PriceAuditBudget(30, cancelled=cancelled)
-    with pytest.raises(audit.PriceAuditInterruptedError, match="cancelled"), budget.connection(path, SQLitePolicyFixture()) as connection:
+    budget = PriceAuditBudget(30, cancelled=cancelled)
+    with pytest.raises(PriceAuditInterruptedError, match="cancelled"), budget.connection(path, SQLitePolicyFixture()) as connection:
         connection.run("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000000) SELECT sum(x) FROM n").fetchone()
-    with pytest.raises(sqlite3.OperationalError, match="no such column"), audit.PriceAuditBudget(30).connection(path, SQLitePolicyFixture()) as connection:
+    with pytest.raises(sqlite3.OperationalError, match="no such column"), PriceAuditBudget(30).connection(path, SQLitePolicyFixture()) as connection:
         connection.run("SELECT missing_column FROM fixture")
 
 
@@ -477,8 +478,8 @@ def test_expected_stock_bitmaps_obey_same_cancellation_budget(tmp_path):
         calls += 1
         return calls > 1
 
-    with pytest.raises(audit.PriceAuditInterruptedError, match="cancelled"):
-        audit._UnitScan(unit, audit.PriceAuditBudget(30, cancelled=cancelled))
+    with pytest.raises(PriceAuditInterruptedError, match="cancelled"):
+        audit._UnitScan(unit, PriceAuditBudget(30, cancelled=cancelled))
     assert calls == 2
 
 
@@ -508,7 +509,7 @@ def test_checkpoint_encoding_and_fsync_check_same_cancellation_budget(tmp_path, 
             stopped = True
 
         monkeypatch.setattr(audit.os, "fsync", fsync)
-    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
+    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
     fields = report["summary"]["field_audit"]
     assert fields["complete"] is False and fields["failure"] == "price_audit_cancelled"
     assert fields["completed_units"] == 1 and fields["actual_selected_rows"] == 6
@@ -517,7 +518,7 @@ def test_checkpoint_encoding_and_fsync_check_same_cancellation_budget(tmp_path, 
 
 def test_qfq_scan_validates_both_binding_hashes_and_fields(tmp_path):
     path, reference = _seed_qfq(tmp_path)
-    report = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30))
+    report = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30))
     fields = report["summary"]["field_audit"]
     assert report["status"] == "passed" and fields["complete"] is True
     assert fields["actual_selected_rows"] == 251 + 61
@@ -542,7 +543,7 @@ def test_qfq_commit_between_metadata_and_sha_cannot_borrow_new_file_proof(tmp_pa
         return original(plan, configuration, budget, policy)
 
     monkeypatch.setattr(audit, "_proofs", committed)
-    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
+    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30))["summary"]["field_audit"]
     assert fields["complete"] is False and fields["failure"] == "price_audit_metadata_source_changed"
     assert fields["actual_selected_rows"] == 0
 
@@ -556,7 +557,7 @@ def test_qfq_binding_digest_includes_unexpected_closed_day_without_counting_cove
         connection.run("INSERT INTO daily_price VALUES(" + ",".join("?" for _ in extra) + ")", extra)
     SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()).publish_file()
 
-    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
+    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30))["summary"]["field_audit"]
 
     assert fields["status"] == "failed" and fields["complete"] is True
     assert fields["unexpected_calendar_stock_days"] == 1
@@ -578,7 +579,7 @@ def test_qfq_missing_dates_keep_confirmed_inferred_and_unexplained_separate(tmp_
         ))
     SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()).publish_file()
 
-    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
+    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=PriceAuditBudget(30))["summary"]["field_audit"]
 
     assert fields["confirmed_nontrading_days"] == 2
     assert fields["inferred_nontrading_days"] == 2

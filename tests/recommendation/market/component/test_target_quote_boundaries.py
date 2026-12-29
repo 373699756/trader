@@ -9,8 +9,15 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from tests.helpers.recommendation.market_data import NOW, StaticMarketClient, BuildMarketQuote
+from tests.helpers.recommendation.market_data import (
+    FEATURE_WEIGHT_POLICY, LONG_POLICY, MARKET_REGIME_POLICY, NEWS_POLICY, NOW, TAIL_POLICY,
+    FeatureBuilder, StaticMarketClient, BuildMarketQuote, BuildMarketService,
+)
+from tests.helpers.recommendation.runtime.long_runtime import BuildLongRuntime
+from trader.recommendation.application.ports.long import LongRefreshRequest
+from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 
 
@@ -50,6 +57,41 @@ def _gateway(
     )
     gateway.fetch_market(observed_at=NOW, force=True)
     return gateway
+
+
+def test_long_gateway_failure_is_retained_before_expiry_and_recovers_by_code() -> None:
+    def quotes(seconds: int) -> tuple[MarketQuote, ...]:
+        at = NOW + timedelta(seconds=seconds)
+        return tuple(
+            replace(BuildMarketQuote(code), source="tencent", source_time=at, received_time=at,
+                    data_version=f"target:{seconds}")
+            for code in ("600001", "600002", "600003")
+        )
+
+    target = _TargetReplies((quotes(0), RuntimeError("offline"), quotes(31)[:1], quotes(32)))
+    current = NOW
+    gateway = _gateway(quotes(0)[0], target, lambda: current)
+    service = BuildMarketService(
+        gateway, None,
+        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+        wall_clock=lambda: current,
+    )
+    runtime, index = BuildLongRuntime(service, completed_at=ShanghaiNow(NOW))
+    for seconds, failures, live in ((0, 0, 3), (5, 1, 0), (31, 2, 1), (32, 2, 3)):
+        current = ShanghaiNow(NOW) + timedelta(seconds=seconds)
+        runtime._execute(LongRefreshRequest(current, "morning_main", force=True))
+        projection = index.snapshot(Strategy.LONG).current
+        assert projection is not None
+        status = runtime.status()
+        assert (status.live_count, status.retained_count, status.fetch_failure_count) == (live, 3 - live, failures)
+        assert status.last_error_code == {0: "long_quote_unavailable", 1: "long_quotes_partial", 3: ""}[live]
+        assert ("long_quote_unavailable" in projection.degraded_reasons) is (live == 0)
+        assert ("long_quotes_partial" in projection.degraded_reasons) is (live < 3)
+        assert ("long_quotes_stale" in projection.degraded_reasons) is (seconds == 31)
+        for position, item in enumerate(projection.items):
+            assert item.quote_status == ("live" if position < live else "retained")
+            assert item.source_time == (current if position < live else NOW)
+        assert all("market_data_degraded" not in q.execution_restrictions for q in gateway.current_quotes(runtime.codes))
 
 
 @pytest.mark.parametrize("outcome", ("future", "stale", "empty"))
@@ -107,9 +149,10 @@ def test_long_failure_preserves_same_code_short_quote_and_later_same_identity_ca
     assert "market_data_degraded" not in baseline[0].execution_restrictions
     current_time[0] = failed_at
 
-    retained = tuple(gateway.fetch_long_quotes((quote.code,), observed_at=failed_at, force=True))
+    result = gateway.fetch_long_quotes((quote.code,), observed_at=failed_at, force=True)
 
-    assert retained == baseline
+    assert result.quotes == baseline
+    assert result.failed_codes == {quote.code}
     assert tuple(gateway.current_quotes((quote.code,))) == baseline
     snapshot = gateway.canonical_snapshot()
     assert snapshot is not None and snapshot.quotes == baseline

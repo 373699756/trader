@@ -5,6 +5,7 @@ from datetime import datetime
 from itertools import count
 from zoneinfo import ZoneInfo
 from trader.recommendation.application.long_runtime import LongRuntime, LongRuntimeDependencies
+from trader.recommendation.application.ports.market_data import LongQuoteReaderPort, TargetedQuotes
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.domain.publication.long_groups import LongGroupDefinition, LongWatchItemDefinition
 from trader.recommendation.domain.publication.preview import PreviewContext
@@ -27,11 +28,11 @@ class LongQuotes:
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
-        return response
+        return TargetedQuotes(tuple(feature.quote for feature in response))
 
 
 def BuildLongRuntime(
-    quotes: LongQuotes,
+    quotes: LongQuoteReaderPort,
     *,
     completed_at: datetime = NOW,
     enabled: bool = True,

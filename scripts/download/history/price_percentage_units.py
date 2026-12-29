@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from scripts.download.history.history_publication_audit import (
+from scripts.download.history.price_audit_sources import (
     CapturePriceAuditSources,
     PriceAuditBudget,
     PriceAuditInterruptedError,

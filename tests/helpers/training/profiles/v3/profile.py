@@ -36,7 +36,7 @@ def TreeModelFixture(profile: TrainedProfileContract) -> D25ProbabilityModel:
         num_boost_round=2,
     )
     snapshot = CurrentIndustrySnapshotFixture(("600001",))
-    days = tuple(date(2026, 5, 1) + timedelta(days=offset) for offset in range(-250, 100))
+    days = tuple(date(2026, 5, 1) + timedelta(days=offset) for offset in range(-251, 100))
     validation = days[-25:-5]
     binding = D25ProbabilityBinding(
         D25_TARGET, BuildTrainingInputHash("a" * 64, snapshot.content_hash), "9" * 64,

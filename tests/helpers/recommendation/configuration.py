@@ -44,6 +44,16 @@ def StrategySettingsFixture() -> StrategySettings:
     return LoadStrategySettings(PROJECT_ROOT / "config/strategy.json")
 
 
+def SyntheticBoardCodes(count: int, *, prefix: str = "600") -> tuple[str, ...]:
+    """Generate a full test population without colliding with the configured exclusions."""
+    blocked = frozenset(StrategySettingsFixture().hard_filters.blacklist_codes)
+    candidates = (f"{prefix}{i:03d}" for i in range(1000))
+    codes = tuple(code for code in candidates if code not in blocked)
+    if not 0 <= count <= len(codes):
+        raise ValueError("synthetic board population exceeds available codes")
+    return codes[:count]
+
+
 def CompanyScoringPolicyFixture(
     *, policy: CompanyScoringPolicy | None = None, **changes: Unpack[_CompanyScoringChanges],
 ) -> CompanyScoringPolicy:

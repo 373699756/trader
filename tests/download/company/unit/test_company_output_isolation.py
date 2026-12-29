@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from scripts.download.company.cli import BuildParser, ParseOptions
 from scripts.download.company.commands import BuildCommands
 from scripts.download.company.options import CompanyOptions
 from scripts.download.company.output_paths import RequireIsolatedReplay
@@ -43,3 +44,24 @@ def test_independent_replay_is_only_validated_without_creating_it(tmp_path: Path
     replay = tmp_path / "diagnostic" / "replay"
     RequireIsolatedReplay(replay, (tmp_path / "product", tmp_path / "current"))
     assert not replay.exists()
+
+
+@pytest.mark.parametrize("existing", ("directory", "symlink"))
+def test_public_ocr_replay_rejects_used_paths_before_dispatch(tmp_path: Path, monkeypatch, existing: str) -> None:
+    import trader.infra.settings
+
+    runtime = SimpleNamespace(project_root=tmp_path / "project", runtime_dir=tmp_path / "runtime",
+        data_paths=SimpleNamespace(root=tmp_path / "data"))
+    monkeypatch.setattr(trader.infra.settings, "LoadRuntimeSettings", lambda config: runtime)
+    directory = tmp_path / "audit"
+    if existing == "directory":
+        directory.mkdir()
+    else:
+        directory.symlink_to(tmp_path / "missing", target_is_directory=True)
+    options = CompanyOptions("company-resume", company_replay_directory=directory, company_ocr_audit=True)
+    args = BuildParser("company-resume").parse_args(("--company-ocr-audit", "--company-replay-directory", str(directory)))
+    with pytest.raises(ValueError, match="company_ocr_audit_directory_exists"):
+        ParseOptions(args)
+    with pytest.raises(ValueError, match="company_ocr_audit_directory_exists"):
+        BuildCommands(options)
+    assert not (tmp_path / "missing").exists()

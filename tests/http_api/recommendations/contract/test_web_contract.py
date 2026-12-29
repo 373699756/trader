@@ -969,6 +969,31 @@ def test_event_cursor_bounds_resync_and_release_subscription(via_header: bool, r
     assert stream.status().subscriber_count == 0
 
 
+def test_sse_slow_subscriber_resyncs_once_and_releases_capacity() -> None:
+    _, queries, _ = BuildWebApp()
+    stream = UnifiedFreezeEventStream(client_queue_size=1, subscriber_limit=1)
+    client = CreateApp(services=UnifiedWebServices(queries, stream, lambda: {})).test_client()
+    with client.get("/api/events", buffered=False) as slow:
+        events = iter(slow.response)
+        assert next(events) == b": connected\n\n"
+        with client.get("/api/events", buffered=False) as refused:
+            assert refused.status_code == 503
+            assert refused.get_json()["error"]["code"] == "stream_capacity"
+        stream.publish_resync("cursor_gap")
+        stream.publish_resync("cursor_gap")
+        assert stream.status().slow_subscriber_drops == 1
+        assert stream.status().subscriber_count == 0
+        event = next(events).decode()
+        assert event.startswith("id: 2\nevent: resync_required\n")
+        assert json.loads(event.split("data: ", 1)[1])["reason"] == "slow_subscriber"
+        with pytest.raises(StopIteration):
+            next(events)
+    with client.get("/api/events", headers={"Last-Event-ID": "2"}, buffered=False) as resumed:
+        assert resumed.status_code == 200
+        assert stream.status().subscriber_count == 1
+    assert stream.status().subscriber_count == 0
+
+
 def test_sse_head_and_unstarted_response_release_subscriber_capacity() -> None:
     from trader.http_api.freeze_sse import FreezeEventResponse
 

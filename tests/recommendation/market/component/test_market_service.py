@@ -3,6 +3,7 @@ from __future__ import annotations
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from unittest.mock import Mock
 
@@ -56,11 +57,72 @@ from trader.recommendation.application.pipeline.freeze_publish.event_stream impo
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.ports.market_data import MarketDataPendingError
+from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputCancelled, RoundInputs
+from trader.recommendation.domain.evidence.pipeline import SourceHealthState
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
+from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.web import CreateApp
+
+
+def test_shared_profiles_keep_the_previous_market_cut_on_failure_and_recover() -> None:
+    profiles = ("v1", "v2", "v3", "v5")
+    current = NOW
+    quote = replace(BuildMarketQuote(), source="tencent")
+    fallback = replace(quote, source="sina", source_time=NOW + timedelta(seconds=1),
+                       received_time=NOW + timedelta(seconds=1), data_version="backup")
+    restored = replace(quote, source_time=NOW + timedelta(seconds=33),
+                       received_time=NOW + timedelta(seconds=33), data_version="restored")
+    primary = SequenceMarketClient(((quote,), RuntimeError(), RuntimeError(), RuntimeError(), (restored,)))
+    backup = SequenceMarketClient(((fallback,), RuntimeError(), RuntimeError()))
+    gateway = MarketDataGateway(
+        primary, backup, StaticTencentClient(()), minimum_market_rows=1,
+        circuit_breaker_failures=5, circuit_breaker_seconds=60, wall_clock=lambda: current,
+    )
+    reference = PreparedFixture(NOW)
+    services = {
+        profile: BuildMarketService(
+            gateway, CountingHistoryClient(BuildHistoryBars()),
+            FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+            published_references=PublishedReferences(
+                lambda: reference, lambda: reference.identity, lambda _: (), max_age_seconds=86400,
+            ),
+            wall_clock=lambda: current,
+        )
+        for profile in profiles
+    }
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        previous = {}
+        for seconds in (0, 1, 5, 32, 33):
+            current = NOW + timedelta(seconds=seconds)
+            deadline = time.monotonic() + 5.0
+            inputs = RoundInputs(profiles, lambda: deadline - time.monotonic())
+            futures = [
+                pool.submit(
+                    services[profile].fetch_market_feature_batch, current,
+                    force=True, round_inputs=ProfileRoundInputs(profile, inputs),
+                )
+                for profile in profiles
+            ]
+            if seconds in (5, 32):
+                errors = [future.exception(timeout=5) for future in futures]
+                assert sum(isinstance(error, MarketDataUnavailableError) for error in errors) == 1
+                assert sum(isinstance(error, RoundInputCancelled) for error in errors) == 3
+                assert all(service.quotes.market_features() is previous[profile] for profile, service in services.items())
+                continue
+            batches = [future.result(timeout=5) for future in futures]
+            for batch in batches:
+                health = batch.dynamic_stage.snapshot.source_health
+                assert batch.used_fallback is (seconds == 1)
+                assert health.state is (SourceHealthState.DEGRADED if seconds == 1 else SourceHealthState.READY)
+                assert health.source_count == (2 if seconds == 1 else 1)
+                assert health.healthy_source_count == 1
+                assert batch.raw_quotes[0].source_time == current
+            previous = {profile: service.quotes.market_features() for profile, service in services.items()}
+    assert (primary.calls, backup.calls) == (5, 3)
 
 
 def test_status_exposes_cold_market_source_failures_safely_and_clears_on_success() -> None:
@@ -284,7 +346,7 @@ def test_long_quote_circuit_does_not_open_candidate_quote_circuit() -> None:
         wall_clock=lambda: NOW,
     )
 
-    assert gateway.fetch_long_quotes(("600001",), observed_at=NOW) == ()
+    assert gateway.fetch_long_quotes(("600001",), observed_at=NOW).quotes == ()
     fetched = gateway.fetch_candidates(("600001",), observed_at=NOW)
 
     assert fetched[0].code == "600001"
@@ -314,8 +376,8 @@ def test_long_quotes_bypass_shared_cache_for_each_realtime_refresh() -> None:
         wall_clock=lambda: NOW,
     )
 
-    first = gateway.fetch_long_quotes(("600001",), observed_at=NOW)
-    second = gateway.fetch_long_quotes(("600001",), observed_at=NOW)
+    first = gateway.fetch_long_quotes(("600001",), observed_at=NOW).quotes
+    second = gateway.fetch_long_quotes(("600001",), observed_at=NOW).quotes
 
     assert first[0].code == "600001"
     assert second[0].code == "600001"
@@ -349,20 +411,18 @@ def test_final_refresh_bypasses_fresh_cache_but_remains_single_flight() -> None:
         wall_clock=lambda: final_at,
     )
     eastmoney.release.set()
-    assert gateway.fetch_market(observed_at=final_at)
+    assert gateway.fetch_market(observed_at=final_at).quotes
     eastmoney.release.clear()
     eastmoney.started.clear()
     results: list[tuple[MarketQuote, ...]] = []
     threads = [
         threading.Thread(
             target=lambda: results.append(
-                tuple(
-                    gateway.fetch_market(
-                        observed_at=final_at,
-                        force=True,
-                        deadline=AFTERNOON,
-                    )
-                )
+                gateway.fetch_market(
+                    observed_at=final_at,
+                    force=True,
+                    deadline=AFTERNOON,
+                ).quotes
             )
         )
         for _ in range(2)

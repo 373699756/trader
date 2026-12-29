@@ -13,7 +13,10 @@ from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.domain.company_events import CompanyDataState, CompanyEventStatus, CompanyEvidenceLink, CompanyReviewReason, CompanyRiskType
+from trader.download.domain.company_events import (
+    CompanyDataState, CompanyEventStatus, CompanyEvidenceLink, CompanyPositiveStatus, CompanyReviewReason,
+    CompanyRiskType, ContractMeasurements,
+)
 from trader.download.domain.company_evidence import CompanyDocumentExtraction, Disclosure
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.infra.company_announcement_window import ReadCompanyAnnouncementWindow
@@ -298,6 +301,124 @@ def test_guarantee_release_requires_an_effective_same_case_statement(
         assert (fact.announcement_state is CompanyDataState.COMPLETE) is resolved
         if not resolved:
             assert any(reason.reason_code == "conclusion_unverified" for reason in fact.review_reasons)
+        assert _prepare(runtime, reader) == fact and not physical
+
+
+@pytest.mark.parametrize("backfill", (False, True))
+@pytest.mark.parametrize(("kind", "title", "statement", "resolved"), (
+    (CompanyRiskType.FORCED_DELISTING, "申请撤销退市决定", "申请撤销退市决定，已被驳回", False),
+    (CompanyRiskType.FORCED_DELISTING, "撤销退市决定", "收到证券交易所通知，决定撤销退市决定", True),
+    (CompanyRiskType.FORCED_DELISTING, "撤销退市决定", "收到证券交易所决定，撤销退市决定", True),
+    (CompanyRiskType.FUND_OCCUPATION, "资金占用预计年底全部归还", "资金占用预计年底全部归还", False),
+    (CompanyRiskType.FUND_OCCUPATION, "资金占用全部归还", "资金占用已全部归还", True),
+))
+def test_sustained_risk_needs_completed_same_case_closure(
+    tmp_path: Path, kind: CompanyRiskType, title: str, statement: str, resolved: bool, backfill: bool,
+) -> None:
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+
+    def commit_risk(number: int) -> None:
+        if kind is CompanyRiskType.FORCED_DELISTING:
+            notice = "关于收到强制退市决定的公告"
+            finding = f"本公司收到证券交易所强制退市决定〔2026〕{number}号。"
+        else:
+            notice = "关于收到资金占用行政处罚决定书的公告"
+            finding = f"本公司收到证监会行政处罚决定书〔2026〕{number}号，认定本公司资金占用。"
+        CommitAnnouncement(runtime, f"证券代码：600001 公告编号：2026-0{number}\n{finding}" + DISCLOSURE_DETAIL,
+            key=f"12000000{number}", title=notice, days=2)
+
+    with transport:
+        _seed(runtime, reader)
+        _directory(runtime)
+        commit_risk(13)
+        if not backfill:
+            commit_risk(12)
+        assert all(IsCompanyRiskEffective(event, _CUTOFF) for event in _prepare(runtime, reader).risk_events)
+        decision = CommitAnnouncement(runtime,
+            f"证券代码：600001 公告编号：2026-014\n本公司就〔2026〕12号事项{statement}。" + DISCLOSURE_DETAIL,
+            key="1200000014", title=f"关于{title}的公告")
+        if backfill:
+            assert _prepare(runtime, reader).risk_events[0].status is CompanyEventStatus.ONGOING
+            commit_risk(12)
+        fact = _prepare(runtime, reader)
+        risks = {event.case_id: event for event in fact.risk_events}
+        assert len(risks) == len(fact.risk_events) == 2
+        assert IsCompanyRiskEffective(risks["〔2026〕13号"], _CUTOFF)
+        risk = risks["〔2026〕12号"]
+        assert risk.risk_type is kind and IsCompanyRiskEffective(risk, _CUTOFF) is not resolved
+        assert (fact.announcement_state is CompanyDataState.COMPLETE) is resolved
+        if resolved:
+            assert risk.resolved_at == decision.published_at
+            assert risk.evidence_ids == ("1200000012", decision.identity)
+        else:
+            assert risk.evidence_ids == ("1200000012",)
+            assert any(reason.evidence_id == decision.identity and reason.reason_code == "conclusion_unverified"
+                       for reason in fact.review_reasons)
+        assert _prepare(runtime, reader) == fact and not physical
+
+
+@pytest.mark.parametrize(("effect", "binding"), (
+    ("尚未生效", False), ("仍未生效", False), ("不具备法律约束力", False), ("已生效", True),
+))
+def test_contract_effect_and_measurements_reach_publication_independently(
+    tmp_path: Path, effect: str, binding: bool,
+) -> None:
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+    with transport:
+        _seed(runtime, reader)
+        _directory(runtime)
+        body = (
+            f"证券代码：600001 公告编号：2026-012\n本公司已签订正式合同。本合同{effect}。"
+            "合同总金额为人民币2000万元（不含税）。2025年度经审计的营业收入为人民币10000万元（不含税）。"
+            "2025年年度报告于2026年4月20日披露。"
+        )
+        CommitAnnouncement(runtime, body + DISCLOSURE_DETAIL, key="1200000012", title="关于签订重大合同的公告", days=2)
+        fact = _prepare(runtime, reader)
+        event, = fact.positive_events
+        assert isinstance(event.measurements, ContractMeasurements)
+        assert event.measurements.amount_to_revenue_pct == 20 and event.measurements.binding_confirmed is binding
+        assert event.status is (CompanyPositiveStatus.IMPLEMENTING if binding else CompanyPositiveStatus.PLANNED)
+        assert event.positive_level == (3 if binding else 0)
+        assert bool(event.level_milestones) is binding
+        assert bool(fact.review_reasons) is not binding
+        assert _prepare(runtime, reader) == fact and not physical
+
+
+@pytest.mark.parametrize("backfill", (True, False))
+def test_saved_contract_link_cannot_override_explicit_nonbinding_statement(tmp_path: Path, backfill: bool) -> None:
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+
+    def commit_plan() -> None:
+        CommitAnnouncement(runtime, "证券代码：600001 公告编号：2026-012\n关于签订重大合同的公告。"
+                           "本公司拟签订正式合同，双方正在确认具体条款。" + DISCLOSURE_DETAIL,
+                           key="1200000012", title="关于签订重大合同的公告", days=2)
+
+    with transport:
+        _seed(runtime, reader)
+        _directory(runtime)
+        if not backfill:
+            commit_plan()
+            _prepare(runtime, reader)
+        CommitAnnouncement(runtime,
+            "证券代码：600001 公告编号：2026-013\n本公司就公告编号：2026-012披露进展，已签订正式合同。"
+            "本合同仍未生效。合同金额为人民币2000万元（不含税）。" + DISCLOSURE_DETAIL,
+            key="1200000013", title="关于签订重大合同的进展公告")
+        if backfill:
+            assert any(reason.reason_code == "progress_unlinked" for reason in _prepare(runtime, reader).review_reasons)
+            commit_plan()
+        with SQLiteSession(runtime.material.path, sqlite_policy=SQLitePolicyFixture()) as raw:
+            payload = raw.run("SELECT payload FROM document_link_candidates WHERE source_key='1200000013'").require_one()[0]
+            link = DecodeCompanyLink(payload)
+            assert link.positive is not None and isinstance(link.positive.measurements, ContractMeasurements)
+            stale = replace(link.positive, status=CompanyPositiveStatus.IMPLEMENTING,
+                            measurements=replace(link.positive.measurements, binding_confirmed=True))
+            raw.run("UPDATE document_link_candidates SET payload=? WHERE source_key='1200000013'",
+                    (EncodeCompanyLink(replace(link, positive=stale)),))
+        fact = _prepare(runtime, reader)
+        event, = fact.positive_events
+        assert event.evidence_ids == ("1200000012", "1200000013")
+        assert isinstance(event.measurements, ContractMeasurements) and not event.measurements.binding_confirmed
+        assert event.status is CompanyPositiveStatus.PLANNED and event.positive_level == 0
         assert _prepare(runtime, reader) == fact and not physical
 
 

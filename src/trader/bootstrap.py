@@ -74,6 +74,7 @@ from trader.recommendation.infra.settings.loading import (
 )
 from trader.entrypoints.configuration_report import ValidatedConfiguration
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
+from trader.infra.settings.models import ExecutorSettings, PriorityExecutorSettings
 from trader.infra.disk_probe import DiskProbe
 from trader.infra.disk_runtime import ConfigureDisk
 from trader.infra.disk_types import DiskMedium
@@ -706,7 +707,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     model_publications = PublishedTrainingState(
         paths.history, paths.models, loaded_publications,
         maintenance_path=paths.training_maintenance, owned_profile=profile_id, wall_clock=ShanghaiClock(now).now,
-        sqlite_policy=sqlite_policy, d25_only=True, prediction_targets=targets,
+        sqlite_policy=sqlite_policy, prediction_targets=targets,
         tomorrow_settings=TomorrowFitSettings(
             profile_id, training_settings.fit_dates,
             training_settings if isinstance(training_settings, V1TrainingSettings) else training_settings.fitting,
@@ -1044,16 +1045,27 @@ def _build_scheduler(
     )
 
 
+def _runtime_executor(settings: ExecutorSettings | PriorityExecutorSettings, name: str) -> BoundedExecutor:
+    """Translate the scheduler limits once, including reserved urgent workers."""
+    if isinstance(settings, PriorityExecutorSettings):
+        urgent = settings.urgent_workers
+        workers = settings.normal_workers + urgent
+    else:
+        urgent = 0
+        workers = settings.workers
+    return BoundedExecutor(
+        worker_count=workers,
+        urgent_worker_count=urgent,
+        queue_capacity=settings.queue_capacity,
+        thread_name_prefix=name,
+    )
+
+
 def _build_worker_context(
     settings: RuntimeSettings, latency: LatencyWaterfall, shared: RuntimeWorkerResources | None = None
 ) -> RuntimeWorkerResources:
     executors = settings.pipeline.executors
-    control_pool = BoundedExecutor(
-        worker_count=executors.control.normal_workers + executors.control.urgent_workers,
-        urgent_worker_count=executors.control.urgent_workers,
-        queue_capacity=executors.control.queue_capacity,
-        thread_name_prefix="trader-control",
-    )
+    control_pool = _runtime_executor(executors.control, "trader-control")
     if shared is not None:
         return replace(shared, control_pool=control_pool)
     company_pool = BoundedExecutor(
@@ -1061,28 +1073,11 @@ def _build_worker_context(
         queue_capacity=1,
         thread_name_prefix="company-exclusions",
     )
-    data_pool = BoundedExecutor(
-        worker_count=executors.source_data.normal_workers + executors.source_data.urgent_workers,
-        urgent_worker_count=executors.source_data.urgent_workers,
-        queue_capacity=executors.source_data.queue_capacity,
-        thread_name_prefix="source-data",
-    )
+    data_pool = _runtime_executor(executors.source_data, "source-data")
     source_lanes = SourceLaneScheduler(data_pool, latency=latency)
-    quote_pool = BoundedExecutor(
-        worker_count=executors.candidate_quotes.workers,
-        queue_capacity=executors.candidate_quotes.queue_capacity,
-        thread_name_prefix="candidate-quotes",
-    )
-    market_quote_pool = BoundedExecutor(
-        worker_count=executors.market_quotes.workers,
-        queue_capacity=executors.market_quotes.queue_capacity,
-        thread_name_prefix="market-quotes",
-    )
-    minute_pool = BoundedExecutor(
-        worker_count=executors.intraday_minutes.workers,
-        queue_capacity=executors.intraday_minutes.queue_capacity,
-        thread_name_prefix="intraday-minutes",
-    )
+    quote_pool = _runtime_executor(executors.candidate_quotes, "candidate-quotes")
+    market_quote_pool = _runtime_executor(executors.market_quotes, "market-quotes")
+    minute_pool = _runtime_executor(executors.intraday_minutes, "intraday-minutes")
     market_cache: BoundedLruCache[object] = BoundedLruCache(
         settings.market_data.cache_policy, cadence_seconds=settings.pipeline.cadence_seconds, wall_clock=_utc_now
     )

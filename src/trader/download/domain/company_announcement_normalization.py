@@ -7,7 +7,7 @@ from trader.download.domain.company_announcement_numbers import ExtractCompanyAn
 from trader.download.domain.company_event_extraction import (
     CompanyDocumentRiskRelevant, CompanyLinkCandidate, ExtractCompanyEvents, ExtractCompanyLinkCandidate, ResolveCompanyLinks,
 )
-from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyReviewReason
+from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyPositiveType, CompanyReviewReason
 from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput
 from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts, FinalizeCompanyFacts, NormalizeCompanyReviewReasons
 from trader.download.domain.company_risk_closure import IsCompanyInvestigationRevision
@@ -39,15 +39,19 @@ def IsCompanyRiskRevision(title: str, text: str = "") -> bool:
     return IsCompanyInvestigationRevision(compact, "".join(text.split()))
 
 
-def RecheckCompanyRiskLink(
+def IsCompanyContractLink(candidate: CompanyLinkCandidate) -> bool:
+    return candidate.positive is not None and candidate.positive.event_type is CompanyPositiveType.OPERATING_CONTRACT
+
+
+def RecheckCompanyEventLink(
     candidate: CompanyLinkCandidate, document: CompanyDocument, cutoff: datetime, policy: CompanyEventPolicy,
 ) -> CompanyLinkCandidate:
-    """Preserve validated references, but never import stale closure decisions from a saved link."""
+    """Keep validated references. Derive risk closure and contract effect from the retained text."""
     current = ExtractCompanyLinkCandidate(document, cutoff, policy)
     if (current is None or current.evidence_id != candidate.evidence_id or current.subject is not candidate.subject
         or current.published_at != candidate.published_at or current.cases != candidate.cases):
-        return replace(candidate, closures=())
-    return replace(candidate, closures=current.closures)
+        return replace(candidate, closures=(), positive=None)
+    return replace(candidate, closures=current.closures, positive=current.positive, cancellation=current.cancellation)
 
 
 def NormalizeCompanyAnnouncementFacts(
@@ -114,8 +118,9 @@ def NormalizeCompanyAnnouncementFacts(
         if item.scope == "risk" and item.reason_code == "revision_pending"}
     originals = {document.disclosure.identity: document for document in eligible}
     linked = ResolveCompanyLinks(tuple(
-        RecheckCompanyRiskLink(candidate, originals[candidate.evidence_id], cutoff, policy)
-        if candidate.closures and candidate.evidence_id in originals else candidate for candidate in candidates
+        RecheckCompanyEventLink(candidate, originals[candidate.evidence_id], cutoff, policy)
+        if (candidate.closures or IsCompanyContractLink(candidate)) and candidate.evidence_id in originals else candidate
+        for candidate in candidates
         if candidate.evidence_id not in disputed and candidate.evidence_id in (*verified_ids, *verified_candidate_ids)),
         retained_risks, compiled.positive_events, compiled.review_reasons, policy)
     compiled = FinalizeCompanyFacts(compiled, snapshot, linked, previous)
@@ -138,5 +143,6 @@ __all__ = [
     "CompanyAnnouncementWindow",
     "IsCompanyRiskRevision",
     "NormalizeCompanyAnnouncementFacts",
-    "RecheckCompanyRiskLink",
+    "IsCompanyContractLink",
+    "RecheckCompanyEventLink",
 ]

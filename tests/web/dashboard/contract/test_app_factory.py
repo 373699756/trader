@@ -92,7 +92,8 @@ def test_dashboard_uses_only_packaged_assets_and_fixed_long_groups() -> None:
     assert "今早</button>" not in page
     assert "明日</button>" not in page
     assert "2-5日</button>" not in page
-    assert "quote_status: quote.status" in dashboard
+    assert page.index("freeze_payload.js") < page.index("dashboard.js")
+    assert "quote_status: quote.status" in client.get("/static/freeze_payload.js").get_data(as_text=True)
     assert "/api/freezes/" in dashboard
     assert "/api/v2/" not in dashboard
     assert "/api/recommendations/" not in dashboard

@@ -363,10 +363,13 @@ class MarketSourceCoordinator:
             raise MarketDataFailedError(request.source, lookup.error_code or "negative_cache")
         if lookup.value is None:
             return None
-        if request.dataset == "full_market_quotes" and lookup.state != "fresh":
+        if request.dataset == "full_market_quotes":
+            # A failed forced refresh can leave a young value in the cache.
+            # Honour its retry suppression without declaring the route healthy.
             if lookup.error_code is not None and lookup.retry_suppressed:
                 raise MarketDataFailedError(request.source, lookup.error_code)
-            return None
+            if lookup.state != "fresh":
+                return None
         observations = cast(tuple[SourceObservation, ...], lookup.value)
         if lookup.state != "fresh":
             observations = _mark_observations_degraded(

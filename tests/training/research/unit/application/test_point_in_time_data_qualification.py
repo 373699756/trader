@@ -5,32 +5,8 @@ from trader.training.application.point_in_time_data_qualification import (
     AssemblePointInTimeDataQualification,
 )
 from trader.training.domain.evaluation.h1_point_in_time import BuildH1CapabilityAudit, H1CapabilityProbe
-from trader.training.domain.evaluation.historical_industry_facts import (
-    BuildHistoricalIndustryDatasetReport,
-    BuildHistoricalIndustrySourceAudit,
-    HistoricalIndustrySourceContract,
-    MergeHistoricalIndustryFacts,
-)
+from tests.helpers.training.research.industry_evidence import EmptyIndustryReport
 from trader.training.entrypoints.research_evidence_projection import ProjectPointInTimeDataQualification
-
-
-def _industry_report():
-    source = BuildHistoricalIndustrySourceAudit(
-        HistoricalIndustrySourceContract(
-            "baostock_archived_industry",
-            "00.9.30",
-            True,
-            True,
-            True,
-            True,
-            True,
-            False,
-            True,
-        ),
-        (),
-        (),
-    )
-    return BuildHistoricalIndustryDatasetReport("a" * 64, (source,), MergeHistoricalIndustryFacts(()))
 
 
 def test_current_evidence_and_free_source_evidence_project_explicit_three_gate_blockers() -> None:
@@ -51,7 +27,7 @@ def test_current_evidence_and_free_source_evidence_project_explicit_three_gate_b
         )
     )
 
-    report = AssemblePointInTimeDataQualification(evidence, sources, _industry_report())
+    report = AssemblePointInTimeDataQualification(evidence, sources, EmptyIndustryReport())
 
     assert report.state == "historical_data_insufficient"
     assert report.daily_archive.completed_codes == 0
@@ -76,7 +52,7 @@ def test_daily_evidence_count_mismatch_is_reported_instead_of_becoming_an_invali
         (H1CapabilityProbe("eastmoney_historical_minute", None, False, "unsupported", False, 0, 1, 1, 1.0),)
     )
 
-    report = AssemblePointInTimeDataQualification(evidence, sources, _industry_report())
+    report = AssemblePointInTimeDataQualification(evidence, sources, EmptyIndustryReport())
 
     assert report.daily_archive.state == "historical_data_insufficient"
     assert "daily_archive_sessions_below_2000" in report.daily_archive.failure_reasons
@@ -99,7 +75,7 @@ def test_complete_current_snapshot_does_not_prove_the_historical_daily_universe(
         (H1CapabilityProbe("eastmoney_historical_minute", None, False, "unsupported", False, 0, 1, 1, 1.0),)
     )
 
-    report = AssemblePointInTimeDataQualification(evidence, sources, _industry_report())
+    report = AssemblePointInTimeDataQualification(evidence, sources, EmptyIndustryReport())
 
     assert report.daily_archive.state == "qualified"
     assert report.daily_archive.completed_codes == 5000

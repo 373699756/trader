@@ -33,6 +33,28 @@ def test_freeze_contract_has_one_boundary_for_each_strategy() -> None:
     assert "Long 不冻结、不进入推荐历史" in strategy
 
 
+def test_documented_cache_datasets_match_runtime_configuration() -> None:
+    design = ReadSourceText(DESIGN)
+    policy = json.loads(ReadSourceText(ROOT / "config/cache.json"))["cache_policy"]
+    table = design.split("| datasets名称 |", 1)[1].split("\n\n", 1)[0]
+    columns = (
+        "refresh_ttl_seconds", "action_max_age_seconds", "cadence_task", "action_max_age_multiplier",
+        "negative_ttl_seconds", "capacity", "group", "persisted",
+    )
+    rows = {}
+    for row in table.splitlines()[2:]:
+        name, *values = (cell.strip().strip("`") for cell in row.strip("|").split("|"))
+        assert name not in rows
+        rows[name] = dict(zip(columns, map(json.loads, values), strict=True))
+    assert rows == policy["datasets"]
+    budgets = design.split("| cache_policy下其它叶子 |", 1)[1].split("\n\n", 1)[0]
+    amounts = re.findall(r"^\| `([\w.]+)` \| `([^`]+)` \|", budgets, re.M)
+    expected = {name: value for name, value in policy.items() if name not in {"groups", "datasets"}}
+    expected.update({f"groups.{group}": value for group, value in policy["groups"].items()})
+    assert len(amounts) == len(expected)
+    assert {name: json.loads(value) for name, value in amounts} == expected
+
+
 def _deepseek_settings(design: str) -> dict[str, int]:
     rows = re.findall(r"^\| `deepseek\.([\w.]+)` \| [^|]+ \| `(\d+)` \|", design, re.MULTILINE)
     return {name: int(value) for name, value in rows}

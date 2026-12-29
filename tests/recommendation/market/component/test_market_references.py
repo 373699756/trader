@@ -88,7 +88,7 @@ def test_listing_session_projection_reuses_a_sorted_calendar_index() -> None:
         def __iter__(self):
             raise AssertionError("listing-age projection must not rescan every calendar date per security")
 
-    gateway._calendar_open_dates = NoIterationOpenDates((date(2020, 1, 2), date(2026, 7, 16)))
+    gateway._references._calendar_open_dates = NoIterationOpenDates((date(2020, 1, 2), date(2026, 7, 16)))
     master = SourceObservation(
         source="tushare",
         subject_key="600001",
@@ -105,7 +105,7 @@ def test_listing_session_projection_reuses_a_sorted_calendar_index() -> None:
     )
 
     gateway.update_reference_observations((master,))
-    quote = gateway.fetch_market(observed_at=NOW)[0]
+    quote = gateway.fetch_market(observed_at=NOW).quotes[0]
 
     assert quote.listing_age_sessions == 2
 
@@ -143,7 +143,7 @@ def test_listing_session_projection_uses_injected_production_calendar() -> None:
     )
 
     gateway.update_reference_observations((master,))
-    quote = gateway.fetch_market(observed_at=NOW)[0]
+    quote = gateway.fetch_market(observed_at=NOW).quotes[0]
 
     assert quote.listing_age_sessions == 3
     assert calendar_requests == [True]
@@ -187,8 +187,8 @@ def test_gateway_retains_official_security_master_when_realtime_source_falls_bac
         )
     )
 
-    first = tuple(gateway.fetch_market(observed_at=NOW))
-    second = tuple(gateway.fetch_market(observed_at=second_observed_at, force=True))
+    first = gateway.fetch_market(observed_at=NOW).quotes
+    second = gateway.fetch_market(observed_at=second_observed_at, force=True).quotes
 
     assert first[0].listing_date == date(1999, 11, 10)
     assert second[0].source == "sina"
@@ -238,7 +238,7 @@ def test_newer_sparse_official_identity_cannot_delete_existing_listing_fields() 
     gateway.update_reference_observations((rich,))
     gateway.update_reference_observations((sparse,))
     reference = gateway.reference_observations(("600001",))[0]
-    quotes = gateway.fetch_market(observed_at=NOW)
+    quotes = gateway.fetch_market(observed_at=NOW).quotes
     assert quotes
     quote = quotes[0]
     security_master = gateway.health().security_master

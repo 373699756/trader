@@ -377,7 +377,7 @@ D25 每档只拟合本档达标目标。V1 只训练 Logistic。V3 用同一套�
 | T 当日 | Tomorrow 取完整原始日线与板别。D25 按档位使用完成日特征或当日价格锚点 | 同一观察时点核真实量价、[复权基准](#decision-prices)及[行业](#decision-industry)。盘中累计股数与收盘总股数可以不同，不能用差额直接认定处理错误 |
 | T 之后 | 用成熟的[目标标签](e_训练设计.md#training-labels)拟合和评价 | 当前决策不读未来价。固定原席位及目标后，随交易日推进另做[结算](#db-outcomes) |
 
-**D25 线上历史资格。** T 是报价对应的市场交易日。按[逐股对齐后的连续窗口](../src/trader/recommendation/infra/market_data/published_history_cache.py#L485)计数，V1、V2 至少要有 T 前 251 日，V3、V5 至少 61 日。历史已含 T 时先扣除这一日。比如 V3 已能取到 T−60 的价格，但只有 60 个前置日，仍记 `history_window_insufficient`。该股保留在覆盖统计中，不进本档模型、残差和市场动量总体，也不能入席。日线构样边界见[训练对照](e_训练设计.md#training-parity)。
+**D25 线上历史资格。** T 是报价对应的市场交易日。按[逐股对齐后的连续窗口](../src/trader/recommendation/infra/market_data/published_history_cache.py#L485)计数，V1、V2 至少要有 T 前 251 日，V3、V5 至少 61 日。历史已含 T 时先扣除这一日。比如 V3 已能取到 T−60 的价格，但只有 60 个前置日，仍记 `history_window_insufficient`。该股保留在覆盖统计中，不进本档模型、残差和市场动量总体，也不能入席。V2、V3 的日线训练和线上都先按上述前置日数确定当日总体，再计算残差及适用的市场均值。重新训练条件见[训练对照](e_训练设计.md#training-parity)。
 
 Tomorrow 的达标模型按下表顺序读取信号日的六列。训练使用完整原始日线，盘中推断使用截至本轮的报价、累计成交股数及板块。V5 在这六列之后追加下文的信号日前历史序列。本地评分和硬过滤另有自己的历史、分钟与公司资料要求。[Tomorrow 列定义与计算](../src/trader/recommendation/domain/market/tomorrow_probability.py)
 
@@ -833,7 +833,7 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 
 `decision` 提供 `candidate_eligible`、`benchmark_eligible`、`local_hard_veto`、`risk_eligible`、`action_eligible`、`capacity_sufficient` 和对照 `control`（资格、概率、适用排名及事件模型身份，与选择证据同结构）。登记的完整总体以每日可交易成员复核等权基准，按日重算 D25 达标概率百分位，并依登记分别重放候选和对照的固定席位与实际动作。动作线取计划配置，等于动作线可通过该门。风险、容量或动作未通过的席位不递补。`selected` 和 `baseline_selected` 必须与实际入选相符。
 
-报告按三档成本顺序分别列 `maximum_drawdowns` 和 `baseline_maximum_drawdowns`，20 或 50 bp 任一档回撤劣化即拒绝。换手增加的原因为 `turnover_increased`。读回核对股次、成本、分期、配对增量与通过条件，联合结论核两策略的证据摘要和状态。旧独立净额输入及旧结构报告不作为新证据，不改写旧报告或开启记录，不因此重开留出。
+报告按三档成本顺序分别列 `maximum_drawdowns` 和 `baseline_maximum_drawdowns`，20 或 50 bp 任一档回撤劣化即拒绝。候选与对照各按相邻有效日新增代码数除以六，再对有效日对取均值。首日无前值，缺榜时断开。换手增加的原因为 `turnover_increased`。读回核对股次、成本、分期、配对增量与通过条件，联合结论核两策略的证据摘要和状态。旧独立净额输入及旧结构报告不作为新证据，不改写旧报告或开启记录，不因此重开留出。
 
 #### 终端留出预检与防重开
 

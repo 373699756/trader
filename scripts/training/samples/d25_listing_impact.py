@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from itertools import chain, groupby
 from math import fsum, isfinite
+from typing import TYPE_CHECKING
 
 from scripts.training.samples.d25_history_coverage import HistoryCoverageError
 from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
@@ -17,12 +18,14 @@ from trader.infra.sqlite_connection import SQLiteConnection
 from trader.recommendation.domain.market.feature_contracts import DecimalReturn
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.probability_model import D25ProbabilityModel
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
 from trader.training.infra.history.history_training_input import HistoryTrainingInputError
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.sample_builder import ResidualizeSampleDay, TrainingHistorySourcePort
 from trader.training.infra.sample_schema import D25_HIT_COLUMN
+
+if TYPE_CHECKING:
+    from trader.training.infra.d25.probability_model import D25ProbabilityModel
 
 _Vector = tuple[float, ...]
 _Closes = dict[tuple[date, str], float]
@@ -353,6 +356,7 @@ def ListingImpact(
         raise ListingEvidenceError("listing_history_unavailable", days, prices) from exc
     return {
         "scope": "validation_listing_only", "required_prior": profile.history_sessions,
+        "short_listing_rows": sum(row.short for day in days for row in day.samples),
         "anchor_dates": len({anchor for day in days for anchor in day.anchors}),
         "initial_gaps": dict(Counter(prices.initial_gaps)), "prefix_dates": prices.prefix_dates,
         "reproduced_days": sum(bool(day.anchors) for day in days), "daily": daily,

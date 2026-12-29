@@ -7,7 +7,8 @@ from statistics import fmean
 
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
-from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineDay, BaselineSeat
+from trader.training.domain.evaluation.baseline import MeasureSeatTurnover
+from trader.training.domain.evaluation.frozen_baseline import BaselineDay, BaselineSeat
 
 _BOARDS = (Board.MAIN, Board.CHINEXT, Board.STAR)
 
@@ -115,23 +116,15 @@ def _board_performance(board: Board, seats: tuple[BaselineSeat, ...]) -> BoardPe
 
 
 def _turnover(days: dict[date, BaselineDay], calendar: tuple[date, ...]) -> tuple[int, float | None]:
-    # Match selection_experiment's entrant count per six slots. Only observed pairs have a predecessor.
-    previous: frozenset[str] | None = None
-    pairs = entrants = 0
+    observations: list[frozenset[str] | None] = []
     for trade_date in calendar:
         day = days.get(trade_date)
         if day is None:
-            previous = None
+            observations.append(None)
             continue
         codes = tuple(seat.code for seat in day.seats if seat.code is not None)
         current = frozenset(codes)
         if len(current) != len(codes):
             raise ValueError("seat_performance_duplicate_code")
-        if len(codes) != len(day.seats):
-            previous = None
-            continue
-        if previous is not None:
-            pairs += 1
-            entrants += len(current - previous)
-        previous = current
-    return pairs, entrants / (pairs * BASELINE_SEATS) if pairs else None
+        observations.append(current if len(codes) == len(day.seats) else None)
+    return MeasureSeatTurnover(observations)

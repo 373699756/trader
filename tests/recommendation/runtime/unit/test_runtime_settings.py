@@ -49,22 +49,11 @@ def test_configuration_contract_is_valid() -> None:
     assert runtime.market_data.tushare.token_file == PROJECT_ROOT / ".token_key"
     assert set(runtime.market_data.cache_policy.datasets) == {
         "full_market_quotes",
-        "model_publication_metadata",
         "candidate_quotes",
         "intraday_minutes",
         "security_master_calendar",
-        "canonical_market_snapshot",
-        "canonical_candidate_snapshot",
-        "current_quote_index",
-        "candidate_feature_batch",
-        "hard_filter_batch",
-        "board_cross_section",
         "market_cross_section",
         "quote_factor_inputs",
-        "candidate_preselection",
-        "board_score_batch",
-        "global_local_draft",
-        "competition_group_mapping",
         "raw_deepseek_review",
         "strategy_deepseek_review",
         "deepseek_seen_codes",
@@ -72,28 +61,18 @@ def test_configuration_contract_is_valid() -> None:
         "published_date_index",
     }
     assert runtime.market_data.cache_policy.estimator == "canonical_json_utf8"
+    assert runtime.market_data.cache_policy.unallocated_bytes == 149 * 1024 * 1024
     assert runtime.market_data.cache_policy.total_bytes == 512 * 1024 * 1024
     assert runtime.market_data.cache_policy.runtime_reserve_bytes == 8 * 1024 * 1024
     assert runtime.market_data.cache_policy.pool_total_bytes == 520 * 1024 * 1024
     assert runtime.market_data.cache_policy.datasets["candidate_quotes"].capacity == 12000
     assert {name: policy.persisted for name, policy in runtime.market_data.cache_policy.datasets.items()} == {
         "full_market_quotes": False,
-        "model_publication_metadata": False,
         "candidate_quotes": False,
         "intraday_minutes": False,
         "security_master_calendar": False,
-        "canonical_market_snapshot": False,
-        "canonical_candidate_snapshot": False,
-        "current_quote_index": False,
-        "candidate_feature_batch": False,
-        "hard_filter_batch": False,
-        "board_cross_section": False,
         "market_cross_section": False,
         "quote_factor_inputs": False,
-        "candidate_preselection": False,
-        "board_score_batch": False,
-        "global_local_draft": False,
-        "competition_group_mapping": False,
         "raw_deepseek_review": False,
         "strategy_deepseek_review": False,
         "deepseek_seen_codes": False,

@@ -121,6 +121,7 @@ def _result(result: SelectionExperimentResult) -> dict[str, object]:
         "ndcg_at_6": metrics.ndcg_at_6,
         "win_rate_20bp": metrics.win_rate_20bp,
         "maximum_six_slot_drawdown_20bp": metrics.maximum_drawdown_20bp,
+        "turnover_pairs": metrics.turnover_pairs,
         "turnover": metrics.turnover,
         "severe_loss_rate": metrics.severe_loss_rate,
         "mean_mae_atr20": metrics.mean_mae_atr20,

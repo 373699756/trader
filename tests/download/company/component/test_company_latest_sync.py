@@ -55,7 +55,8 @@ def test_older_supplier_batch_needs_its_own_receipt_and_visible_newer_report(tmp
     assert not requests
 
 
-def test_latest_conflict_requires_a_visible_receipt_for_this_exact_revision(tmp_path):
+@pytest.mark.parametrize("change_value", (False, True))
+def test_latest_conflict_requires_a_visible_receipt_for_this_exact_revision(tmp_path, change_value):
     runtime, reader, _, _ = BuildCompanyRuntime(tmp_path)
     codes, first = SYNC_SCOPE.codes, SYNC_SCOPE.cutoff
     runtime.initialize(codes, first)
@@ -63,7 +64,8 @@ def test_latest_conflict_requires_a_visible_receipt_for_this_exact_revision(tmp_
     for day in range(3):
         cutoff = first + timedelta(days=day)
         query = StructuredCompanyQuery("financial", cutoff.date() - timedelta(days=365), cutoff.date())
-        row = FinancialObservation(at=first - timedelta(days=10), cutoff=cutoff, update_delay=timedelta(days=day))
+        row = FinancialObservation(at=first - timedelta(days=10), cutoff=cutoff, update_delay=timedelta(days=day),
+                                   eps=2.0 + day if change_value else 2.0)
         index.accept(query, FinancialPage(row), codes, cutoff)
         result = CompanySyncRoundFixture(cutoff)
         runtime._wall_clock = lambda: cutoff
@@ -75,6 +77,10 @@ def test_latest_conflict_requires_a_visible_receipt_for_this_exact_revision(tmp_
         assert after.financial_conflict_stocks == int(day > 0)
         assert after.financial_conflict_codes == (codes if day else ())
         assert after.financial_published_stocks == int(day == 0)
+        before_receipt = reader.read_financial_scoring_observations(codes, as_of=cutoff - timedelta(microseconds=1))
+        assert len(before_receipt) == int(day == 1)
+        if day == 1:
+            assert before_receipt[0].observation.financial.basic_eps == 2.0
         assert len(reader.read_financial_scoring_observations(codes, as_of=cutoff)) == int(day == 0)
 
 

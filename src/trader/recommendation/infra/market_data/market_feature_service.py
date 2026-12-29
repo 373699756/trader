@@ -15,9 +15,11 @@ from trader.recommendation.application.ports.eligibility import IssuerEligibilit
 from trader.recommendation.application.ports.json_values import JsonObject
 from trader.recommendation.application.ports.market_data import (
     FullMarketFeatureBatch,
+    FullMarketQuotes,
     MarketDataDeadlineExceededError,
     MarketDataUnavailableError,
     MarketSnapshotMetadata,
+    TargetedQuotes,
 )
 from trader.recommendation.application.runtime.schedule import FREEZE_TIME, SHANGHAI, ShanghaiNow
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs
@@ -78,7 +80,7 @@ class MarketFeatureService:
         self.health_reporter = dependencies.health
         self.eligibility = dependencies.eligibility
         self._eligibility_lock = threading.Lock()
-        self._latest_market_quotes: tuple[MarketQuote, ...] = ()
+        self._latest_market_quotes = FullMarketQuotes(())
         self._close_collected_at: datetime | None = None
         self._static_pipeline = dependencies.static_pipeline
         self._monotonic = dependencies.monotonic
@@ -92,7 +94,7 @@ class MarketFeatureService:
         self.history.prepare_preview(context)
         self.intraday.prepare_preview(context)
         with self._eligibility_lock:
-            self._latest_market_quotes = ()
+            self._latest_market_quotes = FullMarketQuotes(())
             self._close_collected_at = None
             self._preview_context = context
 
@@ -196,7 +198,7 @@ class MarketFeatureService:
         reference_epoch = self.reference_version()
         with self._eligibility_lock:
             cached = self.quotes.cached_market_features(force=force or round_inputs is not None, reference_epoch=reference_epoch)
-            original_quotes = self._latest_market_quotes
+            cached_read = self._latest_market_quotes
         static_started = self._monotonic()
         eligibility_batch, eligible_codes, static_stages, filtered = self._static_pipeline.observe(
             observed_at, refresh_failed=self.references.status().failure is not None
@@ -206,7 +208,7 @@ class MarketFeatureService:
             # Expired qualification must not replace the last market cut with an empty one.
             raise MarketDataUnavailableError("static_reference_degraded")
         if cached is not None:
-            quotes = original_quotes
+            quotes = cached_read.quotes
             started = self._monotonic()
             current_codes = frozenset(self._eligible_codes(tuple(quote.code for quote in quotes), observed_at))
             eligible_quotes = tuple(
@@ -243,41 +245,42 @@ class MarketFeatureService:
                 features,
                 as_of=max(observed_at, self.runner.wall_clock().astimezone(SHANGHAI)),
                 latency_ms=self._elapsed_ms(started),
-                quotes=quotes,
+                collection=cached_read,
             )
             dynamic = replace(
                 dynamic,
                 snapshot=replace(dynamic.snapshot, operation_durations=(("cache_reuse", dynamic.snapshot.latency_ms),)),
             )
-            return FullMarketFeatureBatch(features, eligibility_batch, static_stages, dynamic, raw_quotes=original_quotes)
+            return FullMarketFeatureBatch(
+                features, eligibility_batch, static_stages, dynamic,
+                raw_quotes=quotes, used_fallback=cached_read.used_fallback,
+            )
         acquisition_started = self._monotonic()
 
-        def fetch_market(_codes: tuple[str, ...]) -> tuple[MarketQuote, ...]:
+        def fetch_market(_codes: tuple[str, ...]) -> FullMarketQuotes:
             if not self._eligible_codes(tuple(eligible_codes), observed_at):
-                return ()
-            return tuple(
-                self.runner.run_data_task_until(
-                    deadline,
-                    False,
-                    self.quotes.gateway.fetch_market,
-                    observed_at=observed_at,
-                    force=force,
-                    deadline=deadline,
-                    cancelled=round_inputs.inputs.cancelled if round_inputs is not None else None,
-                )
+                return FullMarketQuotes(())
+            return self.runner.run_data_task_until(
+                deadline,
+                False,
+                self.quotes.gateway.fetch_market,
+                observed_at=observed_at,
+                force=force,
+                deadline=deadline,
+                cancelled=round_inputs.inputs.cancelled if round_inputs is not None else None,
             )
 
-        quotes = (
+        collection = (
             round_inputs.inputs.market.collect(round_inputs.profile, (), fetch_market)
             if round_inputs is not None else fetch_market(())
         )
         collection_ms = self._elapsed_ms(acquisition_started)
         collected_at = self.runner.wall_clock()
-        raw_quotes = quotes
-        self._record_quote_eligibility(tuple(quote for quote in quotes if quote.code in eligible_codes), observed_at)
-        current_codes = frozenset(self._eligible_codes(tuple(quote.code for quote in quotes), observed_at))
+        raw_quotes = collection.quotes
+        self._record_quote_eligibility(tuple(quote for quote in raw_quotes if quote.code in eligible_codes), observed_at)
+        current_codes = frozenset(self._eligible_codes(tuple(quote.code for quote in raw_quotes), observed_at))
         quotes = tuple(
-            quote for quote in quotes if quote.code in current_codes and not QuoteStReasons(quote)
+            quote for quote in raw_quotes if quote.code in current_codes and not QuoteStReasons(quote)
         )
         if self._preview_context is None and observed_at.time() >= FREEZE_TIME:
             # The merge can omit an expired security entirely on a cold start.
@@ -334,7 +337,7 @@ class MarketFeatureService:
             if self.reference_version() != reference_epoch:
                 raise MarketDataUnavailableError("reference_changed_during_market_refresh")
             published = self.quotes.publish_market_features(features, reference_epoch=reference_epoch)
-            self._latest_market_quotes = raw_quotes
+            self._latest_market_quotes = collection
             self._close_collected_at = (
                 collected_at if force and self._preview_context is None and observed_at.time() >= FREEZE_TIME else None
             )
@@ -343,7 +346,7 @@ class MarketFeatureService:
             tuple(published),
             as_of=max(observed_at, self.runner.wall_clock().astimezone(SHANGHAI)),
             latency_ms=collection_ms + self._elapsed_ms(assembly_started),
-            quotes=raw_quotes,
+            collection=collection,
         )
         dynamic = replace(
             dynamic,
@@ -355,7 +358,10 @@ class MarketFeatureService:
                 ),
             ),
         )
-        return FullMarketFeatureBatch(tuple(published), eligibility_batch, static_stages, dynamic, raw_quotes=raw_quotes)
+        return FullMarketFeatureBatch(
+            tuple(published), eligibility_batch, static_stages, dynamic,
+            raw_quotes=raw_quotes, used_fallback=collection.used_fallback,
+        )
 
     def _elapsed_ms(self, started: float) -> int:
         return max(0, int((self._monotonic() - started) * 1000))
@@ -539,31 +545,16 @@ class MarketFeatureService:
         force: bool = False,
         deadline: datetime | None = None,
         preview_context: PreviewContext | None = None,
-    ) -> Sequence[FeatureSnapshot]:
+    ) -> TargetedQuotes:
         normalized = NormalizeMarketCodes(codes)
         if not normalized:
-            return ()
-        quotes = tuple(
-            self.quotes.gateway.fetch_long_quotes(
-                normalized,
-                observed_at=observed_at,
-                force=force,
-                deadline=deadline,
-                preview_context=preview_context,
-            )
-        )
-        return tuple(
-            FeatureSnapshot(
-                quote=quote,
-                values={},
-                observed_at=observed_at,
-                missing_fields=tuple(
-                    field
-                    for field in ("price", "pct_change", "amount", "turnover_rate", "market_cap")
-                    if getattr(quote, field) is None
-                ),
-            )
-            for quote in quotes
+            return TargetedQuotes(())
+        return self.quotes.gateway.fetch_long_quotes(
+            normalized,
+            observed_at=observed_at,
+            force=force,
+            deadline=deadline,
+            preview_context=preview_context,
         )
 
     def refresh_industry_heat(self, observed_at: datetime) -> Sequence[FeatureSnapshot]:
@@ -690,7 +681,7 @@ class MarketFeatureService:
             return ()
         quotes = self.quotes.candidate_snapshot(normalized)
         with self._eligibility_lock:
-            market_quotes = self._latest_market_quotes
+            market_quotes = self._latest_market_quotes.quotes
         observed_st = {
             quote.code for quote in (*quotes, *market_quotes) if quote.code in requested and QuoteStReasons(quote)
         }

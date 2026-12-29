@@ -22,9 +22,10 @@ from trader.training.domain.evaluation.study_schedule import (
 )
 from trader.training.infra.research import study_algorithms, study_trees
 from trader.training.infra.research.study_algorithms import (
-    DailyGroups, FitStudyScores, FrozenKronosMini, StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix,
+    DailyGroups, FrozenKronosMini, StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix,
     TomorrowAuxiliaryTargets,
 )
+from trader.training.infra.research.study_scoring import FitStudyScores
 
 
 _PROBE = KronosEvidence("a" * 64, date(2020, 1, 1), "b" * 64, 0.1, 1024, 512)
@@ -389,7 +390,7 @@ def test_ranking_labels_and_pairs_respect_day_boundaries() -> None:
     assert study_trees.Relevance(Strategy.D25, gains).tolist() == [0, 1, 2, 3, 4, 5, 5, 5]
     labels = np.array([1, 0, 1, 0, 1, 0, 1, 0], dtype=np.int8)
     scores = np.arange(8, dtype=np.float64)[::-1]
-    good, bad = study_trees.HeadPairs(labels, scores)
+    good, bad = study_algorithms.HeadPairs(labels, scores)
     assert np.all(labels[good] == 1) and np.all(labels[bad] == 0)
     pairs = set(zip(good, bad, strict=True))
     assert (6, 1) in pairs and (6, 7) not in pairs and len(pairs) == len(good)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 
+import cProfile
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -116,15 +117,32 @@ def test_measurement_preserves_runtime_cache_through_each_publication_path(tmp_p
     assert any(phase["phase"] == "change_probe" for phase in measurement.report()["phases"])
 
 
+def _current_profiler() -> object | None:
+    hook = sys.getprofile()
+    if hook is None and sys.version_info >= (3, 12):
+        return sys.monitoring.get_tool(sys.monitoring.PROFILER_ID)
+    return hook
+
+
 def test_cancellation_restores_hooks_and_profiler() -> None:
     seal = HistoryPricePartition.seal_months
-    previous = sys.getprofile()
+    previous = _current_profiler()
     measurement = HistoryPublicationMeasurement()
     with pytest.raises(KeyboardInterrupt), measurement, measurement.phase("cancel", "history"):
         raise KeyboardInterrupt
     assert HistoryPricePartition.seal_months is seal
-    assert sys.getprofile() is previous
+    assert _current_profiler() is previous
     assert measurement.report()["phases"][0]["completed"] is False
+
+
+def test_external_profiler_is_neither_replaced_nor_disabled() -> None:
+    with cProfile.Profile():
+        previous = _current_profiler()
+        assert previous is not None
+        with HistoryPublicationMeasurement() as measurement, measurement.phase("outer", "external") as record:
+            assert not record["profile_owned_here"]
+        assert _current_profiler() is previous
+    assert _current_profiler() is None
 
 
 def test_parallel_phases_keep_distinct_parent_stacks() -> None:
@@ -135,13 +153,20 @@ def test_parallel_phases_keep_distinct_parent_stacks() -> None:
         with measurement.phase("outer", label):
             barrier.wait(timeout=5)
             with measurement.phase("inner", label):
-                assert sys.getprofile() is not None
+                assert _current_profiler() is not None
         assert sys.getprofile() is None
 
     with measurement, ThreadPoolExecutor(max_workers=2) as executor:
         list(executor.map(measure, ("first", "second")))
+    assert _current_profiler() is None
     phases = measurement.report()["phases"]
     assert len({item["id"] for item in phases}) == 4
+    owners = [item for item in phases if item["profile_owned_here"]]
+    if "process_profile_owner_id" in phases[0]:
+        assert len(owners) == 1 and all(item["process_profile_owner_id"] == owners[0]["id"] for item in phases)
+    else:
+        assert len(owners) == 2
+    assert all("operation_calls" in owner and "primitive_seconds" in owner for owner in owners)
     for child in (item for item in phases if item["phase"] == "inner"):
         assert phases[child["parent_id"]]["file"] == child["file"]
         assert child["profile_owned_here"] is False

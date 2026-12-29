@@ -202,7 +202,8 @@ class _SampleBuildState:
     def _rolling_for(self, code: str, position: int) -> _RollingCodeState:
         rolling = self.rolling_codes.get(code)
         if rolling is None:
-            sessions = _training_window_sessions(self.profile)
+            # The aligned lookback ends at T-1. T is an additional price anchor.
+            sessions = self.profile.history_sessions + 1
             rolling = _RollingCodeState(
                 deque(maxlen=sessions),
                 sequence_points=deque(maxlen=sessions) if self.profile.algorithm == "tcn" else None,
@@ -314,7 +315,10 @@ def _pending_sample(
     *,
     previous: _PendingSample | None = None,
 ) -> _PendingSample | None:
-    if points[0].trade_date not in readable_dates or row.trade_date not in readable_dates:
+    if (
+        len(points) != profile.history_sessions + 1
+        or points[0].trade_date not in readable_dates or row.trade_date not in readable_dates
+    ):
         return None
     current = points[-1]
     close = _eligible_future_close(current)
@@ -382,11 +386,6 @@ def _pending_sample(
         (*raw_features.require_complete(), *sequence),
         VerifiedD25Close(row),
     )
-
-
-def _training_window_sessions(profile: TrainedProfileContract) -> int:
-    """Include the signal row only for TCN's prior-session sequence input."""
-    return profile.history_sessions + 1 if profile.algorithm == "tcn" else profile.history_sessions
 
 
 @lru_cache(maxsize=4)

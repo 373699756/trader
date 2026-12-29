@@ -9,6 +9,14 @@ from trader.infra.settings import ConfigurationError, LoadRuntimeSettings
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
+        (
+            lambda raw: raw["market_data"]["cache_policy"].update({"unallocated_bytes": 0}),
+            "cache group limits and unallocated bytes must sum",
+        ),
+        (
+            lambda raw: raw["market_data"]["cache_policy"]["datasets"].update({"model_publication_metadata": {}}),
+            "complete unified data-plane dataset set",
+        ),
         (lambda raw: raw["market_data"]["cache_policy"].pop("groups"), "cache_policy.groups"),
         (
             lambda raw: raw["market_data"]["cache_policy"].update({"unknown": True}),

@@ -1,17 +1,18 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
 from scripts.core.catalog import SelectionArguments
-from scripts.recommendation.web.browser_refresh import _seed
+from scripts.recommendation.web.browser_refresh import _budget_result, _publish_freeze_replacement, _seed
 from tests.helpers.shared.tool_cli import (
     BuildToolCommands,
     ParseBusinessOptions,
     ParseToolArguments,
     ToolOptionsFixture,
 )
+from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.publication.models import Strategy
@@ -47,6 +48,23 @@ def test_browser_diagnostic_seed_matches_the_current_freeze_item_contract() -> N
     assert current is not None
     assert current.items[0].board.value == "main"
     assert current.items[0].selection_rank == 1
+
+
+@pytest.mark.parametrize("strategy", [Strategy.TOMORROW, Strategy.D25])
+def test_browser_updates_publish_each_new_snapshot_once(strategy: Strategy) -> None:
+    index = UnifiedFreezeIndex()
+    events = UnifiedFreezeEventStream()
+    start = datetime(2026, 8, 24, 13, 5, tzinfo=SHANGHAI)
+    _seed(index, strategy, start, "600002")
+    for number in range(1, 4):
+        version, elapsed, price = _publish_freeze_replacement(index, events, strategy, start + timedelta(seconds=number))
+        current = index.snapshot(strategy).current
+        assert current is not None and current.version == version
+        assert events.last_sequence() == number
+        assert price == f"10.0{number}" and elapsed >= 0
+    assert _budget_result([], 100)["passed"] is False
+    assert _budget_result([100.0], 100)["passed"] is True
+    assert _budget_result([100.04], 100)["passed"] is False
 
 
 def test_web_selection_never_adds_supplier_probes() -> None:

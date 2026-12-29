@@ -474,7 +474,7 @@
       <td>${tierTag(item)}</td>
       <td>${stock(item, false)}</td>
       <td class="board-industry-cell">${boardIndustry(item)}</td>
-      <td>${number(item.price, 2)}</td>
+      <td data-field="price">${number(item.price, 2)}</td>
       <td class="${change.className}">${change.text}</td>
       <td>${valuePercent(item.turnover_rate) || "-"}</td>
       <td>${compact(item.amount)}</td>
@@ -491,7 +491,7 @@
     return `<tr class="${rowClass}" tabindex="0" data-code="${escapeHtml(item.code)}">
       <td>${number(item.rank, 0)}</td>
       <td>${stock(item)}</td>
-      <td>${number(item.price, 2)}${item.quote_status === "retained" ? '<span class="stock-code">保留行情</span>' : ""}</td>
+      <td data-field="price">${number(item.price, 2)}${item.quote_status === "retained" ? '<span class="stock-code">保留行情</span>' : ""}</td>
       <td class="${change.className}">${change.text}</td>
       <td class="${selectionChange.className}">${selectionChange.text}</td>
       <td>${compact(item.amount)}<span class="stock-code">换手 ${number(item.turnover_rate, 2)}%</span></td>

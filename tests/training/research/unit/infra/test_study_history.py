@@ -344,8 +344,8 @@ def test_adjacent_d25_histories_match_individual_reads_across_listing_and_signal
     _record_sources(tmp_path)
     reader = _reader(tmp_path)
     dates = _DATES[:6] + _DATES[7:]
-    rolling = tuple(reader.days(dates, lookback=250))
-    assert rolling == tuple(day for signal in dates for day in reader.days((signal,), lookback=250))
+    rolling = tuple(reader.days(dates, lookback=251))
+    assert rolling == tuple(day for signal in dates for day in reader.days((signal,), lookback=251))
     assert rolling[2].rows[0].resumed
     assert rolling[2].rows[1].history[:2] == (None, None)
     assert rolling[2].rows[1].turnover_history_pct == (None, None, 3.0)
@@ -540,10 +540,10 @@ def test_long_history_is_bounded_and_dates_or_publication_changes_are_rejected(
     for lookback in (1, 21, 60, 61, 120, 250, 251):
         signal, = reader.days((dates[-1],), lookback=lookback)
         assert len(signal.rows[0].history) == lookback + 1
-        if lookback == 250:
+        if lookback == 251:
             first, second, last = reader.days(dates[-3:], lookback=lookback)
             assert last == signal
-            assert [[i for i, _ in day.rows[0].valuations] for day in (first, second, last)] == [[1], [0, 249], [248]]
+            assert [[i for i, _ in day.rows[0].valuations] for day in (first, second, last)] == [[2], [1, 250], [0, 249]]
     with pytest.raises(ValueError, match="study_history_lookback_invalid"):
         tuple(reader.days(dates, lookback=252))
     with pytest.raises(ValueError, match="study_history_dates_invalid"):

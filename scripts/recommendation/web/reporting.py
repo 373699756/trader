@@ -210,6 +210,13 @@ def _browser_details(_result: DiagnosticResult, source: Mapping[str, object], pa
     payload["summary"] = {
         "passed": source.get("passed"),
         "browser_dom": ProjectMapping(ProjectMapping(source.get("browser_dom")).get("summary")),
+        "fixture": True,
+        "strategy": SafeText(source.get("strategy")),
+        "cleanup_failures": SafeStringList(source.get("cleanup_failures"), limit=4),
+        "error": SafeText(source.get("error")),
+        "fixture_publications": SafeNonnegativeInt(source.get("fixture_publications")),
+        "snapshot_api": ProjectMapping(source.get("snapshot_api")),
+        "sse_publish": ProjectMapping(source.get("sse_publish")),
         "patch_to_paint": ProjectMapping(source.get("browser_patch_to_paint")),
         "freeze_patch": ProjectMapping(source.get("browser_freeze_patch")),
         "retention": ProjectMapping(source.get("web_snapshot_retention")),

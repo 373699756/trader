@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import re
 import hashlib
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
-from enum import Enum
 
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
-from trader.download.domain.company_contract_fields import COMPANY_CONTRACT_FIELD_RULES, ExtractCompanyContractFields
+from trader.download.domain.company_contract_fields import (
+    COMPANY_CONTRACT_FIELD_RULES, CompanyContractActor, ExtractCompanyContractFields, IdentifyCompanyContractActor,
+)
 from trader.download.domain.company_events import (
     CompanyEventPolicy,
     CompanyEventStatus,
@@ -33,7 +35,7 @@ from trader.download.domain.company_evidence import CompanyDocument
 from trader.download.domain.company_investigation import HasIssuerInvestigationEvidence, IsCompanyInvestigationNotice
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice, ReadCompanyRegulatorWarningDecision
 from trader.download.domain.company_risk_closure import (
-    CompanyRiskClosureTypes, ConfirmedCompanyRiskClosures, IsCompanyInvestigationClosure, IsCompanyPositiveCancellation,
+    COMPANY_CLOSURES_REQUIRING_PROOF, CompanyRiskClosureTypes, ConfirmedCompanyRiskClosures, IsCompanyPositiveCancellation,
 )
 from trader.download.domain.company_field_results import CompanyFieldConclusion, CompanyFieldName, CompanyFieldUnit
 from trader.download.domain.company_field_source import BuildCompanyFieldEvidence
@@ -119,19 +121,6 @@ _REPURCHASE_OPTION = re.compile(
     r"(?:用于)?员工持股计划(?:或股权激励(?:计划)?)?|(?:用于)?股权激励(?:计划)?|"
     r"用于转换公司(?:可转债|发行的可转换为股票的公司债券)|" + _REPURCHASE_MAINTENANCE_PATTERN + r")"
 )
-_CONTRACT_ACTOR = re.compile(
-    r"(?P<outside>子公司|参股公司)|"
-    r"(?P<issuer>(?:本公司|上市公司|(?:^|[，,：:])公司)"
-    r"(?=已|于|拟|与|将|根据|就|决定|经|近日|最近|签署|签订|订立|采购|购买|订购|中标|承包|承接|终止|解除|撤销|取消|履行|"
-    r"收到[^。；;]{0,80}中标|被确定为[^。；;]{0,80}中标|为[^。；;]{0,120}中标))|"
-    r"(?P<action>合同(?:已生效|自签署之日起生效)|签署|签订|订立|采购|购买|订购|中标|承包|承接|终止|解除|撤销|取消|履行合同)"
-)
-
-
-class _ContractActor(Enum):
-    ISSUER = "issuer"
-    OUTSIDE = "outside"
-    UNVERIFIED = "unverified"
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,9 +156,7 @@ def ExtractCompanyLinkCandidate(document: CompanyDocument, now: datetime, policy
     if verified is None:
         return None
     body = _subject_body(verified)
-    closures = ConfirmedCompanyRiskClosures(verified.title, body)
-    if not _reduction_closure_is_unambiguous(verified):
-        closures = tuple(kind for kind in closures if kind is not CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION)
+    closures = _confirmed_closures(verified, body)
     kind = _positive_type(verified.title)
     supersedes = tuple(sorted(set(re.findall(r"(?:本公告|本次公告)(?:的全部内容)?(?:更正并替代|完整替代|全部替代)(?:原)?公告(?:编号)?[：:（(]?([A-Za-z0-9_-]{4,80})", body))))
     cancellation = IsCompanyPositiveCancellation(verified.title)
@@ -355,29 +342,12 @@ def ResolveCompanyLinks(
             continue
         matched = False
         satisfied_positive_evidence: set[str] = set()
-        risk_matches: list[int] = []
-        pending_resolution = any(item.reason_code == "resolution_unlinked" for item in pending)
-        for index, event in enumerate(risk_rows if pending_resolution else ()):
-            if (event.risk_type not in candidate.closures or event.subject_type is not candidate.subject
-                or candidate.published_at < event.first_disclosed_at or len(candidate.cases) > 1
-                or event.case_id and candidate.cases and event.case_id not in candidate.cases):
-                continue
-            if not (set(event.evidence_ids).intersection(candidate.references) or event.case_id and event.case_id in candidate.cases):
-                continue
-            risk_matches.append(index)
-        reduction_matches = sum(
-            risk_rows[index].risk_type is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION for index in risk_matches
-        )
-        for index in risk_matches:
-            event = risk_rows[index]
-            if event.risk_type is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION and reduction_matches != 1:
-                continue
-            at = min(candidate.published_at, event.resolved_at) if event.resolved_at else candidate.published_at
-            tail = timedelta(days=policy.reduction_tail_days) if event.risk_type is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION else timedelta(0)
-            risk_rows[index] = replace(event, status=CompanyEventStatus.RESOLVED, resolved_at=at, expires_at=at + tail,
-                last_disclosed_at=max(event.last_disclosed_at, candidate.published_at), evidence_ids=_evidence(event.evidence_ids, candidate.evidence_id),
-                reduction_plan=replace(event.reduction_plan, completion_disclosed_at=at) if event.reduction_plan else None)
-            matched = True
+        if any(item.reason_code == "resolution_unlinked" for item in pending):
+            matched = _resolve_risks(
+                risk_rows, policy, subject=candidate.subject, published_at=candidate.published_at,
+                evidence_id=candidate.evidence_id, confirmed=candidate.closures, cases=candidate.cases,
+                references=lambda identities: not set(identities).isdisjoint(candidate.references),
+            )
         if candidate.positive is not None:
             for index, positive_event in enumerate(positive_rows):
                 if (positive_event.event_type is not candidate.positive.event_type or positive_event.subject_type is not candidate.subject
@@ -431,8 +401,9 @@ def CompanyDocumentRiskRelevant(title: str) -> bool:
 
 def CompanyRiskNeedsRecheck(title: str) -> bool:
     compact = "".join(title.split())
-    return (IsCompanyInvestigationClosure(compact) or IsCompanyInvestigationNotice(compact)
-        or CompanyRiskType.ILLEGAL_GUARANTEE in CompanyRiskClosureTypes(compact))
+    return IsCompanyInvestigationNotice(compact) or not COMPANY_CLOSURES_REQUIRING_PROOF.isdisjoint(
+        CompanyRiskClosureTypes(compact)
+    )
 
 
 def ExtractCompanyEvents(
@@ -505,13 +476,15 @@ def ExtractCompanyEvents(
             )]
         if closures:
             body = _subject_body(verified)
-            confirmed = ConfirmedCompanyRiskClosures(verified.title, body)
-            missing_proof = any(kind in closures and kind not in confirmed for kind in (
-                CompanyRiskType.OFFICIAL_INVESTIGATION, CompanyRiskType.ILLEGAL_GUARANTEE,
-            ))
+            confirmed = _confirmed_closures(verified, body)
+            missing_proof = COMPANY_CLOSURES_REQUIRING_PROOF.intersection(closures).difference(confirmed)
             if missing_proof:
                 reviews.append(_review(document, observed_at, "risk", "conclusion_unverified", "同案解除尚无正式生效依据"))
-            if (confirmed or not missing_proof) and not _resolve_risks(risks, verified, policy, body, confirmed):
+            if (confirmed or not missing_proof) and not _resolve_risks(
+                risks, policy, subject=verified.subject, published_at=item.published_at,
+                evidence_id=item.identity, confirmed=confirmed, cases=tuple(set(_CASE.findall(body))),
+                references=lambda identities: _references(body, identities),
+            ):
                 reviews.append(_review(document, observed_at, "risk", "resolution_unlinked", "解除公告未关联原事件"))
         reviews.extend(_confirm_risks(risks, verified, observed_at, policy, closures))
         positive_type = _positive_type(verified.title)
@@ -567,10 +540,10 @@ def _verify_document(
     if CompanyDocumentOutsideSubjectScope(title):
         return None, None
     if _positive_type(title) is CompanyPositiveType.OPERATING_CONTRACT:
-        actor = _contract_actor(title, body)
-        if actor is _ContractActor.OUTSIDE and not CompanyDocumentRiskRelevant(title):
+        actor = IdentifyCompanyContractActor(title, body)
+        if actor is CompanyContractActor.OUTSIDE and not CompanyDocumentRiskRelevant(title):
             return None, None
-        if actor is not _ContractActor.ISSUER:
+        if actor is not CompanyContractActor.ISSUER:
             return None, _review(document, observed_at, scope, "subject_unverified", "合同实际签署主体无法确认")
     subject = _subject(title, body)
     if subject is None:
@@ -899,32 +872,28 @@ def _planned_reduction_intent(text: str) -> bool:
     )
 
 
+def _confirmed_closures(verified: _VerifiedDocument, body: str) -> tuple[CompanyRiskType, ...]:
+    closures = ConfirmedCompanyRiskClosures(verified.title, body)
+    if CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION in closures and not _reduction_closure_is_unambiguous(verified):
+        return tuple(kind for kind in closures if kind is not CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION)
+    return closures
+
+
 def _resolve_risks(
-    risks: list[CompanyRiskEvent], verified: _VerifiedDocument, policy: CompanyEventPolicy,
-    body: str, confirmed: tuple[CompanyRiskType, ...],
+    risks: list[CompanyRiskEvent], policy: CompanyEventPolicy, *, subject: CompanySubject, published_at: datetime,
+    evidence_id: str, confirmed: tuple[CompanyRiskType, ...], cases: tuple[str, ...],
+    references: Callable[[tuple[str, ...]], bool],
 ) -> bool:
-    document = verified.document
-    case_ids = set(_CASE.findall(body))
-    if len(case_ids) > 1:
+    """Direct disclosures and late links must satisfy the same case, date and subject checks."""
+    if len(cases) > 1:
         return False
     matched = False
-    matches: list[int] = []
-    for index, event in enumerate(risks):
-        if event.subject_type is not verified.subject:
-            continue
-        if event.risk_type not in confirmed:
-            continue
-        if (event.risk_type is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION
-            and not _reduction_closure_is_unambiguous(verified)):
-            continue
-        if event.case_id and case_ids and event.case_id not in case_ids:
-            continue
-        if not (_references(body, event.evidence_ids) or event.case_id and event.case_id in _CASE.findall(body)):
-            continue
-        at = document.disclosure.published_at
-        if at < event.first_disclosed_at:
-            continue
-        matches.append(index)
+    matches = [
+        index for index, event in enumerate(risks)
+        if event.subject_type is subject and event.risk_type in confirmed and published_at >= event.first_disclosed_at
+        and not (event.case_id and cases and event.case_id not in cases)
+        and (event.case_id is not None and event.case_id in cases or references(event.evidence_ids))
+    ]
     reduction_matches = sum(
         risks[index].risk_type is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION for index in matches
     )
@@ -932,8 +901,7 @@ def _resolve_risks(
         event = risks[index]
         if event.risk_type is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION and reduction_matches != 1:
             continue
-        at = document.disclosure.published_at
-        at = min(at, event.resolved_at) if event.resolved_at is not None else at
+        at = min(published_at, event.resolved_at) if event.resolved_at is not None else published_at
         tail = (
             timedelta(days=policy.reduction_tail_days)
             if event.risk_type is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION
@@ -944,8 +912,8 @@ def _resolve_risks(
             status=CompanyEventStatus.RESOLVED,
             resolved_at=at,
             expires_at=at + tail,
-            last_disclosed_at=max(event.last_disclosed_at, document.disclosure.published_at),
-            evidence_ids=_evidence(event.evidence_ids, document.disclosure.identity),
+            last_disclosed_at=max(event.last_disclosed_at, published_at),
+            evidence_ids=_evidence(event.evidence_ids, evidence_id),
             reduction_plan=replace(event.reduction_plan, completion_disclosed_at=at) if event.reduction_plan else None,
         )
         matched = True
@@ -1328,51 +1296,6 @@ def _actual_ratio_matches(body: str, verb: str) -> tuple[re.Match[str], ...]:
 def _repurchase_actual_unconfirmed(prefix: str) -> bool:
     sentence = CompanyRepurchaseActionPrefix(prefix)
     return _share_action_unconfirmed(sentence) or re.search(_REPURCHASE_ACTUAL_REJECTION, sentence) is not None
-
-
-def _contract_actor(title: str, body: str) -> _ContractActor:
-    if any(marker in title for marker in ("公司及", "公司与", "公司和")):
-        return _ContractActor.UNVERIFIED
-    issuer, outside = False, False
-    for sentence in re.split(r"[。；;！？!?]", body):
-        actor: _ContractActor | None = None
-        issuer_action = False
-        has_subsidiary = False
-        for token in _CONTRACT_ACTOR.finditer(sentence):
-            if token.lastgroup == "action" and token.group() in {"签署", "签订"} and re.match(
-                r"方|主体|概况|情况|事宜|流程|程序", sentence[token.end():]
-            ):
-                continue
-            if token.lastgroup == "outside":
-                prefix = sentence[max(0, token.start() - 24):token.start()]
-                if actor is _ContractActor.ISSUER:
-                    return _ContractActor.UNVERIFIED
-                if re.search(r"(?:公司|本公司|上市公司)(?:及|与|和)(?:其)?(?:全资|控股)?$", prefix):
-                    return _ContractActor.UNVERIFIED
-                if re.search(r"(?:不是|并非|不属于|不涉及|不含|不包括|未涉及)[^，,]{0,8}$", prefix):
-                    return _ContractActor.UNVERIFIED
-                actor = _ContractActor.OUTSIDE
-                has_subsidiary = True
-            elif token.lastgroup == "issuer":
-                actor = _ContractActor.ISSUER
-            elif actor is _ContractActor.OUTSIDE:
-                outside = True
-            elif actor is _ContractActor.ISSUER:
-                issuer, issuer_action = True, True
-            elif re.search(
-                r"公司(?:于[^。；;]{0,30}|已|拟|与[^。；;]{0,30})?$",
-                sentence[max(0, token.start() - 64):token.start()],
-            ):
-                # A legal name or undeclared alias is not proof that every
-                # contract belongs to the previously mentioned subsidiary.
-                return _ContractActor.UNVERIFIED
-        if issuer_action and has_subsidiary:
-            # Roles in a shared sentence may be counterparties or co-signers.
-            # Its numeric fields cannot safely share one issuer scope.
-            return _ContractActor.UNVERIFIED
-    if issuer and not outside:
-        return _ContractActor.ISSUER
-    return _ContractActor.OUTSIDE if outside and not issuer else _ContractActor.UNVERIFIED
 
 
 def _subject(title: str, body: str) -> CompanySubject | None:

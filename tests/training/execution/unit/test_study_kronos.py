@@ -23,11 +23,11 @@ from trader.training.domain.evaluation.study_selection import StudyForecast
 from trader.training.infra import memory_admission
 from trader.training.infra.research import study_history, study_kronos
 from trader.training.infra.research.study_algorithms import (
-    FitStudyScores,
     FrozenKronosMini,
     StudyAlgorithmUnavailableError,
     StudyMatrix,
 )
+from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_kronos import LocalKronosMini
 

@@ -114,6 +114,14 @@ def test_real_explicit_amount_and_reference_year_do_not_certify_unstated_annual_
     ("本公司根据相关规定现将具体情况公告如下：公司与业主方已正式签署相关合同", True),
     ("本公司预计已正式签署相关合同", False),
     ("本公司已正式签署相关合同，尚需审批后生效", False),
+    ("本公司已签订正式合同。本合同经股东大会批准后方可生效", False),
+    ("本公司已签订正式合同。本合同经董事会审议通过后生效", False),
+    ("本公司已签订正式合同。董事会已批准，合同已生效", True),
+    ("本公司已签订正式合同，仍未正式生效", False),
+    ("本公司已签订正式合同，但该合同不具有法律效力", False),
+    ("本公司已签订正式合同。合同已生效。该合同不具备法律约束力", False),
+    ("本公司已签订正式合同，生效条件尚未满足", False),
+    ("本公司已签订正式合同，尚未完成履约", True),
     ("本公司已正式签署相关合同，该合同属于框架协议", False),
 ))
 def test_formally_signed_contract_is_an_execution_fact_without_comparability(statement, binding):

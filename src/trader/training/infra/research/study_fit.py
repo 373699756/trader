@@ -33,9 +33,10 @@ from trader.training.domain.evaluation.study_selection import (
 )
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import (
-    DAILY_LOGISTIC_ALGORITHMS, MARKET_RECENCY_ALGORITHMS, SEQUENCE_WIDTH, FitStudyScores, FrozenKronosMini, IndustryFitCollector,
+    DAILY_LOGISTIC_ALGORITHMS, MARKET_RECENCY_ALGORITHMS, SEQUENCE_WIDTH, FrozenKronosMini, IndustryFitCollector,
     StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix, StudySequenceWindows, UsesStudyIndustryModels,
 )
+from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import (
     BuildStudyPopulation, BuildV5RankingRows, CompareD25HistoryWindows, StudyFitLookback, StudyPopulation,

@@ -32,6 +32,32 @@ def offline_pipeline_sources(monkeypatch):
     monkeypatch.setattr(company_pipeline_audit, "OpenExternalHttp", lambda: nullcontext(None))
 
 
+def test_empty_ocr_sample_publishes_once_and_rejects_reusing_the_directory(tmp_path):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    directory = tmp_path / "probe"
+    report = company_ocr_audit.AuditCompanyOcr(index.path, directory, budget_seconds=30, sqlite_policy=SQLitePolicyFixture())
+    result = directory / "ocr-result.json"
+    assert report["status"] == "degraded" and json.loads(result.read_text(encoding="utf-8")) == report
+    progress = directory / "ocr-progress.json"
+    progress.write_bytes(b"prior progress")
+    before = result.read_bytes()
+    with pytest.raises(ValueError, match="company_ocr_audit_directory_exists"):
+        company_ocr_audit.AuditCompanyOcr(tmp_path / "missing", directory, budget_seconds=30, sqlite_policy=SQLitePolicyFixture())
+    assert result.read_bytes() == before and progress.read_bytes() == b"prior progress"
+
+
+def test_ocr_concurrent_result_cannot_be_overwritten(tmp_path, monkeypatch):
+    def audit(path, directory, **options):
+        (directory / "ocr-result.json").write_bytes(b"other result")
+        return {"status": "degraded"}
+
+    monkeypatch.setattr(company_ocr_audit, "_audit_samples", audit)
+    with pytest.raises(ValueError, match="company_ocr_audit_result_exists"):
+        company_ocr_audit.AuditCompanyOcr(tmp_path / "missing", tmp_path / "probe", budget_seconds=30,
+                                          sqlite_policy=SQLitePolicyFixture())
+    assert (tmp_path / "probe" / "ocr-result.json").read_bytes() == b"other result"
+
+
 def test_ocr_comparison_reuses_seven_identical_pdfs_without_writing_collection(tmp_path, monkeypatch):
     import hashlib
     from contextlib import nullcontext
@@ -162,12 +188,14 @@ def test_pacing_directory_probe_requires_complete_unique_stable_record_sets(faul
 def test_pipeline_audit_requires_external_directory_and_routes_to_its_owner(tmp_path, mode):
     with pytest.raises(ValueError, match="company-replay-directory"):
         ParseBusinessOptions(ParseToolArguments([*SelectionArguments('company-resume'), f"--company-{mode}-audit"]))
+    directory = tmp_path / "new-ocr" if mode == "ocr" else tmp_path
     options = ParseBusinessOptions(
         ParseToolArguments(
-            [*SelectionArguments('company-resume'), f"--company-{mode}-audit", "--company-replay-directory", str(tmp_path)]
+            [*SelectionArguments('company-resume'), f"--company-{mode}-audit", "--company-replay-directory", str(directory)]
         )
     )
-    assert f"--{mode}-only" in BuildToolCommands(options)[0].argv
+    command = BuildToolCommands(options)[0]
+    assert f"--{mode}-only" in command.argv and str(directory.resolve()) in command.argv
 
 
 def test_pipeline_probe_compares_facts_without_observation_time_noise(tmp_path, monkeypatch, offline_pipeline_sources):

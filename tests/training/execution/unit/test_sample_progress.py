@@ -64,7 +64,7 @@ def test_standard_builders_report_all_input_and_zero_sample_causes_without_false
                                source_cutoff=history.dates[-1], label_cutoff=history.dates[-2])
     plan = BuildProductionDiagnosticDatePlan(
         history.dates, source_cutoff=history.dates[-1], fit_sessions=61, early_stopping_sessions=20,
-        history_sessions=profile.history_sessions, history_excludes_signal=profile.algorithm == "tcn",
+        history_sessions=profile.history_sessions, history_excludes_signal=True,
     )
     window = ProductionTrainingWindow(plan, history.dates)
     dates = tuple(sorted(window.readable_dates))

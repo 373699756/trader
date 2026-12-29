@@ -9,6 +9,7 @@ from tests.helpers.shared.bootstrap import BuildBootstrapConfig
 from tests.helpers.recommendation.publication.preview_identity import MARKET_DATE, STARTED_AT
 from trader.bootstrap import BuildProfiledSystem
 from trader.infra.shutdown import ShutdownDeadline
+from trader.recommendation.application.ports.market_data import TargetedQuotes
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityFact, IssuerEligibilityReason
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.scoring.profile_factory import ScoringModelsMissingError
@@ -28,11 +29,11 @@ def test_composed_preview_long_publishes_without_formal_database_or_models(
     def quotes(self, codes, observed_at, **kwargs):
         calls.append((tuple(codes), kwargs["preview_context"]))
         if not quote_available:
-            return ()
-        return tuple(
+            return TargetedQuotes(())
+        return TargetedQuotes(tuple(
             replace(application_feature_factory(code, observed_at).quote, source_time=close, pct_change=1.75)
             for code in codes
-        )
+        ))
 
     monkeypatch.setattr("trader.bootstrap._utc_now", lambda: STARTED_AT)
     monkeypatch.setattr("trader.bootstrap.LoadProductionD25Profile", missing_model)
@@ -104,17 +105,17 @@ def test_preview_long_recovers_missing_quotes_on_cadence_then_stops(
             if first_response == "failed":
                 raise OSError("fixture supplier failure")
             if first_response == "empty":
-                return ()
+                return TargetedQuotes(())
             if first_response == "partial":
                 selected = codes[:1]
             if first_response == "invalid_close":
                 source_time = close - timedelta(minutes=1)
         elif first_response == "partial":
             selected = codes[1:]
-        return tuple(
+        return TargetedQuotes(tuple(
             replace(application_feature_factory(code, observed_at).quote, source_time=source_time)
             for code in selected
-        )
+        ))
 
     monkeypatch.setattr("trader.bootstrap._utc_now", lambda: wall[0])
     monkeypatch.setattr("trader.bootstrap.LoadProductionD25Profile", missing_model)

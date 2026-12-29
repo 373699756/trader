@@ -11,6 +11,7 @@ from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.infra.market_data.observations import SourceObservation
+from trader.recommendation.application.ports.market_data import TargetedQuotes
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
 from trader.recommendation.domain.market.eligibility import (
     HistoricalStEligibilitySnapshot,
@@ -163,12 +164,12 @@ def test_long_quotes_do_not_wait_for_static_qualification_or_history(monkeypatch
 
     def fetch(codes, **kwargs):
         requested.append(tuple(codes))
-        return (replace(BuildMarketQuote(), is_st=True),)
+        return TargetedQuotes((replace(BuildMarketQuote(), is_st=True),))
 
     monkeypatch.setattr(gateway, "fetch_long_quotes", fetch, raising=False)
-    features = service.refresh_long_quotes(("600001",), NOW)
+    result = service.refresh_long_quotes(("600001",), NOW)
     assert requested == [("600001",)]
-    assert features[0].quote.is_st and features[0].values == {}
+    assert result.quotes[0].is_st
     assert history.calls == []
     assert service.risk_universe_codes(NOW) == ()
 

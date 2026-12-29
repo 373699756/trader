@@ -4,6 +4,12 @@ import re
 
 from trader.download.domain.company_events import CompanyRiskType
 
+COMPANY_CLOSURES_REQUIRING_PROOF = frozenset((
+    CompanyRiskType.OFFICIAL_INVESTIGATION,
+    CompanyRiskType.ILLEGAL_GUARANTEE,
+    CompanyRiskType.FORCED_DELISTING,
+    CompanyRiskType.FUND_OCCUPATION,
+))
 _CLOSURE = r"(?:(?:立案)?调查终结|终止调查|撤销立案|不予处罚决定)"
 _CONTRADICTED = re.compile(
     rf"(?<!未)(?<!不)(?<!没有)(?:撤销|撤回|废止|取消)(?:原|此前|前述|上述|关于|《){{0,3}}{_CLOSURE}"
@@ -33,6 +39,42 @@ _GUARANTEE_DISPUTE = re.compile(
     r"|(?:未|无法|不能|难以)(?:证明|证实|确定|确认|核实|免除|消除)|假设|以为|不代表|不等于|须待|待生效"
     r"|(?:尚有|仍有|剩余|尚存|仍然承担|继续承担)[^。；;，,]{0,32}担保"
 )
+_DELISTING_ACTION = r"(?:撤回终止上市(?:决定)?|终止强制退市(?:程序)?|撤销(?:强制)?退市决定)"
+_DELISTING_DECISION = re.compile(
+    rf"(?:已(?:经)?(?:正式)?|(?:决定|裁定)[，,：:]?|予以|正式){_DELISTING_ACTION}(?=$|[，,》]|并|且)"
+)
+_OCCUPATION = r"(?:资金占用(?:事项|问题|款项|涉及的资金)?|占用(?:的)?资金)"
+_SETTLEMENT = re.compile(
+    rf"(?:{_OCCUPATION}(?:已(?:经)?(?:全部|全额)|(?:全部|全额)已)(?:归还|清偿|解除)"
+    rf"|已(?:经)?(?:全部|全额)(?:归还|清偿|解除)(?:了)?(?:上述|该笔|该项)?{_OCCUPATION}"
+    rf"|资金占用(?:事项|问题)?已(?:经)?解除|已(?:经)?解除(?:上述|该项)?资金占用)(?=$|[，,]|并|且)"
+)
+_DISPUTED_CLOSURE = re.compile(
+    r"申请|请求|拟|预计|计划|预期|承诺|可能|有望|是否|能否|假设|如(?:果|已|资金|本公司|证券)|若|尚需|须经|尚待|待批|待核"
+    r"|驳回|否决|不予|不同意|否认|没有|并非|不实|误传|谣言|传闻|失实|未能|未获|无效|作废|失效|有误|不成立|暂缓|部分归还"
+    r"|部分清偿|部分解除|仍有|尚有|尚存|未归还|未清偿|未撤销|未撤回|继续执行|仍然有效|仍在执行"
+    r"|未(?:曾)?(?:收到|接到|作出|决定)|不代表|不等于|不意味着|待确认|仍需"
+    rf"|(?:未|不|无法|拒绝|反对)[^。；;，,]{{0,32}}{_DELISTING_ACTION}"
+    r"|(?:未|难以|无法|不能|不代表|不等于)(?:证明|证实|确定|确认|核实|表明|已)"
+    r"|(?:该|上述|前述|本次)(?:决定|结论|通知)(?:书)?(?:现已|已)?(?:被)?(?:撤销|撤回|废止)"
+)
+
+
+def _confirmed_delisting_or_settlement(title: str, body: str, kind: CompanyRiskType) -> bool:
+    """Require an effective decision or completed settlement by the named party."""
+    if (_DISPUTED_CLOSURE.search(title) or _DISPUTED_CLOSURE.search(body)
+        or "生效" in re.sub(r"已(?:经)?(?:正式)?生效", "", title + "。" + body)):
+        return False
+    for sentence in re.split(r"[。；;！？!?]", body):
+        if (re.search(r"子公司|参股公司|其他公司|第三方|董事(?!会)|监事|高管|将于|将会", sentence)
+            or not re.search(r"本公司|上市公司|^公司|控股股东|实际控制人|大股东|持股5%以上|5%以上股东", sentence)):
+            continue
+        if kind is CompanyRiskType.FORCED_DELISTING:
+            if re.search(r"证券交易所|上交所|深交所|人民法院", sentence) and _DELISTING_DECISION.search(sentence):
+                return True
+        elif _SETTLEMENT.search(sentence):
+            return True
+    return False
 
 
 def _confirmed_guarantee_release(title: str, body: str) -> bool:
@@ -82,6 +124,8 @@ def ConfirmedCompanyRiskClosures(title: str, body: str) -> tuple[CompanyRiskType
         kind for kind in CompanyRiskClosureTypes(title) if kind in conclusions
         and (kind is not CompanyRiskType.OFFICIAL_INVESTIGATION or _confirmed_investigation_closure(title, body))
         and (kind is not CompanyRiskType.ILLEGAL_GUARANTEE or _confirmed_guarantee_release(title, body))
+        and (kind not in (CompanyRiskType.FORCED_DELISTING, CompanyRiskType.FUND_OCCUPATION)
+             or _confirmed_delisting_or_settlement(title, body, kind))
     )
 
 
@@ -93,9 +137,9 @@ def CompanyRiskClosureTypes(text: str) -> tuple[CompanyRiskType, ...]:
         result.append(CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION)
     if IsCompanyInvestigationClosure(text):
         result.append(CompanyRiskType.OFFICIAL_INVESTIGATION)
-    if any(x in text for x in ("撤回终止上市", "终止强制退市", "撤销退市决定")):
+    if re.search(_DELISTING_ACTION, text):
         result.append(CompanyRiskType.FORCED_DELISTING)
-    if "资金占用" in text and any(x in text for x in ("全部归还", "全部清偿", "解除")):
+    if re.search(_OCCUPATION, text) and re.search(r"(?:全部|全额)(?:归还|清偿)|解除", text):
         result.append(CompanyRiskType.FUND_OCCUPATION)
     if "担保" in text and any(x in text for x in ("解除", "全部终止")):
         result.append(CompanyRiskType.ILLEGAL_GUARANTEE)
@@ -117,6 +161,7 @@ def IsCompanyPositiveCancellation(title: str) -> bool:
 
 
 __all__ = [
+    "COMPANY_CLOSURES_REQUIRING_PROOF",
     "CompanyRiskClosureTypes",
     "ConfirmedCompanyRiskClosures",
     "IsCompanyInvestigationClosure",

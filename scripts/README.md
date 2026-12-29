@@ -19,7 +19,7 @@
 
 普通`trader-cli sync company`由同一有限轮次推进六族资料，补缺和续传使用同一入口。stdout显示中文结果，stderr保留进度、缺证及详细失败。需要全量同步结果的工具可从`sync all`的JSON读取`processing_complete/business_complete/paused`及各族请求、缺口数据。固定来源额度跨恢复保留，纯本地规则及输入水位变化不重置请求。具体存储不兼容按文件报告，请求账本不属于资料删除重下范围。配置及恢复合同见下载设计5.15／第9章。显式live-sync计量仍受其自身来源与性能准入约束，普通有限轮次可运行不表示性能或来源全集验收通过。
 
-公司正文错误复验仍用`download/company/coverage`：`--company-ocr-audit --company-replay-directory /external/new-ocr`覆盖低质量、超时及耗尽，优先复制hash一致的本地失败PDF，缺原件才下载。`--company-document-audit`不加目录仍只做请求对照；显式加`--company-replay-directory /external/new-documents`改为复验容量失败的未核验正文，核对最近50条记录的当前来源版本，至多2篇走正常下载、解析及必要OCR。容量复验须用隔离新目录，报告只含有限身份、字符数及状态，不改活动公司库；超过抽样上限、未提取正文或版本失配不能签完整恢复。两种模式互斥，预算通过`--company-audit-budget-seconds`和更大的`--command-timeout-seconds`显式限制。
+公司正文错误复验仍用`download/company/coverage`：`--company-ocr-audit --company-replay-directory /external/new-ocr`覆盖低质量、超时及耗尽，优先复制hash一致的本地失败PDF，缺原件才下载。OCR 要求仓库外不存在的新目录，拒绝复用目录或链接，独占写出 `ocr-result.json`。`--company-document-audit`不加目录仍只做请求对照；显式加`--company-replay-directory /external/new-documents`改为复验容量失败的未核验正文，核对最近50条记录的当前来源版本，至多2篇走正常下载、解析及必要OCR。容量复验须用隔离新目录，报告只含有限身份、字符数及状态，不改活动公司库；超过抽样上限、未提取正文或版本失配不能签完整恢复。两种模式互斥，预算通过`--company-audit-budget-seconds`和更大的`--command-timeout-seconds`显式限制。
 
 同入口`--company-database-audit`的`failure_objects`报告按当前object_id／revision去重的正文错误恢复状态，附总体、正式发布／提取及下载配置摘要；全部证券和当前正文的精确valid回执齐备才记published。缺失、修订、未处理、待发布和并发变化分别保留，未识别事件不被当作成功；仅在公开对象列表超过50条时截断列表，状态计数仍覆盖本次已保留的全部失败记录。`company_failure_audit.py`唯一负责该身份及精确回执核验，由库存与容量恢复诊断共同调用；不写活动库或清除错误历史。
 
@@ -133,6 +133,8 @@ JSON输出为两空格缩进、中文直显；按当前字段及既有命令身�
 
 `publication.phases`分别列出变更探测、writer关闭、年度封存、catalog封存及文件摘要；`parent_id`表示包含关系，不能把父子耗时相加。`primitive_seconds`按底层execute/fetch、SQLite关闭、文件读取、SHA-256更新和fsync的自身耗时分类；fsync只计Python显式调用，SQLite内部同步仍包含在相应驱动调用中。`operation_calls`与逐文件摘要可识别重复封存。另记录进程CPU、实际/逻辑I/O和RSS，源核验/副本准备/副本复核均计入真实重放总墙钟；合成模式的`sync_seconds`与包含结果复核的`seconds`分列。cProfile开销已计入，`performance_acceptance=false`；需另以关闭profiler的同输入对照校准开销并验收收益，不把诊断轮次当作提速通过。
 
+Python 3.14 使用解释器级性能探针。并行或嵌套阶段若具有相同的 `process_profile_owner_id`，只在该编号对应的阶段读取一次汇总计数，不能当作每个子阶段各自的独立耗时。
+
 ## 显式工程与资源检查
 
 ```bash
@@ -224,7 +226,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 
 ## 全量文件去留与消费者清点
 
-脚本路径相对 `scripts/`，测试路径相对 `tests/`。脚本路径相对 `scripts/`，测试路径相对 `tests/`。脚本路径相对 `scripts/`，测试路径相对 `tests/`。下表列出各模块的职责、读写范围和直接消费者。动作以 `core/catalog.py` 为准，统一入口仅加载选中的业务。资源生成归 `recommendation/assets/`，历史重排归 `download/history/repack.py`。
+脚本路径相对 `scripts/`，测试路径相对 `tests/`。下表列出各模块的职责、读写范围和直接消费者。动作以 `core/catalog.py` 为准，统一入口仅加载选中的业务。资源生成归 `recommendation/assets/`，历史重排归 `download/history/repack.py`。
 
 | 当前文件 | 用途 | I/O边界 | 直接消费者 |
 | --- | --- | --- | --- |
@@ -303,6 +305,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `download/history/industry_cache_measurement.py` | 在真实原件及全新HDD库上测量逐份与合批保存 | 零网络；固定五轮或五对，原件／源码守卫和精确读回；不签全市场性能 | `download/history/history_industry_preparation.py`、`download/history/unit/test_industry_cache_measurement.py` |
 | `download/history/official_industry.py` | Collect immutable official source candidates outside product data; never publish industry facts. | 读取隔离资料或显式采集候选，禁止发布 | `download/history/history_industry_preparation.py`、`download/history/unit/test_official_industry_sources.py` |
 | `download/history/options.py` | Immutable inputs owned by the download/history diagnostic adapter. | 业务参数/类型/命令；所选动作持有副作用 | `download/history/cli.py`、`download/history/commands.py`、`helpers/shared/tool_cli.py` |
+| `download/history/price_audit_sources.py` | 历史价格审计共用的停止预算、主库与 WAL 文件核验。 | 只读显式输入，无独立入口 | `download/history/history_publication_audit.py`、`download/history/price_percentage_units.py`、`download/history/qfq_sqlite.py`、`download/history/unit/test_price_field_audit.py`、`download/history/unit/test_price_percentage_units.py` |
 | `download/history/price_percentage_units.py` | Bounded, source-evidenced percentage diagnostics; never a repair or full price audit. | 读取隔离资料或显式采集候选，禁止发布 | `download/history/history_publication_audit.py`、`download/history/unit/test_price_percentage_units.py` |
 | `download/history/price_repair_audit.py` | Profile an existing automatic repair journal on an isolated annual SQLite copy. | 源资料只读／隔离年度库写入，不联网 | `core/catalog.py`、`download/history/commands.py`、`download/history/unit/test_price_repair_write_profile.py` |
 | `download/history/qfq_sqlite.py` | Read-only integrity and paired-publication audit of the shared daily window. | 显式受限来源/只读发布或外部fixture | `core/catalog.py`、`download/history/commands.py`、`download/history/unit/test_history_diagnostic_options.py`、`download/history/unit/test_price_field_audit.py`、`download/history/unit/test_qfq_sqlite.py` |
@@ -376,12 +379,13 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `recommendation/long/long_watchlist.py` | Read-only admission audit; supplier coverage never proves absence of unknown risk. | 只读准入；不发布、不评分 | `core/catalog.py`、`recommendation/long/commands.py`、`recommendation/long/unit/test_long_watchlist.py` |
 | `recommendation/long/options.py` | Immutable inputs owned by the recommendation/long diagnostic adapter. | 业务参数/类型/命令；所选动作持有副作用 | `helpers/shared/tool_cli.py`、`recommendation/long/cli.py`、`recommendation/long/commands.py` |
 | `recommendation/long/reporting.py` | Long watchlist admission result projection. | 所选业务状态/字段投影；无独立I/O | `core/catalog.py` |
+| `recommendation/pipeline/close_capture.py` | 八组合成收盘，逐档回读四套正式研究写入路径 | 只读显式输入，在独立新目录写合成记录 | `core/catalog.py` 的 close-capture |
 | `recommendation/pipeline/cli.py` | Parse only the selected recommendation/pipeline action and validate its inputs. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py`、`recommendation/web/cli.py` |
 | `recommendation/pipeline/commands.py` | Build only the selected recommendation/pipeline invocation. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py` |
 | `recommendation/pipeline/options.py` | Immutable inputs owned by the recommendation/pipeline diagnostic adapter. | 业务参数/类型/命令；所选动作持有副作用 | `helpers/shared/tool_cli.py`、`recommendation/pipeline/cli.py`、`recommendation/pipeline/commands.py`、`recommendation/web/options.py` |
 | `recommendation/pipeline/reporting.py` | Pipeline snapshot and readiness status, evidence and local degradation. | 所选业务状态/字段投影；无独立I/O | `core/catalog.py`、`tooling/cli/unit/test_check_entrypoint.py` |
 | `recommendation/web/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
-| `recommendation/web/browser_refresh.py` | Measure production scheduler-to-SSE-to-Firefox DOM refresh intervals with deterministic quotes. | 显式只读Web/浏览器；临时资源受限 | `core/catalog.py`、`recommendation/web/commands.py`、`recommendation/web/unit/test_desktop_dashboard.py`、`recommendation/web/unit/test_web_diagnostic_options.py` |
+| `recommendation/web/browser_refresh.py` | 在独立回环服务每秒发布一批合成价格，核对快照身份、SSE 发布耗时和 Firefox 绘制，调度尝试另计。 | 显式只读Web/浏览器；临时资源受限 | `core/catalog.py`、`recommendation/web/commands.py`、`recommendation/web/unit/test_desktop_dashboard.py`、`recommendation/web/unit/test_web_diagnostic_options.py` |
 | `recommendation/web/browser_session.py` | Own bounded Chrome DevTools commands and the injected browser process family. | 显式HTTP工厂与ProcessFamily；无独立命令，不依赖tests | `helpers/recommendation/desktop_dashboard.py`、`recommendation/web/browser_refresh.py`、`recommendation/web/unit/test_browser_session.py`、`recommendation/web/unit/test_desktop_dashboard.py` |
 | `recommendation/web/cli.py` | Parse only the selected recommendation/web action and validate its inputs. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py`、`recommendation/web/unit/test_web_tool_options.py` |
 | `recommendation/web/commands.py` | Build only the selected recommendation/web invocation. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py`、`recommendation/web/unit/test_web_tool_options.py` |
@@ -390,8 +394,9 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `recommendation/web/complete_round_stream.py` | Bounded incremental framing for the diagnostic SSE connection. | 解析、校验或投影，不执行外部 I/O | `recommendation/web/complete_round_observation.py`、`recommendation/web/unit/test_complete_round_stream.py` |
 | `recommendation/web/options.py` | Immutable inputs owned by the recommendation/web diagnostic adapter. | 业务参数/类型/命令；所选动作持有副作用 | `helpers/shared/tool_cli.py`、`recommendation/web/cli.py`、`recommendation/web/commands.py` |
 | `recommendation/web/reporting.py` | Read-only Web and browser diagnostic projections. | 所选业务状态/字段投影；无独立I/O | `core/catalog.py`、`recommendation/web/unit/test_complete_round_reporting.py`、`tooling/cli/unit/test_check_entrypoint.py` |
-| `recommendation/web/shutdown.py` | Observe one explicitly identified Linux process; SIGTERM requires --send-sigterm. | 只读观测，仅显式授权时向指定进程发信号 | `core/catalog.py`、`recommendation/web/shutdown_runtime.py`、`recommendation/web/unit/test_owned_shutdown_runtime.py`、`recommendation/web/unit/test_shutdown_observation.py` |
-| `recommendation/web/shutdown_runtime.py` | Validate an explicitly owned production run, without controlling external services. | 只管理显式启动的进程及其进程族 | `recommendation/web/shutdown.py`、`recommendation/web/unit/test_owned_shutdown_runtime.py` |
+| `recommendation/web/shutdown.py` | Observe one explicitly identified Linux process; SIGTERM requires --send-sigterm. | 只读观测，仅显式授权时向指定进程发信号 | `recommendation/web/shutdown_cli.py`、`recommendation/web/shutdown_runtime.py`、`recommendation/web/unit/test_shutdown_observation.py` |
+| `recommendation/web/shutdown_cli.py` | 解析退出观测命令，校验外部 PID 或显式启动参数。 | 默认只读，发信号或启动需显式选择 | `core/catalog.py`、`recommendation/web/unit/test_owned_shutdown_runtime.py`、`recommendation/web/unit/test_shutdown_observation.py` |
+| `recommendation/web/shutdown_runtime.py` | Validate an explicitly owned production run, without controlling external services. | 只管理显式启动的进程及其进程族 | `recommendation/web/shutdown_cli.py`、`recommendation/web/unit/test_owned_shutdown_runtime.py` |
 | `recommendation/web/web_health.py` | 采集并校验 Web 状态和榜单样本 | 显式只读Web/浏览器；临时资源受限 | `core/catalog.py`、`recommendation/web/commands.py`、`recommendation/web/unit/test_complete_round_observation.py`、`recommendation/web/unit/test_web_health.py`、`recommendation/web/unit/test_web_tool_options.py` |
 | `recommendation/web/web_health_contract.py` | Typed parsing boundary for sanitized 统一 Web-health samples. | 显式只读Web/浏览器；临时资源受限 | `recommendation/web/complete_round_observation.py`、`recommendation/web/unit/test_web_health.py`、`recommendation/web/web_health.py`、`recommendation/web/web_health_findings.py`、`recommendation/web/web_health_report.py` |
 | `recommendation/web/web_health_findings.py` | Check individual samples, consecutive observations and freeze consistency without I/O. | 解析、校验或投影，不执行外部 I/O | `recommendation/web/unit/test_web_health.py`、`recommendation/web/web_health.py`、`recommendation/web/web_health_report.py` |
@@ -409,6 +414,23 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/jobs/training_source_guard.py` | Keep diagnostic fitting on published history read-only, including due projections. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `training/execution/unit/test_training_alignment.py`、`training/jobs/training_alignment.py`、`training/models/v5_windows.py`、`training/samples/v5_quality_samples.py` |
 | `training/jobs/workload_measurement.py` | Measure fit and controlled sample preparation after the product checkout is selected. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/jobs/training_alignment.py` |
 | `training/models/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
+| `training/models/d25_industry.py` | 依已发布模型核行业与封存总体 | 只读历史、模型和样本，使用发布锁及临时库 | `core/catalog.py` 的 d25-industry |
+| `training/models/d25_industry_metrics.py` | 分区计算跨行业校准与排序 | 内存聚合 | `d25_industry.py`、`d25_industry_returns.py` |
+| `training/models/d25_industry_returns.py` | 按同板等量对照封存验证日的换席 | 读封存输入，输出逐日对照 | `d25_industry.py` |
+| `training/models/d25_market_metrics.py` | 分开统计命中、可比价格和基准分母 | 内存聚合 | `d25_market_recency.py`、`d25_window_metrics.py`、`d25_window_seats.py`、`tomorrow_rank_metrics.py`、`tomorrow_selection_metrics.py` |
+| `training/models/d25_market_recency.py` | 对照全市场模型的近期权重 | 读历史和公司资料，隔离拟合，可写外部进度 | `core/catalog.py` 的 d25-market-recency |
+| `training/models/d25_tree_comparison.py` | 在五个滚动窗口比较 V2 树模型 | 读取封存样本，可写独立前缀样本，隔离拟合 | `core/catalog.py` 的 d25-tree-comparison |
+| `training/models/d25_window_metrics.py` | 汇总 V5 窗口和序列对照 | 不保存逐股预测 | `d25_window_study.py`、`d25_window_seats.py` |
+| `training/models/d25_window_seats.py` | 区分排序总体并保留入选席位 | 内存选席和汇总 | `d25_window_study.py` |
+| `training/models/d25_window_study.py` | 固定开发分区比较 V5 窗口 | 读历史和公司资料，隔离拟合，可写外部进度 | `core/catalog.py` 的 d25-window-study |
+| `training/models/tomorrow_breadth.py` | V5 市场宽度与过热交互 | 只计算开发特征 | `tomorrow_selection_study.py` |
+| `training/models/tomorrow_downside.py` | V2 次日亏损概率对照 | 隔离估计，不发布模型 | `tomorrow_selection_study.py` |
+| `training/models/tomorrow_failure_analysis.py` | 复核对照组的漏选和大跌 | 内存统计 | `tomorrow_selection_metrics.py` |
+| `training/models/tomorrow_loss_weight.py` | V2 拟合时对亏损样本加权 | 校验信号输入，生成研究权重 | `tomorrow_selection_study.py`、`tomorrow_selection_metrics.py` |
+| `training/models/tomorrow_rank_metrics.py` | 比较换席、首次排除与同分 | 内存聚合 | `tomorrow_rank_study.py`、`tomorrow_selection_study.py`、`tomorrow_selection_metrics.py`、`tomorrow_failure_analysis.py`、`d25_window_seats.py` |
+| `training/models/tomorrow_rank_study.py` | V3 排序目标对照 | 只读历史、公司资料，隔离拟合，可写外部信号文件 | `core/catalog.py` 的 tomorrow-rank-study |
+| `training/models/tomorrow_selection_metrics.py` | 按日配对 V1/V2/V5 的选股决策 | 内存统计 | `tomorrow_selection_study.py` |
+| `training/models/tomorrow_selection_study.py` | 按独立拟合窗口比较选股方案 | 只读历史和公司资料，隔离拟合 | `core/catalog.py` 的 tomorrow-selection-study |
 | `training/models/study_implementation.py` | 计算研究入口、指标脚本与训练源码的联合摘要。 | 按各研究声明的顺序核对脚本，复核时重新读取 | `d25_market_recency.py`、`d25_window_study.py`、`tomorrow_rank_study.py`、`tomorrow_selection_study.py` |
 | `training/models/model_fingerprints.py` | Reload both strategy heads and compare model values independently of fit-only metadata. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/execution/unit/test_training_performance.py`、`training/jobs/workload_measurement.py`、`training/models/unit/test_training_model_fingerprints.py` |
 | `training/models/v5_kernels.py` | Bounded synthetic float64 comparison against a frozen Conv1d reference. | 显式有界纯计算；不读取生产模型 | `training/models/v5_training.py`、`training/profiles/unit/v5/test_network.py` |
@@ -426,6 +448,10 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/resources/training_process_measurement.py` | Observe each diagnostic training call without changing product resource limits. | 显式资源/计量；memory可真实训练并写外部结果 | `training/execution/unit/test_training_alignment.py`、`training/jobs/workload_measurement.py`、`training/resources/unit/test_training_process_measurement.py` |
 | `training/resources/training_resources.py` | Bounded CPU admission smoke test; no history, models, configuration writes or network. | 显式资源/计量；memory可真实训练并写外部结果 | `core/catalog.py`、`training/commands.py`、`training/resources/unit/test_training_resources.py` |
 | `training/samples/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
+| `training/samples/d25_history_coverage.py` | 对照原封存样本的前置日数 | 读取样本键与历史 | `d25_industry.py`、`d25_listing_impact.py` |
+| `training/samples/d25_listing_impact.py` | 复算上市天数边界对验证截面的影响 | 只读原样本与历史 | `d25_industry.py` |
+| `training/samples/d25_tree_windows.py` | 向前扩展 V2 研究窗口 | 读封存样本，写独立前缀样本 | `d25_tree_comparison.py` |
+| `training/samples/shared_scan.py` | 对照共享与各自扫描的样本等价性 | 新建隔离 SQLite 夹具与样本，不拟合 | `sample_comparison_worker.py` |
 | `training/samples/computation_candidates.py` | Explicit process-local sample experiments; production never imports this module. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `training/execution/unit/test_computation_candidates.py`、`training/jobs/training_alignment.py`、`training/samples/sample_comparison_worker.py` |
 | `training/samples/sample_comparison_worker.py` | One isolated checkout's sample write/read measurements; never trains or publishes models. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`infra/database/database_baseline.py`、`infra/database/database_layout_comparison.py`、`training/execution/unit/test_computation_candidates.py`、`training/execution/unit/test_training_output_isolation.py`、`training/samples/training_samples.py` |
 | `training/samples/sample_component_timing.py` | Measure components of sample construction in an isolated training worker. | 显式隔离输入和测量，不写活动模型 | `training/jobs/workload_measurement.py` |

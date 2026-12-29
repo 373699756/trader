@@ -5,7 +5,6 @@ from __future__ import annotations
 import threading
 import time
 import math
-from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from concurrent.futures import wait
@@ -24,10 +23,12 @@ from trader.infra.market_data.source_identity import SourceName
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.pipeline.data_source.input_identity import InputVersionClock
 from trader.recommendation.application.ports.market_data import (
+    FullMarketQuotes,
     MarketDataDeadlineExceededError,
     MarketDataFailedError,
     MarketDataNoDataError,
     MarketDataUnavailableError,
+    TargetedQuotes,
 )
 from trader.recommendation.application.runtime.latency import LatencyWaterfall
 from trader.recommendation.application.runtime.schedule import PhaseAt, ShanghaiNow
@@ -44,7 +45,6 @@ from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.gateway_health import (
     MarketGatewayHealthStatus,
     MarketSourceHealthStatus,
-    SecurityMasterHealthStatus,
 )
 from trader.recommendation.infra.market_data.gateway_runtime import (
     ClassifyMarketCacheError,
@@ -55,7 +55,6 @@ from trader.recommendation.infra.market_data.gateway_runtime import (
     BuildObservationVersion,
     CalculateMarketLatencyPercentile,
     PreserveNewerQuotes,
-    ShouldReplaceReference,
     MarketCollectionSingleFlight,
     BuildSourceDegradedReasons,
 )
@@ -64,6 +63,7 @@ from trader.recommendation.infra.market_data.provider_ports import (
     FullMarketFetcher,
     FullMarketSourcePort,
 )
+from trader.recommendation.infra.market_data.security_reference_index import SecurityReferenceIndex
 from trader.recommendation.infra.market_data.source_coordinator import (
     MarketSourceCoordinator,
     MarketSourceDependencies,
@@ -122,13 +122,19 @@ class _TargetQuoteRequest:
     force: bool
     deadline: datetime | None
     isolated: bool = False
-    dataset: str = "candidate_quotes"
+    dataset: Literal["candidate_quotes", "topk_quotes", "long_quotes"] = "candidate_quotes"
     lane: str = "tencent"
     urgent: bool = False
     max_observation_age_seconds: float | None = None
     preview_context: PreviewContext | None = None
     cancelled: Callable[[], bool] | None = None
     record_exclusions: _QuoteExclusionRecorder | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _SessionQuotes:
+    quotes: tuple[MarketQuote, ...]
+    route: RouteOutcome | None = None
 
 
 class MarketDataGateway:
@@ -170,7 +176,7 @@ class MarketDataGateway:
         self._monotonic = options.get("monotonic", time.monotonic)
         self._wall_clock = options.get("wall_clock", lambda: datetime.now(timezone.utc))
         self._latency = options.get("latency") or LatencyWaterfall(monotonic=self._monotonic)
-        self._market_flight: MarketCollectionSingleFlight[Sequence[MarketQuote]] = MarketCollectionSingleFlight()
+        self._market_flight: MarketCollectionSingleFlight[FullMarketQuotes] = MarketCollectionSingleFlight()
         self._candidate_fetch_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._states = {
@@ -182,11 +188,7 @@ class MarketDataGateway:
         self._recovery_probes = dict(options.get("recovery_probes", {}))
         self._latest_by_code: dict[str, MarketQuote] = {}
         self._latest_observations: dict[str, dict[str, SourceObservation]] = {}
-        self._reference_observations: dict[str, SourceObservation] = {}
-        self._calendar_open_dates: set[date] = set()
-        self._calendar_open_dates_sorted: tuple[date, ...] = ()
-        self._listing_open_dates = options.get("listing_open_dates")
-        self._listing_open_dates_retry_at = 0.0
+        self._references = SecurityReferenceIndex(options.get("listing_open_dates"), self._monotonic)
         self._latest_snapshot: CanonicalMarketSnapshot | None = None
         self._preview_context: PreviewContext | None = None
         self._latest_batch: ColumnarQuoteBatch | None = None
@@ -229,6 +231,7 @@ class MarketDataGateway:
         with self._state_lock:
             if context != self._preview_context:
                 self._latest_snapshot = None
+                self._last_route_outcome = None
                 self._latest_batch = None
                 self._latest_changes = NormalizedMarketChangeSet("", (), (), ())
                 self._latest_by_code.clear()
@@ -242,7 +245,7 @@ class MarketDataGateway:
         force: bool = False,
         deadline: datetime | None = None,
         cancelled: Callable[[], bool] | None = None,
-    ) -> Sequence[MarketQuote]:
+    ) -> FullMarketQuotes:
         requested_at = observed_at or self._wall_clock()
         trace_id = self._versions.advance("full_market")
         self._latency.plan(trace_id, "full_market")
@@ -283,10 +286,10 @@ class MarketDataGateway:
         deadline: datetime | None,
         max_observation_age_seconds: float | None = None,
         cancelled: Callable[[], bool] | None = None,
-    ) -> Sequence[MarketQuote]:
+    ) -> FullMarketQuotes:
         cached = self._fixed_session_quotes(None, observed_at, force=force, cancelled=cancelled)
         if cached is not None:
-            return cached
+            return _full_market_quotes(cached.quotes, cached.route)
         results = self._sources.fetch_market_sources(
             observed_at, force=force or self._preview_context is not None, deadline=deadline, cancelled=cancelled,
         )
@@ -300,8 +303,8 @@ class MarketDataGateway:
             raise MarketDataDeadlineExceededError("market data deadline exceeded before canonical merge")
         if not successes:
             with self._state_lock:
+                _require_current_round(cancelled)
                 self._last_route_outcome = outcome
-                cached = tuple(self._latest_by_code.values())
                 if self._latest_snapshot is not None:
                     self._latest_snapshot = _with_snapshot_degradation(
                         self._latest_snapshot,
@@ -310,8 +313,8 @@ class MarketDataGateway:
                             "all_sources_failed:last_valid_snapshot",
                         },
                     )
-            if cached:
-                return cached
+            # The canonical cut remains readable. Failing the shared loader
+            # keeps all profiles from publishing that cut as a new round.
             raise MarketDataUnavailableError("market data unavailable: " + DescribeMarketRouteError(results))
         observations = tuple(observation for result in successes for observation in result.observations)
         if self._preview_context is not None and not any(
@@ -327,10 +330,8 @@ class MarketDataGateway:
             previous = self._latest_snapshot
             _require_current_round(cancelled)
             self._remember_observations_locked(observations, completed_at)
-            self._update_reference_observations_locked(security_references)
-            references = tuple(
-                observation for code, observation in self._reference_observations.items() if code in observed_codes
-            )
+            self._references.update(security_references)
+            references = self._references.select(observed_codes)
         merge_started = self._monotonic()
         snapshot = MergeMarketObservations(
             (*observations, *references),
@@ -373,7 +374,7 @@ class MarketDataGateway:
                 "canonical_commit",
                 ElapsedMilliseconds(commit_started, self._monotonic()),
             )
-            return tuple(self._latest_by_code.values())
+            return _full_market_quotes(tuple(self._latest_by_code.values()), outcome)
 
     def fetch_candidates(
         self,
@@ -414,8 +415,8 @@ class MarketDataGateway:
         except BaseException:
             self._latency.finish(trace_id, outcome="failed")
             raise
-        self._latency.finish(trace_id, outcome="success")
-        return result
+        self._latency.finish(trace_id, outcome="failed" if result.failed_codes else "success")
+        return result.quotes
 
     def fetch_topk_quotes(
         self,
@@ -449,8 +450,8 @@ class MarketDataGateway:
         except BaseException:
             self._latency.finish(trace_id, outcome="failed")
             raise
-        self._latency.finish(trace_id, outcome="success")
-        return result
+        self._latency.finish(trace_id, outcome="failed" if result.failed_codes else "success")
+        return result.quotes
 
     def fetch_long_quotes(
         self,
@@ -460,11 +461,11 @@ class MarketDataGateway:
         force: bool = False,
         deadline: datetime | None = None,
         preview_context: PreviewContext | None = None,
-    ) -> Sequence[MarketQuote]:
+    ) -> TargetedQuotes:
         """Fetch the long watchlist on its caller-owned isolated worker."""
 
         if not codes:
-            return ()
+            return TargetedQuotes(())
         requested_at = observed_at or self._wall_clock()
         trace_id = self._versions.advance("long_quotes")
         self._latency.plan(trace_id, "long_quotes")
@@ -488,13 +489,13 @@ class MarketDataGateway:
         except BaseException:
             self._latency.finish(trace_id, outcome="failed")
             raise
-        self._latency.finish(trace_id, outcome="success")
+        self._latency.finish(trace_id, outcome="failed" if result.failed_codes else "success")
         return result
 
     def _fetch_candidates_once(
         self,
         request: _TargetQuoteRequest,
-    ) -> Sequence[MarketQuote]:
+    ) -> TargetedQuotes:
         codes = request.codes
         requested_at = request.requested_at
         deadline = request.deadline
@@ -506,7 +507,7 @@ class MarketDataGateway:
         if cached is not None:
             if deadline is not None and self._wall_clock() >= deadline:
                 return self._retain_targeted_quotes(codes, "tencent:late", request.cancelled, isolated=isolated)
-            return cached
+            return TargetedQuotes(cached.quotes)
         physical_source = "tencent_long" if isolated else "tencent"
         normalized_codes = tuple(sorted(set(codes)))
         requested_codes = frozenset(normalized_codes)
@@ -532,11 +533,7 @@ class MarketDataGateway:
         if deadline is not None and completed_at >= deadline:
             return self._retain_targeted_quotes(codes, "tencent:late", request.cancelled, isolated=isolated)
         with self._state_lock:
-            references = tuple(
-                observation
-                for code, observation in self._reference_observations.items()
-                if code in requested_codes
-            )
+            references = self._references.select(requested_codes)
         limits = MergeObservationLimits(
             targeted_codes=codes,
             max_age_seconds=request.max_observation_age_seconds,
@@ -592,14 +589,14 @@ class MarketDataGateway:
         force: bool = False,
         preview_context: PreviewContext | None = None,
         cancelled: Callable[[], bool] | None = None,
-    ) -> tuple[MarketQuote, ...] | None:
+    ) -> _SessionQuotes | None:
         _require_current_round(cancelled)
         observed_at = ShanghaiNow(observed_at)
         context = preview_context or self._preview_context
         if context is not None and force:
             return None
         if context is None and observed_at.hour * 60 + observed_at.minute < self._quote_sessions.morning_open:
-            return ()
+            return _SessionQuotes(())
         anchor = context.market_as_of if context is not None else QuoteSnapshotTime(
             observed_at, sessions=self._quote_sessions,
         )
@@ -609,6 +606,9 @@ class MarketDataGateway:
         # The canonical quote index remains the sole owner. Fixed-session
         # reuse keeps the supplier's source/receipt/version identity intact.
         with self._state_lock:
+            route = self._last_route_outcome
+            if codes is None and (route is None or route.status != "success"):
+                return None
             if codes is None and not any(
                 (source_time := self._states[source].last_source_time) is not None
                 and QuoteFreshnessAgeSeconds(
@@ -648,8 +648,8 @@ class MarketDataGateway:
                     return None
                 if expired and not expired.issubset(quote.code for quote in valid):
                     return None
-            return valid if len(valid) >= self._minimum_market_rows else None
-        return valid if valid and len(valid) == len(selected) else None
+            return _SessionQuotes(valid, route) if len(valid) >= self._minimum_market_rows else None
+        return _SessionQuotes(valid) if valid and len(valid) == len(selected) else None
 
     def _target_quote_observations(
         self,
@@ -676,7 +676,9 @@ class MarketDataGateway:
             or (not request.isolated and self._preview_context is not None),
             request.deadline,
             1,
-            request.isolated,
+            # Only candidate discovery owns an observation cache. TopK keeps
+            # its urgent lane and coalesces there without serving a past quote.
+            bypass_cache=request.dataset != "candidate_quotes",
             cancellation=cancellation,
         )
         if self._source_lanes is None or request.isolated:
@@ -720,7 +722,7 @@ class MarketDataGateway:
         refreshed_codes: frozenset[str],
         *,
         isolated: bool,
-    ) -> tuple[MarketQuote, ...]:
+    ) -> TargetedQuotes:
         commit_started = self._monotonic()
         previous = self._latest_snapshot
         commit_snapshot = OverlayCanonicalSnapshot(
@@ -761,7 +763,10 @@ class MarketDataGateway:
             "targeted_overlay_commit",
             ElapsedMilliseconds(commit_started, self._monotonic()),
         )
-        return tuple(self._latest_by_code[code] for code in codes if code in self._latest_by_code)
+        return TargetedQuotes(
+            tuple(self._latest_by_code[code] for code in codes if code in self._latest_by_code),
+            failed_codes=frozenset(missing_codes),
+        )
 
     def _retain_failed_target_quotes_locked(
         self, snapshot: CanonicalMarketSnapshot, failed_codes: set[str],
@@ -795,17 +800,17 @@ class MarketDataGateway:
         self, codes: Sequence[str], reason: str, cancelled: Callable[[], bool] | None,
         *,
         isolated: bool,
-    ) -> tuple[MarketQuote, ...]:
+    ) -> TargetedQuotes:
         with self._state_lock:
             _require_current_round(cancelled)
             return self._retain_targeted_quotes_locked(codes, reason, isolated=isolated)
 
     def _retain_targeted_quotes_locked(
         self, codes: Sequence[str], reason: str, *, isolated: bool,
-    ) -> tuple[MarketQuote, ...]:
+    ) -> TargetedQuotes:
         previous = self._latest_snapshot
         if previous is None:
-            return ()
+            return TargetedQuotes((), failed_codes=frozenset(codes))
         snapshot = self._retain_failed_target_quotes_locked(
             _with_snapshot_degradation(previous, {reason}), set(codes),
             restrict_execution=not isolated,
@@ -815,110 +820,21 @@ class MarketDataGateway:
         for quote in snapshot.quotes:
             if quote.code in codes:
                 self._latest_by_code[quote.code] = quote
-        return tuple(self._latest_by_code[code] for code in codes if code in self._latest_by_code)
+        return TargetedQuotes(
+            tuple(self._latest_by_code[code] for code in codes if code in self._latest_by_code),
+            failed_codes=frozenset(codes),
+        )
 
     def update_reference_observations(self, observations: Sequence[SourceObservation]) -> None:
         with self._state_lock:
-            self._update_reference_observations_locked(observations)
+            self._references.update(observations)
 
     def reference_observations(self, codes: Sequence[str]) -> tuple[SourceObservation, ...]:
         selected = set(codes)
         if not selected:
             return ()
         with self._state_lock:
-            return tuple(observation for code, observation in self._reference_observations.items() if code in selected)
-
-    def _update_reference_observations_locked(
-        self,
-        observations: Sequence[SourceObservation],
-    ) -> None:
-        calendar_changed = False
-        for observation in observations:
-            if observation.status != "success" or observation.fields.get("is_open") is not True:
-                continue
-            try:
-                open_date = date.fromisoformat(observation.subject_key)
-            except ValueError:
-                continue
-            if open_date not in self._calendar_open_dates:
-                self._calendar_open_dates.add(open_date)
-                calendar_changed = True
-        if calendar_changed:
-            self._calendar_open_dates_sorted = tuple(sorted(self._calendar_open_dates))
-        for observation in observations:
-            if observation.status != "success" or len(observation.subject_key) != 6:
-                continue
-            self._merge_reference_observation_locked(observation)
-        if calendar_changed:
-            self._reference_observations = {
-                code: self._with_listing_sessions(observation)
-                for code, observation in self._reference_observations.items()
-            }
-
-    def _merge_reference_observation_locked(self, incoming: SourceObservation) -> None:
-        current = self._reference_observations.get(incoming.subject_key)
-        if current is None:
-            merged = incoming
-        else:
-            incoming_wins = ShouldReplaceReference(current, incoming)
-            winner, supplement = (incoming, current) if incoming_wins else (current, incoming)
-            fields = dict(supplement.fields)
-            fields.update(winner.fields)
-            missing_reasons = dict(supplement.missing_reasons)
-            missing_reasons.update(winner.missing_reasons)
-            for field, value in fields.items():
-                if value is not None:
-                    missing_reasons.pop(field, None)
-            merged = replace(
-                winner,
-                fields=fields,
-                missing_reasons=missing_reasons,
-                payload_hash="",
-            )
-        self._reference_observations[incoming.subject_key] = self._with_listing_sessions(merged)
-
-    def _with_listing_sessions(self, observation: SourceObservation) -> SourceObservation:
-        listing_raw = observation.fields.get("listing_date")
-        self._load_listing_open_dates_locked()
-        open_dates = self._calendar_open_dates_sorted
-        if not isinstance(listing_raw, str):
-            return observation
-        try:
-            listing_date = date.fromisoformat(listing_raw)
-        except ValueError:
-            return observation
-        observed_date = ShanghaiNow(observation.observed_at).date()
-        if not open_dates:
-            return observation
-        sessions = bisect_right(open_dates, observed_date) - bisect_left(open_dates, listing_date)
-        if sessions <= 0:
-            return observation
-        fields = dict(observation.fields)
-        fields["listing_age_sessions"] = float(sessions)
-        fields["has_price_limit"] = sessions >= 6
-        board = str(fields.get("board") or "")
-        fields["exchange_limit_pct"] = (20.0 if board in {"chinext", "star"} else 10.0) if sessions >= 6 else None
-        return replace(
-            observation,
-            fields=fields,
-            payload_hash="",
-        )
-
-    def _load_listing_open_dates_locked(self) -> None:
-        if self._calendar_open_dates_sorted or self._listing_open_dates is None:
-            return
-        now = self._monotonic()
-        if now < self._listing_open_dates_retry_at:
-            return
-        self._listing_open_dates_retry_at = now + 30.0
-        try:
-            open_dates = tuple(day for day in self._listing_open_dates() if isinstance(day, date))
-        except (OSError, RuntimeError, TypeError, ValueError):
-            return
-        if not open_dates:
-            return
-        self._calendar_open_dates.update(open_dates)
-        self._calendar_open_dates_sorted = tuple(sorted(self._calendar_open_dates))
+            return self._references.select(selected)
 
     def _remember_observations_locked(
         self,
@@ -946,21 +862,6 @@ class MarketDataGateway:
         now = self._monotonic()
         measured_at = self._wall_clock()
         with self._state_lock:
-            reference_rows = tuple(self._reference_observations.values())
-            listing_date_rows = sum(
-                isinstance(observation.fields.get("listing_date"), str) for observation in reference_rows
-            )
-            listing_age_rows = sum(
-                isinstance(observation.fields.get("listing_age_sessions"), (int, float))
-                and not isinstance(observation.fields.get("listing_age_sessions"), bool)
-                for observation in reference_rows
-            )
-            complete_rows = sum(
-                isinstance(observation.fields.get("listing_date"), str)
-                and isinstance(observation.fields.get("listing_age_sessions"), (int, float))
-                and not isinstance(observation.fields.get("listing_age_sessions"), bool)
-                for observation in reference_rows
-            )
             return MarketGatewayHealthStatus(
                 latest_source=self._latest_source,
                 cached_rows=len(self._latest_by_code),
@@ -970,15 +871,7 @@ class MarketDataGateway:
                 changes=self._latest_changes,
                 route=self._last_route_outcome,
                 source_lanes=self._source_lanes.status() if self._source_lanes is not None else None,
-                security_master=SecurityMasterHealthStatus(
-                    total_rows=len(reference_rows),
-                    listing_date_rows=listing_date_rows,
-                    listing_age_rows=listing_age_rows,
-                    complete_rows=complete_rows,
-                    provider="free_market+production_calendar",
-                    tushare_required=False,
-                    persistence_schedule_error_count=0,
-                ),
+                security_master=self._references.health(),
                 sources={
                     name: MarketSourceHealthStatus(
                         planned_count=state.planned_count,
@@ -1135,6 +1028,19 @@ class MarketDataGateway:
             state = self._states[source]
             state.circuit_skipped_count += 1
             state.last_error_code = "circuit_open"
+
+
+def _full_market_quotes(quotes: tuple[MarketQuote, ...], route: RouteOutcome | None) -> FullMarketQuotes:
+    if route is None:
+        return FullMarketQuotes(quotes)
+    return FullMarketQuotes(
+        quotes,
+        failed_sources=frozenset(
+            SourceName(result.name) for result in route.results
+            if result.status != "success" and not result.skipped
+        ),
+        used_fallback=route.fallback_reason is not None,
+    )
 
 
 def _target_quote_timeout_seconds(

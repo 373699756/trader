@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from trader.recommendation.application.ports.runtime import CycleRequest, ResearchIntent
-from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.research_runtime import ResearchRuntime
 
-NOW = datetime(2026, 8, 21, 10, 0, tzinfo=SHANGHAI)
+NOW = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
 def _request(strategy: Strategy = Strategy.TOMORROW) -> CycleRequest:

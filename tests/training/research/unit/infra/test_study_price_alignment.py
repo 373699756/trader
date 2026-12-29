@@ -164,12 +164,12 @@ def test_valuation_restores_model_windows_without_inventing_trades_or_labels(
     profile = StandardD25Profile("v2")
     samples = []
     for stock in (first, second):
-        history = tuple(row for row in aligned if row.code == stock.code)[-profile.history_sessions:]
+        history = tuple(row for row in aligned if row.code == stock.code)[-profile.history_sessions - 1:]
         points = deque(row.point for row in history if row.point is not None)
-        assert len(points) == profile.history_sessions
+        assert len(points) == profile.history_sessions + 1
         assert tuple((p.trade_date, p.qfq_close_price, p.qfq_amount) for p in points) == tuple(
             (p.trade_date, p.qfq_close_price, p.qfq_amount)
-            for p in stock.model_history()[-profile.history_sessions:] if p is not None
+            for p in stock.model_history()[-profile.history_sessions - 1:] if p is not None
         )
         sample = _pending_sample(replace(history[-1], industry="capco:C"), points, _SIGNAL, frozenset(dates), profile, None)
         assert sample is not None
