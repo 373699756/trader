@@ -99,6 +99,27 @@ def _one_price_http():
     return http
 
 
+@pytest.mark.parametrize("neutral", (False, True))
+@pytest.mark.parametrize("code", ("688001", "689009"))
+def test_star_daily_volume_and_matching_quote_use_shares_on_both_sides(neutral: bool, code: str) -> None:
+    security = replace(SECURITY, code=code, board="star")
+    http = _one_price_http()
+    http.raw[0][5] = "22223"
+    http.quote[2], http.quote[6] = security.code, "22223"
+    if neutral:
+        http.adjusted = {"day": http.raw}
+
+    cell = http.supplier().fetch_window(security, (DAY,)).cells[0]
+
+    assert cell.unadjusted.volume == cell.qfq.volume == 22223
+    assert cell.unadjusted.amount == cell.qfq.amount == 200000
+    assert cell.unadjusted.preclose == 10 and cell.unadjusted.pct_change == -10
+    assert cell.qfq.preclose is None and cell.qfq.pct_change is None
+    http.quote[6] = "222"
+    mismatch = http.supplier().fetch_window(security, (DAY,)).cells[0]
+    assert mismatch.unadjusted.preclose is None and mismatch.unadjusted.pct_change is None
+
+
 @pytest.mark.parametrize(
     "price,change,status",
     [("9", "-10.00", OutcomeTradingStatus.ONE_PRICE_LIMIT_DOWN),

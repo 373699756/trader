@@ -56,6 +56,11 @@ class TencentDailyRow:
         return self.open_price, self.close, self.high, self.low
 
 
+def TencentSharesPerUnit(symbol: str) -> float:
+    """Convert Tencent day[5], qfqday[5] and quote[6] to shares for one exchange symbol."""
+    return 1.0 if symbol.startswith(("sh688", "sh689")) else 100.0
+
+
 def TencentDailyRequest(query: TencentDailyQuery, host: str) -> tuple[str, dict[str, str]]:
     if host not in _ENDPOINTS:
         raise ValueError("Tencent history host must be proxy or direct")
@@ -152,7 +157,8 @@ def DecodeTencentDailyRows(text: str, query: TencentDailyQuery) -> tuple[Tencent
 
 def _daily_rows(payload: object, query: TencentDailyQuery) -> tuple[TencentDailyRow, ...]:
     values, requires_raw_match = _rows(payload, query)
-    rows = tuple(_row(row, requires_raw_match) for row in values)
+    shares_per_unit = TencentSharesPerUnit(query.symbol)
+    rows = tuple(_row(row, requires_raw_match, shares_per_unit) for row in values)
     if query.mode != "bfq" or not isinstance(payload, Mapping):
         return rows
     quotes_by_symbol = payload.get("data")
@@ -189,7 +195,7 @@ def _daily_rows(payload: object, query: TencentDailyQuery) -> tuple[TencentDaily
             or row.volume <= 0
             or len(set(prices)) != 1
             or prices != tuple(_number(fields[index]) for index in (3, 5, 33, 34))
-            or row.volume != _number(fields[6], 100.0)
+            or row.volume != _number(fields[6], shares_per_unit)
             or not math.isclose(pct_change, (row.close / preclose - 1.0) * 100.0, rel_tol=0.0, abs_tol=0.01)
         ):
             result.append(row)
@@ -251,7 +257,7 @@ def _number(value: object, scale: float = 1.0) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _row(value: object, requires_raw_match: bool) -> TencentDailyRow:
+def _row(value: object, requires_raw_match: bool, shares_per_unit: float) -> TencentDailyRow:
     if not isinstance(value, list) or not value or not isinstance(value[0], str):
         raise ValueError("tencent_daily_row_invalid")
     day = date.fromisoformat(value[0])
@@ -264,7 +270,7 @@ def _row(value: object, requires_raw_match: bool) -> TencentDailyRow:
         _number(value[2]),
         _number(value[3]),
         _number(value[4]),
-        _number(value[5], 100.0),
+        _number(value[5], shares_per_unit),
         _number(value[8], 10000.0),
         turnover,
         value[7] in (None, "") or turnover is not None,
@@ -279,4 +285,5 @@ __all__ = [
     "TencentDailyQuery",
     "TencentDailyRequest",
     "TencentDailyRow",
+    "TencentSharesPerUnit",
 ]

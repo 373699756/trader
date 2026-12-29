@@ -129,7 +129,7 @@ class TushareClient:
         self._degraded_reason = "missing_token" if not self._token else ""
         self._open_until = 0.0
         self._half_open_probe = False
-        self._minute_call_limit, self._daily_call_limit = _quota_limits(self._points)
+        self._minute_call_limit, self._daily_call_limit = TushareQuotaLimits(self._points)
         self._api_attempt_times: deque[float] = deque()
         self._api_attempt_day = self._wall_clock().astimezone(ZoneInfo("Asia/Shanghai")).date()
         self._api_attempts_today = 0
@@ -597,7 +597,7 @@ def _with_price_adjustment(
     return tuple(tagged)
 
 
-def _quota_limits(points: int) -> tuple[int, int | None]:
+def TushareQuotaLimits(points: int) -> tuple[int, int | None]:
     if points >= 5000:
         return 500, None
     if points >= 2000:
@@ -605,4 +605,4 @@ def _quota_limits(points: int) -> tuple[int, int | None]:
     return 50, 8000
 
 
-__all__ = ["TushareClient"]
+__all__ = ["TushareClient", "TushareQuotaLimits"]

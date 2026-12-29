@@ -138,7 +138,7 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
         if args.command in ("research-boards", "v8-panel", "v8-weights"):
             if args.profile is not None:
                 parser.error("research boards do not accept --profile")
-            offline = args.command != "v8-panel" or args.source is not None
+            offline = args.command != "v8-panel"
             return ExecuteBoards(args, LoadRuntimeSettings(config_path, offline=offline))
         runtime = LoadRuntimeSettings(config_path)
         from trader.bootstrap import PrepareRuntimeDisk, ValidateConfiguration

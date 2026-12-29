@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import as_completed
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -14,7 +14,19 @@ from zoneinfo import ZoneInfo
 
 from typing_extensions import NotRequired, Unpack
 
-from trader.download.infra.tencent_daily import FetchTencentDailyRows, TencentDailyQuery, TencentDailyRow
+from trader.download.infra.tencent_daily import (
+    FetchTencentDailyRows,
+    TencentDailyQuery,
+    TencentDailyRow,
+    TencentSharesPerUnit,
+)
+from trader.download.infra.tencent_quotes import (
+    RequestTencentQuotes,
+    TencentQuoteRows,
+    TencentQuoteShards,
+    TencentQuoteTime,
+    TencentSymbol,
+)
 from trader.infra.http_contracts import HttpConnectionError, HttpError, HttpStatusError, HttpTimeout, HttpTransport
 from trader.infra.workers import (
     BoundedExecutor,
@@ -37,7 +49,6 @@ from trader.recommendation.infra.normalization.quote import (
 
 SessionFactory = Callable[[], HttpTransport]
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
-_QUOTE_SHARD_SIZE = 120
 _QUOTE_MAX_CONCURRENCY = 3
 
 
@@ -80,9 +91,7 @@ class TencentClient:
             else None
         )
         self._ensure_running(monotonic_deadline, cancel_event)
-        shards = tuple(
-            normalized[offset : offset + _QUOTE_SHARD_SIZE] for offset in range(0, len(normalized), _QUOTE_SHARD_SIZE)
-        )
+        shards = TencentQuoteShards(normalized)
         quotes: list[MarketQuote] = []
         failures: list[BaseException] = []
         pool = InjectedExecutor(self._worker_pool)
@@ -187,20 +196,16 @@ class TencentClient:
                 raise RuntimeError("tencent deadline exceeded")
             request_timeout = min(request_timeout, remaining)
         with self._session_factory() as session:
-            response = session.get(
-                "https://qt.gtimg.cn/q=" + ",".join(_symbol(code) for code in codes),
-                headers={"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"},
-                timeout=request_timeout,
+            payload = RequestTencentQuotes(
+                session, codes, timeout_seconds=request_timeout,
                 deadline=monotonic_deadline,
                 cancel_requested=lambda: (
                     self._cancel_requested() or (cancel_event is not None and cancel_event.is_set())
                 ),
             )
-            response.raise_for_status()
             received_at = received_at or self._wall_clock()
-            text = response.content.decode("gb18030", errors="replace")
         self._ensure_running(monotonic_deadline, cancel_event)
-        return NormalizeQuotes(_quote_rows(text, codes), received_at, normalizer=_parse_payload)
+        return NormalizeQuotes(TencentQuoteRows(payload, codes), received_at, normalizer=_parse_payload)
 
     def fetch_history(self, code: str, *, days: int = 90, history_host: str = "proxy") -> tuple[DailyBar, ...]:
         rows = self._fetch_history_rows(
@@ -251,7 +256,7 @@ class TencentClient:
         self._ensure_running()
         end = self._wall_clock().astimezone(_SHANGHAI).date()
         query = TencentDailyQuery(
-            _symbol(code),
+            TencentSymbol(code),
             end - timedelta(days=max(days * 2, 180)),
             end,
             "qfq" if adjustment is PriceAdjustment.QFQ else "bfq",
@@ -315,18 +320,10 @@ class TencentFullMarketSource:
             raise RuntimeError("tencent recovery probe returned no quotes")
 
 
-def _quote_rows(text: str, codes: tuple[str, ...]) -> Iterator[Mapping[str, object]]:
-    requested = {_symbol(code): code for code in codes}
-    for match in re.finditer(r'(?:\A|(?<=;))\s*v_((?:sh|sz)[0-9]{6})="([^"]*)";', text):
-        fields = match[2].split("~")
-        if len(fields) >= 50 and requested.get(match[1]) == fields[2]:
-            yield {str(index): value for index, value in enumerate(fields)}
-
-
 def _parse_payload(fields: Mapping[str, object], received_at: datetime) -> MarketQuote | None:
     code = str(fields["2"])
     name = str(fields["1"]).strip()
-    source_time = _timestamp(str(fields.get("30") or ""))
+    source_time = TencentQuoteTime(str(fields.get("30") or ""))
     if source_time is None:
         return None
     transaction = str(fields.get("35") or "").split("/") if len(fields) > 35 else []
@@ -347,7 +344,7 @@ def _parse_payload(fields: Mapping[str, object], received_at: datetime) -> Marke
             volume_ratio=ToFloat(fields.get("49")),
             turnover_rate=ToFloat(fields.get("38")),
             amount=amount,
-            volume=ParseVolume(fields.get("6"), shares_per_unit=100.0),
+            volume=ParseVolume(fields.get("6"), shares_per_unit=TencentSharesPerUnit(TencentSymbol(code))),
             amplitude=ToFloat(fields.get("43")),
             market_cap=_market_cap(fields.get("45")),
             industry="",
@@ -361,24 +358,9 @@ def _parse_payload(fields: Mapping[str, object], received_at: datetime) -> Marke
     )
 
 
-def _symbol(code: str) -> str:
-    return ("sh" if code.startswith("6") else "sz") + code
-
-
 def _market_cap(raw: object) -> float | None:
     value = ToFloat(raw)
     return value * 100_000_000.0 if value is not None and value > 0 else None
-
-
-def _timestamp(raw: str) -> datetime | None:
-    raw = raw.strip()
-    if re.fullmatch(r"[0-9]{14}", raw) is None:
-        return None
-    try:
-        parsed = datetime.strptime(raw, "%Y%m%d%H%M%S")
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=_SHANGHAI)
 
 
 def _history_bars(

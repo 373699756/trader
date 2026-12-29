@@ -53,6 +53,9 @@ class BoardEngine:
         now: _Clock, *, root: Path | None = None,
     ) -> None:
         self.root = root or settings.data_paths.root / "research" / "candidates"
+        self._history_root = settings.data_paths.history
+        self.factors_path = (root if root is not None else self._history_root) / "daily_factors.sqlite3"
+        self.sqlite_policy = policy
         self.now = now
         self._open = settings.pipeline.market_sessions.morning_open
         self._targets = targets
@@ -102,10 +105,10 @@ class BoardEngine:
         result = self._sources.rank(target, day, as_of=now)
         return self._records.publish_v6(target, result) if save else result
 
-    def eligible_codes(self, day: date) -> frozenset[str]:
-        now = self.now()
+    def eligible_industries(self, day: date, *, as_of: datetime | None = None) -> tuple[tuple[str, str], ...]:
+        now = as_of if as_of is not None else self.now()
         _require_closed(day, now)
-        return self._sources.eligible_codes(self._targets.v1.tomorrow, day, as_of=now)
+        return self._sources.eligible_industries(self._targets.v1.tomorrow, day, as_of=now)
 
     def closed_v8(self, dates: tuple[date, ...], *, save: bool, weights: Path | None = None) -> V8Result:
         now = self.now()
@@ -121,8 +124,7 @@ class BoardEngine:
         weights = weights or self.root / "v8" / "m2alpha-m2m.pt"
         if not weights.is_file():
             raise ValueError("v8_weights_missing")
-        path = self.root / "panels" / f"{day.isoformat()}.panel"
-        if not path.is_file():
+        if not self.factors_path.is_file():
             raise ValueError("v8_panel_missing")
         if len(dates) < V8_WINDOW:
             raise ValueError("v8_window_incomplete")
@@ -130,8 +132,16 @@ class BoardEngine:
         if prior is not None and (prior.trade_date != dates[-2] or prior.generated_at > now):
             raise ValueError("v8_previous_session_missing")
         previous = tuple(position.code for position in prior.basket.positions) if prior else ()
-        eligible = self.eligible_codes(day)
-        panel = ReadV8Panel(path, trade_dates=dates[-V8_WINDOW:], as_of=now)
+        industries = self.eligible_industries(day, as_of=now)
+        panel = ReadV8Panel(
+            self._history_root,
+            factors_path=self.factors_path,
+            sqlite_policy=self.sqlite_policy,
+            trade_dates=dates[-V8_WINDOW:],
+            as_of=now,
+            industries=industries,
+        )
+        eligible = frozenset(code for code, _ in industries)
         basket = RunV8Inference(weights, panel.rows, day, eligible, previous)
         generated = self.now()
         if generated < now:

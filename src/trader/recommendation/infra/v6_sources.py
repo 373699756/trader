@@ -364,10 +364,12 @@ class V6SourceReader:
             target, trade_date,
         )
 
-    def eligible_codes(self, target: PredictionTarget, trade_date: date, *, as_of: datetime) -> frozenset[str]:
+    def eligible_industries(
+        self, target: PredictionTarget, trade_date: date, *, as_of: datetime,
+    ) -> tuple[tuple[str, str], ...]:
         """V1 hard-filter survivors include stocks that lack a model score."""
         source = self._read("v1", target, trade_date, as_of)
-        return frozenset(item.code for item in source.population if item.disposition in _ALLOWED)
+        return tuple((item.code, item.industry) for item in source.population if item.disposition in _ALLOWED)
 
 
 __all__ = ["RankV6Observations", "V6SourceReader"]

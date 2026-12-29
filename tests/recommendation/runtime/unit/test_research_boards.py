@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from trader.download.infra.v8_panel import V8DailyRow, V8PanelReceipt
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
@@ -18,9 +19,10 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
 from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Result
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking
-from trader.recommendation.domain.v8 import V8Basket, V8Position
+from trader.recommendation.domain.v8 import V8_WINDOW, V8Basket, V8Position
 from trader.recommendation.infra.derived_boards import BoardEngine, BoardWorker
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
+from trader.recommendation.infra.v6_sources import V6SourceReader
 from trader.recommendation.infra.v8_inference import InstallV8Weights
 from trader.web import CreateApp
 
@@ -103,6 +105,66 @@ def test_calendar_and_missing_sources_do_not_write_or_trigger_training(tmp_path:
     with pytest.raises(ValueError, match="v8_weight_digest_mismatch"):
         InstallV8Weights(source, engine.root)
     assert not engine.root.exists()
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+def test_v8_reads_one_frozen_universe_and_the_same_sqlite_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated: bool,
+) -> None:
+    now = _DAY.replace(hour=17)
+    day = now.date()
+    calendar = tuple(
+        day - timedelta(days=i) for i in reversed(range(105)) if (day - timedelta(days=i)).weekday() < 5
+    )
+    settings = LoadRuntimeSettings(_ROOT / "config/runtime.json", offline=True)
+    settings = replace(settings, data_paths=DataPaths(tmp_path / "data"))
+    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
+    policy = settings.sqlite_policy.for_medium("ssd")
+    root = tmp_path / "isolated" if isolated else None
+    engine = BoardEngine(settings, targets, policy, lambda: now, root=root)
+    database = (root or settings.data_paths.history) / "daily_factors.sqlite3"
+    assert engine.factors_path == database and engine.sqlite_policy is policy
+    assert not tuple(tmp_path.iterdir())
+    weights = tmp_path / "weights.pt"
+    weights.touch()
+    industries = (("600012", "C"), ("600013", "D"))
+    eligibility = Mock(return_value=industries)
+    monkeypatch.setattr(V6SourceReader, "eligible_industries", eligibility)
+    with pytest.raises(ValueError, match="v8_panel_missing"):
+        engine.closed_v8(calendar, weights=weights, save=True)
+    assert not database.exists() and not engine.root.exists()
+    database.parent.mkdir(parents=True)
+    database.touch()
+    with pytest.raises(ValueError, match="v8_window_incomplete"):
+        engine.closed_v8(calendar[-(V8_WINDOW - 1):], weights=weights, save=True)
+    eligibility.assert_not_called()
+
+    observed = now - timedelta(minutes=5)
+    row = V8DailyRow(
+        day, "600012", 10.0, 10.1, 9.9, 10.0, 10.0, 0.0, 200.0, 200.0, 10.0, 1.0, 2.0, 1.5,
+        12.0, 2.0, 3.0, -1.0, 2.0, 5.0, 1.0, "C", 1000.0, observed,
+    )
+    receipt = V8PanelReceipt(day, observed, "a" * 64, 1)
+    read = Mock(return_value=(receipt, (row,)))
+    inference = Mock(return_value=V8Basket((), (), 1000))
+    monkeypatch.setattr("trader.recommendation.infra.v8_panel.ReadV8DailyPanel", read)
+    monkeypatch.setattr("trader.recommendation.infra.derived_boards.RunV8Inference", inference)
+    result = engine.closed_v8(calendar, weights=weights, save=False)
+    eligibility.assert_called_once_with(targets.v1.tomorrow, day, as_of=now)
+    read.assert_called_once_with(
+        settings.data_paths.history, factors_path=database, sqlite_policy=policy,
+        trade_dates=calendar[-V8_WINDOW:], as_of=now, industries=industries,
+    )
+    assert (result.source_hash, result.observed_at, result.generated_at) == (receipt.source_hash, observed, now)
+    model_path, bars, signal, eligible, previous = inference.call_args.args
+    assert (model_path, signal, eligible, previous) == (weights, day, frozenset(("600012", "600013")), ())
+    assert (bars[0].net_mf_amount, bars[0].float_market_cap, bars[0].industry) == (-1.0, 1000.0, "C")
+    assert not (engine.root / "v8").exists()
+    read.return_value = (replace(receipt, observed_at=now + timedelta(seconds=1)), (row,))
+    with pytest.raises(ValueError, match="v8_panel_not_visible"):
+        engine.closed_v8(calendar, weights=weights, save=True)
+    inference.assert_called_once()
+    assert not (engine.root / "v8").exists()
 
 
 def test_parallel_workers_join_under_one_budget() -> None:

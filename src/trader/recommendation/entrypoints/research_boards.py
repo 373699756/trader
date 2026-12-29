@@ -43,7 +43,8 @@ def ExecuteBoards(args: argparse.Namespace, runtime: RuntimeSettings) -> int:
             raise ValueError("board_calendar_missing")
         if args.command == "v8-panel":
             return ExecutePanel(
-                args, runtime, dates, engine.now, OpenExternalHttp, eligible_codes=engine.eligible_codes(day),
+                args, runtime, dates, engine.now, OpenExternalHttp,
+                factors_path=engine.factors_path, sqlite_policy=engine.sqlite_policy,
             )
         if args.lane == "v6":
             if args.strategy is None or args.weights is not None:

@@ -1,55 +1,36 @@
-"""Import or collect a closed, point-in-time daily panel for M-2-M inference.
-
-The input is a UTF-8 CSV in Tushare units. A published file contains its exact
-CSV bytes, the local receipt time and a checksum covering both. A requested
-window must come from the market calendar, never from the candidate file.
-"""
+"""Download missing market facts and join them to the published history in memory."""
 
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import math
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
-from trader.infra.atomic_files.json import SyncDirectory
+from trader.download.infra.market_factors import FactorBatch, FactorRow, MarketFactors, ValidateFactorRow
+from trader.download.infra.market_history_inputs import MarketPrice, ReadMarketHistory
+from trader.download.infra.tushare import TushareQuotaLimits
+from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.http_contracts import HttpTransport
-from trader.infra.regular_file import ReadRegularFile
-from trader.infra.serialization.sealing import PublishImmutable
+from trader.infra.serialization.canonical_codec import CanonicalText
+from trader.infra.settings.models import TushareSettings
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
 V8_PANEL_DAYS = 68
 _MIN_ELIGIBLE = 1_000
 _MAX_SECURITIES = 6_000
-_MAX_CSV_BYTES = 128 * 1024 * 1024
 _SYMBOL = re.compile(r"([0-9]{6})(?:\.(SH|SZ|BJ))?")
-_DAILY = ("open", "high", "low", "close", "pre_close", "pct_chg", "vol", "amount")
-_BASIC = ("turnover_rate", "turnover_rate_f", "volume_ratio", "pe_ttm", "pb", "ps_ttm")
-_MONEY = ("net_mf_amount", "buy_sm_amount", "buy_lg_amount", "buy_elg_amount")
-V8_PANEL_FIELDS = (
-    "trade_date", "ts_code", *_DAILY, "vwap", *_BASIC, *_MONEY, "industry", "float_market_cap", "available_at",
-)
-
-
-@dataclass(frozen=True, slots=True)
-class V8Security:
-    code: str
-    industry: str
+_SOURCES = ("daily", "daily_basic", "moneyflow")
 
 
 @dataclass(frozen=True, slots=True)
 class V8PanelReceipt:
-    path: Path
     trade_date: date
     observed_at: datetime
     source_hash: str
-    row_count: int
     stock_count: int
 
 
@@ -81,12 +62,6 @@ class V8DailyRow:
     available_at: datetime
 
 
-def _local(value: datetime) -> datetime:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError("v8_timezone_required")
-    return value.astimezone(_SHANGHAI)
-
-
 def _validate_window(trade_dates: tuple[date, ...], observed_at: datetime) -> None:
     if (
         len(trade_dates) != V8_PANEL_DAYS
@@ -94,7 +69,7 @@ def _validate_window(trade_dates: tuple[date, ...], observed_at: datetime) -> No
         or tuple(sorted(set(trade_dates))) != trade_dates
     ):
         raise ValueError("v8_trade_calendar_invalid")
-    if _local(observed_at) < datetime.combine(trade_dates[-1], time(15), _SHANGHAI):
+    if observed_at < datetime.combine(trade_dates[-1], time(15), observed_at.tzinfo):
         raise ValueError("v8_market_not_closed")
 
 
@@ -112,249 +87,27 @@ def _code(value: str) -> str:
     return code
 
 
-def _industry(value: str) -> str:
-    if not value or value.strip() != value or not value.isprintable() or len(value) > 100:
-        raise ValueError("v8_industry_invalid")
-    return value
+def _fields(source: str) -> tuple[str, ...]:
+    if source == "daily":
+        return ("pre_close", "pct_chg", "vol")
+    if source == "daily_basic":
+        return ("turnover_rate_f", "volume_ratio", "pe_ttm", "pb", "ps_ttm", "circ_mv")
+    if source == "moneyflow":
+        return ("net_mf_amount", "buy_sm_amount", "buy_lg_amount", "buy_elg_amount")
+    raise ValueError("v8_factor_source_invalid")
 
 
-def _csv_rows(raw: bytes, fields: tuple[str, ...]) -> Iterator[Mapping[str, str]]:
-    try:
-        with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="") as text:
-            reader = csv.reader(text, strict=True)
-            header = next(reader, [])
-            if len(header) != len(fields) or set(header) != set(fields):
-                raise ValueError("v8_csv_header_invalid")
-            for row in reader:
-                if len(row) != len(header):
-                    raise ValueError(f"v8_csv_width_invalid:{reader.line_num}")
-                yield dict(zip(header, row, strict=True))
-    except (csv.Error, UnicodeDecodeError) as exc:
-        raise ValueError("v8_csv_invalid") from exc
-
-
-def _validate_securities(securities: tuple[V8Security, ...]) -> None:
-    if not 1 <= len(securities) <= _MAX_SECURITIES:
-        raise ValueError("v8_security_count_invalid")
-    seen: set[str] = set()
-    for security in securities:
-        code = _code(security.code)
-        _industry(security.industry)
-        if code != security.code or code in seen:
-            raise ValueError(f"v8_security_invalid_or_duplicate:{code}")
-        seen.add(code)
-
-
-def ReadV8Securities(path: Path) -> tuple[V8Security, ...]:
-    """Read the caller's eligible security list for the selected signal day."""
-    records = _csv_rows(ReadRegularFile(path, maximum_bytes=2 * 1024 * 1024), ("code", "industry"))
-    securities = tuple(V8Security(_code(row["code"]), row["industry"]) for row in records)
-    _validate_securities(securities)
-    return securities
-
-
-def RequireV8Coverage(codes: frozenset[str], eligible_codes: frozenset[str]) -> None:
-    """A daily publication needs a full eligible cross-section, not just 1,000 rows."""
-    count = len(codes & eligible_codes)
-    if count < _MIN_ELIGIBLE:
-        raise ValueError(f"v8_eligible_coverage_short:{count}")
-
-
-def _number(value: str, field: str, day: str, code: str) -> float:
-    if not value or value.strip() != value or "_" in value:
-        raise ValueError(f"v8_missing_field:panel:{day}:{code}:{field}")
-    try:
-        number = float(value)
-    except ValueError:
-        raise ValueError(f"v8_number_invalid:{day}:{code}:{field}") from None
-    if not math.isfinite(number):
-        raise ValueError(f"v8_number_invalid:{day}:{code}:{field}")
-    return number
-
-
-def _row(
-    record: Mapping[str, str],
-    day: date,
-    code: str,
-    observed_at: datetime,
-) -> V8DailyRow:
-    day_key = record["trade_date"]
-    try:
-        available = _local(datetime.fromisoformat(record["available_at"]))
-    except ValueError:
-        raise ValueError(f"v8_available_at_invalid:{day_key}:{code}") from None
-    if not datetime.combine(day, time(15), _SHANGHAI) <= available <= observed_at:
-        raise ValueError(f"v8_visibility_invalid:{day_key}:{code}")
-
-    def number(field: str) -> float:
-        return _number(record[field], field, day_key, code)
-
-    row = V8DailyRow(
-        day,
-        code,
-        number("open"),
-        number("high"),
-        number("low"),
-        number("close"),
-        number("pre_close"),
-        number("pct_chg"),
-        number("vol"),
-        number("amount"),
-        number("vwap"),
-        number("turnover_rate"),
-        number("turnover_rate_f"),
-        number("volume_ratio"),
-        number("pe_ttm"),
-        number("pb"),
-        number("ps_ttm"),
-        number("net_mf_amount"),
-        number("buy_sm_amount"),
-        number("buy_lg_amount"),
-        number("buy_elg_amount"),
-        _industry(record["industry"]),
-        number("float_market_cap"),
-        available,
-    )
-    if (
-        min(row.low, row.pre_close, row.vwap, row.float_market_cap) <= 0
-        or min(row.vol, row.amount) < 0
-        or (row.vol == 0) != (row.amount == 0)
-        or not row.low <= row.open <= row.high
-        or not row.low <= row.close <= row.high
-        or min(row.turnover_rate, row.turnover_rate_f, row.volume_ratio) < 0
-        or min(row.buy_sm_amount, row.buy_lg_amount, row.buy_elg_amount) < 0
-        or (row.vol > 0 and not math.isclose(row.vwap, row.amount * 10 / row.vol, abs_tol=0.01))
-    ):
-        raise ValueError(f"v8_daily_values_invalid:{day_key}:{code}")
-    return row
-
-
-def _parse_panel(
-    raw: bytes,
-    trade_dates: tuple[date, ...],
-    observed_at: datetime,
-    *,
-    collect: bool,
-) -> tuple[tuple[V8DailyRow, ...], frozenset[str]]:
-    _validate_window(trade_dates, observed_at)
-    calendar = {day.strftime("%Y%m%d"): (i, day) for i, day in enumerate(trade_dates)}
-    coverage: dict[str, int] = {}
-    rows: list[V8DailyRow] = []
-    for values in _csv_rows(raw, V8_PANEL_FIELDS):
-        entry = calendar.get(values["trade_date"])
-        if entry is None:
-            raise ValueError("v8_day_outside_calendar")
-        index, day = entry
-        code = _code(values["ts_code"])
-        bit = 1 << index
-        previous = coverage.get(code, 0)
-        if previous & bit:
-            raise ValueError(f"v8_duplicate_daily_row:{day}:{code}")
-        coverage[code] = previous | bit
-        if len(coverage) > _MAX_SECURITIES:
-            raise ValueError("v8_security_count_invalid")
-        row = _row(values, day, code, observed_at)
-        if collect:
-            rows.append(row)
-    if not coverage:
-        raise ValueError("v8_empty_panel")
-    for code, days in coverage.items():
-        if days != (1 << V8_PANEL_DAYS) - 1:
-            missing = next(day for i, day in enumerate(trade_dates) if not days & (1 << i))
-            raise ValueError(f"v8_missing_daily_row:{missing}:{code}")
-    return tuple(rows), frozenset(coverage)
-
-
-def _checksum(stamp: bytes, raw: bytes) -> bytes:
-    digest = hashlib.sha256(stamp + b"\n")
-    digest.update(raw)
-    return digest.hexdigest().encode("ascii")
-
-
-def _publish(
-    raw: bytes,
-    destination: Path,
-    trade_dates: tuple[date, ...],
-    observed_at: datetime,
-    *,
-    eligible_codes: frozenset[str] | None,
-) -> V8PanelReceipt:
-    if len(raw) > _MAX_CSV_BYTES:
-        raise ValueError("v8_csv_too_large")
-    observed_at = _local(observed_at)
-    _, codes = _parse_panel(raw, trade_dates, observed_at, collect=False)
-    if eligible_codes is not None:
-        RequireV8Coverage(codes, eligible_codes)
-    count = len(codes)
-    stamp = observed_at.isoformat().encode("ascii")
-    content = _checksum(stamp, raw) + b"\n" + stamp + b"\n" + raw
-    if not PublishImmutable(destination, content):
-        raise FileExistsError("v8_destination_exists")
-    SyncDirectory(destination.parent)
-    return V8PanelReceipt(
-        destination,
-        trade_dates[-1],
-        observed_at,
-        hashlib.sha256(raw).hexdigest(),
-        count * V8_PANEL_DAYS,
-        count,
-    )
-
-
-def ImportV8Panel(
-    source: Path,
-    destination: Path,
-    *,
-    trade_dates: tuple[date, ...],
-    observed_at: datetime,
-    eligible_codes: frozenset[str] | None = None,
-) -> V8PanelReceipt:
-    """Validate the complete CSV before publishing to a new, caller-provided path."""
-    raw = ReadRegularFile(source, maximum_bytes=_MAX_CSV_BYTES)
-    return _publish(raw, destination, trade_dates, observed_at, eligible_codes=eligible_codes)
-
-
-def ReadV8DailyPanel(
-    path: Path,
-    *,
-    trade_dates: tuple[date, ...],
-    as_of: datetime,
-) -> tuple[V8PanelReceipt, tuple[V8DailyRow, ...]]:
-    """Verify content and visibility again before projecting into the model."""
-    content = ReadRegularFile(path, maximum_bytes=_MAX_CSV_BYTES + 128)
-    parts = content.split(b"\n", 2)
-    if len(parts) != 3 or len(parts[1]) > 40 or len(parts[2]) > _MAX_CSV_BYTES:
-        raise ValueError("v8_panel_invalid")
-    checksum, stamp, raw = parts
-    del parts, content
-    if _checksum(stamp, raw) != checksum:
-        raise ValueError("v8_panel_checksum_mismatch")
-    observed_at = _local(datetime.fromisoformat(stamp.decode("ascii")))
-    if observed_at > _local(as_of):
-        raise ValueError("v8_panel_not_yet_visible")
-    rows, codes = _parse_panel(raw, trade_dates, observed_at, collect=True)
-    receipt = V8PanelReceipt(
-        path,
-        trade_dates[-1],
-        observed_at,
-        hashlib.sha256(raw).hexdigest(),
-        len(rows),
-        len(codes),
-    )
-    return receipt, rows
-
-
-def _request_columns(
-    transport: HttpTransport,
-    *,
-    token: str,
-    timeout_seconds: float,
-    endpoint: str,
-    day: str,
-    names: tuple[str, ...],
-    codes: frozenset[str],
-) -> dict[str, tuple[float, ...]]:
-    """One whole-market request. Refuse truncation or missing requested securities."""
+def _request(
+    transport: HttpTransport, supplier: TushareSettings, endpoint: str, trade_date: date,
+) -> tuple[FactorRow, ...]:
+    names = _fields(endpoint)
+    day = trade_date.strftime("%Y%m%d")
+    token = supplier.token
+    timeout_seconds = supplier.timeout_seconds
+    if not supplier.enabled or not token.strip():
+        raise ValueError("v8_tushare_not_configured")
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("v8_provider_configuration_invalid")
     fields = ("trade_date", "ts_code", *names)
     response = transport.post(
         "https://api.tushare.pro",
@@ -373,6 +126,12 @@ def _request_columns(
     except ValueError:
         raise ValueError(f"v8_provider_response_invalid:{endpoint}:{day}") from None
     if not isinstance(result, Mapping) or type(result.get("code")) is not int or result["code"] != 0:
+        message = result.get("msg") if isinstance(result, Mapping) else None
+        if isinstance(message, str):
+            if any(marker in message for marker in ("每分钟", "每小时", "每天最多", "频次", "频率")):
+                raise ValueError(f"v8_provider_rate_limit:{endpoint}:{day}")
+            if any(marker in message for marker in ("权限", "无权", "未开通", "积分不足")):
+                raise ValueError(f"v8_provider_permission:{endpoint}:{day}")
         raise ValueError(f"v8_provider_refused:{endpoint}:{day}")
     table = result.get("data")
     if not isinstance(table, Mapping):
@@ -384,119 +143,172 @@ def _request_columns(
         or len(columns) != len(fields)
         or set(columns) != set(fields)
         or not isinstance(records, list)
-        or len(records) > _MAX_SECURITIES
+        or len(records) >= _MAX_SECURITIES
         or table.get("has_more")
     ):
         raise ValueError(f"v8_provider_schema_or_limit:{endpoint}:{day}")
+    if not records:
+        raise ValueError(f"v8_provider_table_empty:{endpoint}:{day}")
     date_index, code_index = columns.index("trade_date"), columns.index("ts_code")
     indices = tuple(columns.index(name) for name in names)
-    selected: dict[str, tuple[float, ...]] = {}
+    selected: list[FactorRow] = []
+    seen: set[str] = set()
     for record in records:
         if (
-            not isinstance(record, list)
-            or len(record) != len(fields)
-            or record[date_index] != day
+            not isinstance(record, list) or len(record) != len(fields) or record[date_index] != day
             or not isinstance(record[code_index], str)
         ):
             raise ValueError(f"v8_provider_row_invalid:{endpoint}:{day}")
         code = _code(record[code_index])
-        if code not in codes:
-            continue
-        if code in selected:
+        if code in seen:
             raise ValueError(f"v8_provider_duplicate:{endpoint}:{day}:{code}")
+        seen.add(code)
         values: list[float] = []
-        for name, index in zip(names, indices, strict=True):
+        for index in indices:
             value = record[index]
-            if type(value) not in (float, int, str):
-                raise ValueError(f"v8_missing_field:{endpoint}:{day}:{code}:{name}")
-            values.append(_number(str(value), name, day, code))
-        selected[code] = tuple(values)
-    missing = codes.difference(selected)
-    if missing:
-        raise ValueError(f"v8_missing_rows:{endpoint}:{day}:{len(missing)}:{min(missing)}")
-    return selected
+            if value is None or value == "":
+                continue
+            if type(value) not in (int, float, str) or "_" in str(value):
+                raise ValueError(f"v8_provider_field_invalid:{endpoint}:{day}:{code}")
+            try:
+                number = float(value)
+            except (ValueError, OverflowError):
+                raise ValueError(f"v8_provider_number_invalid:{endpoint}:{day}:{code}") from None
+            if not math.isfinite(number):
+                raise ValueError(f"v8_provider_number_invalid:{endpoint}:{day}:{code}")
+            values.append(number)
+        # A missing multiple (e.g. for a loss-making issuer) is not a zero.
+        if len(values) != len(names):
+            continue
+        row = FactorRow(code, tuple(values))
+        ValidateFactorRow(endpoint, row)
+        selected.append(row)
+    if len(selected) < _MIN_ELIGIBLE:
+        raise ValueError(f"v8_provider_coverage_short:{endpoint}:{day}")
+    return tuple(selected)
 
 
-def FetchV8Panel(
-    destination: Path,
-    *,
-    trade_dates: tuple[date, ...],
-    securities: tuple[V8Security, ...],
-    token: str,
-    transport: HttpTransport,
-    now: Callable[[], datetime],
-    timeout_seconds: float,
-    eligible_codes: frozenset[str] | None = None,
-) -> V8PanelReceipt:
-    """Collect daily, daily_basic and moneyflow for an explicit, prequalified universe.
-
-    Each date has at most three physical requests, without hidden retries. The
-    security list supplies signal-day industries. Backfills receive the actual
-    retrieval time, never a fabricated historical publication timestamp.
-    """
-    if not token.strip() or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
-        raise ValueError("v8_provider_configuration_invalid")
-    observed_at = _local(now())
-    _validate_window(trade_dates, observed_at)
-    _validate_securities(securities)
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError("v8_destination_exists")
-    codes = frozenset(security.code for security in securities)
-    if eligible_codes is not None:
-        RequireV8Coverage(codes, eligible_codes)
-
-    def request(day: str, endpoint: str, names: tuple[str, ...]) -> dict[str, tuple[float, ...]]:
-        return _request_columns(
-            transport,
-            token=token,
-            timeout_seconds=timeout_seconds,
-            endpoint=endpoint,
-            day=day,
-            names=names,
-            codes=codes,
-        )
-
-    with io.BytesIO() as stream, io.TextIOWrapper(stream, encoding="utf-8", newline="") as text:
-        writer = csv.writer(text, lineterminator="\n")
-        writer.writerow(V8_PANEL_FIELDS)
-        for current in trade_dates:
-            day = current.strftime("%Y%m%d")
-
-            daily = request(day, "daily", _DAILY)
-            basic = request(day, "daily_basic", (*_BASIC, "circ_mv"))
-            money = request(day, "moneyflow", _MONEY)
-            received = _local(now())
-            if received < observed_at:
+def DownloadFactorWindow(
+    store: MarketFactors, trade_dates: tuple[date, ...], supplier: TushareSettings,
+    transport: HttpTransport, now: Callable[[], datetime],
+    *, tencent_close: Callable[[date], tuple[FactorRow, ...]], monotonic: Callable[[], float],
+    sleep: Callable[[float], None], table: str | None = None,
+) -> int:
+    """Commit one market session per source. A retry never rewrites a committed batch."""
+    observed = InShanghaiTime(now())
+    _validate_window(trade_dates, observed)
+    today = observed.date()
+    interval = 60.0 / (TushareQuotaLimits(supplier.points)[0] - 1)
+    earliest = monotonic()
+    fetched = 0
+    if table is not None and table not in _SOURCES:
+        raise ValueError("v8_factor_source_invalid")
+    for source in _SOURCES if table is None else (table,):
+        for day in reversed(trade_dates):
+            if store.read(day, source, as_of=observed) is not None:
+                continue
+            if source == "daily" and day == today:
+                provider = "tencent"
+                rows = tencent_close(day)
+                if len(rows) < _MIN_ELIGIBLE:
+                    raise ValueError(f"v8_tencent_coverage_short:{day}")
+            else:
+                provider = "tushare"
+                wait = earliest - monotonic()
+                if wait > 0:
+                    sleep(wait)
+                earliest = monotonic() + interval
+                rows = _request(transport, supplier, source, day)
+            received = InShanghaiTime(now())
+            if received < observed:
                 raise ValueError("v8_provider_clock_regressed")
-            observed_at = received
-            stamp = received.isoformat()
-            for security in securities:
-                code = security.code
-                price = daily[code]
-                volume, amount = price[-2:]
-                if volume <= 0:
-                    raise ValueError(f"v8_daily_volume_invalid:{day}:{code}")
-                # Tushare reports amount in thousands of yuan and volume in lots of 100 shares.
-                vwap = amount * 10 / volume
-                writer.writerow((
-                    day, code, *price, vwap, *basic[code][:-1], *money[code], security.industry, basic[code][-1], stamp,
-                ))
-            text.flush()
-            if stream.tell() > _MAX_CSV_BYTES:
-                raise ValueError("v8_csv_too_large")
-        raw = stream.getvalue()
-    return _publish(raw, destination, trade_dates, observed_at, eligible_codes=eligible_codes)
+            observed = received
+            if not store.publish(FactorBatch(day, source, observed, rows, provider)):
+                if store.read(day, source, as_of=observed) is None:
+                    raise ValueError("v8_factor_publication_missing")
+            fetched += 1
+    return fetched
 
 
-__all__ = [
-    "FetchV8Panel",
-    "ImportV8Panel",
-    "ReadV8DailyPanel",
-    "ReadV8Securities",
-    "RequireV8Coverage",
-    "V8DailyRow",
-    "V8PanelReceipt",
-    "V8Security",
-    "V8_PANEL_DAYS",
-    "V8_PANEL_FIELDS",
-]
+def _row(
+    price: MarketPrice, industry: str, daily: FactorRow, basic: FactorRow, flow: FactorRow, observed_at: datetime,
+) -> V8DailyRow:
+    previous, change, volume = daily.values
+    free_turnover, ratio, pe, pb, ps, cap = basic.values
+    net, small, large, extra_large = flow.values
+    amount = price.amount / 1_000
+    vwap = amount * 10 / volume
+    if not price.low - 0.01 <= vwap <= price.high + 0.01:
+        raise ValueError(f"v8_volume_unit_invalid:{price.trade_date}:{price.code}")
+    if not math.isclose((price.close / previous - 1) * 100, change, abs_tol=0.01):
+        raise ValueError(f"v8_history_close_mismatch:{price.trade_date}:{price.code}")
+    return V8DailyRow(
+        price.trade_date, price.code, price.open, price.high, price.low, price.close, previous, change,
+        volume, amount, vwap, price.turnover_rate, free_turnover, ratio, pe, pb, ps,
+        net, small, large, extra_large, industry, cap, observed_at,
+    )
+
+
+def _batch(
+    store: MarketFactors, day: date, source: str, as_of: datetime,
+) -> FactorBatch:
+    result = store.read(day, source, as_of=as_of)
+    if result is None:
+        raise ValueError(f"v8_factor_missing:{source}:{day}")
+    return result
+
+
+def ReadV8DailyPanel(
+    history_root: Path, *, factors_path: Path, sqlite_policy: SQLiteIoPolicy,
+    trade_dates: tuple[date, ...], as_of: datetime, industries: tuple[tuple[str, str], ...],
+) -> tuple[V8PanelReceipt, tuple[V8DailyRow, ...]]:
+    """Join exact stock-days only. Never backdate the first observation of a reconstructed window."""
+    as_of = InShanghaiTime(as_of)
+    _validate_window(trade_dates, as_of)
+    sectors = dict(industries)
+    if len(sectors) != len(industries) or any(
+        _code(code) != code or not name.strip() or not name.isprintable() for code, name in industries
+    ):
+        raise ValueError("v8_qualification_invalid")
+    if not _MIN_ELIGIBLE <= len(sectors) <= _MAX_SECURITIES:
+        raise ValueError("v8_universe_incomplete")
+    store = MarketFactors(factors_path, sqlite_policy=sqlite_policy)
+    # Avoid scanning years of published history while a supplier has yet to deliver today's data.
+    for day in reversed(trade_dates):
+        for source in _SOURCES:
+            if not store.has_batch(day, source, as_of=as_of):
+                raise ValueError(f"v8_{source}_missing:{day}")
+    history = ReadMarketHistory(
+        history_root, trade_dates=trade_dates, codes=frozenset(sectors), sqlite_policy=sqlite_policy,
+    )
+    if history.observed_at > as_of:
+        raise ValueError("v8_history_not_visible")
+    prices = {(item.trade_date, item.code): item for item in history.rows}
+    complete = frozenset(code for code in sectors if all((day, code) in prices for day in trade_dates))
+    digest = hashlib.sha256(history.source_hash.encode("ascii"))
+    rows: list[V8DailyRow] = []
+    for day in trade_dates:
+        daily = _batch(store, day, "daily", as_of)
+        basic = _batch(store, day, "daily_basic", as_of)
+        flow = _batch(store, day, "moneyflow", as_of)
+        for batch in (daily, basic, flow):
+            digest.update(CanonicalText((day, batch.source, batch.provider, batch.observed_at)).encode("ascii"))
+        daily_by_code = {item.code: item for item in daily.rows}
+        basic_by_code = {item.code: item for item in basic.rows}
+        flow_by_code = {item.code: item for item in flow.rows}
+        complete = complete.intersection(daily_by_code, basic_by_code, flow_by_code)
+        if len(complete) < _MIN_ELIGIBLE:
+            raise ValueError(f"v8_eligible_coverage_short:{len(complete)}")
+        observed = max(history.observed_at, daily.observed_at, basic.observed_at, flow.observed_at)
+        for code in sorted(complete):
+            rows.append(_row(
+                prices[day, code], sectors[code], daily_by_code[code], basic_by_code[code],
+                flow_by_code[code], observed,
+            ))
+    retained = tuple(item for item in rows if item.ts_code in complete)
+    for item in retained:
+        digest.update(CanonicalText(item).encode("utf-8"))
+    return V8PanelReceipt(trade_dates[-1], as_of, digest.hexdigest(), len(complete)), retained
+
+
+__all__ = ["DownloadFactorWindow", "ReadV8DailyPanel", "V8DailyRow", "V8PanelReceipt", "V8_PANEL_DAYS"]

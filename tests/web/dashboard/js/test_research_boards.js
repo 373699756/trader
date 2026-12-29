@@ -115,9 +115,13 @@ async function run() {
   await settled();
   assert.doesNotMatch(results.textContent, /600123/);
   assert.equal(requests[7].url, "/api/research/boards/d25");
+  requests[7].finish({ ...pending, strategy: "d25", v8: { status: "v8_daily_basic_missing" } });
+  await settled();
+  assert.match(results.textContent, /缺少每日估值和交易指标/);
+  timer.callback();
   panel.open = false;
   panel.listeners.toggle();
-  assert.equal(requests[7].options.signal.aborted, true);
+  assert.equal(requests[8].options.signal.aborted, true);
   console.log("research boards contract passed");
 }
 

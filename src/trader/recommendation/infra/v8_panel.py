@@ -5,6 +5,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from trader.download.infra.v8_panel import ReadV8DailyPanel, V8DailyRow
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.v8 import V8_WINDOW, V8Bar
 
 
@@ -44,10 +45,18 @@ def _bar(row: V8DailyRow) -> V8Bar:
     )
 
 
-def ReadV8Panel(path: Path, *, trade_dates: tuple[date, ...], as_of: datetime) -> V8Panel:
+def ReadV8Panel(
+    history_root: Path, *, factors_path: Path, sqlite_policy: SQLiteIoPolicy,
+    trade_dates: tuple[date, ...], as_of: datetime, industries: tuple[tuple[str, str], ...],
+) -> V8Panel:
     if len(trade_dates) != V8_WINDOW:
         raise ValueError("v8_model_window_invalid")
-    receipt, rows = ReadV8DailyPanel(path, trade_dates=trade_dates, as_of=as_of)
+    receipt, rows = ReadV8DailyPanel(
+        history_root, factors_path=factors_path, sqlite_policy=sqlite_policy,
+        trade_dates=trade_dates, as_of=as_of, industries=industries,
+    )
+    if receipt.trade_date != trade_dates[-1] or receipt.observed_at > as_of:
+        raise ValueError("v8_panel_not_visible")
     return V8Panel(
         trade_date=receipt.trade_date,
         observed_at=receipt.observed_at,

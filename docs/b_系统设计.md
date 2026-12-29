@@ -207,10 +207,12 @@ flowchart TD
 CONFIG="$PWD/config/runtime.json"
 DAY=2026-12-28
 .venv/bin/trader-cli --config "$CONFIG" v8-weights --source /path/to/m2alpha-m2m.pt
-.venv/bin/trader-cli --config "$CONFIG" v8-panel --date "$DAY" --source /path/to/bars.csv
+.venv/bin/trader-cli --config "$CONFIG" v8-panel --date "$DAY"
 ```
 
-3. 可用 `--securities /path/to/industry.csv` 替换面板命令中的 `--source`，仅该选项发起供应商请求。服务按当前交易日自动检查就绪条件。手动回放用下列命令，默认只读；加 `--save` 可按日期依次补齐独立研究留样。已存在的结果优先读回，损坏时报告错误。V8 回放也可用 `--weights /path/to/m2alpha-m2m.pt` 指定同摘要工件。
+3. 原始日线由现有 `sync history` 下载。上面的 `v8-panel` 只将日频补充字段直接下载到 `history/daily_factors.sqlite3`，重跑时按交易日及来源表续传。可加 `--table daily` 先取当天腾讯收盘行情及历史缺项，用 `--table daily_basic` 和 `--table moneyflow` 分别取每日指标与资金流。某张表下载成功只表示该表已就绪。服务在荐股列表下方提示缺失数据，完整窗口到齐才运行 V8。
+
+4. 手动回放默认只读。加 `--save` 可按日期依次补齐独立研究留样。已存在的结果优先读回，损坏时报告错误。V8 回放可用 `--weights /path/to/m2alpha-m2m.pt` 指定同摘要工件。
 
 ```bash
 .venv/bin/trader-cli --config "$CONFIG" research-boards --date "$DAY" --lane v6 --strategy tomorrow
@@ -218,7 +220,7 @@ DAY=2026-12-28
 .venv/bin/trader-cli --config "$CONFIG" research-boards --date "$DAY" --lane v8
 ```
 
-4. 以上命令支持 `--root` 指向同一隔离目录。默认根为 data_dir 下的 `research/candidates/`，其中 `panels/` 存日频输入、`v6/<strategy>/` 存分策略结果、`v8/` 存固定权重及日组合。日期文件均先到先得，独立于原四档冻结。重启后核验结果摘要、目标或权重身份。盘中榜只驻内存。核验口径见[评分设计](c_评分设计.md#v6-融合榜与-v8-日频组合)。
+5. 研究结果默认位于 data_dir 下的 `research/candidates/`。`v6/<strategy>/` 存分策略结果，`v8/` 存固定权重及日组合。显式指定同一 `--root` 时，日频扩展库、权重与研究结果均使用隔离目录，正式年库仍只读。日期结果只写一次，独立于原四档冻结。重启后核验结果摘要、目标或权重身份。盘中榜只驻内存。核验口径见[评分设计](c_评分设计.md#v6-融合榜与-v8-日频组合)。
 
 ## 4. 数据发布与读写隔离
 

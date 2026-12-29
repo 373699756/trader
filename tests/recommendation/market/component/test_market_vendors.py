@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -57,6 +58,7 @@ from trader.infra.http_contracts import (
     HttpResponse,
     HttpStatusError,
     HttpTimeout,
+    HttpTransport,
 )
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.recommendation.domain.candidate.filters import HardFilter
@@ -168,6 +170,24 @@ def _tencent_status_payload(
     }.items():
         fields[index] = value
     return f'v_sh600001="{"~".join(fields[:field_count])}";'.encode("gb18030")
+
+
+@pytest.mark.parametrize("mode", ("targeted", "market"))
+def test_tencent_normalizes_sh688_shares_and_main_board_lots_in_one_quote_shard(mode: str) -> None:
+    main = _tencent_status_payload(NOW)
+    star = main.replace(b"600001", b"688001").replace(b"~250000~", b"~25000023~")
+    session = MagicMock(spec=HttpTransport)
+    session.__enter__.return_value = session
+    session.get.return_value = HttpResponse(200, main + star)
+    client = TencentClient(worker_pool=None, timeout_seconds=2, session_factory=lambda: session, wall_clock=lambda: NOW)
+    codes = ("600001", "688001")
+
+    quotes = client.fetch_quotes(codes, NOW) if mode == "targeted" else client.fetch_market(codes)
+
+    assert [(quote.code, quote.volume, quote.amount) for quote in quotes] == [
+        ("600001", 25_000_000, 300_000_000),
+        ("688001", 25_000_023, 300_000_000),
+    ]
 
 
 @pytest.mark.parametrize("outer", (b"v_sz000001", b"v_sz600001", b"v_sh6000017", b"junk_v_sh600001"))
