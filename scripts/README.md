@@ -55,6 +55,8 @@
 
 日常历史文件摘要通过`./run.sh sync history`及`./run.sh`服务启动路径核对。历史采用现有年度SQLite文件，bootstrap显式注入运行目录下的`sqlite-verification`缓存，四档共用。写入封存后保存文件凭据，跨运行复用未变化文件的凭据，首次无缓存或文件变化时读取全文件。数据库、WAL和发布回执分别核对，未变的旧年库不重算。缓存只记文件世代及验证证据，不扫描价格行，不代替业务快照身份。
 
+`download history publication` 按发布时绑定的证券与交易日核对任务、缺口和修补记录。退出名单的保留任务单列在 `receipts.outside_universe_tasks`，当前证券跨批次待重放的候选仍会阻断。快审核对保留分区的累计行数，深扫只统计本次日历内的行情，窗口外保留的年库仍核文件和 SQLite 完整性。
+
 真实价格字段与逐股日期深扫沿既有`download/history/publication`和`download/history/qfq`，显式加`--price-field-audit`；不加时保留原快审语义。两者只读数据库，分别报告实际选中行数、core NULL／非法类型／非有限数值／价格范围／OHLC次序／负量额、合法qfq辅助空值及raw原始辅助字段缺失。历史严格按正式快照各月的实际sequence选择观察，年度观察只提取一次到最多320万身份的内存SQLite索引，再顺序读年度修订，不逐行查询磁盘观察索引。manifest行数单列，不当作实际扫描数量；不会反推原始前收或把缺失涨幅填0。逐股日期按已发布本地参考的上市区间和交易日历核对，确认非交易、来源推定及未解释缺日分列；推定不作为明确停牌豁免。原始供应商报文和逐条修订hash未重算的界限在报告中保留，不以文件SHA正确代替字段正确。
 
 ```bash
@@ -176,6 +178,10 @@ isolated比较可读取明确指定的旧checkout；只在隔离演练内处理�
 该实验键路径实际请求`APP_F10_MAINFINADATA`模板，本地仍只核必需11列；报告的`request_style`、`remote_column_projection_requested=false`、空`requested_fields`与`required_fields`明确区分两者。固定样本的列清单与模板对照均收到`code=9501/success=false`，没有执行子集，具体原因待核；不自动换参数或接口，普通生产fetch和普通单页请求不随实验更改。
 
 Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--consecutive-zero-threshold`须在样本数以内，默认min(3,样本数)。浏览器动作另支持`--strategy`与带时区ISO时间`--simulated-start`；Long admission的`--strategy`表示策略JSON路径，`--workers`范围1至8。这些参数只属于各自选中的动作，不能跨动作隐式生效。
+
+`recommendation web health --web-complete-rounds 5` 按同一盘中会话的连续发布、SSE、原子 API 与报价来源年龄判定。只认同一运行、同一序号、四档齐全且已完成发布的调度记录。后续轮询可补前轮，若末轮收尾前观察已结束，相应证据留空。每轮另列总时长、清理时长及数据库连接、语句、在途和峰值计数。
+
+`summary.target_zero_connections_and_sql` 要求目标连续轮的连接、语句和在途工作都为零。`summary.target_within_round_deadline` 要求各轮严格小于 120,000 毫秒，不扣除清理时间。已取得目标连续轮时，任一明确违反即为 false，全部满足才为 true，其余为 null。没有达成连续轮次时两项均为 null。两项与原判定分列，不代签浏览器和性能验收。
 
 `recommendation/web/shutdown`在前台观测显式`--pid`、`--birth-ticks`及已有普通文件`--shutdown-log`，默认只读；只有显式`--send-sigterm`才通过pidfd向该身份发送一次SIGTERM。每次启动都须重新核对当前boot及进程出生身份，不能跨重启复用旧参数。等待默认40秒、最多60秒，30秒退出门不变；外部PID模式超时只结束观测，不强杀目标。报告区分发送、Python处理器、业务返回和pidfd退出观测时间，缺失或冲突不签完整时轴；pidfd就绪不是精确内核退出时间。外部PID模式仍无法取得非子进程退出码，`runtime_shutdown_acceptance`保持false。当前解释器或内核缺少pidfd能力时明确报告unsupported，不自动换解释器或退回PID信号。
 

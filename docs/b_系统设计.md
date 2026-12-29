@@ -444,7 +444,7 @@ flowchart TD
 | `pipeline.cadence_seconds.industry_heat.morning` | 任务 industry_heat 在 morning 阶段的派发间隔 | `60` | 数值/秒 |
 | `pipeline.cadence_seconds.industry_heat.afternoon` | 任务 industry_heat 在 afternoon 阶段的派发间隔 | `60` | 数值/秒 |
 | `pipeline.cadence_seconds.industry_heat.final_review` | 任务 industry_heat 在 final_review 阶段的派发间隔 | `60` | 数值/秒 |
-| `pipeline.publish_heartbeat_seconds` | 发布心跳间隔 | `15` | 数值/秒 |
+| `pipeline.publish_heartbeat_seconds` | 发布心跳间隔，与关闭预算共同限制 SSE 单次写入等待 | `15` | 数值/秒 |
 
 上述executors由`settings/execution.ParseExecutionSettings`严格解析为不可变ExecutionSettings；缺项、未知键、布尔冒充整数及非法范围均拒绝。normal_workers与urgent_workers相加是对应池总线程数，urgent排队容量仍由有界执行器随urgent线程数推导。控制池至少各有1条普通/紧急线程；其他池不接受没有消费者的urgent配置。分钟loader已移除隐藏的5线程截断，合法值传到实际请求并发；所有新参数重启生效并进入runtime身份，不改变模型manifest、120秒整轮上限或168次复核预算。
 
@@ -833,7 +833,9 @@ flowchart TD
 
 SSE 优先读取 `Last-Event-ID`，缺省时取 `cursor` 查询参数。游标可省略，提供时只接受 1 至 19 位 ASCII 数字，范围为 0 至 9223372036854775807。非法输入在订阅前返回 400。
 
-慢SSE客户端不得阻塞发布。HEAD不占用订阅名额，响应关闭和迭代结束均幂等释放订阅。当前HTTP投影与SSE替换事件携带同一正式计算发布序号`publication_sequence`，同日旧发布不得回退较新缓存，完整批次验证后一次替换；进程重启沿持久发布序号核对，事件游标仍只属于当前事件流。游标超前、过期、不连续或身份不匹配时重同步；策略/日期切换后，迟到结果不能覆盖当前页。具体队列和超时参数由delivery配置逐字段解释。
+慢SSE客户端不得阻塞发布。HEAD不占用订阅名额，响应关闭和迭代结束均幂等释放订阅。当前HTTP投影与SSE替换事件携带同一正式计算发布序号`publication_sequence`，同日旧发布不得回退较新缓存，完整批次验证后一次替换；进程重启沿持久发布序号核对，事件游标仍只属于当前事件流。游标超前、过期、不连续或身份不匹配时重同步；策略/日期切换后，迟到结果不能覆盖当前页。队列容量由 delivery 配置，心跳与关闭预算由 scheduler 配置。
+
+队列淘汰会释放订阅名额，已阻塞的网络写入另行回收。服务入口只对 GET 的 `text/event-stream` 响应限制单次套接字写入等待，取调度配置的发布心跳间隔和关闭预算中较短者，默认 15 秒。超时按断开处理，客户端重连按游标回放或重同步。等待下一条事件不占用写入期限。普通 JSON、HEAD 与事件流总寿命不受该期限限制。
 
 ## 9. 工具脚本全面重整：按业务和功能划分，只留一个接口
 

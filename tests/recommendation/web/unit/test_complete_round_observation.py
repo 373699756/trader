@@ -81,6 +81,14 @@ def _frame(payload, *, event_id=11, event_type="batch"):
     return f"id: {event_id}\nevent: {event_type}\ndata: {json.dumps(payload,ensure_ascii=False)}\n\n".encode()
 
 
+def _finished_round(sequence, *, elapsed_ms=1200, outcome="published"):
+    return {
+        "sequence": sequence, "profiles": list(_PROFILES), "outcome": outcome, "finished": True,
+        "elapsed_ms": elapsed_ms, "cleanup_ms": 0,
+        "database": {"connection_attempts": 0, "statements": 0, "worker_inflight": 0, "worker_peak": 7},
+    }
+
+
 class _Fixture:
     def __init__(self, rows, *, duration=100, initial_cursor=10, fetch_error=None, runtime_changed=False):
         self.rows = rows
@@ -103,7 +111,7 @@ class _Fixture:
                 raise ObservationFetchError(self.fetch_error)
             return self.atomic
         self.polls += 1
-        finished = {"sequence": self.current_sequence, "outcome": "published", "finished": True, "elapsed_ms": 1200}
+        finished = _finished_round(self.current_sequence)
         return {
             "runtime_version": "changed-runtime" if self.runtime_changed and self.polls > 1 else "fixture-runtime",
             "available_profiles": list(_PROFILES), "phase": "before_close",
@@ -150,6 +158,12 @@ def test_complete_round_mode_counts_five_new_atomic_eight_head_rounds_and_keeps_
     assert all(len(head["stages"]) == 11 for row in report["rounds"] for head in row["heads"])
     assert report["rounds"][0]["heads"][0]["decision_source_age_max_seconds"] == 2
     assert report["rounds"][0]["scheduler_elapsed_ms"] == 1200
+    assert report["configuration"]["round_timeout_ms"] == 120000
+    assert report["summary"]["target_zero_connections_and_sql"] is True
+    assert report["summary"]["target_within_round_deadline"] is True
+    assert report["summary"]["performance_acceptance"] is False
+    assert all(row["database"] == _finished_round(1)["database"] for row in report["rounds"])
+    assert all(row["scheduler_cleanup_ms"] == 0 for row in report["rounds"])
     assert all("/api/status?profile=v2" in url or url.endswith("/api/freezes/current") for url, _, _ in fixture.requests)
     atomic_times = [elapsed for url, elapsed, _ in fixture.requests if url.endswith("/api/freezes/current")]
     assert atomic_times == [15, 30, 45, 60, 75]
@@ -174,15 +188,71 @@ def test_elapsed_belongs_to_the_finished_publication_when_next_round_runs(finish
             scheduler["last_finished_recommendation_round"] = None
             if fixture.current_sequence:
                 scheduler["recommendation_round"] = {"sequence": finished_sequence + 1, "outcome": "running"}
-                scheduler["last_finished_recommendation_round"] = {
-                    "sequence": finished_sequence, "finished": True, "outcome": outcome, "elapsed_ms": 1200,
-                }
+                scheduler["last_finished_recommendation_round"] = _finished_round(finished_sequence, outcome=outcome)
         return payload
 
     fixture.fetch = advancing_status
     report = fixture.run()
     assert report["status"] == "passed"
     assert report["rounds"][0]["scheduler_elapsed_ms"] == expected
+    assert report["rounds"][0]["database"] == (_finished_round(1)["database"] if expected else None)
+
+
+@pytest.mark.parametrize(
+    ("changes", "zero_sql", "within_deadline"),
+    (
+        ({"elapsed_ms": 119999.9, "database": {**_finished_round(1)["database"], "connection_attempts": 1}}, False, True),
+        ({"elapsed_ms": 120000, "database": {**_finished_round(1)["database"], "statements": 1}}, False, False),
+        ({"elapsed_ms": False, "database": {**_finished_round(1)["database"], "statements": False}}, None, None),
+        ({"elapsed_ms": 10**400, "database": None}, None, None),
+        ({"database": {"worker_inflight": 0, "connection_attempts": 0}}, None, True),
+        ({"database": {"statements": 1}}, False, True),
+        ({"database": {"connection_attempts": 1, "worker_inflight": 1}}, False, True),
+        ({"database": {**_finished_round(1)["database"], "worker_inflight": 1}}, None, True),
+        ({"profiles": ["v1", "v2", "v3", "v3"]}, None, None),
+        ({"profiles": [*_PROFILES, "v5"]}, None, None),
+    ),
+)
+def test_finished_round_checks_are_independent_of_live_delivery(changes, zero_sql, within_deadline):
+    fixture = _Fixture([(15, *_batch(1), 11, "batch")])
+    fetch = fixture.fetch
+
+    def changed_status(url, timeout):
+        payload = fetch(url, timeout)
+        if "scheduler" in payload:
+            payload["scheduler"]["last_finished_recommendation_round"].update(changes)
+        return payload
+
+    fixture.fetch = changed_status
+    report = fixture.run()
+    assert report["status"] == "passed"
+    assert report["rounds"][0]["zero_connections_and_sql"] is zero_sql
+    assert report["rounds"][0]["within_round_deadline"] is within_deadline
+    assert report["summary"]["target_zero_connections_and_sql"] is zero_sql
+    assert report["summary"]["target_within_round_deadline"] is within_deadline
+    assert report["summary"]["performance_acceptance"] is False
+
+
+def test_target_checks_use_the_final_consecutive_rounds_only():
+    fixture = _Fixture([(i * 15, *_batch(i, elapsed=i * 15), 10 + i, "batch") for i in (1, 3, 4)])
+    fetch = fixture.fetch
+
+    def status(url, timeout):
+        payload = fetch(url, timeout)
+        if "scheduler" in payload:
+            finished = payload["scheduler"]["last_finished_recommendation_round"]
+            if fixture.current_sequence == 1:
+                finished["elapsed_ms"] = 120001
+            if fixture.current_sequence == 3:
+                finished["database"]["statements"] = 1
+        return payload
+
+    fixture.fetch = status
+    report = fixture.run(required=2)
+    assert report["status"] == "passed"
+    assert [row["within_round_deadline"] for row in report["rounds"]] == [False, True, True]
+    assert report["summary"]["target_within_round_deadline"] is True
+    assert report["summary"]["target_zero_connections_and_sql"] is False
 
 
 def test_next_status_sample_completes_timing_for_an_already_audited_batch():
@@ -194,15 +264,18 @@ def test_next_status_sample_completes_timing_for_an_already_audited_batch():
         if "scheduler" in payload:
             scheduler = payload["scheduler"]
             scheduler["recommendation_round"]["finished"] = False
-            scheduler["last_finished_recommendation_round"] = {
-                "sequence": fixture.current_sequence - 1, "outcome": "published", "finished": True, "elapsed_ms": 1250,
-            } if fixture.current_sequence == 2 else None
+            scheduler["last_finished_recommendation_round"] = (
+                _finished_round(1, elapsed_ms=1250) if fixture.current_sequence == 2 else None
+            )
         return payload
 
     fixture.fetch = before_cleanup
     report = fixture.run(required=2)
     assert report["status"] == "passed"
     assert [row["scheduler_elapsed_ms"] for row in report["rounds"]] == [1250, None]
+    assert [row["zero_connections_and_sql"] for row in report["rounds"]] == [True, None]
+    assert report["summary"]["target_zero_connections_and_sql"] is None
+    assert report["summary"]["target_within_round_deadline"] is None
 
 
 def test_retained_ready_snapshot_and_replayed_initial_events_never_count():
@@ -432,6 +505,8 @@ def test_five_total_successes_with_an_unqualified_round_do_not_meet_five_consecu
     assert report["summary"]["source_age_qualified_rounds"] == 5
     assert report["summary"]["current_consecutive_qualified_rounds"] == 4
     assert report["summary"]["maximum_consecutive_qualified_rounds"] == 4
+    assert report["summary"]["target_zero_connections_and_sql"] is None
+    assert report["summary"]["target_within_round_deadline"] is None
 
 
 @pytest.mark.parametrize("interruption", ("invalid", "mismatch", "superseded", "audit"))
@@ -651,9 +726,7 @@ def test_real_requests_batch_poll_and_exit_keep_bound_evidence(outcome, record_p
                     "phase": "before_close", "events": {"sequence": 11 if offset[0] else 10},
                     "scheduler": {"cadence": {"market_sessions": _SESSIONS},
                                   "recommendation_round": {"sequence": 2, "outcome": "running"},
-                                  "last_finished_recommendation_round": {
-                                      "sequence": 1, "outcome": "published", "finished": True, "elapsed_ms": 1250,
-                                  }},
+                                  "last_finished_recommendation_round": _finished_round(1, elapsed_ms=1250)},
                 }
             body = json.dumps(payload).encode()
             self.send_response(200)

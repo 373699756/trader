@@ -14,9 +14,15 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from scripts.recommendation.web.complete_round_stream import EventStreamDecoder, EventStreamFrame
-from scripts.recommendation.web.web_health_contract import WebPipelineStageSnapshot, ParseWebSample
+from scripts.recommendation.web.web_health_contract import (
+    ParseRoundSnapshot,
+    ParseWebSample,
+    RoundSnapshot,
+    WebPipelineStageSnapshot,
+)
 from trader.infra.http_contracts import HttpCancelled, HttpError, HttpRequest, HttpTimeout, HttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.recommendation.application.runtime.recommendation_round import ROUND_TIMEOUT_SECONDS
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES
 from trader.recommendation.domain.market.quote_freshness import QuoteFreshnessAgeSeconds, QuoteSessionTimes
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
@@ -26,6 +32,7 @@ _STRATEGIES = ("tomorrow", "d25")
 _MAX_ROUND_RECORDS = 64
 _MAX_STREAM_BYTES = 64 * 1024 * 1024
 _AGE_LIMIT_SECONDS = 30.0
+_ROUND_TIMEOUT_MS = ROUND_TIMEOUT_SECONDS * 1000
 _StageOutcome = Literal["pending", "matched", "source_age_unqualified", "superseded", "identity_mismatch", "invalid_timing"]
 
 
@@ -76,7 +83,26 @@ class _RoundEvidence:
     reason: str = "awaiting_atomic_snapshot"
     heads: tuple[_HeadEvidence, ...] = ()
     atomic_heads: tuple[_HeadIdentity, ...] = ()
-    scheduler_elapsed_ms: float | None = None
+    scheduler: RoundSnapshot | None = None
+
+    @property
+    def zero_connections_and_sql(self) -> bool | None:
+        status = self.scheduler
+        if status is None:
+            return None
+        # A recorded query already disproves zero, even if the other counter
+        # is missing. Zeroes are conclusive only once all workers have drained.
+        if status.connection_attempts or status.statements:
+            return False
+        if status.worker_inflight == status.connection_attempts == status.statements == 0:
+            return True
+        return None
+
+    @property
+    def within_round_deadline(self) -> bool | None:
+        if self.scheduler is None or self.scheduler.elapsed_ms is None:
+            return None
+        return self.scheduler.elapsed_ms < _ROUND_TIMEOUT_MS
 
 
 def _mapping(value: object, code: str) -> Mapping[str, object]:
@@ -107,8 +133,10 @@ def _timestamp(value: object, code: str) -> datetime:
     return parsed.astimezone(_SHANGHAI)
 
 
-def _number(value: object) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0 else None
+def _target_result(checks: tuple[bool | None, ...]) -> bool | None:
+    if False in checks:
+        return False
+    return True if checks and None not in checks else None
 
 
 def _head_identity(
@@ -312,10 +340,18 @@ class _Observation:
         if finished.get("finished") is not True or finished.get("outcome") != "published":
             return
         sequence = _integer(finished.get("sequence"), "finished_round_sequence_invalid")
+        # The SSE batch can arrive before worker drain. Only the completed snapshot
+        # of this exact round carries final counters, even if a new round is running.
+        profiles = finished.get("profiles")
+        if not isinstance(profiles, list) or len(profiles) != len(SCORING_PROFILE_IDS):
+            return
+        snapshot = ParseRoundSnapshot(finished)
+        if set(snapshot.profiles) != set(SCORING_PROFILE_IDS):
+            return
         for index in range(len(self.rounds) - 1, -1, -1):
             row = self.rounds[index]
             if row.sequence == sequence:
-                self.rounds[index] = replace(row, scheduler_elapsed_ms=_number(finished.get("elapsed_ms")))
+                self.rounds[index] = replace(row, scheduler=snapshot)
                 return
             if row.sequence < sequence:
                 return
@@ -538,6 +574,7 @@ class _Observation:
             self.stop("target_reached")
 
     def report(self) -> dict[str, object]:
+        target = self.rounds[-self.required:] if self.stop_reason == "target_reached" else ()
         return {
             "mode": "complete_rounds",
             "status": "passed" if self.stop_reason == "target_reached" else "failed",
@@ -547,6 +584,8 @@ class _Observation:
                 "current_consecutive_qualified_rounds": self.current_qualified_streak,
                 "maximum_consecutive_qualified_rounds": self.maximum_qualified_streak,
                 "round_target_policy": "consecutive_published_sequence_and_qualified_atomic_heads",
+                "target_zero_connections_and_sql": _target_result(tuple(row.zero_connections_and_sql for row in target)),
+                "target_within_round_deadline": _target_result(tuple(row.within_round_deadline for row in target)),
                 **{key: self.counts[key] for key in (
                     "observed_batch_events", "complete_published_rounds", "identity_matched_rounds",
                     "decision_source_age_qualified_rounds", "event_source_age_qualified_rounds", "delivery_source_age_qualified_rounds",
@@ -562,6 +601,7 @@ class _Observation:
             "configuration": {
                 "observation_seconds": self.duration, "minimum_poll_interval_seconds": self.interval,
                 "status_profile": self.profile, "quote_age_limit_seconds": _AGE_LIMIT_SECONDS,
+                "round_timeout_ms": _ROUND_TIMEOUT_MS,
                 "required_age_scope": "decision_event_and_api_same_continuous_session", "maximum_round_records": _MAX_ROUND_RECORDS,
                 "maximum_stream_bytes": _MAX_STREAM_BYTES,
                 "market_sessions": {
@@ -585,10 +625,20 @@ class _Observation:
 
 
 def _round_payload(item: _RoundEvidence) -> dict[str, object]:
+    scheduler = item.scheduler
     return {
         "round_sequence": item.sequence, "event_id": item.event_id, "session_generation": item.generation,
         "event_received_at": item.event_received_at.isoformat(), "outcome": item.outcome, "reason": item.reason,
-        "scheduler_elapsed_ms": item.scheduler_elapsed_ms,
+        "scheduler_elapsed_ms": scheduler.elapsed_ms if scheduler is not None else None,
+        "scheduler_cleanup_ms": scheduler.cleanup_ms if scheduler is not None else None,
+        "zero_connections_and_sql": item.zero_connections_and_sql,
+        "within_round_deadline": item.within_round_deadline,
+        "database": {
+            "connection_attempts": scheduler.connection_attempts,
+            "statements": scheduler.statements,
+            "worker_inflight": scheduler.worker_inflight,
+            "worker_peak": scheduler.worker_peak,
+        } if scheduler is not None else None,
         "published_heads": [_identity_payload(head) for head in item.expected],
         "atomic_heads": [_identity_payload(head) for head in item.atomic_heads],
         "heads": [{

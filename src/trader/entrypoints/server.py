@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Generic, Protocol, TypeVar, cast
 
 from flask import Flask
-from werkzeug.serving import make_server
+from werkzeug.serving import WSGIRequestHandler, make_server
 
 from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.linux_process import ReadLinuxProcessIdentity
@@ -112,6 +112,23 @@ def Main(argv: list[str] | None = None) -> int:
         )
 
 
+def _request_handler(sse_write_seconds: float) -> type[WSGIRequestHandler]:
+    """Bound a blocked SSE socket write without expiring an idle event stream."""
+    class EventStreamRequestHandler(WSGIRequestHandler):
+        def send_header(self, keyword: str, value: str) -> None:
+            if (
+                self.command == "GET"
+                and keyword.lower() == "content-type"
+                and value.partition(";")[0].strip().lower() == "text/event-stream"
+            ):
+                # Eviction from the event queue cannot interrupt sendall(). Werkzeug
+                # handles a socket timeout as a disconnect and closes the iterator.
+                self.connection.settimeout(sse_write_seconds)
+            super().send_header(keyword, value)
+
+    return EventStreamRequestHandler
+
+
 def _run_system(
     system: _RuntimeSystem,
     *,
@@ -160,6 +177,7 @@ def _run_system(
             system.settings.server.port,
             system.app,
             threaded=True,
+            request_handler=_request_handler(min(system.settings.pipeline.publish_heartbeat_seconds, timeout_seconds)),
         )
         print(
             f"浏览器登录地址->{_browser_url(system.settings.server.host, system.settings.server.port)}",

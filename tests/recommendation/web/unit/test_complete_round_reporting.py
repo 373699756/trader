@@ -44,7 +44,9 @@ def _round() -> dict[str, object]:
     return {
         "round_sequence": 17, "event_id": 92, "session_generation": 3,
         "event_received_at": "2026-11-06T14:00:02+08:00", "outcome": "source_age_qualified", "reason": None,
-        "scheduler_elapsed_ms": 7000.0,
+        "scheduler_elapsed_ms": 7000.0, "scheduler_cleanup_ms": 0.0,
+        "zero_connections_and_sql": False, "within_round_deadline": True,
+        "database": {"connection_attempts": 1, "statements": 2, "worker_inflight": 0, "worker_peak": 6, "raw": _PRIVATE},
         "heads": [_head(profile, strategy) for profile in ("v1", "v2", "v3", "v5") for strategy in ("tomorrow", "d25")],
         "source_private": _PRIVATE,
     }
@@ -57,6 +59,7 @@ def _report() -> dict[str, object]:
             "required_complete_rounds": 5, "observed_batch_events": 7, "complete_published_rounds": 6,
             "current_consecutive_qualified_rounds": 5, "maximum_consecutive_qualified_rounds": 5,
             "round_target_policy": "consecutive_published_sequence_and_qualified_atomic_heads",
+            "target_zero_connections_and_sql": False, "target_within_round_deadline": True,
             "identity_matched_rounds": 5, "decision_source_age_qualified_rounds": 5,
             "event_source_age_qualified_rounds": 5,
             "delivery_source_age_qualified_rounds": 5, "source_age_qualified_rounds": 5,
@@ -67,7 +70,7 @@ def _report() -> dict[str, object]:
         },
         "configuration": {
             "observation_seconds": 900.0, "minimum_poll_interval_seconds": 15.0, "status_profile": "v2",
-            "quote_age_limit_seconds": 30.0, "required_age_scope": "decision_and_delivery",
+            "quote_age_limit_seconds": 30.0, "round_timeout_ms": 120000.0, "required_age_scope": "decision_and_delivery",
             "maximum_round_records": 64, "maximum_stream_bytes": 33_554_432, "source_private": _PRIVATE,
         },
         "runtime_identity": {
@@ -102,6 +105,9 @@ def test_complete_round_projection_preserves_eight_heads_and_their_bound_eleven_
     round_, = payload["rounds"]
     assert round_["round_sequence"] == 17 and round_["event_id"] == 92
     assert round_["session_generation"] == 3 and round_["scheduler_elapsed_ms"] == 7000.0
+    assert round_["scheduler_cleanup_ms"] == 0.0
+    assert round_["zero_connections_and_sql"] is False and round_["within_round_deadline"] is True
+    assert round_["database"] == {"connection_attempts": 1, "statements": 2, "worker_inflight": 0, "worker_peak": 6}
     assert {(head["profile"], head["strategy"]) for head in round_["heads"]} == {
         (profile, strategy) for profile in ("v1", "v2", "v3", "v5") for strategy in ("tomorrow", "d25")
     }

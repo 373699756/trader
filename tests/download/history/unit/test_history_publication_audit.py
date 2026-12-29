@@ -23,11 +23,10 @@ from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
-def _seed(root):
+def _seed(root, days=(date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))):
     configuration = HistorySyncConfigurationFixture(
         root, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=root.parent / "reference"
     )
-    days = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
     assert RunHistoryFixture(configuration, FakeSupplier(days), clock=lambda: NOW).state == "completed"
 
 
@@ -51,6 +50,7 @@ def test_complete_history_is_verified_without_mutation_and_projected(tmp_path):
     assert str(root) in command.argv
     projected = BuildReport("history-publication", [DiagnosticResult(command.name, 0, 1, report, None)])
     assert projected["checks"][0]["summary"]["verified_rows"] == 6
+    assert projected["checks"][0]["summary"]["receipts"]["outside_universe_tasks"] == 0
 
 
 @pytest.mark.parametrize(("sql", "reason"), [
@@ -68,6 +68,44 @@ def test_published_content_does_not_hide_unfinished_work(tmp_path, sql, reason):
     assert reason in report["summary"]["pending"]
 
 
+def test_retained_checkpoints_cannot_change_the_published_task_population(tmp_path):
+    _seed(tmp_path, days=(date(2026, 9, 7), date(2026, 9, 9), date(2026, 9, 10)))
+    catalog = tmp_path / "catalog.sqlite3"
+    policy = SQLitePolicyFixture()
+    day = EncodeDate(date(2026, 9, 10))
+    expired = EncodeDate(date(2026, 9, 6))
+    closed = EncodeDate(date(2026, 9, 8))
+    with SQLiteSession(catalog) as connection, SQLiteTransaction(connection):
+        connection.run_many("INSERT INTO download_tasks(code,tencent_done) VALUES(?,?)", (
+            ("600003", 1), ("600004", 0), ("600005", 1),
+        ))
+        for code, stamp in (("600004", day), ("600001", expired), ("600001", closed)):
+            connection.run("INSERT INTO download_gaps VALUES(?,?)", (code, stamp))
+            connection.run(
+                "INSERT INTO price_repair_attempt VALUES(?,?,'fixture','failed','timeout',NULL)", (code, stamp),
+            )
+        connection.run("INSERT INTO price_replacement VALUES('600004',?,1,'main','tencent','retained')", (day,))
+    before = catalog.read_bytes()
+    report = AuditHistoryPublication(tmp_path, sqlite_policy=policy)
+    assert report["status"] == "passed" and not report["summary"]["pending"]
+    receipts = report["summary"]["receipts"]
+    assert receipts["tasks"] == 2 and receipts["outside_universe_tasks"] == 3
+    assert receipts["unfinished_tasks"] == receipts["gap_days"] == receipts["gap_stocks"] == 0
+    assert receipts["unresolved_repair_days"] == receipts["replacement_rows"] == 0
+    assert receipts["repair_attempts"] == []
+    assert catalog.read_bytes() == before
+
+    with SQLiteSession(catalog) as connection, SQLiteTransaction(connection):
+        connection.run("DELETE FROM download_tasks WHERE code='600001'")
+        connection.run("UPDATE download_tasks SET tencent_done=0 WHERE code='600002'")
+        connection.run("UPDATE price_replacement SET code='600002',trade_date=?,sync_sequence=2", (expired,))
+    changed = AuditHistoryPublication(tmp_path, sqlite_policy=policy)
+    assert changed["status"] == "degraded"
+    assert set(changed["summary"]["pending"]) == {
+        "history_task_membership_mismatch", "history_tasks_unfinished", "history_replacement_pending",
+    }
+
+
 def test_price_gap_and_failed_repair_remain_pending(tmp_path):
     _seed(tmp_path)
     day = EncodeDate(date(2026, 9, 10))
@@ -79,6 +117,7 @@ def test_price_gap_and_failed_repair_remain_pending(tmp_path):
     report = AuditHistoryPublication(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "degraded"
     assert report["summary"]["receipts"]["unresolved_repair_days"] == 1
+    assert report["summary"]["receipts"]["repair_attempts"] == [{"state": "failed", "days": 1, "stocks": 1}]
     assert "history_price_gaps" in report["summary"]["pending"]
 
 

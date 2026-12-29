@@ -104,6 +104,7 @@ def _complete_round_details(source: Mapping[str, object], payload: dict[str, obj
     payload["summary"] = {key: summary.get(key) for key in (
         "required_complete_rounds", "observed_batch_events", "complete_published_rounds", "identity_matched_rounds",
         "current_consecutive_qualified_rounds", "maximum_consecutive_qualified_rounds", "round_target_policy",
+        "target_zero_connections_and_sql", "target_within_round_deadline",
         "decision_source_age_qualified_rounds", "event_source_age_qualified_rounds",
         "delivery_source_age_qualified_rounds", "source_age_qualified_rounds",
         "duplicate_rounds", "duplicate_events", "initial_replay_events", "http_poll_samples", "stop_reason", "scope",
@@ -111,7 +112,8 @@ def _complete_round_details(source: Mapping[str, object], payload: dict[str, obj
     )}
     for section, keys in (
         ("configuration", ("observation_seconds", "minimum_poll_interval_seconds", "status_profile",
-                           "quote_age_limit_seconds", "required_age_scope", "maximum_round_records", "maximum_stream_bytes")),
+                           "quote_age_limit_seconds", "round_timeout_ms", "required_age_scope",
+                           "maximum_round_records", "maximum_stream_bytes")),
         ("runtime_identity", ("runtime_version", "session_generation", "initial_event_cursor", "last_event_cursor")),
         ("latest_runtime", ("phase", "round_sequence", "round_outcome")),
     ):
@@ -128,8 +130,13 @@ def _complete_round_details(source: Mapping[str, object], payload: dict[str, obj
         item = ProjectMapping(raw)
         projected = {key: item.get(key) for key in (
             "round_sequence", "event_id", "session_generation", "event_received_at", "outcome", "reason",
-            "scheduler_elapsed_ms",
+            "scheduler_elapsed_ms", "scheduler_cleanup_ms", "zero_connections_and_sql", "within_round_deadline",
         )}
+        database = ProjectMapping(item.get("database"))
+        projected["database"] = {
+            key: SafeNonnegativeInt(database.get(key))
+            for key in ("connection_attempts", "statements", "worker_inflight", "worker_peak")
+        } if database else None
         heads = item.get("heads")
         for key in ("published_heads", "atomic_heads"):
             identities = item.get(key)

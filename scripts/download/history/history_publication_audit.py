@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from calendar import monthrange
+from collections import Counter, defaultdict
 import hashlib
 import json
 import math
@@ -298,6 +299,16 @@ def LoadPriceAuditReference(
     return securities, dates
 
 
+def _calendar_months(snapshot: HistorySnapshot, calendar: HistoryCalendarIdentity) -> frozenset[tuple[int, int]]:
+    """Require every bound month. Incremental snapshots also retain earlier partitions."""
+    expected = frozenset((day.year, day.month) for day in calendar.open_dates)
+    first = min(expected)
+    declared = ((part.calendar_year, part.calendar_month) for part in snapshot.partitions)
+    if frozenset(month for month in declared if month >= first) != expected:
+        raise ValueError("price_audit_history_partition_calendar_mismatch")
+    return expected
+
+
 def _history_plan(root: Path, budget: PriceAuditBudget, policy: SQLiteIoPolicy) -> PriceAuditPlan:
     catalog = root / "catalog.sqlite3"
     metadata_sources = CapturePriceAuditSources((catalog,), budget)
@@ -324,27 +335,33 @@ def _history_plan(root: Path, budget: PriceAuditBudget, policy: SQLiteIoPolicy) 
         ).fetchone()
         if snapshot_row is None:
             raise ValueError("price_audit_history_snapshot_missing")
+        partitions = tuple(
+            HistorySnapshotPartition(str(item[2]), str(item[5]).lower(), int(item[4]), int(item[1]), int(item[3]))
+            for item in references
+        )
+        if any(item[0] != part.calendar_year for item, part in zip(references, partitions, strict=True)):
+            raise ValueError("price_audit_history_partition_calendar_mismatch")
         snapshot = HistorySnapshot(
             int(snapshot_row[0]), DecodeDate(snapshot_row[2]), DecodeDate(snapshot_row[3]),
             str(snapshot_row[4]).lower(), str(snapshot_row[5]).lower(), str(snapshot_row[6]).lower(),
-            tuple(HistorySnapshotPartition(str(item[2]), str(item[5]).lower(), int(item[4]), int(item[1]), int(item[3])) for item in references),
+            partitions,
         )
         if snapshot.content_hash != str(snapshot_row[1]).lower() or snapshot.content_hash != str(row[1]).lower():
             raise ValueError("price_audit_history_snapshot_identity_mismatch")
     reference_path = (root / str(row[5])).resolve()
     price_paths = tuple(root / str(relative) for relative in sorted({item[2] for item in references}))
+    if len(price_paths) > 32:
+        raise ValueError("history_price_units_invalid")
     metadata_sources += CapturePriceAuditSources((reference_path, *price_paths), budget)
     _, bound_calendar = LoadPriceAuditReference(reference_path, str(row[3]), budget, policy)
     dates = tuple(day for day in bound_calendar if int(row[6]) <= day <= int(row[7]))
     if len(dates) != int(row[8]):
         raise ValueError("history_calendar_count_mismatch")
-    if HistoryCalendarIdentity(tuple(DecodeDate(day) for day in dates), str(row[10]).lower()).content_hash != str(row[9]).lower():
+    calendar = HistoryCalendarIdentity(tuple(DecodeDate(day) for day in dates), str(row[10]).lower())
+    if calendar.content_hash != str(row[9]).lower():
         raise ValueError("history_calendar_identity_mismatch")
     budget.phase = "calendar_partition_coverage"
-    expected_months = frozenset((DecodeDate(day).year, DecodeDate(day).month) for day in dates)
-    declared_months = frozenset((int(item[0]), int(item[1])) for item in references)
-    if expected_months != declared_months:
-        raise ValueError("price_audit_history_partition_calendar_mismatch")
+    expected_months = _calendar_months(snapshot, calendar)
     # Decode the recorded publication through its owner; current ST eligibility
     # must not replace the immutable population selected by this snapshot.
     budget.phase = "universe_identity_validation"
@@ -363,22 +380,27 @@ def _history_plan(root: Path, budget: PriceAuditBudget, policy: SQLiteIoPolicy) 
     ) for item in typed)
     units: list[PriceAuditUnit] = []
     files: list[tuple[Path, bool]] = [(catalog, True), (reference_path, False)]
-    for relative, group in groupby(sorted(references, key=lambda item: item[2]), key=lambda item: item[2]):
+    for relative, group in groupby(snapshot.partitions, key=lambda item: item.relative_path):
         monthly = tuple(group)
-        path = root / str(relative)
+        path = root / relative
         if path.resolve().parent != root.resolve() or path.is_symlink():
             raise ValueError("history_partition_path_unsafe")
-        unit_dates = tuple(day for day in dates if any(
-            DecodeDate(day).year == month[0] and DecodeDate(day).month == month[1] for month in monthly
-        ))
-        slices = tuple(PriceAuditSlice(
-            max(unit_dates[0], (date(int(month[0]), int(month[1]), 1) - date(1970, 1, 1)).days),
-            min(unit_dates[-1], (date(int(month[0]), int(month[1]), monthrange(int(month[0]), int(month[1]))[1]) - date(1970, 1, 1)).days), int(month[3]),
-        ) for month in monthly)
-        units.append(PriceAuditUnit(str(relative), path, unit_dates, securities, slices, declared_rows=sum(int(month[4]) for month in monthly)))
         files.append((path, True))
-    if not units or len(units) > 32:
-        raise ValueError("history_price_units_invalid")
+        year = monthly[0].calendar_year
+        unit_dates = tuple(EncodeDate(day) for day in calendar.open_dates if day.year == year)
+        if not unit_dates:
+            # A retained year still needs file proofs and SQLite validation, but has no current field rows.
+            budget.phase = relative + ":sqlite_integrity"
+            with budget.connection(path, policy) as connection:
+                if tuple(item[0] for item in connection.run("PRAGMA integrity_check")) != ("ok",):
+                    raise ValueError("price_audit_integrity_failed")
+            continue
+        slices = tuple(PriceAuditSlice(
+            max(unit_dates[0], EncodeDate(date(year, part.calendar_month, 1))),
+            min(unit_dates[-1], EncodeDate(date(year, part.calendar_month, monthrange(year, part.calendar_month)[1]))),
+            part.sequence,
+        ) for part in monthly if (year, part.calendar_month) in expected_months)
+        units.append(PriceAuditUnit(relative, path, unit_dates, securities, slices, declared_rows=sum(part.row_count for part in monthly)))
     return PriceAuditPlan(str(row[1]).lower(), tuple(units), tuple(files), int(row[0]), DecodeDate(row[2]).isoformat(), True, metadata_sources)
 
 
@@ -892,7 +914,12 @@ def AuditHistoryPriceFields(
     }}
 
 
-def _receipts(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
+def _receipts(
+    path: Path, *, codes: frozenset[str], dates: frozenset[date], sqlite_policy: SQLiteIoPolicy,
+) -> dict[str, object]:
+    """Scope durable checkpoints to the publication's bound universe and sessions."""
+    calendar = frozenset(EncodeDate(day) for day in dates)
+    bounds = min(calendar), max(calendar)
     with (
         SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
         SQLiteTransaction(connection),
@@ -900,20 +927,38 @@ def _receipts(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]
         batch = connection.run(
             "SELECT sync_sequence,cutoff_date,source_hash,calendar_hash,universe_hash FROM download_batch"
         ).fetchone()
-        gaps = connection.run("SELECT COUNT(*),COUNT(DISTINCT code) FROM download_gaps").require_one()
-        tasks = connection.run(
-            "SELECT COUNT(*),COALESCE(SUM(tencent_done=0),0) FROM download_tasks"
-        ).require_one()
-        task_members = CanonicalDigest(tuple(row[0] for row in connection.run("SELECT code FROM download_tasks ORDER BY code")))
-        candidates = connection.run("SELECT COUNT(*) FROM price_replacement").require_one()[0]
-        unresolved = connection.run(
-            "SELECT COUNT(*) FROM price_repair_attempt WHERE state<>'resolved'"
-        ).require_one()[0]
+        task_members: list[str] = []
+        outside = unfinished = 0
+        for code, done in connection.run("SELECT code,tencent_done FROM download_tasks ORDER BY code"):
+            if code in codes:
+                task_members.append(code)
+                unfinished += done == 0
+            else:
+                outside += 1
+        gap_days = 0
+        gap_stocks: set[str] = set()
+        for code, day in connection.run(
+            "SELECT code,trade_date FROM download_gaps WHERE trade_date BETWEEN ? AND ?", bounds,
+        ):
+            if code in codes and day in calendar:
+                gap_days += 1
+                gap_stocks.add(code)
+        # Repair replay checks every candidate for a selected stock, even from an earlier batch.
+        candidates = sum(
+            count for code, count in connection.run("SELECT code,COUNT(*) FROM price_replacement GROUP BY code")
+            if code in codes
+        )
+        attempt_days: Counter[str] = Counter()
+        attempt_stocks: dict[str, set[str]] = defaultdict(set)
+        for code, day, state in connection.run(
+            "SELECT code,trade_date,state FROM price_repair_attempt WHERE trade_date BETWEEN ? AND ?", bounds,
+        ):
+            if code in codes and day in calendar:
+                attempt_days[state] += 1
+                attempt_stocks[state].add(code)
         attempts = [
-            {"state": row[0], "days": row[1], "stocks": row[2]}
-            for row in connection.run(
-                "SELECT state,COUNT(*),COUNT(DISTINCT code) FROM price_repair_attempt GROUP BY state ORDER BY state"
-            )
+            {"state": state, "days": count, "stocks": len(attempt_stocks[state])}
+            for state, count in sorted(attempt_days.items())
         ]
     return {
         "batch_sequence": batch[0] if batch else None,
@@ -921,13 +966,14 @@ def _receipts(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]
         "batch_source_hash": DecodeHash(batch[2]) if batch else None,
         "batch_calendar_hash": DecodeHash(batch[3]) if batch else None,
         "batch_universe_hash": DecodeHash(batch[4]) if batch else None,
-        "gap_days": gaps[0],
-        "gap_stocks": gaps[1],
-        "tasks": tasks[0],
-        "task_members_hash": task_members,
-        "unfinished_tasks": tasks[1],
+        "gap_days": gap_days,
+        "gap_stocks": len(gap_stocks),
+        "tasks": len(task_members),
+        "outside_universe_tasks": outside,
+        "task_members_hash": CanonicalDigest(tuple(task_members)),
+        "unfinished_tasks": unfinished,
         "replacement_rows": candidates,
-        "unresolved_repair_days": unresolved,
+        "unresolved_repair_days": sum(count for state, count in attempt_days.items() if state != "resolved"),
         "repair_attempts": attempts,
     }
 
@@ -943,13 +989,14 @@ def AuditHistoryPublication(root: Path, *, sqlite_policy: SQLiteIoPolicy) -> dic
     before = control.load_published_state()
     if before is None:
         raise RuntimeError("history_publication_missing")
-    receipts = _receipts(path, sqlite_policy=sqlite_policy)
     snapshot = before.snapshot
+    _calendar_months(snapshot, before.calendar)
     checked_paths: set[Path] = set()
     rows = 0
     published_gaps = 0
     codes = frozenset(security.code for security in before.universe.securities)
     dates = frozenset(before.calendar.open_dates)
+    receipts = _receipts(path, codes=codes, dates=dates, sqlite_policy=sqlite_policy)
     for relative_path, group in groupby(snapshot.partitions, key=lambda item: item.relative_path):
         partitions = tuple(group)
         price_path = root / relative_path
@@ -971,7 +1018,10 @@ def AuditHistoryPublication(root: Path, *, sqlite_policy: SQLiteIoPolicy) -> dic
             )
             rows += partition.row_count
     failures: list[str] = []
-    if control.load_published_state() != before or _receipts(path, sqlite_policy=sqlite_policy) != receipts:
+    if (
+        control.load_published_state() != before
+        or _receipts(path, codes=codes, dates=dates, sqlite_policy=sqlite_policy) != receipts
+    ):
         failures.append("history_changed_during_audit")
     pending: list[str] = []
     if receipts["gap_days"]:

@@ -12,7 +12,8 @@ from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, Stag
 _MAX_REASON_COUNTS = 32
 
 
-def _parse_round(payload: Mapping[str, object]) -> RoundSnapshot:
+def ParseRoundSnapshot(payload: Mapping[str, object]) -> RoundSnapshot:
+    """Read current or fully drained scheduler counters, preserving missing and invalid values as unknown."""
     database = _mapping(payload.get("database"))
     return RoundSnapshot(
         _nonnegative_int(payload.get("sequence")), _text_tuple(payload.get("profiles"), limit=4),
@@ -417,7 +418,7 @@ def _parse_status(payload: Mapping[str, object]) -> StatusSnapshot:
     }
     round_payload = _mapping_or_none(scheduler.get("recommendation_round"))
     return StatusSnapshot(
-        recommendation_round=_parse_round(round_payload) if round_payload is not None else None,
+        recommendation_round=ParseRoundSnapshot(round_payload) if round_payload is not None else None,
         deepseek_enabled=deepseek.get("enabled") is True,
         deepseek_available=budget.get("available") is True,
         deepseek_budget_date=_text(budget.get("budget_date")),
@@ -847,9 +848,13 @@ def _nonnegative_int(value: object) -> int | None:
 
 
 def _nonnegative_number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value < 0:
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 __all__ = [
@@ -857,11 +862,13 @@ __all__ = [
     "InputQualitySnapshot",
     "PipelineFacetSnapshot",
     "PipelineSnapshot",
+    "RoundSnapshot",
     "WebPipelineStageSnapshot",
     "ProjectionSnapshot",
     "ScoringHeadSnapshot",
     "ScoringProfileSnapshot",
     "WebRuntimeIssue",
     "WebSample",
+    "ParseRoundSnapshot",
     "ParseWebSample",
 ]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -38,7 +39,7 @@ class _System:
     def __init__(self, host: str, port: int) -> None:
         self.settings = cast(
             RuntimeSettings,
-            SimpleNamespace(server=SimpleNamespace(host=host, port=port)),
+            SimpleNamespace(server=SimpleNamespace(host=host, port=port), pipeline=SimpleNamespace(publish_heartbeat_seconds=15)),
         )
         self.app = Flask(__name__)
 
@@ -142,6 +143,21 @@ def test_run_system_prints_clickable_url_before_web_serving(
 
     assert server_entrypoint._run_system(system, timeout_seconds=30.0) == 0
     assert observed_output == [f"浏览器登录地址->{expected_url}\n"]
+
+
+@pytest.mark.parametrize(
+    ("method", "media_type", "expected"),
+    [("GET", "text/event-stream; charset=utf-8", 1.5), ("GET", "application/json", None), ("HEAD", "text/event-stream", None)],
+)
+def test_only_streaming_responses_bound_socket_writes(method: str, media_type: str, expected: float | None) -> None:
+    handler_type = server_entrypoint._request_handler(1.5)
+    handler = handler_type.__new__(handler_type)
+    handler.command = method
+    handler.request_version = "HTTP/1.1"
+    with socket.socket() as connection:
+        handler.connection = connection
+        handler.send_header("Content-Type", media_type)
+        assert connection.gettimeout() == expected
 
 
 def test_server_parser_accepts_every_configured_tomorrow_profile() -> None:
@@ -770,7 +786,7 @@ class Controller(server.ShutdownSignalController):
 server.ShutdownSignalController = Controller
 
 class System:
-    settings = SimpleNamespace(server=SimpleNamespace(host='127.0.0.1', port=5000))
+    settings = SimpleNamespace(server=SimpleNamespace(host='127.0.0.1', port=5000), pipeline=SimpleNamespace(publish_heartbeat_seconds=15))
     app = None
     def start(self):
         threading.Thread(target=lambda: release.wait(10), name='controlled-exit-tail').start()

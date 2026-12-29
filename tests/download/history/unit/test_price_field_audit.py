@@ -20,6 +20,7 @@ from scripts.download.history import history_publication_audit as audit
 from scripts.download.history.price_audit_sources import PriceAuditBudget, PriceAuditInterruptedError
 from scripts.download.history.qfq_sqlite import AuditQfqPriceFields
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
+from tests.helpers.download.history.history_supplier_router import HistorySyncAfter
 from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
@@ -201,20 +202,83 @@ def test_history_scan_does_not_substitute_manifest_row_count(tmp_path, monkeypat
     assert fields["units"][0]["declared_manifest_rows"] == 23
 
 
-def test_history_formal_calendar_month_cannot_disappear_from_expected_coverage(tmp_path):
+@pytest.mark.parametrize("change", ("missing", "future"))
+def test_history_formal_calendar_months_cannot_be_missing_or_in_the_future(tmp_path, change):
     root = tmp_path / "history"
     _seed_history(root, days=(date(2025, 12, 31), date(2026, 1, 1), date(2026, 1, 2)))
     published = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_published_state()
     assert published is not None
-    incomplete = replace(published.snapshot, partitions=tuple(part for part in published.snapshot.partitions if part.calendar_year == 2026))
+    snapshot = published.snapshot
     with SQLiteSession(root / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
-        connection.run("DELETE FROM snapshot_partition WHERE snapshot_id=? AND calendar_year=2025", (incomplete.sequence,))
-        connection.run("UPDATE history_snapshot SET content_hash=? WHERE id=?", (EncodeHash(incomplete.content_hash), incomplete.sequence))
-        connection.run("UPDATE published_snapshot SET snapshot_hash=?", (EncodeHash(incomplete.content_hash),))
+        if change == "missing":
+            partitions = tuple(part for part in snapshot.partitions if part.calendar_year == 2026)
+            connection.run("DELETE FROM snapshot_partition WHERE snapshot_id=? AND calendar_year=2025", (snapshot.sequence,))
+        else:
+            partitions = (*snapshot.partitions, replace(snapshot.partitions[-1], calendar_month=2))
+            connection.run(
+                "INSERT INTO snapshot_partition SELECT snapshot_id,calendar_year,2,relative_path,logical_hash,row_count,sync_sequence "
+                "FROM snapshot_partition WHERE snapshot_id=? AND calendar_year=2026", (snapshot.sequence,),
+            )
+        changed = replace(snapshot, partitions=partitions)
+        connection.run("UPDATE history_snapshot SET content_hash=? WHERE id=?", (EncodeHash(changed.content_hash), changed.sequence))
+        connection.run("UPDATE published_snapshot SET snapshot_hash=?", (EncodeHash(changed.content_hash),))
     PublishSQLiteFile(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
 
     with pytest.raises(ValueError, match="partition_calendar_mismatch"):
         _history_report(root)
+    with pytest.raises(ValueError, match="partition_calendar_mismatch"):
+        audit.AuditHistoryPublication(root, sqlite_policy=SQLitePolicyFixture())
+
+
+def test_history_field_audit_rejects_a_partition_date_mismatched_with_its_file(tmp_path):
+    root = tmp_path / "history"
+    _seed_history(root)
+    _edit(root / "catalog.sqlite3", "UPDATE snapshot_partition SET calendar_year=2025")
+    with pytest.raises(ValueError, match="partition_calendar_mismatch"):
+        _history_report(root)
+
+
+@pytest.mark.parametrize("days", (
+    (date(2026, 8, 31), date(2026, 9, 1), date(2026, 9, 2), date(2026, 9, 3)),
+    (date(2025, 12, 31), date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)),
+))
+def test_history_retained_month_keeps_file_proof_without_extending_calendar(tmp_path, days):
+    root = tmp_path / "history"
+    configuration = HistorySyncConfigurationFixture(
+        root, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=root.parent / "reference",
+    )
+    for window in (days[:3], days[1:]):
+        observed = HistorySyncAfter(window[-1])
+        assert RunHistoryFixture(configuration, FakeSupplier(window), clock=lambda now=observed: now).state == "completed"
+
+    quick = audit.AuditHistoryPublication(root, sqlite_policy=SQLitePolicyFixture())
+    assert quick["status"] == "passed" and quick["summary"]["verified_months"] == 2
+    assert quick["summary"]["verified_rows"] == 8
+    fields = _history_report(root)
+    assert fields["status"] == "passed" and fields["complete"] is True
+    assert fields["actual_selected_rows"] == 6 and fields["unexpected_calendar_stock_days"] == 0
+    assert fields["total_units"] == 1
+    assert all(row["expected_stock_days"] == row["trading_days"] == 3 for row in fields["units"][0]["stock_date_coverage"])
+    retained = root / f"prices_{days[0].year}.sqlite3"
+    assert any(item["path"] == str(retained.resolve()) and item["publication_receipt_verified"] for item in fields["files"])
+    with SQLiteSession(retained) as connection, SQLiteTransaction(connection):
+        connection.run("UPDATE daily_price_revision SET content_hash=? WHERE trade_date=?", (b"x" * 32, EncodeDate(days[0])))
+    assert _history_report(root)["failure"] == "price_audit_publication_verification_failed"
+
+
+def test_history_empty_suspended_interval_stays_in_calendar_coverage(tmp_path):
+    root = tmp_path / "history"
+    _seed_history(root)
+    _edit(
+        root / "prices_2026.sqlite3",
+        "UPDATE daily_price_revision SET status='supplier_marked_suspended',raw_trading_status='suspended',"
+        "qfq_trading_status='suspended',raw_open=NULL,raw_high=NULL,raw_low=NULL,raw_close=NULL,raw_volume=NULL,"
+        "raw_amount=NULL,raw_preclose=NULL,raw_change_pct=NULL,raw_turnover_pct=NULL,qfq_open=NULL,qfq_high=NULL,"
+        "qfq_low=NULL,qfq_close=NULL,qfq_volume=NULL,qfq_amount=NULL WHERE code='600001'",
+    )
+    fields = _history_report(root)
+    assert fields["status"] == "passed" and fields["actual_selected_rows"] == 6
+    assert fields["confirmed_nontrading_days"] == 3 and fields["unexplained_days"] == 0
 
 
 def test_history_raw_auxiliary_null_is_reported_without_zero_or_derived_values(tmp_path):
