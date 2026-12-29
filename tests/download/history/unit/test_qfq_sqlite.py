@@ -1,24 +1,20 @@
 from __future__ import annotations
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
-from tests.helpers.download.configuration import DownloadFailureConfigurationFixture
-from tests.helpers.shared.configuration import SQLitePolicyFixture, PROJECT_ROOT
-from functools import partial
-import shutil
-
 import hashlib
 import json
+import shutil
 import sqlite3
 from dataclasses import replace
+from functools import partial
 
 import pytest
 
-from scripts.download.history.qfq_sqlite import AuditQfqDatabase
-from scripts.download.history.qfq_sqlite import ClassifyQfqDiagnosticError
+from scripts.core.catalog import SelectionArguments
+from scripts.download.history.qfq_sqlite import AuditQfqDatabase, ClassifyQfqDiagnosticError
+from tests.helpers.download.configuration import DownloadFailureConfigurationFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
+from tests.helpers.shared.configuration import PROJECT_ROOT, SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_publication import SqlitePublicationError
@@ -159,6 +155,7 @@ def test_publication_reason_does_not_expose_uncontrolled_messages(failure):
 
 def test_missing_receipt_is_reported_without_resealing_database(tmp_path, monkeypatch, capsys):
     import sys
+
     from scripts.download.history import qfq_sqlite
 
     path = tmp_path / "daily_window.sqlite3"
@@ -200,13 +197,14 @@ def test_valid_pair_does_not_hide_current_price_issues(tmp_path):
 
 
 def test_failure_profile_reads_only_diagnostic_rows_and_survives_bad_price_content(tmp_path, monkeypatch, capsys):
-    from scripts.core.projections import BuildReport
+    import sys
+
     from scripts.core.contracts import DiagnosticResult
+    from scripts.core.projections import BuildReport
     from scripts.download.history import qfq_sqlite
+    from tests.helpers.download.history.infra.history_sync import NOW
     from trader.download.domain.download_failure import DownloadFailureContext
     from trader.download.infra.download_failure_diagnostics import DownloadFailureDiagnostics
-    from tests.helpers.download.history.infra.history_sync import NOW
-    import sys
 
     path = tmp_path / "daily_window.sqlite3"
     _seed(path)

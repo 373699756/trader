@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES
+from trader.download.infra.company_facts_protocol import EVIDENCE_SOURCES, DecodeCompanyLabel
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy

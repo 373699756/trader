@@ -1,10 +1,9 @@
 """A cached coverage audit uses narrow statistics and reports conservative label bounds."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import pytest
 
 from scripts.training.samples.training_coverage import _audit
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 

@@ -6,6 +6,7 @@ import json
 from datetime import date
 from typing import cast
 
+from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 from trader.infra.serialization.fields import AsSequence, IsBoolean, IsInteger, IsNumber
 from trader.training.application.tomorrow_daily_close_training import (
     BaseModelKind,
@@ -23,7 +24,6 @@ from trader.training.application.tomorrow_daily_close_training import (
     ValidationReport,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 
 TomorrowDailyCloseEvidence = DatasetManifest | FeatureDataset | ValidationReport | CandidateModelSnapshot
 

@@ -10,21 +10,23 @@ import pytest
 
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport, NormalizeActionResult
+from scripts.download.company import research_source_compare as worker
 from scripts.download.company.cli import BuildParser, ParseOptions
 from scripts.download.company.commands import BuildCommands
 from scripts.download.company.company_structured_field_audit import AuditCompanyStructuredPage
-from scripts.download.company import research_source_compare as worker
+from tests.helpers.download.company.company_sources import Session
 from tests.helpers.download.company.financial_source import (
     FINANCIAL_RECEIVED_AT,
-    FinancialSourceRow,
     FinancialSourcePayload,
+    FinancialSourceRow,
 )
-from tests.helpers.download.company.company_sources import Session
 from trader.download.domain.company_evidence import StructuredCompanyQuery
-from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.domain.company_source_records import CompanyFinancialMissingField, CompanyFinancialSourceRecordHash
+from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_structured_source import (
-    COMPANY_FINANCIAL_SOURCE_COLUMNS, DecodeCompanyFinancialSourcePage, EastmoneyCompanySource,
+    COMPANY_FINANCIAL_SOURCE_COLUMNS,
+    DecodeCompanyFinancialSourcePage,
+    EastmoneyCompanySource,
 )
 
 _DAY = datetime(2026, 10, 27).date()

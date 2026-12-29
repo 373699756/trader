@@ -1,13 +1,10 @@
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import threading
-
 from dataclasses import replace
-
 from datetime import timedelta
 
 import pytest
 
+from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
 from tests.helpers.recommendation.market_data import (
     FEATURE_WEIGHT_POLICY,
     LONG_POLICY,
@@ -15,47 +12,34 @@ from tests.helpers.recommendation.market_data import (
     NEWS_POLICY,
     NOW,
     TAIL_POLICY,
-    CountingHistoryClient,
-    FeatureBuilder,
-    StaticGateway,
     BuildHistoryBars,
     BuildHistoryPriceBasis,
     BuildMarketQuote,
     BuildMarketService,
+    CountingHistoryClient,
+    FeatureBuilder,
+    StaticGateway,
 )
-
+from tests.helpers.recommendation.runtime.official_static_population import (
+    BuildOfficialPopulation,
+    BuildReferenceReader,
+    BuildStaticPopulationFixture,
+)
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-
 from trader.download.application.company_exclusions import PublishCompanyExclusions
-
-
-from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
-
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-
-from trader.recommendation.domain.evidence.pipeline import SourceHealthState, StageState
-
-from trader.recommendation.domain.market.eligibility import HistoricalStEligibilitySnapshot, ManualBlacklistFact
-
-from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
-
-from trader.recommendation.infra.market_data.published_references import PublishedReferences
-
 from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
-
+from trader.recommendation.domain.evidence.pipeline import SourceHealthState, StageState
+from trader.recommendation.domain.market.eligibility import HistoricalStEligibilitySnapshot, ManualBlacklistFact
+from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.market_data.trading_calendar import (
     ChinaTradingCalendar,
     TradingCalendarUnavailableError,
 )
-
 from trader.recommendation.infra.status_projection import _stage_snapshot_payload
-
-from tests.helpers.recommendation.runtime.official_static_population import (
-    BuildStaticPopulationFixture,
-    BuildOfficialPopulation,
-    BuildReferenceReader,
-)
 
 
 def test_official_population_survives_missing_and_foreign_quotes():

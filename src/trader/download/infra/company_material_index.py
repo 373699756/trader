@@ -14,44 +14,74 @@ from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
 from trader.download.domain.company_event_extraction import ExtractCompanyLinkCandidate
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_evidence import (
-    CompanyDocument, CompanyDocumentExtraction, CompanyInputValidationFailure, CompanyOcrDiagnostic,
-    Disclosure, DisclosureCoverageMismatchError, DisclosurePage, DisclosurePartition, DisclosurePartitionRetry,
-    DisclosureQuery, DisclosureSecurity, DocumentRetry, EvidenceMarket, Market,
+    CompanyDocument,
+    CompanyDocumentExtraction,
+    CompanyInputValidationFailure,
+    CompanyOcrDiagnostic,
+    Disclosure,
+    DisclosureCoverageMismatchError,
+    DisclosurePage,
+    DisclosurePartition,
+    DisclosurePartitionRetry,
+    DisclosureQuery,
+    DisclosureSecurity,
+    DocumentRetry,
+    EvidenceMarket,
+    Market,
 )
-from trader.download.domain.download_failure import DownloadFailureConfiguration, DownloadFailureRecord
 from trader.download.domain.company_sync import CompanySyncRoundScope
+from trader.download.domain.download_failure import DownloadFailureConfiguration, DownloadFailureRecord
 from trader.download.infra.company_announcement_links import WriteCompanyAnnouncementNumbers
 from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete
 from trader.download.infra.company_contract_link_rules import WriteCompanyContractLinkRules
 from trader.download.infra.company_disclosure_queries import (
-    DISCLOSURE_PAGE_DRIFT, ActivateDisclosureQueryPolicy, ClosedDisclosureQueryTotal, CommitDisclosureQueryPage, DeferDisclosurePartition, DisclosureQueryKey,
-    DisclosureSampleMatches, ReadDisclosureQueries, ReconcileDisclosureQueries, RestartDisclosureQuery, SeedDisclosureQueries,
+    DISCLOSURE_PAGE_DRIFT,
+    ActivateDisclosureQueryPolicy,
+    ClosedDisclosureQueryTotal,
+    CommitDisclosureQueryPage,
+    DeferDisclosurePartition,
+    DisclosureQueryKey,
+    DisclosureSampleMatches,
+    ReadDisclosureQueries,
+    ReconcileDisclosureQueries,
+    RestartDisclosureQuery,
+    SeedDisclosureQueries,
     ValidateDisclosureQueryPage,
 )
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_document_recovery import RepairCompanyDocumentFiles
-from trader.download.infra.company_material_cleanup import ReleaseCompanyMaterialFiles
-from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_field_recovery import RecoverRequiredCompanyText
 from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_financial_publication import CompanyFinancialConfirmationCodes
 from trader.download.infra.company_link_codec import EncodeCompanyLink
+from trader.download.infra.company_material_cleanup import ReleaseCompanyMaterialFiles
 from trader.download.infra.company_pipeline_queries import (
-    CheckDisclosureQueryContract, IndexCompanyDocument, MarkCompanyDirty, MarkCompanyMarketDirty, PrepareCompanyPipelineQueries,
+    CheckDisclosureQueryContract,
+    IndexCompanyDocument,
+    MarkCompanyDirty,
+    MarkCompanyMarketDirty,
+    PrepareCompanyPipelineQueries,
     ReplaceCompanyMaterialPopulation,
 )
 from trader.download.infra.company_raw_files import CompanyRawFiles
+from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.download.infra.company_sync_inputs import CompanyRecoveredInput, RecordRecoveredCompanyInput
+from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.infra.download_failure_diagnostics import WriteDownloadFailure
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_connection import (
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
+)
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 

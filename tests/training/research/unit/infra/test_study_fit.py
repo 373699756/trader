@@ -22,7 +22,12 @@ from trader.training.domain.evaluation.study_coefficients import StudyCoefficien
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import (
-    INTERACTION_FACTORS, TCN_BATCH_ROWS, StudyCandidate, StudySequenceOffsets, StudySplit, StudyWorkspaceBytes,
+    INTERACTION_FACTORS,
+    TCN_BATCH_ROWS,
+    StudyCandidate,
+    StudySequenceOffsets,
+    StudySplit,
+    StudyWorkspaceBytes,
 )
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research import study_algorithms, study_fit

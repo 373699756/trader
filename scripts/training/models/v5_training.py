@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.training.application.resources import TrainingSampleSettings
-
 import argparse
 import platform
 import time
@@ -18,6 +13,9 @@ from datetime import time as daytime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
+from trader.bootstrap import ExecuteHistorySync
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockCodeBatch,
@@ -25,32 +23,31 @@ from trader.download.domain.baostock_daily import (
     BaoStockDailyFact,
     BaoStockSourceVersions,
 )
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistorySnapshot
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.history_reference_index import ReadBoundHistoryReference
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-from trader.bootstrap import ExecuteHistorySync
 from trader.download.infra.history_sync_io import HistorySyncResources
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.infra.settings.data_paths import DataPaths
 from trader.infra.disk_probe import DiskProbe
+from trader.infra.settings.data_paths import DataPaths
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.application.resources import TrainingSampleSettings
+from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
 from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
-from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.tcn.network import ConfigureTcnRuntime
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_settings import LoadD25TrainingSettings
-
-from scripts.core.reporting import EmitReport
 
 
 class _FrozenSubsetSupplier:

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import hashlib
 import os
 import shutil
@@ -36,15 +34,16 @@ from trader.download.infra.history_partition_repack_state import (
     HistoryPartitionRepackAction,
     HistoryPartitionRepackActivationJournal,
     HistoryPartitionRepackBuildState,
-    HistoryRepackPartitionEvidence,
     HistoryPartitionRepackRequirements,
     HistoryPartitionRepackSourceFileIdentity,
     HistoryPartitionRepackStatus,
+    HistoryRepackPartitionEvidence,
 )
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.price_columns import PRICE_COLUMNS
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnection, SQLiteConnectionOptions
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError, VerifySQLiteFile
 
 RepackProgress = Callable[[int, int, str], None]

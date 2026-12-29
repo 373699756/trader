@@ -16,17 +16,18 @@ if TYPE_CHECKING:
     from trader.recommendation.infra.settings.models import StrategySettings
 
 from trader.infra.cache_contracts import BoundedCache, CacheIdentity, RequestKey
-from trader.recommendation.application.runtime.round_inputs import RoundFactorInputs, RoundFactors
-from trader.recommendation.domain.market.history_metrics import (
-    DailyBar,
-    HistoryContext,
-    RequireQfqHistory,
-)
 from trader.infra.serialization.canonical import ContentHash
+from trader.recommendation.application.runtime.round_inputs import RoundFactorInputs, RoundFactors
 from trader.recommendation.domain.market.factors import Clamp, WeightedScore
 from trader.recommendation.domain.market.feature_contracts import (
     CalculateProfileQfqAlpha,
     QfqPriceAnchors,
+)
+from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.history_metrics import (
+    DailyBar,
+    HistoryContext,
+    RequireQfqHistory,
 )
 from trader.recommendation.domain.market.models import (
     CrossSectionStats,
@@ -34,6 +35,7 @@ from trader.recommendation.domain.market.models import (
     MarketQuote,
 )
 from trader.recommendation.domain.market.news import DeriveNewsSignals, NewsSignalPolicy
+from trader.recommendation.domain.market.price_basis import HistoryPriceBasis, ResolveHistoryPriceScale
 from trader.recommendation.domain.market.research import (
     DeriveCorporateRiskFeatures,
     DeriveD25FinancialScores,
@@ -65,19 +67,17 @@ from trader.recommendation.infra.normalization.feature_cross_section import (
     CrossSectionReferences,
 )
 from trader.recommendation.infra.normalization.feature_math import (
+    BuildStructuredEvidence,
     CalculateBreakoutScore,
     CalculateCloseLocation,
     CalculateMaDeviationInverse,
     CalculateMaPosition,
-    FindMissingQuoteFields,
     CalculateOptionalBandScore,
     CalculatePriceVolumeConfirmation,
     CalculateSlopeScore,
-    BuildStructuredEvidence,
+    FindMissingQuoteFields,
 )
 from trader.recommendation.infra.normalization.feature_risks import ExtremeStructureRisks
-from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
-from trader.recommendation.domain.market.price_basis import HistoryPriceBasis, ResolveHistoryPriceScale
 from trader.recommendation.infra.normalization.history_price_basis import RebaseHistoryPrices
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")

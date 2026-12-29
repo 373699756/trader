@@ -2,30 +2,30 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-from scripts.training.output_paths import RequireIndependentOutput
-from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES, ComputationCandidate
-
 import argparse
 import hashlib
 import json
-import resource
 import platform
 import re
+import resource
 import sqlite3
 import sys
 import time
 from contextlib import ExitStack, closing, nullcontext
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 from typing import TYPE_CHECKING, TypedDict, cast
+from zoneinfo import ZoneInfo
+
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.training.output_paths import RequireIndependentOutput
+from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES, ComputationCandidate
 
 if TYPE_CHECKING:
     from cProfile import Profile
 
-    from trader.infra.sqlite_policy import SQLiteIoPolicy
     from trader.infra.disk_types import DiskKind
+    from trader.infra.sqlite_policy import SQLiteIoPolicy
     from trader.training.application.resources import TrainingSampleSettings
 
 
@@ -52,8 +52,7 @@ def _measure_feature_construction(
     profile_functions: bool = False,
     include_tomorrow_v5: bool = False,
 ) -> dict[str, object]:
-    from scripts.training.samples.computation_candidates import ProjectComputationCandidate
-    from scripts.training.samples.computation_candidates import UseComputationCandidate
+    from scripts.training.samples.computation_candidates import ProjectComputationCandidate, UseComputationCandidate
 
     with UseComputationCandidate(computation_candidate) as counts:
         report = _construct_samples(
@@ -100,24 +99,24 @@ def _construct_samples(
     from dataclasses import dataclass
 
     import trader
+    from scripts.download.history.history_write_benchmark import SyntheticIndustrySnapshot
+    from scripts.training.samples.sample_component_timing import MeasureTomorrowV5, SampleTableDigest
     from trader.download.domain.baostock_daily import BaoStockCalendar
     from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
-    from scripts.training.samples.sample_component_timing import MeasureTomorrowV5, SampleTableDigest
+    from trader.recommendation.domain.publication.models import Strategy
+    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
     from trader.training.application.tomorrow_training import TomorrowTrainingWindow
     from trader.training.domain.training_dates import BuildTrainingDateSplit
     from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
+    from trader.training.infra.d25.contracts import StandardD25Profile
+    from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankSampleIndex
     from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-    from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankSampleIndex
     from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
-    from trader.recommendation.domain.publication.models import Strategy
-    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-    from trader.training.infra.d25.contracts import StandardD25Profile
     from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
     from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
     from trader.training.infra.sample_sequences import SampleSequenceLayout
     from trader.training.infra.training_settings import LoadD25TrainingSettings
-    from scripts.download.history.history_write_benchmark import SyntheticIndustrySnapshot
 
     sample_arguments = SampleArgumentsForCheckout(checkout, medium=medium)
 
@@ -432,21 +431,26 @@ def MeasureSamples(
     RequireIndependentOutput(root, checkout)
     sample_arguments = SampleArgumentsForCheckout(checkout, medium=medium)
     import numpy as np
+
     import trader.training.infra.sample_index as sample_module
 
     if not Path(sample_module.__file__).resolve().is_relative_to(checkout.resolve()):
         raise ValueError("training_sample_worker_wrong_checkout")
 
+    from trader.infra.sqlite_connection import SQLiteConnection
     from trader.recommendation.domain.publication.models import Strategy
-    from trader.training.domain.training_dates import BuildTrainingDateSplit
-    from trader.training.infra.d25.v1.samples import LearnedRankSampleIndex, LearnedRankCandidate, LearnedRankPendingDay
     from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+    from trader.training.domain.training_dates import BuildTrainingDateSplit
     from trader.training.infra.d25.contracts import StandardD25Profile
-    from trader.training.infra.d25.v1.samples import LearnedRankMatrixRequest
+    from trader.training.infra.d25.v1.samples import (
+        LearnedRankCandidate,
+        LearnedRankMatrixRequest,
+        LearnedRankPendingDay,
+        LearnedRankSampleIndex,
+    )
+    from trader.training.infra.implementation_identity import TrainingImplementationIdentity
     from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
     from trader.training.infra.sample_sequences import SampleSequenceLayout
-    from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-    from trader.infra.sqlite_connection import SQLiteConnection
 
     counters = {"connections": 0, "closed_connections": 0, "sql_statements": 0, "transactions": 0}
     original_init, original_close = SQLiteConnection.__init__, SQLiteConnection.close

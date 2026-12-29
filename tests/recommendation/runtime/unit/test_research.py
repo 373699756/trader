@@ -5,11 +5,11 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from trader.download.domain.company_event_extraction import ExtractCompanyEvents
-from trader.download.domain.company_events import CompanyRiskType
 from tests.helpers.download.company.company_startup import _snapshot
 from tests.helpers.download.configuration import CompanyEventPolicyFixture as CompanyEventPolicy
 from tests.helpers.recommendation.configuration import StrategySettingsFixture
+from trader.download.domain.company_event_extraction import ExtractCompanyEvents
+from trader.download.domain.company_events import CompanyRiskType
 from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, Disclosure
 from trader.download.domain.company_facts import CompileCompanyFacts
 from trader.download.domain.company_source_records import (

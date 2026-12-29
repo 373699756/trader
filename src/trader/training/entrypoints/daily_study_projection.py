@@ -12,7 +12,13 @@ from trader.training.domain.evaluation.research_identity import CanonicalResearc
 from trader.training.domain.evaluation.study_inference import MINIMUM_REGIME_DAYS
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics, SegmentMetrics
 from trader.training.domain.evaluation.study_schedule import INTERACTION_PAIRS
-from trader.training.domain.evaluation.study_selection import CompanyExclusions, HeatDay, SelectionDay, StudyCount, SumCounts
+from trader.training.domain.evaluation.study_selection import (
+    CompanyExclusions,
+    HeatDay,
+    SelectionDay,
+    StudyCount,
+    SumCounts,
+)
 from trader.training.entrypoints.baseline_projection import ProjectBaselineTraining, ProjectBaselineValidation
 from trader.training.entrypoints.factor_study_projection import ProjectFactorStudy
 from trader.training.entrypoints.history_qualification_projection import ProjectHistoryQualification

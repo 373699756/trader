@@ -16,13 +16,13 @@ from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, TypeVar
 if TYPE_CHECKING:
     from typing_extensions import Unpack
 
+from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.domain.company_events import (
     CompanyDataState,
     CompanyPositiveEvent,
     CompanyRiskEvent,
     CompanyRiskType,
 )
-from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_source_records import CompanyFinancialScoringObservation
 from trader.infra.settings.models import CompanyPreloadSettings
@@ -39,7 +39,11 @@ from trader.recommendation.domain.market.research import (
     ProjectCompanyFinancialReport,
     ResearchObservation,
 )
-from trader.recommendation.domain.scoring.company import BuildCompanyScoringContext, CompanyScoringCalendar, CompanyScoringPolicy
+from trader.recommendation.domain.scoring.company import (
+    BuildCompanyScoringContext,
+    CompanyScoringCalendar,
+    CompanyScoringPolicy,
+)
 from trader.recommendation.infra.market_data.research_load_status import ResearchComponentCoverage, ResearchLoaderStatus
 
 _LOGGER = logging.getLogger(__name__)

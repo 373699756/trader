@@ -2,7 +2,7 @@
 
 import pytest
 
-from trader.download.infra.company_raw_files import CompanyRawFiles, CompanyRawCapacityError
+from trader.download.infra.company_raw_files import CompanyRawCapacityError, CompanyRawFiles
 
 
 @pytest.mark.parametrize("candidate", [False, True])

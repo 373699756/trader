@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import hashlib
 import json
@@ -25,44 +21,48 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import trader
+from scripts.core.paths import PROJECT_ROOT
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
+from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier, MeasureHistoryWrites
+from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
+from scripts.infra.database.database_measurement import DatabaseMeasurement
+from trader.bootstrap import ExecuteHistorySync
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.sync_data import SyncData, SyncTarget
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.company_sync import (
-    CompanySyncFamily, CompanySyncFamilyResult, CompanySyncRoundResult, CompanySyncRoundScope, CompanySyncStepResult,
+    CompanySyncFamily,
+    CompanySyncFamilyResult,
+    CompanySyncRoundResult,
+    CompanySyncRoundScope,
+    CompanySyncStepResult,
 )
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import PublishedHistoryWindow
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.download_settings import (
     LoadHistorySyncConfiguration,
 )
-from trader.bootstrap import ExecuteHistorySync
 from trader.download.infra.history_sync_io import HistorySyncResources
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.settings.data_paths import DataPaths
-from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.disk_types import DiskKind
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
-
-from scripts.infra.database.database_measurement import DatabaseMeasurement
-from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
-from scripts.core.paths import PROJECT_ROOT
-from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier
-from scripts.download.history.history_write_benchmark import MeasureHistoryWrites
-from scripts.core.reporting import EmitReport
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 _Result = TypeVar("_Result")
 _NOW = datetime(2026, 10, 16, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))

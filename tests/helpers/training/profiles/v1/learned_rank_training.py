@@ -1,23 +1,25 @@
 """Offline learned-rank training and pair publication contracts."""
 
 from __future__ import annotations
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+
 import math
 from collections.abc import Iterator
 from datetime import date, timedelta
+
 import pytest
+
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.configuration import V1TrainingSettingsFixture
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.recommendation.domain.market.v1.features import LearnedRankDailyPoint
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
-from tests.helpers.training.configuration import V1TrainingSettingsFixture
-from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.d25.v1.training import RunV1Training
-
+from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 
 D25_TARGET = PredictionTarget(Strategy.D25, 50)
 

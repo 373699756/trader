@@ -27,6 +27,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
     TomorrowScoreScale,
 )
 
+
 @dataclass(frozen=True, slots=True)
 class TomorrowScoringPlan:
     """The input and prediction work owned by one Tomorrow head."""

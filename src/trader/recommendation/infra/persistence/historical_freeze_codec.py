@@ -8,7 +8,12 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.publication.freeze_identity import FreezeStage, PredictionTargetSuffix
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord, HistoricalFreezeSnapshot
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.infra.persistence.freeze_record_codec import DecodeFreezeItem, DecodeFreezePipeline, DecodeModelUse, DecodeSelectionDiagnostics
+from trader.recommendation.infra.persistence.freeze_record_codec import (
+    DecodeFreezeItem,
+    DecodeFreezePipeline,
+    DecodeModelUse,
+    DecodeSelectionDiagnostics,
+)
 
 
 def HistoricalRecordFromBytes(payload: bytes) -> HistoricalFreezeRecord:

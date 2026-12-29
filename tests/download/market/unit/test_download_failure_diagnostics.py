@@ -8,17 +8,17 @@ from functools import partial
 import pytest
 
 from tests.helpers.download.configuration import DownloadFailureConfigurationFixture
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
-from tests.helpers.download.history.tencent_history_supplier import TencentHttp, DAY, SECURITY
 from tests.helpers.download.history.infra.history_sync import NOW
+from tests.helpers.download.history.tencent_history_supplier import DAY, SECURITY, TencentHttp
+from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.download_failure import DownloadFailureContext
 from trader.download.infra.download_failure_diagnostics import DownloadFailureDiagnostics, ReadDownloadFailures
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.tencent_daily import TencentDailyQuery
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqSupplier
 from trader.infra.http_contracts import HttpCancelled, HttpTimeout
-from trader.infra.sqlite_connection import SQLiteSession, SQLiteConnectionOptions, SQLiteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 def _recorder(path, **limits):
@@ -55,7 +55,7 @@ def test_evidence_survives_restart_with_safe_cause_chain_and_distinct_run(tmp_pa
 
 
 def test_company_capacity_evidence_preserves_quota_snapshot_and_document_identity(tmp_path):
-    from trader.download.infra.company_raw_files import CompanyRawFiles, CompanyRawCapacityError
+    from trader.download.infra.company_raw_files import CompanyRawCapacityError, CompanyRawFiles
 
     raw = CompanyRawFiles(
         tmp_path / "private-inputs", capacity=1000, analysis_reserve=300, free_reserve=1, maximum_document_bytes=1000,

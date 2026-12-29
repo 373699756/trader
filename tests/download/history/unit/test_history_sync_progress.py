@@ -1,31 +1,24 @@
 from __future__ import annotations
 
 import re
-from threading import Event, enumerate as enumerate_threads
-
 from dataclasses import replace
-
 from datetime import date
-
-
+from threading import Event
+from threading import enumerate as enumerate_threads
 
 import pytest
 
+from tests.helpers.download.history.history_sync_progress import (
+    BuildStockProgress,
+    CompactProgressLog,
+    FailedHistoryStatus,
+    ProgressClock,
+    ProgressTerminal,
+)
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage
-from trader.download.entrypoints.sync_progress import SyncProgress
-from trader.infra.progress_format import DisplayWidth
-from trader.infra.signal_cancellation import ManualCancellation
-
 from trader.download.application.qfq_download_progress import QfqDownloadProgress
-
-from trader.download.infra.progress_projection import FormatStockDownloadProgress
-
-from trader.download.domain.security_master import ListedSecurity
-
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
-
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
-
 from trader.download.domain.history_sync import (
     HistoryIndustryReadiness,
     HistoryPipelineProgress,
@@ -33,19 +26,13 @@ from trader.download.domain.history_sync import (
     HistorySyncProgress,
     HistoryTencentSummary,
 )
-
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
-from trader.download.infra.progress_projection import WithProgressTime
-
+from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.infra.progress_projection import FormatStockDownloadProgress, WithProgressTime
 from trader.download.infra.terminal_progress import RenderProgress, TerminalDownloadProgress
-
-from tests.helpers.download.history.history_sync_progress import (
-    ProgressClock,
-    ProgressTerminal,
-    CompactProgressLog,
-    FailedHistoryStatus,
-    BuildStockProgress,
-)
+from trader.infra.progress_format import DisplayWidth
+from trader.infra.signal_cancellation import ManualCancellation
 
 
 def test_local_history_preparation_reports_counts_and_elapsed_before_stocks(capsys) -> None:

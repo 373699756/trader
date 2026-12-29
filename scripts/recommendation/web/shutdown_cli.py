@@ -10,8 +10,8 @@ from pathlib import Path
 from scripts.core.contracts import ToolOutcome
 from scripts.recommendation.web.shutdown import ObserveShutdown, ShutdownObservationError, ShutdownObservationOptions
 from trader.infra.linux_process import LinuxProcessCapabilityError
-from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 
 
 def BuildParser() -> argparse.ArgumentParser:
@@ -37,7 +37,7 @@ def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
     if args.launch_run:
         if args.pid is not None or args.birth_ticks is not None or not args.send_sigterm or args.runtime_config is None:
             parser.error("--launch-run requires --runtime-config and --send-sigterm, without external PID options")
-        from scripts.recommendation.web.shutdown_runtime import OwnedShutdownOptions, ObserveOwnedRuntimeShutdown
+        from scripts.recommendation.web.shutdown_runtime import ObserveOwnedRuntimeShutdown, OwnedShutdownOptions
 
         return ObserveOwnedRuntimeShutdown(OwnedShutdownOptions(
             args.runtime_config.resolve(), args.shutdown_log.resolve(), args.trigger,

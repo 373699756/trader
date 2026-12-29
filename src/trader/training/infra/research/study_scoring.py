@@ -11,9 +11,19 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.study_schedule import INTERACTION_FACTORS
 from trader.training.infra.research.study_algorithms import (
-    Check, CoefficientCollector, FrozenKronosMini, IndustryFitCollector, RankFitCollector, Scores,
-    StudyAlgorithmUnavailableError, StudyAlgorithms, StudyLogisticScores, StudyMatrix, StudyRegimeGroups,
-    UsesStudyIndustryModels, ValidateStudySplits,
+    Check,
+    CoefficientCollector,
+    FrozenKronosMini,
+    IndustryFitCollector,
+    RankFitCollector,
+    Scores,
+    StudyAlgorithms,
+    StudyAlgorithmUnavailableError,
+    StudyLogisticScores,
+    StudyMatrix,
+    StudyRegimeGroups,
+    UsesStudyIndustryModels,
+    ValidateStudySplits,
 )
 
 

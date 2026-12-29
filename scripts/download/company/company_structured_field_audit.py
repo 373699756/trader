@@ -6,8 +6,8 @@ import hashlib
 import math
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
 from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -17,15 +17,22 @@ from scripts.download.company.source_queries import (
     CompanyFinancialRevisionRequest,
     ValidateCompanyStructuredFinancialKeys,
 )
-from trader.download.infra.company_http import CheckCompanyResponse
 from trader.download.application.company_failures import CompanyFailureCode
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
-from trader.download.domain.company_evidence import CompanySourceFailure, EvidenceMarket, StructuredCompanyPage, StructuredCompanyQuery
-from trader.download.infra.company_structured_source import (
-    COMPANY_FINANCIAL_SOURCE_COLUMNS, DecodeCompanyFinancialPage, EastmoneyCompanySource,
+from trader.download.domain.company_evidence import (
+    CompanySourceFailure,
+    EvidenceMarket,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
 )
 from trader.download.domain.company_structured_fields import CompanyStructuredDataset, ResolveCompanyStructuredFields
+from trader.download.infra.company_http import CheckCompanyResponse
 from trader.download.infra.company_structured_fields import DecodeCompanyStructuredFields
+from trader.download.infra.company_structured_source import (
+    COMPANY_FINANCIAL_SOURCE_COLUMNS,
+    DecodeCompanyFinancialPage,
+    EastmoneyCompanySource,
+)
 from trader.infra.http_contracts import HttpAttempt, HttpTransport
 
 _URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"

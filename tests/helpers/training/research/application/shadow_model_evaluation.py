@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 import hashlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
+
 from trader.training.application.shadow_model_ports import ShadowFitRequest, ShadowFitResult
 from trader.training.application.shadow_model_report import ShadowLabeledDay, ShadowSettlementLabel
 from trader.training.application.tomorrow_feature_contracts import TomorrowPointInTimeFeatureBatch

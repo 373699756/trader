@@ -2,7 +2,8 @@
 
 import pytest
 
-from scripts.download.market import cli as market_cli, commands as market_commands
+from scripts.download.market import cli as market_cli
+from scripts.download.market import commands as market_commands
 from tests.helpers.shared.tool_cli import CommandValue
 
 

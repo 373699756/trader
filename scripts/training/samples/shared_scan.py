@@ -35,7 +35,11 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.resources import TrainingResourceSettings
-from trader.training.application.selected_training import RunSelectedTrainingTasks, SelectedTrainingRun, SelectedTrainingTask
+from trader.training.application.selected_training import (
+    RunSelectedTrainingTasks,
+    SelectedTrainingRun,
+    SelectedTrainingTask,
+)
 from trader.training.application.tomorrow_training import ProductionTrainingWindow
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit

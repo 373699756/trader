@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from trader.download.domain.company_announcement_numbers import CompanyAnnouncementNumbers, ExtractCompanyAnnouncementNumbers
+from trader.download.domain.company_announcement_numbers import (
+    CompanyAnnouncementNumbers,
+    ExtractCompanyAnnouncementNumbers,
+)
 from trader.download.infra.company_announcement_links import WriteCompanyAnnouncementNumbers
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure

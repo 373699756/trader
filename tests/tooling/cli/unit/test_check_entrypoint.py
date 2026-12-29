@@ -9,14 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from scripts.core.catalog import TOOLS
-from scripts.core.catalog import SelectTool
-from scripts.core.catalog import SelectionArguments
+from scripts.core.catalog import TOOLS, SelectionArguments, SelectTool
 from scripts.core.cli import ParseArguments
-from scripts.core.contracts import DiagnosticCommand
-from scripts.core.contracts import DiagnosticResult
-from scripts.core.execution import ExecuteCommand
-from scripts.core.execution import RunDiagnostics
+from scripts.core.contracts import DiagnosticCommand, DiagnosticResult
+from scripts.core.execution import ExecuteCommand, RunDiagnostics
 from scripts.core.projections import BuildReport, NormalizeActionResult, ResultStatus
 
 ROOT = Path(__file__).resolve().parents[4]

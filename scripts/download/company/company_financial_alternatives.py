@@ -11,7 +11,10 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 
-from scripts.download.company.source_queries import ALTERNATIVE_FINANCIAL_FIELDS, ValidateCompanyFinancialAlternativeCodes
+from scripts.download.company.source_queries import (
+    ALTERNATIVE_FINANCIAL_FIELDS,
+    ValidateCompanyFinancialAlternativeCodes,
+)
 from trader.download.application.company_failures import CompanyFailureCode
 from trader.download.domain.company_evidence import CompanySourceFailure, EvidenceMarket
 from trader.download.infra.company_http import CheckCompanyResponse

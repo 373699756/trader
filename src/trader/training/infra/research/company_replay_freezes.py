@@ -1,26 +1,34 @@
 """Bind saved formal decisions to their own research population before any outcome read."""
 
+import sqlite3
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
-import sqlite3
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
-    HistoricalFreezeCommitted, HistoricalFreezeObservation, ProjectCommittedFreezeItem,
+    HistoricalFreezeCommitted,
+    HistoricalFreezeObservation,
+    ProjectCommittedFreezeItem,
 )
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.infra.persistence.freeze_trace_index import ResearchTraceConflictError, SQLiteFreezeTraceIndex
+from trader.recommendation.infra.persistence.freeze_trace_index import (
+    ResearchTraceConflictError,
+    SQLiteFreezeTraceIndex,
+)
 from trader.training.application.company_replay import CompanyReplayInputAudit
 from trader.training.application.freeze_selection_audit import ReviewFrozenSelection
 from trader.training.application.research_audit import (
-    HasCompleteResearchEvidence, HistoricalResearchAudit, MatchesResearchAuditParent, ResearchPopulationAudit,
+    HasCompleteResearchEvidence,
+    HistoricalResearchAudit,
+    MatchesResearchAuditParent,
+    ResearchPopulationAudit,
 )
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, CheckedBaselineFreeze
 from trader.training.infra.research.company_replay_history import ReplayDatabaseStamp

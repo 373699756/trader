@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
 from trader.recommendation.domain.market.tail import MinuteBar, TailSignalPolicy
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")

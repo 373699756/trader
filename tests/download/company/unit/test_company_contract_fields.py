@@ -11,7 +11,6 @@ from trader.download.domain.company_event_extraction import ExtractCompanyFieldE
 from trader.download.domain.company_events import CompanyEventPolicy, CompanyPositiveStatus
 from trader.download.domain.company_evidence import CompanyDocument, Disclosure
 
-
 _AT = datetime(2026, 11, 6, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 _POLICY = CompanyEventPolicy((0.1, 0.3, 0.5), (5.0, 10.0, 20.0), 365, 90, 180)
 _BODY = (

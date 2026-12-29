@@ -1,5 +1,5 @@
-from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from threading import Event, RLock
 
@@ -7,27 +7,27 @@ import pytest
 
 from tests.helpers.recommendation.runtime.scheduler import (
     NOW,
+    CadenceFixture,
     DataRefresh,
     FixedClock,
     Freezes,
+    NoopResearchRuntime,
+    RoundCleanupRuntime,
     Sealing,
     Settlement,
     SharedReviews,
     TradingCalendar,
-    CadenceFixture,
-    RoundCleanupRuntime,
-    NoopResearchRuntime,
 )
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.ports.runtime import CycleRequest
-from trader.recommendation.application.runtime.latest_wins import LatestWinsOffer
 from trader.recommendation.application.runtime.cadence import PipelineTask, ScheduledPipelineTask
+from trader.recommendation.application.runtime.latest_wins import LatestWinsOffer
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
-from trader.recommendation.application.runtime.schedule import MarketPhase
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
+from trader.recommendation.application.runtime.schedule import MarketPhase
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.domain.publication.models import Strategy
 

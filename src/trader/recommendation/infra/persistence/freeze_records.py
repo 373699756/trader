@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import hashlib
 import logging
 import sqlite3
@@ -30,18 +28,23 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.ports.freeze_records import (
     FreezeRecordConflictError,
     FreezeRecordPort,
-    InvalidFreezeRecordError,
     FreezeRecordRecoverySummary,
     FreezeRecordUnavailableError,
+    InvalidFreezeRecordError,
 )
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, IsPreviewFreeze
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, SCORING_PROFILE_IDS, ScoringProfileId
-from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes, FreezePayloadFieldsError
+from trader.recommendation.infra.persistence.freeze_record_codec import (
+    CommittedRecordBytes,
+    CommittedRecordFromBytes,
+    FreezePayloadFieldsError,
+)
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 
 FaultInjector = Callable[[str], None]

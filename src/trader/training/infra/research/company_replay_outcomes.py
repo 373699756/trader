@@ -14,12 +14,22 @@ from zoneinfo import ZoneInfo
 from trader.infra.serialization.fields import AsSequence, IsFiniteNumber
 from trader.infra.settings.parser import Boolean, Integer, RequireExactKeys, RequireMapping, Text
 from trader.recommendation.domain.outcomes.models import OutcomeHorizons
-from trader.recommendation.domain.outcomes.prediction_target import ComparableCloseReturn, EvaluatePredictionTarget, PredictionTarget
+from trader.recommendation.domain.outcomes.prediction_target import (
+    ComparableCloseReturn,
+    EvaluatePredictionTarget,
+    PredictionTarget,
+)
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.company_replay import (
-    CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection, FallbackPrediction, ReplayRankMember, ReplaySignal,
-    ReplayStageCase, ReplayStageMetrics,
+    CompanyReplayDay,
+    CompanyReplayOutcome,
+    CompanyReplaySelection,
+    FallbackPrediction,
+    ReplayRankMember,
+    ReplaySignal,
+    ReplayStageCase,
+    ReplayStageMetrics,
 )
 from trader.training.domain.evaluation.research_registration import IsSevereLoss
 

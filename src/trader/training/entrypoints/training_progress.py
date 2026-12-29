@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import sys
 import math
 import os
+import sys
 import threading
 import time
 from collections import Counter, deque
@@ -13,19 +13,25 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Literal
 
-from trader.infra.progress_format import CleanProgressText, DisplayWidth, ProgressDuration, ProgressPrefix, WrapProgressText
+from trader.infra.progress_format import (
+    CleanProgressText,
+    DisplayWidth,
+    ProgressDuration,
+    ProgressPrefix,
+    WrapProgressText,
+)
 from trader.infra.progress_heartbeat import ProgressHeartbeat
 from trader.infra.shutdown import ShutdownStep
 from trader.infra.signal_cancellation import ManualCancellationScope
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.training_progress import (
     TrainingAlignmentProgress,
-    TrainingProgress,
-    TrainingStage,
-    TrainingFitPhase,
     TrainingFitDetail,
+    TrainingFitPhase,
+    TrainingProgress,
     TrainingSampleDiagnostics,
     TrainingSampleProgress,
+    TrainingStage,
 )
 
 _STAGE_LABELS: dict[TrainingStage, str] = {

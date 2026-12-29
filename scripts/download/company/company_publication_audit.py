@@ -2,37 +2,35 @@
 
 from __future__ import annotations
 
-from scripts.download.company.company_field_audit import AuditCompanyFields
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
-import time
 import math
 import sqlite3
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
-from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
-from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
+from scripts.download.company.company_field_audit import AuditCompanyFields
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_facts import CompanyFacts
+from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
+from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import (
     REVIEW_REASONS,
     REVIEW_SCOPES,
+    CompanyExtractionHash,
     DecodeCompanyDate,
     DecodeCompanyLabel,
     EncodeCompanyDate,
     EncodeCompanyTime,
-    CompanyExtractionHash,
 )
+from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
+from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
+from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class ConsumerAuditBudgetError(TimeoutError):

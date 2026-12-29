@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from trader.download.domain.company_evidence import CompanySourceFailure, Disclosure, DisclosurePartition
 from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture as CninfoMarketDisclosureSource
+from trader.download.domain.company_evidence import CompanySourceFailure, Disclosure, DisclosurePartition
 from trader.download.domain.company_sync import CompanySourceCancelled
 from trader.infra.http_contracts import HttpConnectionError, HttpError, HttpResponse, HttpTimeout
 

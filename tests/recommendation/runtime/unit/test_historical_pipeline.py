@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import base64
 import json
-from pathlib import Path
-from hashlib import sha256
 from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
 
 import pytest
 
-from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze, BuildFreezePipeline, BuildStageSnapshots
+from tests.helpers.recommendation.publication.freeze_identity import (
+    NOW,
+    BuildFreezePipeline,
+    BuildScoredFreeze,
+    BuildStageSnapshots,
+)
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.http_api.response.freeze_projection import SerializeFreezeView
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash, EncodeTime
@@ -25,13 +29,13 @@ from trader.recommendation.application.ports.freeze_records import FreezeRecordU
 from trader.recommendation.domain.evidence import pipeline as production_pipeline
 from trader.recommendation.domain.publication import freeze_identity
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
-from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
+from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
-from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_trace_index import _observation_from_bytes
+from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 
 _HISTORICAL_STAGES = (
     "data_source",

@@ -1,16 +1,16 @@
 """Market half-lives share only past fitting rows and are fixed before evaluation."""
 
+import json
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import date, timedelta
-import json
 from pathlib import Path
-import sys
 from unittest.mock import Mock
 
 import numpy as np
-from numpy.typing import NDArray
 import pytest
+from numpy.typing import NDArray
 
 from scripts.core.cli import ParseArguments
 from scripts.core.contracts import DiagnosticResult
@@ -30,10 +30,10 @@ from trader.training.domain.evaluation.study_schedule import StudyCandidate, Stu
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research import study_fit
 from trader.training.infra.research.study_algorithms import StudyMatrix
-from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research.study_features import StudyFeatureRow, StudyPopulation
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
+from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research_settings import LoadResearchPlan
 
 

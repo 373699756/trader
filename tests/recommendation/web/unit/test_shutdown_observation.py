@@ -1,10 +1,10 @@
 """No active server: only explicitly owned child processes receive test signals."""
 
-import json
 import errno
+import json
 import os
-import signal
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -15,13 +15,12 @@ from pathlib import Path
 import pytest
 
 from scripts.core.cli import Main as ToolMain
-from scripts.core.process import RunBoundedCommand
 from scripts.core.paths import PROJECT_ROOT
-from scripts.recommendation.web.shutdown_cli import Run
+from scripts.core.process import RunBoundedCommand
 from scripts.recommendation.web.shutdown import ObserveShutdown, ShutdownObservationError, ShutdownObservationOptions
+from scripts.recommendation.web.shutdown_cli import Run
 from trader.infra.linux_process import LinuxProcessIdentity, ReadLinuxProcessIdentity
 from trader.infra.process_family import ProcessFamily
-
 
 _CHILD = """
 import logging, signal, sys, threading
@@ -297,7 +296,7 @@ def _read_timeline(tmp_path, spans):
 
 @pytest.mark.parametrize("offset", (0, 0.000025, 0.000067, 0.125))
 def test_nonnegative_signal_event_offsets_use_the_same_timeline_origin(tmp_path, offset):
-    from scripts.recommendation.web.shutdown import _Times, _outcome
+    from scripts.recommendation.web.shutdown import _outcome, _Times
 
     identity, observed = _read_timeline(tmp_path, [
         {"name": "signal_received", "started_seconds": offset},
@@ -317,7 +316,7 @@ def test_nonnegative_signal_event_offsets_use_the_same_timeline_origin(tmp_path,
 
 @pytest.mark.parametrize("offset", (-0.000001, True, "0.000025", None, float("nan"), float("inf")))
 def test_invalid_signal_event_offsets_cannot_supply_a_handler_time(tmp_path, offset):
-    from scripts.recommendation.web.shutdown import _Times, _outcome
+    from scripts.recommendation.web.shutdown import _outcome, _Times
 
     identity, observed = _read_timeline(tmp_path, [
         {"name": "signal_received", "started_seconds": offset},
@@ -333,7 +332,7 @@ def test_invalid_signal_event_offsets_cannot_supply_a_handler_time(tmp_path, off
 
 
 def test_conflicting_signal_event_offsets_are_not_merged_into_one_handler(tmp_path):
-    from scripts.recommendation.web.shutdown import _Times, _outcome
+    from scripts.recommendation.web.shutdown import _outcome, _Times
 
     identity, observed = _read_timeline(tmp_path, [
         {"name": "signal_received", "started_seconds": 0.000025},
@@ -350,7 +349,7 @@ def test_conflicting_signal_event_offsets_are_not_merged_into_one_handler(tmp_pa
 
 
 def test_signal_event_after_return_is_a_conflict_even_with_one_origin(tmp_path):
-    from scripts.recommendation.web.shutdown import _Times, _outcome
+    from scripts.recommendation.web.shutdown import _outcome, _Times
 
     identity, observed = _read_timeline(tmp_path, [
         {"name": "signal_received", "started_seconds": 2},
@@ -365,7 +364,7 @@ def test_signal_event_after_return_is_a_conflict_even_with_one_origin(tmp_path):
 
 
 def test_observed_exit_over_the_unchanged_gate_never_passes():
-    from scripts.recommendation.web.shutdown import _LogObservation, _Times, _outcome
+    from scripts.recommendation.web.shutdown import _LogObservation, _outcome, _Times
     identity = LinuxProcessIdentity(7412, 1234, "d50dbb32-ac67-4d74-99a9-7ad7db37c791")
     result = _outcome(
         ShutdownObservationOptions(identity.pid, identity.birth_ticks, Path("unused"), 40, True), identity,
@@ -380,7 +379,7 @@ def test_observed_exit_over_the_unchanged_gate_never_passes():
 
 @pytest.mark.parametrize("exit_code", [0, 2, -15, 143])
 def test_owned_child_exit_semantics_are_required_even_when_cleanup_is_fast(exit_code):
-    from scripts.recommendation.web.shutdown import _LogObservation, _Times, _outcome
+    from scripts.recommendation.web.shutdown import _LogObservation, _outcome, _Times
 
     identity = LinuxProcessIdentity(7412, 1234, "d50dbb32-ac67-4d74-99a9-7ad7db37c791")
     result = _outcome(
@@ -393,7 +392,7 @@ def test_owned_child_exit_semantics_are_required_even_when_cleanup_is_fast(exit_
 
 
 def test_handler_before_this_signal_cannot_pass_as_a_complete_timeline():
-    from scripts.recommendation.web.shutdown import _LogObservation, _Times, _outcome
+    from scripts.recommendation.web.shutdown import _LogObservation, _outcome, _Times
     identity = LinuxProcessIdentity(7412, 1234, "d50dbb32-ac67-4d74-99a9-7ad7db37c791")
     result = _outcome(
         ShutdownObservationOptions(identity.pid, identity.birth_ticks, Path("unused"), 40, True), identity,

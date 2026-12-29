@@ -2,23 +2,29 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from datetime import date, datetime
-import json
 
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
 from trader.download.domain.company_events import CompanyDataState, ContractMeasurements
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_financial_report import CompanyFinancialTitlePeriods
-from trader.download.domain.company_source_records import CompanyFinancialSourceObservation, CompanyFinancialSourceValues
+from trader.download.domain.company_source_records import (
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceValues,
+)
 from trader.download.domain.company_sync import CompanySyncInterrupted
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import DATA_STATES, EVIDENCE_SOURCES, EncodeCompanyDate
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports
 from trader.download.infra.company_financial_publication import (
-    FindCompanyFinancialRevisionConflict, IsCompanyFinancialDirectoryEvidence, IsCompanyFinancialOriginal,
-    ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialRevisionNotices,
+    FindCompanyFinancialRevisionConflict,
+    IsCompanyFinancialDirectoryEvidence,
+    IsCompanyFinancialOriginal,
+    ReadCompanyFinancialIssuerEvidence,
+    ReadCompanyFinancialRevisionNotices,
 )
 from trader.infra.sqlite_connection import SQLiteConnection
 

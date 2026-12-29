@@ -2,22 +2,19 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
 from trader.download.infra.history_snapshot_inspection import (
     HistorySnapshotInspectionError,
     LoadPublishedHistorySnapshot,
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-
-from scripts.core.reporting import EmitReport
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _V3_SESSIONS = 61
 _V2_SESSIONS = 251

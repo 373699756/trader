@@ -1,38 +1,37 @@
 from __future__ import annotations
 
 from dataclasses import replace
-
 from datetime import date, datetime, timezone
 
-
 import pytest
-
-from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
-
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
-    FreezeQuerySources,
-    UnifiedFreezeQueries,
-)
-
-from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-
-from trader.recommendation.domain.evidence.pipeline import PipelineStageStatus, RecommendationPipelineStatus
-
-from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
-
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze, FreezeOverlay, FreezeQuote, LongProjection, LongProjectionItem, SelectionDiagnostics
-
-from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 
 from tests.helpers.recommendation.publication.freeze_queries import (
     NOW,
     SHANGHAI,
     TRADE_DATE,
+    BuildFreezeItem,
+    BuildHistoryFreeze,
     FreezeQueryClock,
     FreezeQueryRecords,
-    BuildHistoryFreeze,
-    BuildFreezeItem,
 )
+from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
+    FreezeQuerySources,
+    UnifiedFreezeQueries,
+)
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.domain.evidence.pipeline import PipelineStageStatus, RecommendationPipelineStatus
+from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
+from trader.recommendation.domain.publication.freeze_identity import (
+    CommittedFreezeRecord,
+    FormalScoredFreeze,
+    FreezeOverlay,
+    FreezeQuote,
+    LongProjection,
+    LongProjectionItem,
+    SelectionDiagnostics,
+)
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 
 
 def test_queries_expose_one_shape_for_scored_and_long_current_views() -> None:

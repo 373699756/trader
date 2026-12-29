@@ -1,10 +1,10 @@
 """Automated prediction receipts must survive restarts without changing a prior signal."""
 
 import argparse
+import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
-import json
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -13,15 +13,26 @@ import pytest
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader import bootstrap
 from trader.infra.process_lock import ProcessLockError
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets, ProfilePredictionTargets
+from trader.recommendation.domain.outcomes.prediction_target import (
+    PredictionTarget,
+    PredictionTargets,
+    ProfilePredictionTargets,
+)
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.application.company_replay import (
-    CompanyCaptureError, CompanyCaptureReport, FallbackPredictionReview, FallbackVerification,
+    CompanyCaptureError,
+    CompanyCaptureReport,
+    FallbackPredictionReview,
+    FallbackVerification,
 )
 from trader.training.application.daily_predictions import DailyPredictionReport, PredictionGroup, RunDailyPredictions
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
-from trader.training.domain.evaluation.company_replay import COMPANY_REPLAY_ARMS, CompanyReplaySelection, FallbackPrediction
+from trader.training.domain.evaluation.company_replay import (
+    COMPANY_REPLAY_ARMS,
+    CompanyReplaySelection,
+    FallbackPrediction,
+)
 from trader.training.domain.model_publication import ModelPublicationIdentity
 from trader.training.entrypoints.research_evidence import AddResearchEvidenceParsers, RunResearchEvidence
 from trader.training.infra.research.company_replay_evidence import PredictionLockName

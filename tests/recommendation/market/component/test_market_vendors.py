@@ -3,6 +3,9 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
+import pytest
+
+from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
 from tests.helpers.recommendation.market_data import (
     FEATURE_WEIGHT_POLICY,
     LONG_POLICY,
@@ -12,6 +15,10 @@ from tests.helpers.recommendation.market_data import (
     TAIL_POLICY,
     BlockingMarketClient,
     BoundedExecutor,
+    BuildHistoryBars,
+    BuildHistoryPriceBasis,
+    BuildMarketQuote,
+    BuildMarketService,
     CountingHistoryClient,
     CountingMarketClient,
     EastmoneyClient,
@@ -33,10 +40,6 @@ from tests.helpers.recommendation.market_data import (
     TencentClient,
     VendorRoute,
     VendorSeverity,
-    BuildHistoryBars,
-    BuildHistoryPriceBasis,
-    BuildMarketQuote,
-    BuildMarketService,
     date,
     datetime,
     json,
@@ -46,16 +49,20 @@ from tests.helpers.recommendation.market_data import (
     timedelta,
     timezone,
 )
-from trader.infra.http_contracts import HttpCancelled, HttpConnectionError, HttpRequest, HttpResponse, HttpStatusError, HttpTimeout
-from trader.infra.http_transport import RequestsHttpTransport
-from trader.recommendation.infra.market_data.providers.tencent import TencentFullMarketSource
-from trader.recommendation.domain.outcomes.models import OutcomeBar, OutcomePrice, OutcomeTradingStatus
-from trader.recommendation.domain.candidate.filters import HardFilter
-from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.infra.http_contracts import (
+    HttpCancelled,
+    HttpConnectionError,
+    HttpRequest,
+    HttpResponse,
+    HttpStatusError,
+    HttpTimeout,
+)
+from trader.infra.http_transport import RequestsHttpTransport
+from trader.recommendation.domain.candidate.filters import HardFilter
+from trader.recommendation.domain.outcomes.models import OutcomeBar, OutcomePrice, OutcomeTradingStatus
+from trader.recommendation.infra.market_data.providers.tencent import TencentFullMarketSource
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
-
-import pytest
 
 
 def test_eastmoney_normalizes_history() -> None:

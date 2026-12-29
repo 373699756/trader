@@ -12,19 +12,23 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Event
 from typing import Generic, Protocol, TypeVar, cast
-from trader.infra.shutdown import ShutdownDeadline
 
-from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.download.domain.history_revision import HistoryTrainingRow
+from trader.infra.shutdown import ShutdownDeadline
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
 from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.profile_training import TrainingRunResult
-from trader.training.application.resources import TrainingExecutionObserverPort, TrainingExecutionTiming, TrainingFanoutSettings
-from trader.training.application.training_progress import TrainingProgressPort
+from trader.training.application.resources import (
+    TrainingExecutionObserverPort,
+    TrainingExecutionTiming,
+    TrainingFanoutSettings,
+)
 from trader.training.application.training_diagnostics import BuildTrainingOperationIssue, TrainingOperationIssue
-from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
+from trader.training.application.training_progress import TrainingProgressPort
 from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult
 
 ResultT = TypeVar("ResultT")

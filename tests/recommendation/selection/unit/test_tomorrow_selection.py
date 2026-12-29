@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
+from tests.helpers.recommendation.configuration import (
+    CompanyScoringPolicyFixture,
+    HardFilterPolicyFixture,
+    SyntheticBoardCodes,
+)
+from trader.infra.cache_contracts import CanonicalJsonBytes
 from trader.recommendation.domain.candidate.composition import LocalScoreResult
 from trader.recommendation.domain.evidence.review import RiskRule
 from trader.recommendation.domain.market.models import Board
@@ -15,15 +24,6 @@ from trader.recommendation.domain.selection.scored_selection import (
     ScoredSelectionRequest,
     SelectScored,
 )
-from tests.helpers.recommendation.configuration import (
-    CompanyScoringPolicyFixture,
-    HardFilterPolicyFixture,
-    SyntheticBoardCodes,
-)
-
-import hashlib
-import pytest
-from trader.infra.cache_contracts import CanonicalJsonBytes
 
 NOW = datetime(2026, 7, 28, 14, 40, tzinfo=ZoneInfo("Asia/Shanghai"))
 

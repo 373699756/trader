@@ -1,12 +1,13 @@
 """Each current resource contract rejects incompatible files without mutating another owner."""
 
-import pytest
 import sqlite3
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
-from tests.helpers.shared.configuration import SQLitePolicyFixture
+
+import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 

@@ -2,38 +2,21 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-
 import pytest
-
-
-from trader.infra.settings.models import PerformanceWorkloadSettings
-from tests.helpers.recommendation.scoring.performance_models import _workload
-
-
-
-
-
-from trader.recommendation.domain.publication.models import Strategy
-
-
-
-
-from trader.recommendation.infra.performance.fixtures import (
-    BuildPerformanceFixtures,
-    BuildWorstCaseCandidatePlans,
-    CompleteRealtimeObservations,
-    ProjectCandidateUnionQuotes,
-)
-
-
-
-
-
 
 from tests.helpers.recommendation.runtime.performance_fixtures import (
     _budgets,
     _history_sessions,
     _profile,
+)
+from tests.helpers.recommendation.scoring.performance_models import _workload
+from trader.infra.settings.models import PerformanceWorkloadSettings
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.performance.fixtures import (
+    BuildPerformanceFixtures,
+    BuildWorstCaseCandidatePlans,
+    CompleteRealtimeObservations,
+    ProjectCandidateUnionQuotes,
 )
 
 

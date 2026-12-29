@@ -8,11 +8,11 @@ from decimal import Decimal
 from fractions import Fraction
 from math import lcm
 
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.outcomes.tomorrow_target import (
     TOMORROW_CLOSE_GAIN_TARGET,
     EvaluateTomorrowCloseGain,
 )
-from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 

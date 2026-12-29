@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.history_maintenance import (
     HistoryMaintenanceStatus,
 )
@@ -18,7 +19,6 @@ from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.training_attempts import ReadTrainingAttempt
-from tests.helpers.shared.reference_fixtures import PreparedFixture
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -222,8 +222,8 @@ def test_sync_history_runs_the_typed_synchronization(
         return status
 
     monkeypatch.setattr("trader.bootstrap.ExecuteHistorySync", synchronize)
-    from tests.helpers.shared.reference_fixtures import PreparedFixture
     from tests.helpers.download.history.infra.history_sync import NOW
+    from tests.helpers.shared.reference_fixtures import PreparedFixture
 
     monkeypatch.setattr(
         "trader.bootstrap._prepare_reference",

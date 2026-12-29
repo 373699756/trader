@@ -6,9 +6,14 @@ from datetime import date
 import pytest
 
 from tests.helpers.download.company.company_financial_report import (
-    BODY, AT, ReportDocument, WRAPPED_ROE, WRAPPED_ROE_ALTERNATE, WrappedRoeDocument,
+    AT,
+    BODY,
+    WRAPPED_ROE,
+    WRAPPED_ROE_ALTERNATE,
+    ReportDocument,
+    WrappedRoeDocument,
 )
-from trader.download.domain.company_financial_report import ExtractCompanyFinancialReport, CompanyFinancialReportRequest
+from trader.download.domain.company_financial_report import CompanyFinancialReportRequest, ExtractCompanyFinancialReport
 
 
 def test_four_cells_choose_cumulative_eps_and_roe_and_cumulative_growth_without_recalculation():

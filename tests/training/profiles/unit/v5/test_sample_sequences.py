@@ -1,13 +1,12 @@
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from dataclasses import replace
 from datetime import date, timedelta
 
 import numpy as np
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra import sample_sequences
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE

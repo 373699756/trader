@@ -1,19 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import replace
-
 from datetime import datetime, timedelta
 
-
 import pytest
-
-from trader.recommendation.domain.market.tail import DeriveTailSignals, MinuteBar
 
 from tests.helpers.recommendation.market.tail import (
     POLICY,
     SHANGHAI,
     BuildMinuteBars,
 )
+from trader.recommendation.domain.market.tail import DeriveTailSignals, MinuteBar
 
 
 def test_tail_signals_use_exact_return_and_volume_formulas() -> None:

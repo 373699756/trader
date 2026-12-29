@@ -8,7 +8,6 @@ from pathlib import Path
 
 from trader.bootstrap import BuildSQLitePolicy
 from trader.infra.settings import LoadRuntimeSettings
-
 from trader.training.domain.evaluation.h1_point_in_time import H1PointInTimeSpec
 from trader.training.infra.research.h1_point_in_time_snapshot import (
     H1PointInTimeSnapshotConflictError,

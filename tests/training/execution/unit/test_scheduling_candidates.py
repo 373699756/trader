@@ -9,11 +9,13 @@ from threading import Event
 
 import pytest
 
-from scripts.training.resources.scheduling_candidates import LoadSchedulingEvidence
-from scripts.training.resources.scheduling_candidates import ProfileFitEstimate
-from scripts.training.resources.scheduling_candidates import ProjectSchedulingExperiment
-from scripts.training.resources.scheduling_candidates import SchedulingEvidence
-from scripts.training.resources.scheduling_candidates import UseSchedulingCandidate
+from scripts.training.resources.scheduling_candidates import (
+    LoadSchedulingEvidence,
+    ProfileFitEstimate,
+    ProjectSchedulingExperiment,
+    SchedulingEvidence,
+    UseSchedulingCandidate,
+)
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
@@ -209,10 +211,10 @@ def test_candidate_runs_real_isolated_fit_and_zero_scan_model_and_sample_reuse(t
     from scripts.training.jobs import training_alignment
     from tests.helpers.shared.configuration import SQLitePolicyFixture
     from tests.helpers.training.scripts.benchmark_history import PrepareBenchmarkHistory
+    from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
     from trader.infra.settings import LoadRuntimeSettings
     from trader.infra.settings.data_paths import DataPaths
     from trader.training.infra.cpu_admission import AvailableTrainingCpus
-    from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
 
     project = Path(__file__).resolve().parents[4]

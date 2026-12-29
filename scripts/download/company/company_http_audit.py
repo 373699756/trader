@@ -22,10 +22,10 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 from trader import bootstrap
 from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
+from trader.infra.http_contracts import HttpTransport
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.sqlite_connection import SQLiteConnection
-from trader.infra.http_contracts import HttpTransport
 
 if TYPE_CHECKING:
     from _typeshed.wsgi import StartResponse, WSGIEnvironment

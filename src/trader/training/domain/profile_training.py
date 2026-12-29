@@ -8,10 +8,13 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan, ProductionDiagnosticDatePlan
 from trader.training.domain.daily_training_input import DailyInputFailures, FrozenDailyInputDescriptor
-from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from trader.training.domain.production_diagnostic_dates import (
+    BuildProductionDiagnosticDatePlan,
+    ProductionDiagnosticDatePlan,
+)
 from trader.training.domain.training_date_coverage import TrainingDatePartition, TrainingDateRequirement
+from trader.training.domain.training_input_identity import BuildTrainingInputHash
 
 
 @dataclass(frozen=True)

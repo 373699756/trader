@@ -1,10 +1,10 @@
 """Selected training reports cleanup separately from committed profile results."""
 
+import signal
+import threading
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, timedelta
-import signal
-import threading
 
 import pytest
 
@@ -14,10 +14,12 @@ from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixtu
 from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture, TrainingSampleSettingsFixture
 from trader.infra import signal_cancellation
-from trader.infra.shutdown import ShutdownDeadline
+from trader.infra.progress_format import DisplayWidth
 from trader.infra.progress_heartbeat import ProgressHeartbeat
+from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.profile_training import HeadTrainingResult, TrainingRunResult
@@ -29,18 +31,17 @@ from trader.training.application.selected_training import (
     SelectedTrainingTask,
     TrainingLocations,
 )
-from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult, TomorrowProbabilityTrainingResult
+from trader.training.domain.tomorrow_probability import (
+    TomorrowProbabilityProfileResult,
+    TomorrowProbabilityTrainingResult,
+)
+from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.entrypoints import selected_training
 from trader.training.entrypoints.report_output import TrainingReportOutput
 from trader.training.entrypoints.training_progress import TrainingProgressLayout
-from trader.training.domain.training_date_coverage import TrainingDateCoverage
-from trader.recommendation.domain.publication.models import Strategy
-from trader.infra.progress_format import DisplayWidth
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-
 from trader.training.infra.selected_training import SelectedTrainingAdapter
-
 
 _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}" for number in range(6))))
 

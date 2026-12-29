@@ -6,14 +6,17 @@ import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import threading
+from pathlib import Path
 from typing import cast
 
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_publication import (
-    SQLiteFileStamp, SqlitePublicationError, SQLitePublicationFingerprint, VerifiedSQLitePublication,
+    SQLiteFileStamp,
+    SqlitePublicationError,
+    SQLitePublicationFingerprint,
+    VerifiedSQLitePublication,
 )
 
 _MAX_CACHE_BYTES = 8192

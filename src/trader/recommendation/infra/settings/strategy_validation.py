@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from trader.infra.settings.parser import (
+    ConfigurationError,
+)
+from trader.recommendation.domain.market.factors import PRODUCTION_FACTOR_IDS
+from trader.recommendation.domain.risk.rules import DEEPSEEK_STRUCTURED_RISK_CODES, DeepseekRiskRuleCode
 from trader.recommendation.infra.settings.factor_validation import (
     ValidateFeatureSchemaContract,
     ValidateLongResearchFactorContract,
@@ -11,11 +16,6 @@ from trader.recommendation.infra.settings.factor_validation import (
     ValidateWeightSum,
 )
 from trader.recommendation.infra.settings.models import FactorDefinition, RiskRuleSettings, StrategySettings
-from trader.infra.settings.parser import (
-    ConfigurationError,
-)
-from trader.recommendation.domain.market.factors import PRODUCTION_FACTOR_IDS
-from trader.recommendation.domain.risk.rules import DEEPSEEK_STRUCTURED_RISK_CODES, DeepseekRiskRuleCode
 
 
 def ValidateStrategySettings(settings: StrategySettings) -> None:

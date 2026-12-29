@@ -8,29 +8,37 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.download.company_round import CompanySyncFamilyFixture, CompanySyncRoundFixture
 from trader import bootstrap
 from trader.download.application.company_round_progress import (
-    CompanyEventFieldCoverage, CompanyFieldOutcomeCounts, CompanyFormalCoverage, CompanyRequestProgress,
+    CompanyEventFieldCoverage,
+    CompanyFieldOutcomeCounts,
+    CompanyFormalCoverage,
+    CompanyRequestProgress,
 )
-from trader.download.application.sync_data import SyncResult, SyncTaskResult
-from trader.download.application.progress_message import ProgressField, ProgressMessage, ProgressTask
 from trader.download.application.prepare_reference import ReferenceCalendarProgress
+from trader.download.application.progress_message import ProgressField, ProgressMessage, ProgressTask
+from trader.download.application.sync_data import SyncResult, SyncTaskResult
 from trader.download.domain.company_evidence import DisclosurePartition, DisclosureQuery, StructuredCompanyQuery
+from trader.download.domain.company_source_records import CompanyFinancialBatchCoverage, CompanyFinancialMarketPrefix
+from trader.download.domain.company_sync import (
+    CompanyDisclosureDownloadProgress,
+    CompanyDownloadIssue,
+    CompanyDownloadOperation,
+    CompanySourceCancelled,
+    CompanyStructuredDownloadProgress,
+    CompanySyncFamily,
+    CompanySyncFamilyResult,
+    CompanySyncStepResult,
+)
 from trader.download.domain.history_sync import HistoryStCheckProgress, HistoryStEligibilitySummary
 from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
 from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
-from trader.download.infra.terminal_progress import TerminalDownloadProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.company_raw_files import CompanyRawFiles
+from trader.download.infra.terminal_progress import TerminalDownloadProgress
 from trader.entrypoints.cli import Main
-from trader.download.domain.company_sync import (
-    CompanyDisclosureDownloadProgress, CompanyDownloadOperation, CompanyStructuredDownloadProgress, CompanySyncFamily, CompanySyncFamilyResult, CompanySyncStepResult,
-    CompanyDownloadIssue, CompanySourceCancelled,
-)
-from trader.download.domain.company_source_records import CompanyFinancialBatchCoverage, CompanyFinancialMarketPrefix
 from trader.infra.http_contracts import HttpAttempt
-from tests.helpers.download.company_round import CompanySyncFamilyFixture, CompanySyncRoundFixture
-
 
 _ROUND_AT = datetime(2026, 11, 21, 11, tzinfo=ZoneInfo("Asia/Shanghai"))
 

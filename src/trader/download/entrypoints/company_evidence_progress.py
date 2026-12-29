@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.http_contracts import HttpAttempt
-from trader.infra.progress_format import ProgressDuration, ShortProgressText
-from trader.infra.serialization.canonical_codec import CanonicalDigest
-
 import logging
 import re
 import sqlite3
@@ -17,7 +13,11 @@ from threading import Lock
 from typing import Literal, TypeVar
 
 from trader.download.application.company_failures import COMPANY_DIRECTORY_TIMEOUTS, CompanyFailureCode
-
+from trader.download.application.company_round_progress import (
+    CompanyFieldOutcomeCounts,
+    CompanyFormalCoverage,
+    CompanyRequestProgress,
+)
 from trader.download.application.progress_message import (
     ProgressField,
     ProgressLevel,
@@ -26,33 +26,57 @@ from trader.download.application.progress_message import (
     ProgressState,
     ProgressTask,
 )
-from trader.download.application.company_round_progress import (
-    CompanyFieldOutcomeCounts, CompanyFormalCoverage, CompanyRequestProgress,
-)
-from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
 from trader.download.domain.company_evidence import (
     COMPANY_DOCUMENT_OCR_REQUIRED,
-    CompanyInputValidationFailure, CompanyLatestFinancialQuery, CompanySourceFailure, DisclosurePartition, StructuredCompanyQuery,
+    CompanyInputValidationFailure,
+    CompanyLatestFinancialQuery,
+    CompanySourceFailure,
+    DisclosurePartition,
+    StructuredCompanyQuery,
 )
-from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
-from trader.download.entrypoints.company_coverage_progress import (
-    CompanyCoverageRate, CompanyFinancialBatchRows, CompanyFinancialBatchTotals, CompanyFormalCoverageRows,
-    CompanyFormalCoverageSummary, CompanyProgressQuantity, CompanyRawCapacityFields,
-)
 from trader.download.domain.company_source_records import CompanyFinancialBatchCoverage
 from trader.download.domain.company_sync import (
-    CompanyAnnualIncomeDownloadProgress, CompanyDisclosureDownloadProgress, CompanyDocumentDownloadProgress,
-    CompanyDocumentDownloadTarget, CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress,
-    CompanySourceCancelled, CompanySourceDownloadProgress, CompanyStructuredDownloadProgress, CompanySyncFamily,
-    CompanySyncFamilyResult, CompanySyncInterrupted, CompanySyncRoundResult, CompanySyncRoundScope,
-    CompanySourceBudgetError, UnconfirmedDirectoryRequestError, CompanyUnusedReportProgress, CompanyRawCapacityProgress,
+    CompanyAnnualIncomeDownloadProgress,
+    CompanyDisclosureDownloadProgress,
+    CompanyDocumentDownloadProgress,
+    CompanyDocumentDownloadTarget,
+    CompanyDownloadIssue,
+    CompanyDownloadOperation,
+    CompanyPledgeSnapshotProgress,
+    CompanyRawCapacityProgress,
+    CompanySourceBudgetError,
+    CompanySourceCancelled,
+    CompanySourceDownloadProgress,
+    CompanyStructuredDownloadProgress,
+    CompanySyncFamily,
+    CompanySyncFamilyResult,
+    CompanySyncInterrupted,
+    CompanySyncRoundResult,
+    CompanySyncRoundScope,
+    CompanyUnusedReportProgress,
+    UnconfirmedDirectoryRequestError,
 )
 from trader.download.domain.download_failure import DownloadValidationFailure
-from trader.download.entrypoints.company_result_feedback import (
-    BuildCompanyRoundFinishMessage, ExplainCompanyRoundReason, ProjectCompanyRoundFamilyStatus,
+from trader.download.entrypoints.company_coverage_progress import (
+    CompanyCoverageRate,
+    CompanyFinancialBatchRows,
+    CompanyFinancialBatchTotals,
+    CompanyFormalCoverageRows,
+    CompanyFormalCoverageSummary,
+    CompanyProgressQuantity,
+    CompanyRawCapacityFields,
 )
-
+from trader.download.entrypoints.company_result_feedback import (
+    BuildCompanyRoundFinishMessage,
+    ExplainCompanyRoundReason,
+    ProjectCompanyRoundFamilyStatus,
+)
+from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.infra.http_contracts import HttpAttempt
+from trader.infra.progress_format import ProgressDuration, ShortProgressText
+from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 _SOURCES = {"cninfo": "巨潮", "eastmoney": "东财", "eastmoney_news": "东财", "eastmoney_annual_income": "东财", "local": "本地"}
 

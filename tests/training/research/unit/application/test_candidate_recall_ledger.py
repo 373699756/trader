@@ -1,44 +1,36 @@
 from __future__ import annotations
 
 from collections import Counter
-
 from dataclasses import replace
-
 from datetime import date
-
-
 
 import pytest
 
-
+from tests.helpers.training.research.application.candidate_recall_ledger import (
+    HASHES,
+    BuildInsufficientDataset,
+    BuildRecallDataset,
+    BuildRecallDay,
+    BuildRecallOutcomes,
+    BuildRecallTrace,
+    ForbiddenFactorSource,
+    ForbiddenTraceSource,
+    RecallTraceSource,
+)
 from trader.recommendation.domain.market.models import Board
-
-
 from trader.training.application.candidate_recall_ledger import CandidateRecallLedgerBuilder
-
 from trader.training.application.limited_factor_family import LimitedFactorFamilyResearchBuilder
-
-from trader.training.domain.evaluation.candidate_recall_ledger import CANDIDATE_RECALL_STAGES, AttributeCandidateRecallDay, BuildCandidateRecallReport, CandidateRecallTraceMismatchError
-
+from trader.training.domain.evaluation.candidate_recall_ledger import (
+    CANDIDATE_RECALL_STAGES,
+    AttributeCandidateRecallDay,
+    BuildCandidateRecallReport,
+    CandidateRecallTraceMismatchError,
+)
 from trader.training.domain.evaluation.limited_factor_family import (
     LimitedFactorCandidate,
     LimitedFactorFamilySpec,
 )
-
-
 from trader.training.domain.evaluation.point_in_time_dataset import POINT_IN_TIME_BOUNDARIES, PointInTimeBoundaryCount
-
-from tests.helpers.training.research.application.candidate_recall_ledger import (
-    HASHES,
-    ForbiddenFactorSource,
-    ForbiddenTraceSource,
-    RecallTraceSource,
-    BuildRecallDataset,
-    BuildRecallDay,
-    BuildInsufficientDataset,
-    BuildRecallOutcomes,
-    BuildRecallTrace,
-)
 
 
 def test_ledger_fails_closed_without_reading_trace_when_dataset_is_insufficient() -> None:

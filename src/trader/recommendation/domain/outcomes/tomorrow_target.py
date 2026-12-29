@@ -1,8 +1,8 @@
 """The price event predicted by Tomorrow and verified at settlement."""
 
 from decimal import Decimal
-from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
 TOMORROW_CLOSE_GAIN_TARGET = "next_close_gain_at_least_5_percent"
 

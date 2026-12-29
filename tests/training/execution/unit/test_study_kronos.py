@@ -27,9 +27,9 @@ from trader.training.infra.research.study_algorithms import (
     StudyAlgorithmUnavailableError,
     StudyMatrix,
 )
-from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_kronos import LocalKronosMini
+from trader.training.infra.research.study_scoring import FitStudyScores
 
 _CALENDAR = tuple(date(2022, 1, 1) + timedelta(days=i) for i in range(500))
 _CLI = ["--config", str(Path(__file__).resolve().parents[4] / "config/runtime.json"), "research-models"]

@@ -13,14 +13,25 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
-from trader.download.domain.history_sync import HistoryStCheckFailure, HistoryStCheckProgress, HistoryStEligibilitySummary
+from trader.download.domain.history_sync import (
+    HistoryStCheckFailure,
+    HistoryStCheckProgress,
+    HistoryStEligibilitySummary,
+)
 from trader.download.domain.security_eligibility import IsMissingNameHistory, IsStSecurityName
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_st_report import StCheckReport
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.infra.http_contracts import HttpCancelled, HttpConnectionError, HttpError, HttpStatusError, HttpTimeout, HttpTransport
+from trader.infra.http_contracts import (
+    HttpCancelled,
+    HttpConnectionError,
+    HttpError,
+    HttpStatusError,
+    HttpTimeout,
+    HttpTransport,
+)
 from trader.infra.workers import SubmitWithBackpressure, WorkerExecutor
 
 _NAME_HISTORY = re.compile(r"证券简称更名历史[：:]\s*</td>\s*<td[^>]*>(.*?)</td>", re.S)

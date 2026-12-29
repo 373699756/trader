@@ -5,8 +5,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from tests.helpers.training.research.registrations import CandidateRegistrationFixture
 
+from tests.helpers.training.research.registrations import CandidateRegistrationFixture
+from trader.recommendation.domain.market.factors import AverageRankPercentiles, RoundScore
+from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.baseline import MeasureSeatTurnover
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
 from trader.training.domain.evaluation.selection_experiment import (
@@ -20,10 +24,6 @@ from trader.training.domain.evaluation.selection_experiment import (
     TomorrowAblationModels,
     TomorrowAblationPredictions,
 )
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.market.factors import AverageRankPercentiles, RoundScore
-from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget
-from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
 
 def _split() -> PointInTimeDateSplit:

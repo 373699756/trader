@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -20,6 +18,11 @@ from tests.helpers.recommendation.market_data import (
     BlockingMarketClient,
     BoundedExecutor,
     BoundedLruCache,
+    BuildHistoryBars,
+    BuildHistoryPriceBasis,
+    BuildMarketQuote,
+    BuildMarketService,
+    BuildTailMinuteBars,
     CountingHistoryClient,
     CountingMarketClient,
     FailFirstTencentClient,
@@ -39,19 +42,17 @@ from tests.helpers.recommendation.market_data import (
     StaticTencentClient,
     ThreadRecordingGateway,
     ThreadRecordingHistoryClient,
-    BuildHistoryBars,
-    BuildHistoryPriceBasis,
-    BuildMarketQuote,
-    BuildMarketService,
-    BuildTailMinuteBars,
     datetime,
     threading,
     time,
     timedelta,
 )
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 from trader.http_api.route_services import UnifiedWebServices
+from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
@@ -59,11 +60,9 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
 from trader.recommendation.application.ports.market_data import MarketDataPendingError
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputCancelled, RoundInputs
 from trader.recommendation.domain.evidence.pipeline import SourceHealthState
-from trader.recommendation.infra.market_data.published_references import PublishedReferences
-from tests.helpers.shared.reference_fixtures import PreparedFixture
-from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.web import CreateApp
 

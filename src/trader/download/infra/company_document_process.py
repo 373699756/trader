@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import math
+import os
 import subprocess
 from collections.abc import Callable
 from queue import Empty, Full, Queue

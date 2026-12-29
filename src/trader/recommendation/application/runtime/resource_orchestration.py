@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from trader.infra.shutdown import (
-    CollectShutdownFailures, ShutdownDeadline, ShutdownIncompleteError, ShutdownReport, ShutdownStep,
+    CollectShutdownFailures,
+    ShutdownDeadline,
+    ShutdownIncompleteError,
+    ShutdownReport,
+    ShutdownStep,
 )
 
 

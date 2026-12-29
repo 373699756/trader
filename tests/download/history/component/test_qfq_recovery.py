@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 from tests.helpers.download.history.qfq_windows import (
+    SHANGHAI,
     DatabaseFingerprints,
     PlainFeedback,
     QfqUpdater,
-    SHANGHAI,
     Supplier,
 )
-from tests.helpers.download.qfq import DAYS, PublishWindows, QFQ_CONFIGURATION, QFQ_TENCENT_OPTIONS, QfqWindowFixture
+from tests.helpers.download.qfq import DAYS, QFQ_CONFIGURATION, QFQ_TENCENT_OPTIONS, PublishWindows, QfqWindowFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.update_qfq import UpdateQfqWindows
 from trader.download.domain.published_history import PublishedHistoryWindow

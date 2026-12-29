@@ -5,8 +5,6 @@ This experiment has no production caller. SQLite remains the only fact owner.
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import hashlib
 import json
 import os
@@ -20,12 +18,13 @@ from typing import cast
 import polars as pl
 
 from trader.download.domain.baostock_daily import BaoStockCellStatus
-from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
+from trader.download.domain.security_master import ListingBoard
 from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot, PublishedHistorySnapshot
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _SCHEMA = {
     "trade_date": pl.Int32, "code": pl.String, "board": pl.String, "industry": pl.String,

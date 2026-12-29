@@ -10,9 +10,9 @@ from threading import Barrier
 
 import pytest
 
-from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 from trader.training.application.resources import TrainingProfileThreads
 from trader.training.infra.cpu_admission import TrainingCpuBudget
+from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
 _ROOT = Path(__file__).resolve().parents[4]
 

@@ -18,38 +18,54 @@ from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import ManagedWorkerExecutor, WorkerFutureExecutor
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    SCORING_PROFILE_IDS, TOMORROW_PROBABILITY_SCORE_SCALE, RankingSource, ScoringProfileId, TomorrowScoreScale,
+    SCORING_PROFILE_IDS,
+    TOMORROW_PROBABILITY_SCORE_SCALE,
+    RankingSource,
+    ScoringProfileId,
+    TomorrowScoreScale,
 )
-from trader.training.application.resources import TrainingFanoutSettings, TrainingMemoryAdmissionPort, TrainingSampleSettings
-from trader.training.application.selected_training import SelectedD25IndustryUnavailable, SelectedProfileResult, SelectedTrainingOutcome, SelectedTrainingPort, SelectedTrainingRun, TrainSelectedProfiles, TrainingLocations
+from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
+from trader.training.application.profile_training import TrainingRunResult
+from trader.training.application.resources import (
+    TrainingFanoutSettings,
+    TrainingMemoryAdmissionPort,
+    TrainingSampleSettings,
+)
+from trader.training.application.selected_training import (
+    SelectedD25IndustryUnavailable,
+    SelectedProfileResult,
+    SelectedTrainingOutcome,
+    SelectedTrainingPort,
+    SelectedTrainingRun,
+    TrainingLocations,
+    TrainSelectedProfiles,
+)
+from trader.training.application.training_diagnostics import BuildTrainingOperationIssue
+from trader.training.application.training_progress import CancellableTrainingProgress
+from trader.training.domain.model_publication import HeadTrainingStatus
+from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult
 from trader.training.entrypoints.profile_training import (
     ProjectLearnedRankTrainingResult,
     ProjectProfileTrainingResult,
-    ProjectTrainingOperationIssues,
     ProjectTrainingIndustryCoverage,
+    ProjectTrainingOperationIssues,
     TrainingDateCoverageSummary,
     TrainingDateRangeSummary,
 )
-from trader.training.application.training_progress import CancellableTrainingProgress
+from trader.training.entrypoints.report_output import ProjectTrainingError, TrainingErrorSummary, TrainingReportOutput
 from trader.training.entrypoints.training_progress import (
     ReadTrainingProgressLayout,
-    TrainingProgressPrinter,
     TrainingProgressLayout,
+    TrainingProgressPrinter,
 )
 from trader.training.entrypoints.training_timing_projection import ProjectTrainingExecutionTiming
-from trader.training.entrypoints.report_output import ProjectTrainingError, TrainingErrorSummary, TrainingReportOutput
-from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
-from trader.training.application.profile_training import TrainingRunResult
-from trader.training.application.training_diagnostics import BuildTrainingOperationIssue
-from trader.training.domain.model_publication import HeadTrainingStatus
-from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.history.history_training_due import EvaluateAllHistoryTrainingDue
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
-from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.history.history_training_projection import ProjectHeadTrainingStatus
+from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.probability_calibration import EncodeProbabilityCalibration
 from trader.training.infra.selected_training import (
     SelectedTrainingRequest,

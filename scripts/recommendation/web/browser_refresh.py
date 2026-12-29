@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import json
 import math
@@ -23,6 +21,7 @@ from typing import Any, Literal, Protocol
 
 from werkzeug.serving import WSGIRequestHandler, make_server
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport, SummarizeLatencyMs
 from scripts.recommendation.web.browser_session import ChromeSession
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord

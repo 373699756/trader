@@ -1,9 +1,9 @@
 """Atomic fitting reservations below the existing process memory scope."""
 
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-import sys
 from threading import Condition
 
 from trader.training.application.resources import TrainingMemorySettings

@@ -18,7 +18,13 @@ from trader.download.application.prepare_reference import (
     IndustryDatabaseIncompatibleError,
     IndustryPublicationExpiredError,
 )
-from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressState, ProgressTask
+from trader.download.application.progress_message import (
+    ProgressField,
+    ProgressLevel,
+    ProgressMessage,
+    ProgressState,
+    ProgressTask,
+)
 from trader.download.domain.current_industry import (
     CurrentIndustryGap,
     CurrentIndustryMember,

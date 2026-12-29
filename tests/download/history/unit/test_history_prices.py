@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import math
 from contextlib import closing
 from dataclasses import replace
@@ -11,16 +9,17 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.download.history.price_partition import PartitionPriceSide
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
-from trader.download.infra.price_columns import PriceCellFromColumns, PriceColumnValues
 from trader.download.infra import history_prices as partition_module
 from trader.download.infra.history_prices import (
     HistoryPricePartition,
     HistoryPricePartitionConflictError,
     HistoryPricePartitionError,
 )
+from trader.download.infra.price_columns import PriceCellFromColumns, PriceColumnValues
 from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.infra.market_data.aligned_history_bars import BuildAlignedHistoryBars

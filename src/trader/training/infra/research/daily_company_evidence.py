@@ -20,14 +20,19 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.infra.persistence.replay_capture import CopyReplayCapture
 from trader.training.application.company_replay import (
-    CompanyCaptureError, CompanyCaptureReport, FallbackPredictionRequest, FallbackVerification,
+    CompanyCaptureError,
+    CompanyCaptureReport,
+    FallbackPredictionRequest,
+    FallbackVerification,
 )
-from trader.training.application.research_commands import CompanyCaptureCommand
 from trader.training.application.daily_predictions import PredictionGroup
+from trader.training.application.research_commands import CompanyCaptureCommand
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.infra.research.company_capture import CaptureCompanyInputs
 from trader.training.infra.research.company_replay_evidence import (
-    CompanyReplayEvidenceReader, FallbackSources, PredictionLockName,
+    CompanyReplayEvidenceReader,
+    FallbackSources,
+    PredictionLockName,
 )
 from trader.training.infra.research.company_replay_history import ReplayDatabaseStamp
 

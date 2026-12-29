@@ -9,19 +9,19 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.recommendation.runtime.performance_fixtures import _budgets, _history_sessions, MemoryWithGrowth
+from tests.helpers.recommendation.runtime.performance_fixtures import MemoryWithGrowth, _budgets, _history_sessions
 from tests.helpers.recommendation.scoring.performance_models import _install_performance_models, _workload
 from trader.entrypoints import performance
 from trader.infra.cache import BoundedLruCache
+from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.performance.cpu_trace import PerformanceCpuTrace
 from trader.recommendation.infra.performance.fixtures import BuildPerformanceFixtures
 from trader.recommendation.infra.performance.model_workload import PerformanceProfileWorkload
 from trader.recommendation.infra.performance.pipeline_workload import MeasureContinuousPipeline, PipelineReplayWorkload
 from trader.recommendation.infra.performance.process_memory import ReadPerformanceMemory
-from trader.infra.serialization.canonical import ContentHash
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 
 def _replay(profiles, ticks=2, trace=None, factor_reuse=False, scoring_candidate="baseline"):

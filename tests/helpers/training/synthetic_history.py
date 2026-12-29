@@ -9,7 +9,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from trader.download.domain.baostock_daily import BAOSTOCK_RESEARCH_IDENTITY, BaoStockAdjustment, BaoStockCalendar, BaoStockDailySide
+from trader.download.domain.baostock_daily import (
+    BAOSTOCK_RESEARCH_IDENTITY,
+    BaoStockAdjustment,
+    BaoStockCalendar,
+    BaoStockDailySide,
+)
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.infra.price_columns import PublishedTrainingFields
 from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor

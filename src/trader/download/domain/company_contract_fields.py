@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import re
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -11,7 +11,6 @@ from enum import Enum
 
 from trader.download.domain.company_events import ContractMeasurements
 from trader.download.domain.company_field_results import CompanyFieldName, CompanyFieldUnit
-
 
 COMPANY_CONTRACT_FIELD_RULES = (
     ("contract_amount", "explicit_cny_contract_amount"),

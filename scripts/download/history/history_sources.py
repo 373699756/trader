@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -13,8 +11,8 @@ from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from scripts.core.reporting import EmitReport
-from scripts.core.reporting import SummarizeLatencyMs
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport, SummarizeLatencyMs
 
 PROJECT_ROOT = TOOL_ROOT
 

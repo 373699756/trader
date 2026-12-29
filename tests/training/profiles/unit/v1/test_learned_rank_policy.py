@@ -8,10 +8,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
-from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.recommendation.domain.publication.models import Strategy
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.learned_rank_training import (
     LearnedRankFittingPort,
     LearnedRankSamplesPort,
@@ -20,15 +18,17 @@ from trader.training.application.learned_rank_training import (
     PreparedLearnedRankSamples,
     TrainLearnedRank,
 )
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.v1.learned_rank import LearnedRankDateSplit, V1TrainingSettings
 from trader.training.domain.v1.training_plan import (
     BuildLearnedRankReadDates,
     BuildLearnedRankTrainingPlan,
     LearnedRankPartitionCoverage,
     LearnedRankSampleCounts,
+    LearnedRankTrainingDateRequirements,
     LearnedRankTrainingPlan,
     LearnedRankTrainingSource,
-    LearnedRankTrainingDateRequirements,
 )
 from trader.training.entrypoints.profile_training import ProjectLearnedRankTrainingResult
 

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import cast
 from collections.abc import Callable
-from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask
+from typing import cast
 
-from trader.download.domain.security_master import ListedSecurity, ListingBoard
+from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask
 from trader.download.domain.download_failure import DownloadValidationFailure
+from trader.download.domain.security_master import ListedSecurity, ListingBoard
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
 from trader.infra.market_data.observations import ExchangeSecurityMasterListing, ListingFetcher
 

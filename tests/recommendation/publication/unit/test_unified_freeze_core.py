@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
-import threading
 from zoneinfo import ZoneInfo
 
 import pytest

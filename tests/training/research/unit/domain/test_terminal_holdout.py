@@ -5,11 +5,14 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
-from trader.recommendation.domain.market.factors import RoundScore
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
 from tests.helpers.training.research.registrations import CandidateRegistrationFixture
-from trader.training.domain.evaluation.selection_experiment import SELECTION_RESEARCH_IDENTITY, ProductionSelectionEvidence
+from trader.recommendation.domain.market.factors import RoundScore
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.domain.evaluation.selection_experiment import (
+    SELECTION_RESEARCH_IDENTITY,
+    ProductionSelectionEvidence,
+)
 from trader.training.domain.evaluation.terminal_holdout import (
     EvaluateTerminalHoldout,
     TerminalDecision,

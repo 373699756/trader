@@ -1,51 +1,60 @@
 """The candidate round freezes inputs before pure publication and exact recovery."""
 
+import json
 from dataclasses import replace
 from datetime import date, timedelta
-import json
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
+from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.company.company_annual_income import PublishAnnualContract
 from tests.helpers.download.company.normalized_round import (
+    BASELINE_CODES,
     FINANCIAL_CUTOFF,
     NOTICE_TIME,
-    BASELINE_CODES,
     BuildNormalizationBaseline,
     BuildNormalizedIndex,
     FinancialObservation,
     FinancialPage,
 )
-from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.download.company.company_annual_income import PublishAnnualContract
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, SQLiteCompanyEvidenceReaderFixture, SQLiteCompanyFactsIndexFixture
+from tests.helpers.download.company_resources import (
+    CompanyDocumentFilesFixture,
+    SQLiteCompanyEvidenceReaderFixture,
+    SQLiteCompanyFactsIndexFixture,
+)
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery, CompanyFinancialProducer
+from trader.download.application.company_financial_producer import (
+    BuildCompanyFinancialRoundQuery,
+    CompanyFinancialProducer,
+)
 from trader.download.application.company_sync import RunCompanySyncRound
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEvidenceLink
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncRoundScope
-from trader.download.infra import company_normalized_index
-from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.domain.company_evidence import CompanyInputValidationFailure, StructuredCompanyQuery
 from trader.download.domain.company_source_records import (
     CompanyFinancialScoringObservation,
     CompanyFinancialSourceObservation,
     CompanyFinancialSourceRecordHash,
 )
+from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncRoundScope
+from trader.download.infra import company_normalized_index
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports, ReadCompanyFinancialObservations
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
+from trader.download.infra.company_financial_observations import (
+    ReadCommittedCompanyFinancialReports,
+    ReadCompanyFinancialObservations,
+)
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_normalized_index import CompanyPreparedRulesChanged, SQLiteCompanyNormalizedIndex
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
+from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError
-
 
 _QUERY = StructuredCompanyQuery("financial", NOTICE_TIME.date(), NOTICE_TIME.date())
 def test_working_source_writes_preserve_the_formal_publication_seal(tmp_path):
@@ -524,11 +533,11 @@ def test_explicit_replay_rejects_unsealed_source_before_text_or_new_candidate_wr
 
 
 def test_normal_company_entrypoint_dispatches_a_finite_round_with_source_gaps(monkeypatch):
-    from trader import bootstrap
-    from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES
     from tests.helpers.download.company_round import CompanySyncFamilyFixture, CompanySyncRoundFixture
     from tests.helpers.shared.configuration import RuntimeSettingsFixture
     from tests.helpers.shared.reference_fixtures import PreparedFixture
+    from trader import bootstrap
+    from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES
 
     settings = RuntimeSettingsFixture()
     reference = PreparedFixture(FINANCIAL_CUTOFF)

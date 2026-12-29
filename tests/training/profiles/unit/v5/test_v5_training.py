@@ -1,36 +1,29 @@
 from __future__ import annotations
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import math
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from dataclasses import replace
 import pytest
 
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-
-from trader.training.application.profile_training import TrainingRunResult
-from trader.training.application.training_progress import TrainingProgressPort
-from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
-from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
-from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
-from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
-
-from trader.training.infra.tcn.tensors import DecodeTcnNetwork, DecodeTcnTensors, TensorShapes
-
-from trader.training.infra.training_settings import LoadD25TrainingSettings, ProfileTrainingSettings
-
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
-
 from tests.helpers.training.synthetic_history import (
     ROOT,
     BuildTrainingHistory,
 )
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.profile_training import TrainingRunResult
+from trader.training.application.training_progress import TrainingProgressPort
+from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
+from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
+from trader.training.infra.tcn.tensors import DecodeTcnNetwork, DecodeTcnTensors, TensorShapes
+from trader.training.infra.training_settings import LoadD25TrainingSettings, ProfileTrainingSettings
 
 
 def _run_v5_training(

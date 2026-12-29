@@ -6,7 +6,10 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol
 
+from trader.download.application.company_failures import CompanyFailureCode, IsRetryableCompanySourceFailure
+from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanySourceFailure
 from trader.download.domain.company_sync import (
+    CompanySourceBudgetError,
     CompanySourceCancelled,
     CompanySyncBudget,
     CompanySyncFamily,
@@ -17,14 +20,10 @@ from trader.download.domain.company_sync import (
     CompanySyncPhaseState,
     CompanySyncRoundResult,
     CompanySyncRoundScope,
-    CompanySourceBudgetError,
     CompanySyncStepResult,
     UnconfirmedDirectoryRequestError,
 )
-from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanySourceFailure
 from trader.download.domain.download_failure import DownloadValidationFailure
-from trader.download.application.company_failures import CompanyFailureCode, IsRetryableCompanySourceFailure
-
 
 _RECOMMENDATION_FAMILIES = frozenset({
     CompanySyncFamily.FINANCIAL,

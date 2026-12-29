@@ -2,24 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.download.company.output_paths import RequireIsolatedReplay
-from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
-from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, SQLiteCompanyNormalizedIndex
-from trader.download.infra.company_facts_index import CompanyInputReceipt, CompanyPublicationIdentity
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
-from trader.download.domain.company_evidence import CompanyDocument, CompanyDocumentRouteForFailure, CompanyEvidenceInput
-from trader.download.domain.company_facts import CompileCompanyFacts
-from trader.download.domain.company_field_plan import BuildCompanyFieldResults
-from trader.download.domain.company_field_results import CompanyFieldConclusion, CompanyFieldConclusionState, CompanyFieldName
-from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.http_contracts import HttpTransport
-from trader.infra.sqlite_connection import SQLiteTransaction
-from typing import cast
-from datetime import timedelta
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import hashlib
 import math
 import sqlite3
@@ -28,29 +10,54 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Event, Lock, Thread, current_thread
-from typing import ParamSpec, TypeVar
+from typing import ParamSpec, TypeVar, cast
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.download.company.output_paths import RequireIsolatedReplay
 from trader.bootstrap import OpenExternalHttp
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyDocumentFailure, CompanyDocumentFailureRules, CompanySourceFailure, Disclosure, DisclosurePartition
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies,
+    CompanyDocument,
+    CompanyDocumentExtraction,
+    CompanyDocumentFailure,
+    CompanyDocumentFailureRules,
+    CompanyDocumentRouteForFailure,
+    CompanyEvidenceInput,
+    CompanySourceFailure,
+    Disclosure,
+    DisclosurePartition,
+)
+from trader.download.domain.company_facts import CompileCompanyFacts
+from trader.download.domain.company_field_plan import BuildCompanyFieldResults
+from trader.download.domain.company_field_results import (
+    CompanyFieldConclusion,
+    CompanyFieldConclusionState,
+    CompanyFieldName,
+)
+from trader.download.domain.company_sync import CompanySourceCancelled
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_document_ocr import CompanyOcrEngine, DetectCompanyOcr
 from trader.download.infra.company_document_parser import DetectCompanyText
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
+from trader.download.infra.company_facts_index import (
+    CompanyInputReceipt,
+    CompanyPublicationIdentity,
+    SQLiteCompanyFactsIndex,
+)
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
-from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
-from trader.download.infra.company_raw_files import CompanyRawFiles
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.download.infra.company_http import CompanyRequestPacer
-from trader.download.domain.company_sync import CompanySourceCancelled
+from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
+from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, SQLiteCompanyNormalizedIndex
+from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
-from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.http_contracts import (
     HttpCancelled,
     HttpConnectionError,
@@ -58,8 +65,13 @@ from trader.infra.http_contracts import (
     HttpResponseTooLarge,
     HttpStatusError,
     HttpTimeout,
+    HttpTransport,
 )
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import BoundedExecutor
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 _Parameters = ParamSpec("_Parameters")
 _Value = TypeVar("_Value")

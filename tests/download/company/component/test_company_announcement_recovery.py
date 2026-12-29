@@ -6,18 +6,30 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.download.company.announcement_material import CommitAnnouncement, ISSUER_INVESTIGATION
+from tests.helpers.download.company.announcement_material import ISSUER_INVESTIGATION, CommitAnnouncement
 from tests.helpers.download.company.company_sources import Session
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_sync import ResumeCompanySyncPendingStep, RunCompanySyncRound
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentExtraction, Disclosure, DisclosurePage, DisclosureQuery
-from trader.download.domain.company_sync import CompanyDisclosureDownloadProgress, CompanySyncBudget, CompanySyncFamily, CompanySyncPhaseState, CompanySyncStepResult
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies,
+    CompanyDocumentExtraction,
+    Disclosure,
+    DisclosurePage,
+    DisclosureQuery,
+)
+from trader.download.domain.company_sync import (
+    CompanyDisclosureDownloadProgress,
+    CompanySyncBudget,
+    CompanySyncFamily,
+    CompanySyncPhaseState,
+    CompanySyncStepResult,
+)
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_facts_index import CompanyInputReceipt
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer

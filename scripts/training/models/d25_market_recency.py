@@ -23,14 +23,26 @@ from trader.download.infra.history_partition_repack import RequireHistoryRepackI
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
-from trader.training.domain.evaluation.history_qualification import AggregateHistoryQualification, HistoryDayQualification
+from trader.training.domain.evaluation.history_qualification import (
+    AggregateHistoryQualification,
+    HistoryDayQualification,
+)
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
 from trader.training.domain.evaluation.study_inference import EvaluateStudyFamily
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
-from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudyCandidate, StudyEvaluationDates, StudySplit
+from trader.training.domain.evaluation.study_schedule import (
+    RollingStudySplits,
+    StudyCandidate,
+    StudyEvaluationDates,
+    StudySplit,
+)
 from trader.training.domain.evaluation.study_selection import (
-    EvaluateStudyDay, RankStudySignals, SelectionDay, StudyProbabilityMetrics, SumCounts,
+    EvaluateStudyDay,
+    RankStudySignals,
+    SelectionDay,
+    StudyProbabilityMetrics,
+    SumCounts,
 )
 from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import MARKET_HALF_LIVES, MARKET_RECENCY_ALGORITHMS

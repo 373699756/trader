@@ -6,12 +6,15 @@ from datetime import datetime, timezone
 import pytest
 
 from trader.download.domain.company_events import CompanyRiskType, CompanySubject
-from trader.download.domain.company_field_results import CompanyFieldConclusion, CompanyFieldEvidence, CompanyFieldSnapshot
-from trader.download.infra.company_facts_protocol import EncodeCompanyDate, EncodeCompanyTime, RISK_TYPES
+from trader.download.domain.company_field_results import (
+    CompanyFieldConclusion,
+    CompanyFieldEvidence,
+    CompanyFieldSnapshot,
+)
+from trader.download.infra.company_facts_protocol import RISK_TYPES, EncodeCompanyDate, EncodeCompanyTime
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults, WriteCompanyFieldResults
 from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-
 
 _AT = datetime(2026, 11, 6, 10, 15, 30, 123456, tzinfo=timezone.utc)
 

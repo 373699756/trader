@@ -13,7 +13,9 @@ from trader.recommendation.infra.market_data.company_eligibility import CompanyE
 from trader.recommendation.infra.market_data.market_feature_service import MarketFeatureService
 from trader.recommendation.infra.market_data.reference_initialization import InitializeMarketReferences
 from trader.recommendation.infra.runtime.composition_inputs import (
-    RuntimeBuildContext, RuntimePersistenceContext, RuntimePublicationContext,
+    RuntimeBuildContext,
+    RuntimePersistenceContext,
+    RuntimePublicationContext,
 )
 
 

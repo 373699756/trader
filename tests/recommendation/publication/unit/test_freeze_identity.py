@@ -1,35 +1,37 @@
 from __future__ import annotations
 
 import json
-
 from dataclasses import fields, replace
-
 from datetime import timedelta
-
 
 import pytest
 
+from tests.helpers.recommendation.publication.freeze_identity import (
+    NOW,
+    BuildFreezePipeline,
+    BuildScoredFreeze,
+    BuildStageSnapshots,
+)
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGE_ORDER
-
-
 from trader.recommendation.domain.market.research import ResearchComponentCoverage, ResearchComponentsFromObservation
-
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze, FreezeDownside, FreezeModelDiagnostics, FreezeOverlay, FreezeQuote, FreezeResearchCoverage, FreezeRiskDisclosure, LongProjection, LongProjectionItem, SelectionDiagnostics
-
+from trader.recommendation.domain.publication.freeze_identity import (
+    CommittedFreezeRecord,
+    FormalScoredFreeze,
+    FreezeDownside,
+    FreezeModelDiagnostics,
+    FreezeOverlay,
+    FreezeQuote,
+    FreezeResearchCoverage,
+    FreezeRiskDisclosure,
+    LongProjection,
+    LongProjectionItem,
+    SelectionDiagnostics,
+)
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
-
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
-
 from trader.recommendation.infra.persistence.freeze_record_codec import (
     CommittedRecordBytes,
     CommittedRecordFromBytes,
-)
-
-from tests.helpers.recommendation.publication.freeze_identity import (
-    NOW,
-    BuildScoredFreeze,
-    BuildFreezePipeline,
-    BuildStageSnapshots,
 )
 
 

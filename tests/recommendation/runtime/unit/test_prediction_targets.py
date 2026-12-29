@@ -8,6 +8,7 @@ from fractions import Fraction
 
 import pytest
 
+from tests.helpers.recommendation.configuration import PROJECT_ROOT
 from trader.infra.settings.parser import ConfigurationError
 from trader.recommendation.domain.outcomes.prediction_target import (
     ComparableCloseReturn,
@@ -19,7 +20,6 @@ from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-from tests.helpers.recommendation.configuration import PROJECT_ROOT
 
 
 def test_configuration_selects_each_profiles_own_target(tmp_path):

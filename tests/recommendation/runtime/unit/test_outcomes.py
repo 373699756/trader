@@ -1,18 +1,19 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import json
-from hashlib import sha256
 from dataclasses import replace
 from datetime import timedelta
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from tests.helpers.recommendation.publication.freeze_queries import BuildHistoryFreeze
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
+from trader.recommendation.domain.outcomes.models import BenchmarkReturn, OutcomeExitStatus, RecommendationOutcome
 from trader.recommendation.domain.publication.freeze_identity import (
     CommittedFreezeRecord,
     FormalScoredFreeze,
@@ -25,8 +26,6 @@ from trader.recommendation.infra.persistence.historical_freeze_codec import Hist
 from trader.recommendation.infra.persistence.outcome_evidence_index import (
     SQLiteOutcomeEvidenceIndex,
 )
-from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
-from trader.recommendation.domain.outcomes.models import BenchmarkReturn, OutcomeExitStatus, RecommendationOutcome
 
 
 class _Freezes:

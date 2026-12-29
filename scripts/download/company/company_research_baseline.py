@@ -2,22 +2,28 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from datetime import datetime
-from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
+from pathlib import Path
 
+from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEventPolicy
-from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.infra.company_document_files import CompanyDocumentFiles
-from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
-from trader.download.infra.company_facts_index import CompanyInputReceipt, CompanyPublicationIdentity
-from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES, RequireCompanyTime
-from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, ReadCompanyNormalizationReceipts
-from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
+from trader.download.infra.company_evidence_adoption import (
+    ProjectCompanyEvidenceAdoptions,
+    ReadCompanyEvidenceAdoptionWitnesses,
+)
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import CompanyInputReceipt, CompanyPublicationIdentity
+from trader.download.infra.company_facts_protocol import EVIDENCE_SOURCES, DecodeCompanyLabel, RequireCompanyTime
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
+from trader.download.infra.company_normalized_index import (
+    CompanyNormalizationBaseline,
+    ReadCompanyNormalizationReceipts,
+)
 from trader.download.infra.company_sync_preparation import PrepareCompanyIssuerInputs
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy

@@ -18,10 +18,12 @@ from trader.recommendation.domain.evidence.pipeline import (
     SourceHealthState,
     StageReasonAggregate,
 )
-from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityFreeze, IssuerEligibilityReason
+from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.market.quote_freshness import (
-    DEFAULT_QUOTE_SESSION_TIMES, QuoteFreshnessAgeSeconds, QuoteSessionTimes,
+    DEFAULT_QUOTE_SESSION_TIMES,
+    QuoteFreshnessAgeSeconds,
+    QuoteSessionTimes,
 )
 from trader.recommendation.domain.market.static import StaticIssuer
 

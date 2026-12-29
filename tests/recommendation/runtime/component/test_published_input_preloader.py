@@ -1,26 +1,16 @@
 import threading
-
-
 from dataclasses import replace
 
 import pytest
 
 from tests.helpers.recommendation.market.candidate_history_tail import NOW, HistoryInput
-
-
-from trader.infra.shutdown import ShutdownDeadline
-
-from trader.recommendation.application.ports.market_data import MarketDataPendingError
-from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
-
-
-
-
-from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
-
 from tests.helpers.recommendation.runtime.published_input_preloader import (
     BuildPublishedInputCache,
 )
+from trader.infra.shutdown import ShutdownDeadline
+from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
+from trader.recommendation.application.ports.market_data import MarketDataPendingError
+from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
 
 
 def test_preloader_finishes_after_one_read_and_new_process_adopts_changed_identity(monkeypatch):

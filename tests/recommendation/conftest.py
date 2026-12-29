@@ -7,12 +7,15 @@ import pytest
 
 from tests.helpers.shared.market_features import (
     application_feature_factory as application_feature_factory,
+)
+from tests.helpers.shared.market_features import (
     feature_factory as feature_factory,
+)
+from tests.helpers.shared.market_features import (
     observed_at as observed_at,
 )
-from trader.infra.workers import BoundedExecutor
 from tests.helpers.shared.worker_cleanup import StopFixtureWorkers
-
+from trader.infra.workers import BoundedExecutor
 
 if TYPE_CHECKING:
     from trader.recommendation.application.pipeline.policy import RecommendationPolicy

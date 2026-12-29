@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -14,13 +12,13 @@ from trader.download.domain.baostock_daily import (
     BAOSTOCK_RESEARCH_IDENTITY,
     BaoStockCalendar,
 )
-from trader.download.domain.security_master import ListedSecurity
+from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_control import (
     HistorySecurityIdentity,
     HistorySnapshot,
 )
 from trader.download.domain.history_revision import HistoryTrainingRow
-from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_snapshot_inspection import (
     HistorySnapshotInspectionError,
     LoadPublishedHistorySnapshot,
@@ -31,10 +29,15 @@ from trader.download.infra.history_snapshot_reader import (
     HistorySnapshotReadError,
 )
 from trader.download.infra.price_columns import PublishedTrainingFields
-from trader.training.domain.daily_training_input import DailyFieldFailures, FrozenDailyInputDescriptor
-from trader.training.domain.training_input_identity import BuildTrainingInputHash
-from trader.training.domain.training_date_coverage import PossibleTrainingSignalDates, TrainingDateCoverage, TrainingDateRequirement
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.domain.daily_training_input import DailyFieldFailures, FrozenDailyInputDescriptor
+from trader.training.domain.training_date_coverage import (
+    PossibleTrainingSignalDates,
+    TrainingDateCoverage,
+    TrainingDateRequirement,
+)
+from trader.training.domain.training_input_identity import BuildTrainingInputHash
 
 
 @dataclass(frozen=True)

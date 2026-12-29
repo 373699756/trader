@@ -2,25 +2,19 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from dataclasses import field
-
 import hashlib
 import json
-import sqlite3
 import re
+import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import closing
-from dataclasses import dataclass
-from datetime import date
-from datetime import datetime
-from datetime import timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from trader.download.domain.industry_evidence import OfficialIndustryEvidence
 from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError
+from trader.download.domain.industry_evidence import OfficialIndustryEvidence
 from trader.download.infra.industry_evidence_codec import IndustryEvidencePayload, ParseIndustryEvidence
-
 from trader.infra.sqlite_codec import DecodeHash, EncodeHash
 from trader.infra.sqlite_connection import (
     EnsureSQLiteSchema,
@@ -29,6 +23,7 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _EVIDENCE_DDL = """CREATE TABLE official_industry_evidence(
     evidence_id TEXT PRIMARY KEY, code TEXT NOT NULL, disclosed_at TEXT NOT NULL,

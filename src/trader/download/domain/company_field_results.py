@@ -9,7 +9,6 @@ from typing import Literal
 
 from trader.download.domain.company_events import CompanySubject
 
-
 CompanyFieldName = Literal[
     "start_date", "end_date", "planned_pct", "completion_disclosed_at", "actual_pct", "repurchase_purpose",
     "contract_amount", "annual_revenue", "revenue_report_date", "revenue_disclosed_at", "contract_revenue_pct",

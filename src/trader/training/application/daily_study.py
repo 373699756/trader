@@ -15,7 +15,9 @@ from trader.training.application.research_commands import DailyStudyCommand, Kro
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.baseline_training import BaselineTraining
 from trader.training.domain.evaluation.history_qualification import (
-    AggregateHistoryQualification, HistoryDayQualification, HistoryQualification,
+    AggregateHistoryQualification,
+    HistoryDayQualification,
+    HistoryQualification,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
@@ -25,8 +27,14 @@ from trader.training.domain.evaluation.study_inputs import HEAT_GROUPS, StudyDay
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics, MeasureCandidate
 from trader.training.domain.evaluation.study_run import StudyInputCoverage, StudyRun
 from trader.training.domain.evaluation.study_schedule import (
-    CALIBRATIONS, CORE_FACTORS, INTERACTION_FACTORS, RollingStudySplits, StudyCandidate, StudyEvaluationDates,
-    StudySplit, StudyWorkspaceBytes,
+    CALIBRATIONS,
+    CORE_FACTORS,
+    INTERACTION_FACTORS,
+    RollingStudySplits,
+    StudyCandidate,
+    StudyEvaluationDates,
+    StudySplit,
+    StudyWorkspaceBytes,
 )
 from trader.training.domain.evaluation.study_selection import HeatDay, ObserveHeat
 

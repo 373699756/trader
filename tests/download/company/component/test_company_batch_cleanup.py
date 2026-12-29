@@ -2,19 +2,20 @@
 
 import gzip
 import hashlib
+import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-import sqlite3
 
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles
+from tests.helpers.download.company_resources import SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
 from trader.download.domain.company_evidence import CompanySyncConfiguration, DisclosurePage, DisclosurePartition
 from trader.infra.serialization import sealing
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles, SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
 
 NOW = fixtures.NOW
 _CASE = "本公司收到证监会立案告知书〔2026〕调查1号，决定立案。"

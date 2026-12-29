@@ -6,16 +6,22 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
 from trader.recommendation.domain.candidate.filters import (
     ApplyFilters,
     BoardForCode,
     FilterTier,
+)
+from trader.recommendation.domain.candidate.filters import (
     HardFilter as _HardFilter,
+)
+from trader.recommendation.domain.candidate.filters import (
     LevelOneFilterRules as _LevelOneFilterRules,
+)
+from trader.recommendation.domain.candidate.filters import (
     LevelTwoFilterRules as _LevelTwoFilterRules,
 )
 from trader.recommendation.domain.market.models import Board
-from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
 
 
 def HardFilter(snapshot, now, *, max_age_seconds, policy=None):

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, QuoteSessionTimes
 from datetime import datetime
 from itertools import count
 from zoneinfo import ZoneInfo
+
 from trader.recommendation.application.long_runtime import LongRuntime, LongRuntimeDependencies
-from trader.recommendation.application.ports.market_data import LongQuoteReaderPort, TargetedQuotes
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.application.ports.market_data import LongQuoteReaderPort, TargetedQuotes
+from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, QuoteSessionTimes
 from trader.recommendation.domain.publication.long_groups import LongGroupDefinition, LongWatchItemDefinition
 from trader.recommendation.domain.publication.preview import PreviewContext
 

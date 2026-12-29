@@ -8,7 +8,6 @@ from pathlib import Path
 from scripts.engineering.skills.contracts import CaseResult
 
 
-
 def ExitCode(results: tuple[CaseResult, ...]) -> int:
     if not results or any(result.status == "unverified" for result in results):
         return 2

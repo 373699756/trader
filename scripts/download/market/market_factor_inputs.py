@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -15,12 +13,12 @@ from zoneinfo import ZoneInfo
 from trader.download.infra.current_industry_publication import CurrentIndustryCache
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, HistoryContext
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
 from trader.recommendation.application.ports.loaded_profile import ModelScoringPort
+from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, HistoryContext
 from trader.recommendation.domain.market.industry import QuoteWithIndustry
 from trader.recommendation.domain.market.models import FeatureSnapshot, ModelIndustryReference
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
@@ -32,6 +30,7 @@ from trader.recommendation.infra.market_data.published_references import Publish
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
 from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
 from trader.training.infra.training_settings import LoadD25TrainingSettings

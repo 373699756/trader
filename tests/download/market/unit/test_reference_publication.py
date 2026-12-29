@@ -1,7 +1,5 @@
 """Only a validated reference from the same Shanghai date supplies a cached calendar."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -9,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.prepare_reference import ReferenceCalendarProgress, ReferenceDatabaseIncompatibleError
 from trader.download.domain.history_reference import HistoryStEvidence

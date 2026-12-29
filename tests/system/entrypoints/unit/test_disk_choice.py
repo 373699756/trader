@@ -11,8 +11,8 @@ import pytest
 from trader import bootstrap
 from trader.entrypoints import cli, server
 from trader.infra import disk_probe, disk_runtime
-from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.disk_types import DiskLocation, DiskProfile
+from trader.infra.settings import LoadRuntimeSettings
 
 ROOT = Path(__file__).resolve().parents[4]
 

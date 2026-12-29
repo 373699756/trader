@@ -12,10 +12,10 @@ from trader.recommendation.application.pipeline.candidate_pool.candidate_builder
     SCORED_STRATEGIES,
     CandidatePlanningContext,
     CandidatePlanSet,
+    FindModelEligibleCodes,
+    MaximumCandidateQuoteAgeSeconds,
     RequiredCandidateHistorySessions,
     RequiresProfileHistoryWindow,
-    MaximumCandidateQuoteAgeSeconds,
-    FindModelEligibleCodes,
 )
 from trader.recommendation.application.pipeline.dynamic_filter.dynamic_hard_filter import QualifyCandidateInputs
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (

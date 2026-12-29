@@ -24,10 +24,17 @@ from trader.recommendation.application.pipeline.freeze_publish.draft_index impor
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.history_views import HistoryReadViews
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
-    FreezeQuerySources, OutcomeTierSummary, TargetOutcomeView, UnifiedFreezeQueries,
+    FreezeQuerySources,
+    OutcomeTierSummary,
+    TargetOutcomeView,
+    UnifiedFreezeQueries,
 )
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-from trader.recommendation.domain.outcomes.models import OutcomeTarget, TomorrowCloseEvidence, TomorrowRecommendationOutcome
+from trader.recommendation.domain.outcomes.models import (
+    OutcomeTarget,
+    TomorrowCloseEvidence,
+    TomorrowRecommendationOutcome,
+)
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord

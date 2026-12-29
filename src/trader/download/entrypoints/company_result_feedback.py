@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from trader.download.application.company_round_progress import CompanyRequestProgress
 from trader.download.application.progress_message import (
-    ProgressField, ProgressLevel, ProgressMessage, ProgressState, ProgressTask,
+    ProgressField,
+    ProgressLevel,
+    ProgressMessage,
+    ProgressState,
+    ProgressTask,
 )
 from trader.download.application.sync_data import SyncResult
 from trader.download.domain.company_sync import (

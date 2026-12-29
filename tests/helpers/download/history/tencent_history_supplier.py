@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 import json
 from datetime import date, timedelta
+
 from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqSupplier

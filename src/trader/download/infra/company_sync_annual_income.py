@@ -10,9 +10,16 @@ from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequ
 from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanySourceFailure
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_sync import (
-    CompanyAnnualIncomeDownloadProgress, CompanyDownloadIssue, CompanyDownloadOperation, CompanySourceDownloadProgress,
-    CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundScope, CompanySyncStepResult,
+    CompanyAnnualIncomeDownloadProgress,
+    CompanyDownloadIssue,
+    CompanyDownloadOperation,
+    CompanySourceDownloadProgress,
+    CompanySyncFamily,
     CompanySyncInterrupted,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncRoundScope,
+    CompanySyncStepResult,
 )
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs

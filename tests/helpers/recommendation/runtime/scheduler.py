@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 import threading
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime
+
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.infra.workers import BoundedExecutor

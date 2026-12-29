@@ -1,10 +1,11 @@
 """Same-source Tencent updates retain real raw facts without fabricating history."""
 
 from dataclasses import replace
+
 import pytest
 
-from tests.helpers.download.qfq import DAYS
 from tests.helpers.download.history.qfq_windows import QfqUpdater, Supplier
+from tests.helpers.download.qfq import DAYS
 from trader.download.application.update_qfq import _DownloadJob
 from trader.download.domain.history_price_qualification import RetainTencentRawFacts
 from trader.download.domain.published_history import PublishedHistoryWindow

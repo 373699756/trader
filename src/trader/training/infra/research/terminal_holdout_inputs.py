@@ -10,25 +10,35 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from datetime import date
 from pathlib import Path
+from typing import cast
 
 from trader.infra.atomic_files.json import SyncDirectory
-from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.regular_file import OpenRegularFile, ReadRegularFile, RegularFileStream
+from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.parser import Boolean, Integer, Number, RequireExactKeys, RequireMapping, Text
-from trader.training.application.terminal_holdout_execution import ResearchCancelledError, TerminalHoldoutAlreadyOpenedError, TerminalPreparedInputsPort
-from trader.training.domain.evaluation.terminal_inputs import (
-    EstimateTerminalWorkingSet, TerminalHoldoutEvidence, TerminalHoldoutPartition, TerminalInputFootprint,
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.application.terminal_holdout_execution import (
+    ResearchCancelledError,
+    TerminalHoldoutAlreadyOpenedError,
+    TerminalPreparedInputsPort,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash, ResearchRowsHash
 from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
 from trader.training.domain.evaluation.terminal_holdout import (
-    TerminalDecision, TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy, ValidateTerminalRow,
+    TerminalDecision,
+    TerminalHoldoutParentState,
+    TerminalHoldoutRow,
+    TerminalStrategy,
+    ValidateTerminalRow,
 )
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.infra.research.selection_evidence import DecodeProductionEvidence
+from trader.training.domain.evaluation.terminal_inputs import (
+    EstimateTerminalWorkingSet,
+    TerminalHoldoutEvidence,
+    TerminalHoldoutPartition,
+    TerminalInputFootprint,
+)
 from trader.training.infra.research.registration_codec import DecodeResearchPredictionTarget, DecodeStateRegistration
-from typing import cast
-
+from trader.training.infra.research.selection_evidence import DecodeProductionEvidence
 
 _MAX_OPENINGS = 256
 _PartitionDates = tuple[tuple[TerminalStrategy, tuple[date, ...]], ...]

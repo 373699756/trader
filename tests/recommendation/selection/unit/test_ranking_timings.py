@@ -5,15 +5,23 @@ from itertools import count
 
 import pytest
 
-from tests.helpers.recommendation.runtime.recommendation_boundaries import BuildRecommendationFeatures, BuildRuntimePolicy
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input
+from tests.helpers.recommendation.runtime.recommendation_boundaries import (
+    BuildRecommendationFeatures,
+    BuildRuntimePolicy,
+)
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
-    ScoreFeatureEvidence,
     ScoredSelectionIdentity,
     ScoredSelectionOptions,
+    ScoreFeatureEvidence,
 )
-from trader.recommendation.application.pipeline.dynamic_standardize.dynamic_feature_builder import ScoredSelectionNotReadyError
-from trader.recommendation.application.pipeline.final_selection.freeze_projection import BuildScoredLocal, ScoredProjectionInputs
+from trader.recommendation.application.pipeline.dynamic_standardize.dynamic_feature_builder import (
+    ScoredSelectionNotReadyError,
+)
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
+    BuildScoredLocal,
+    ScoredProjectionInputs,
+)
 from trader.recommendation.application.pipeline.final_selection.grouped_ranking import RankingSelectionService
 from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.domain.evidence.pipeline import PipelineStage

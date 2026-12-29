@@ -8,13 +8,13 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts.training.resources import memory
-from trader.training.infra import training_contract
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.training.application.resources import TrainingProfileThreads
-from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectationReader
+from trader.training.infra import training_contract
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectationReader
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
 from trader.training.infra.training_settings import LoadD25TrainingSettings

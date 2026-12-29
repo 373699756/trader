@@ -1,66 +1,46 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import sqlite3
-
 from dataclasses import replace
-
 from datetime import date, datetime, timedelta
-
 from pathlib import Path
-
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.download.history_fixtures import RunHistoryFixture
-from tests.helpers.download.history.history_supplier_router import Baseline, Prices, BuildHistoryRouter
-
-from trader.bootstrap import ExecuteHistorySync
-from trader.download.infra.history_supplier_router import HistorySupplierRouter
-from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockSourceVersions
-from trader.download.domain.security_master import ListedSecurity
-
-from trader.download.domain.history_price_qualification import QualifyPriceOverlap
-
-
-from trader.download.domain.history_sync import HistorySyncProgress
-from trader.download.domain.history_control import HistorySnapshot
-from trader.download.domain.history_revision import HistoryRevision
-
-
-from trader.download.application.download_history import DownloadHistoryUseCase
-from trader.download.infra import history_sync_io as history_sync_module
-
-from trader.download.infra.history_control_index import HistoryControlIndex
-
-from trader.download.infra.history_download_index import HistoryDownloadIndex
-
-from trader.download.infra.history_prices import HistoryPricePartition, HistoryPriceWriteSession
-from trader.download.infra.history_direct_prices import HistoryDirectPrices
-from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
-
-from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-
-from trader.download.infra.history_write_tuning import HistoryWriteTuning
-
-from trader.infra.sqlite_codec import EncodeDate
-
-from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteSession, SQLiteTransaction
-
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
-
+from tests.helpers.download.history.history_supplier_router import Baseline, BuildHistoryRouter, Prices
 from tests.helpers.download.history.infra.history_sync import (
-    FakeSupplier,
     NOW,
-    ProgressRecorder,
-    EligibilitySupplier,
-    BuildHistoryConfiguration,
     BuildCodeDownload,
+    BuildHistoryConfiguration,
+    EligibilitySupplier,
+    FakeSupplier,
+    ProgressRecorder,
     ReadHistorySnapshot,
 )
+from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.bootstrap import ExecuteHistorySync
+from trader.download.application.download_history import DownloadHistoryUseCase
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockSourceVersions
+from trader.download.domain.history_control import HistorySnapshot
+from trader.download.domain.history_price_qualification import QualifyPriceOverlap
+from trader.download.domain.history_revision import HistoryRevision
+from trader.download.domain.history_sync import HistorySyncProgress
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.infra import history_sync_io as history_sync_module
+from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.infra.history_direct_prices import HistoryDirectPrices
+from trader.download.infra.history_download_index import HistoryDownloadIndex
+from trader.download.infra.history_prices import HistoryPricePartition, HistoryPriceWriteSession
+from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
+from trader.download.infra.history_supplier_router import HistorySupplierRouter
+from trader.download.infra.history_write_tuning import HistoryWriteTuning
+from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.infra.sqlite_codec import EncodeDate
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteSession, SQLiteTransaction
 
 
 @pytest.mark.parametrize("status", ("qfq_missing", "unadjusted_missing", "tencent_inferred_suspended"))

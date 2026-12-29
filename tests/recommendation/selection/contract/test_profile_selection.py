@@ -16,9 +16,9 @@ from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.entrypoints.cli import BuildParser as CliParser
 from trader.entrypoints.cli import Main as CliMain
 from trader.entrypoints.server import BuildParser as ServerParser
+from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
-from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 from trader.training.entrypoints import commands, selected_training
 
 _SELECTIONS = tuple(group for size in range(1, 5) for group in combinations(SCORING_PROFILE_IDS, size))

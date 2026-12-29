@@ -19,11 +19,11 @@ import pytest
 
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
-from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_sync import HistorySyncConfiguration
 from trader.download.domain.prepared_reference import PreparedReference
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
 from trader.download.infra.current_industry_publication import CurrentIndustryCache
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
 from trader.download.infra.reference_index import SQLiteReferenceIndex

@@ -22,6 +22,7 @@ from trader.recommendation.domain.market.v5.features import (
     CalculatePriceVolumeStep,
     PriceVolumePoint,
 )
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.scoring.residualization import (
     TRAINED_HEAD_EXPOSURE_CONTRACT,
     CreateExposureContext,
@@ -34,17 +35,16 @@ from trader.training.application.training_progress import (
     TrainingSampleDiagnostics,
     TrainingSampleProgress,
 )
+from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import HistoryTrainingInputError, HistoryTrainingInputSnapshot
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
+from trader.training.infra.price_volume import ProjectSequencePoint
 from trader.training.infra.sample_index import (
     SQLiteTrainingSampleIndex,
     TrainingSample,
 )
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
-from trader.training.infra.price_volume import ProjectSequencePoint
 
 
 class TrainingHistorySourcePort(Protocol):

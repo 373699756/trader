@@ -10,7 +10,6 @@ from datetime import date
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
 from trader.download.domain.company_evidence import CompanyDocument
 
-
 _TITLE = r"(20[0-9]{2})年年度报告(?:摘要)?$"
 _COLUMN = (
     r"年(?:度)?(?:本年比上年增减|本期比上年同期增减)(?:[（(][%％][）)])?"

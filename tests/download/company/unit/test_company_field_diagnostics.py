@@ -4,8 +4,8 @@ import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from scripts.download.company.company_structured_field_audit import _typed_fields
 from scripts.download.company.company_field_audit import ProjectCompanyFieldAudit
+from scripts.download.company.company_structured_field_audit import _typed_fields
 
 
 def test_typed_holder_observation_keeps_missing_revision_explicit():

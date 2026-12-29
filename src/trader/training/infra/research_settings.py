@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from trader.infra.settings.parser import Integer, Number, ProfileMapping, ReadJsonObject, RequireExactKeys, RequireMapping
-from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS, SELECTION_COST_BPS
-from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings
+from trader.infra.settings.parser import (
+    Integer,
+    Number,
+    ProfileMapping,
+    ReadJsonObject,
+    RequireExactKeys,
+    RequireMapping,
+)
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostScenario
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings
+from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS, SELECTION_COST_BPS
 
 _ARMS = SELECTION_ABLATION_ARMS
 

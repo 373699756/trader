@@ -6,18 +6,29 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers.download.company.announcement_material import (
-    CommitAnnouncement, ISSUER_INVESTIGATION, OPTION_UNLOCK_NOTICE, OPTION_UNLOCK_TITLE, RunAnnouncementRound,
+    ISSUER_INVESTIGATION,
+    OPTION_UNLOCK_NOTICE,
+    OPTION_UNLOCK_TITLE,
+    CommitAnnouncement,
+    RunAnnouncementRound,
 )
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_sync import RunCompanySyncRound
-from trader.download.domain.company_evidence import (
-    BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyDocumentFailure, CompanyRatio, Disclosure,
-    DisclosurePage, DisclosurePartition, StructuredCompanyPage, StructuredCompanyQuery,
-)
 from trader.download.domain.company_events import CompanyDataState
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies,
+    CompanyDocumentExtraction,
+    CompanyDocumentFailure,
+    CompanyRatio,
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
 from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
 from trader.download.entrypoints.sync_progress import SyncProgress

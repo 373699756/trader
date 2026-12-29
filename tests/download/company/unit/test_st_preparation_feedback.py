@@ -7,12 +7,13 @@ import pytest
 
 from trader.download.application.progress_message import ProgressField, ProgressMessage, ProgressTask
 from trader.download.domain.history_sync import (
-    HistoryStCheckFailure, HistoryStCheckProgress, HistoryStEligibilitySummary,
+    HistoryStCheckFailure,
+    HistoryStCheckProgress,
+    HistoryStEligibilitySummary,
 )
 from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
-from trader.download.infra.terminal_progress import TerminalDownloadProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
-
+from trader.download.infra.terminal_progress import TerminalDownloadProgress
 
 _ST_TASK = ProgressTask("参考", "ST资格", "ST资格")
 

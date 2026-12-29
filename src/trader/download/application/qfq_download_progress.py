@@ -7,15 +7,25 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 
-from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressState
 from trader.download.application.progress_events import (
-    DownloadProgressPort, ProgressDetail, QfqNotice, QfqPendingSummary, QfqSummary,
+    DownloadProgressPort,
+    ProgressDetail,
+    QfqNotice,
+    QfqPendingSummary,
+    QfqSummary,
 )
+from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressState
 from trader.download.application.stock_download_progress import StockDownloadProgress
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.published_history import PublishedHistoryWindow
-from trader.download.domain.qfq_window import QfqPendingReason, QfqPriceReviewSummary, QfqUpdateResult, QfqWindowIncompleteError
+from trader.download.domain.qfq_window import (
+    QfqPendingReason,
+    QfqPriceReviewSummary,
+    QfqUpdateResult,
+    QfqWindowIncompleteError,
+)
+from trader.download.domain.security_master import ListedSecurity
+
 
 def QfqFailureCode(exc: Exception) -> str:
     message = str(exc)

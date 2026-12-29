@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -9,6 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.download.published_history import PublishHistoryFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.synthetic_history import FlatDailySide
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
@@ -19,9 +18,9 @@ from trader.download.domain.baostock_daily import (
     BaoStockIndustryInterval,
     BaoStockSourceVersions,
 )
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
+from trader.download.domain.security_master import ListedSecurity
 from trader.training.infra.research.historical_industry_evidence import AuditPublishedHistoricalIndustryFacts
 
 NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))

@@ -1,56 +1,36 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
-from dataclasses import replace
 import json
-
+from dataclasses import replace
 from datetime import date, timedelta
-
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.download.history_fixtures import RunHistoryFixture
-
-
-from tests.helpers.download.history.history_sync_progress import CompactProgressLog
-
-from tests.helpers.download.history.infra.history_sync import NOW
-
-
-from trader.download.domain.history_price_qualification import HISTORY_UNIVERSE_CONTRACT
-
-
-from trader.download.domain.history_sync import HistoryGapSummary, HistoryIndustryReadiness, HistorySyncProgress
-
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
-
-from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryCell, PublishedHistoryWindow
-
-from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
-
-from trader.download.infra.history_control_index import HistoryControlIndex
-
-
-from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
-
-from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-
-from trader.download.infra.history_supplier_router import FetchTencentHistoryWindow, HistorySupplierRouter
-
-from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
-
 from tests.helpers.download.history.history_supplier_router import (
     Baseline,
+    BuildCurrentUniverse,
+    BuildHistoryRouter,
+    HistoryObservationTime,
+    HistorySyncAfter,
+    PrepareHistoryReference,
     Prices,
     StSource,
-    HistoryObservationTime,
-    BuildCurrentUniverse,
-    PrepareHistoryReference,
-    BuildHistoryRouter,
-    HistorySyncAfter,
 )
+from tests.helpers.download.history.history_sync_progress import CompactProgressLog
+from tests.helpers.download.history.infra.history_sync import NOW
+from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.domain.history_price_qualification import HISTORY_UNIVERSE_CONTRACT
+from trader.download.domain.history_sync import HistoryGapSummary, HistoryIndustryReadiness, HistorySyncProgress
+from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryCell, PublishedHistoryWindow
+from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
+from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
+from trader.download.infra.history_supplier_router import FetchTencentHistoryWindow, HistorySupplierRouter
+from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
+from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 
 
 def test_history_context_uses_the_current_exchange_universe() -> None:
@@ -470,8 +450,8 @@ def test_unmarked_supplier_universe_shrink_still_fails_closed(tmp_path) -> None:
 
 
 def test_new_stock_short_history_and_existing_stock_both_use_tencent(tmp_path):
-    from trader.download.infra.history_download_index import HistoryDownloadIndex
     from trader.download.domain.history_download import PlanHistoryDownloadTasks
+    from trader.download.infra.history_download_index import HistoryDownloadIndex
 
     dates = tuple(date(2018, 1, 1) + timedelta(days=i) for i in range(2000))
     baseline, prices = Baseline(dates), Prices()

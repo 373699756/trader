@@ -6,10 +6,16 @@ from datetime import date
 import pytest
 
 from tests.helpers.training.research.baseline_training import (
-    BaselineModelIdentity, BaselineTrainingDocument, WriteBaselineTraining,
+    BaselineModelIdentity,
+    BaselineTrainingDocument,
+    WriteBaselineTraining,
 )
 from trader.infra.serialization.canonical import ContentHash
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets, ProfilePredictionTargets
+from trader.recommendation.domain.outcomes.prediction_target import (
+    PredictionTarget,
+    PredictionTargets,
+    ProfilePredictionTargets,
+)
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.infra.research.baseline_training import ReadBaselineTraining

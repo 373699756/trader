@@ -9,7 +9,6 @@ from typing import Generic, TypeVar
 
 from trader.infra.cache import BoundedLruCache
 from trader.infra.isolated_http import IsolatedHttpExecutor
-from trader.recommendation.infra.settings.models import LongWatchlist, StrategySettings
 from trader.infra.settings import RuntimeSettings
 from trader.infra.shutdown import ShutdownDeadline, ShutdownReport
 from trader.infra.workers import BoundedExecutor
@@ -17,9 +16,10 @@ from trader.recommendation.application.long_runtime import LongRuntime
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.application.ports.freeze_records import FreezeRecordPort
 from trader.recommendation.application.runtime.resource_orchestration import (
-    AuxiliaryRuntimeResource,
     ApplicationResources,
+    AuxiliaryRuntimeResource,
     StartApplicationResources,
     StopApplicationResources,
 )
@@ -30,10 +30,10 @@ from trader.recommendation.application.runtime.supervisor import RuntimeSupervis
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
 from trader.recommendation.infra.deepseek.cache import ReviewCache
-from trader.recommendation.infra.market_data.market_feature_service import MarketFeatureService
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
+from trader.recommendation.infra.market_data.market_feature_service import MarketFeatureService
 from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
-from trader.recommendation.application.ports.freeze_records import FreezeRecordPort
+from trader.recommendation.infra.settings.models import LongWatchlist, StrategySettings
 
 ResearchTraceT = TypeVar("ResearchTraceT")
 OutcomeEvidenceT = TypeVar("OutcomeEvidenceT")

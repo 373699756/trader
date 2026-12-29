@@ -28,8 +28,8 @@ from trader.download.domain.company_field_plan import (
     BuildCompanyFieldGaps,
     BuildCompanyFieldResults,
     CompanyFieldGap,
-    CompanyFieldMaterial,
     CompanyFieldIsAvailable,
+    CompanyFieldMaterial,
     CompanyFieldRecovery,
     PlanCompanyFieldRecovery,
 )

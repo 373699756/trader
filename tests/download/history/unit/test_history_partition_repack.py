@@ -1,10 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import json
 from datetime import date, datetime
 from pathlib import Path
@@ -16,10 +11,13 @@ import pytest
 import trader.download.infra.history_partition_repack as repack_module
 import trader.training.infra.history.history_training_due as due_module
 import trader.training.infra.history.repack_training_evidence as training_evidence_module
-from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
 from tests.helpers.download.history.price_partition import PartitionPriceSide
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.history_training_due import D25PublicationFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.domain.baostock_daily import BaoStockDailyCell
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import (
     HistoryCalendarIdentity,
     HistorySecurityIdentity,
@@ -29,6 +27,7 @@ from trader.download.domain.history_control import (
 )
 from trader.download.domain.history_reference import HistoryReferenceSnapshot, HistoryStEvidence
 from trader.download.domain.history_revision import HistoryRevision
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_partition_repack import (
     HistoryPartitionRepackCoordinator,
@@ -41,17 +40,16 @@ from trader.download.infra.history_partition_repack_state import (
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.engine import ProfileTrainingRequest, RunRepackProfileTraining
 from trader.training.infra.history.history_training_due import EvaluateHistoryTrainingDue, HistoryTrainingDueQuery
-from tests.helpers.training.history_training_due import D25PublicationFixture
 from trader.training.infra.history.repack_training_evidence import (
     ReadD25TrainingMemoryEvidence,
     TrainingRepackEvidenceError,
     VerifyHistoryRepackTraining,
 )
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-from trader.training.infra.engine import ProfileTrainingRequest, RunRepackProfileTraining
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 NOW = datetime(2026, 9, 12, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))

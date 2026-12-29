@@ -1,15 +1,20 @@
 """Use unchanged selection stages to account for every eligible security exactly once."""
 
+import json
 from dataclasses import replace
 from datetime import date
-import json
 
 import pytest
 
 from scripts.training.models.tomorrow_failure_analysis import FailureStudy
 from scripts.training.models.tomorrow_rank_metrics import AdmitStudyDay, RankAdmission
 from trader.recommendation.domain.market.models import Board
-from trader.training.domain.evaluation.study_selection import SelectStudySeats, StudyForecast, StudyRealization, StudySignal
+from trader.training.domain.evaluation.study_selection import (
+    SelectStudySeats,
+    StudyForecast,
+    StudyRealization,
+    StudySignal,
+)
 
 
 def test_failure_analysis_keeps_the_admission_order_and_missing_denominators() -> None:

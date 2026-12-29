@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
-from decimal import Decimal, ROUND_HALF_UP
 import re
+from datetime import date, datetime, time
+from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers

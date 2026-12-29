@@ -13,7 +13,11 @@ from scripts.training.commands import BuildCommands
 from scripts.training.jobs.training_performance import BuildTrainingBenchmarkCommands, SummarizeTrainingBenchmark
 from scripts.training.options import TrainingOptions
 from scripts.training.resources.execution_selection import ComputationCandidate, FanoutCandidate
-from tests.helpers.training.scripts.training_execution_performance import BuildBenchmarkResults, BenchmarkSummary, RequireBenchmarkMapping
+from tests.helpers.training.scripts.training_execution_performance import (
+    BenchmarkSummary,
+    BuildBenchmarkResults,
+    RequireBenchmarkMapping,
+)
 
 
 def _parse(tmp_path: Path, action: str, arguments: tuple[str, ...] = ()) -> TrainingOptions:

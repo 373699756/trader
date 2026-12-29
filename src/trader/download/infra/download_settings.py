@@ -8,8 +8,8 @@ from trader.download.domain.company_evidence import CompanyDocumentLimits, Compa
 from trader.download.domain.current_industry import IndustryRefreshSchedule
 from trader.download.domain.download_failure import DownloadFailureConfiguration
 from trader.download.domain.history_sync import HistorySyncConfiguration, HistoryWriteBatchPolicy
-from trader.download.domain.qfq_window import QfqWindowConfiguration
 from trader.download.domain.price_review import PriceReviewConfiguration
+from trader.download.domain.qfq_window import QfqWindowConfiguration
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.settings.parser import (
     ConfigurationError,

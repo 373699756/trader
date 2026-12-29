@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import os
 import time
@@ -14,13 +12,13 @@ from threading import Event
 import numpy as np
 from threadpoolctl import threadpool_info
 
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
-from trader.training.infra.resource_settings import LoadTrainingResourceSettings
-from trader.infra.settings import LoadRuntimeSettings
-from trader.infra.disk_probe import DiskProbe
-from trader.training.infra.cpu_admission import AvailableTrainingCpus, TrainingCpuBudget
-
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport
+from trader.infra.disk_probe import DiskProbe
+from trader.infra.settings import LoadRuntimeSettings
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+from trader.training.infra.cpu_admission import AvailableTrainingCpus, TrainingCpuBudget
+from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
 
 def _native_limits() -> tuple[tuple[str, str, int], ...]:

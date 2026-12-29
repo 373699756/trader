@@ -34,7 +34,6 @@ from trader.recommendation.domain.publication.models import (
 )
 from trader.recommendation.domain.publication.score_ledger import ScoreAdjustmentItem
 from trader.recommendation.domain.risk.rules import DeduplicateRiskFacts, DeriveLocalRiskFacts
-from trader.recommendation.domain.selection.ranking import CORE_FIELDS
 from trader.recommendation.domain.scoring.company import (
     AssessCompanyAdjustments,
     BuildScoreLedger,
@@ -51,6 +50,7 @@ from trader.recommendation.domain.scoring.scoring import (
     ProjectBoardPolicy,
     ScoreBoardStrategy,
 )
+from trader.recommendation.domain.selection.ranking import CORE_FIELDS
 
 _SUPPORTED_BOARDS = (Board.MAIN, Board.CHINEXT, Board.STAR)
 STRATEGY_HISTORY_FAILURES = HISTORY_INPUT_FAILURES | {"strategy_history_insufficient"}

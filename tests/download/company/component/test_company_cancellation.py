@@ -6,11 +6,10 @@ import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company.company_sources import Session
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles, CompanyResearchFixture
+from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles
+from tests.helpers.download.company_resources import CompanyResearchFixture
 from tests.helpers.download.company_resources import EastmoneyCompanySourceFixture as EastmoneyCompanySource
 from trader.download.domain.company_sync import CompanySourceCancelled
-
-
 
 
 def test_cancellation_before_initialization_does_not_create_database(tmp_path):

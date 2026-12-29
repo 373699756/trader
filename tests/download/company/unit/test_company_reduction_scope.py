@@ -6,14 +6,19 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.download.company.company_qualified_reduction import BODY, DIRECTOR, HOLDER, STATEMENT, QualifiedReductionDocument
+from tests.helpers.download.company.company_qualified_reduction import (
+    BODY,
+    DIRECTOR,
+    HOLDER,
+    STATEMENT,
+    QualifiedReductionDocument,
+)
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from trader.download.domain.company_event_extraction import ExtractCompanyEvents, ExtractCompanyFieldEvidence
-from trader.download.domain.company_evidence import CompanyDocument
 from trader.download.domain.company_events import CompanyEventStatus, CompanySubject, ReductionPlan
+from trader.download.domain.company_evidence import CompanyDocument
 from trader.download.domain.company_reduction_scope import ExtractCompanyQualifiedReduction
-
 
 _JUDICIAL_TITLE = "关于控股股东被动减持股份的提示性公告"
 _JUDICIAL = (

@@ -6,20 +6,30 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, SQLiteCompanyEvidenceReaderFixture, SQLiteCompanyFactsIndexFixture
+from tests.helpers.download.company_resources import (
+    CompanyDocumentFilesFixture,
+    SQLiteCompanyEvidenceReaderFixture,
+    SQLiteCompanyFactsIndexFixture,
+)
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from trader.download.domain.company_event_extraction import ExtractCompanyLinkCandidate
 from trader.download.domain.company_events import CompanyEventStatus, CompanyPositiveStatus, CompanySubject
-from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput, CompanyFinancial, CompanyRatio, DisclosurePage, DisclosurePartition
+from trader.download.domain.company_evidence import (
+    CompanyDocument,
+    CompanyEvidenceInput,
+    CompanyFinancial,
+    CompanyRatio,
+    DisclosurePage,
+    DisclosurePartition,
+)
 from trader.download.domain.company_facts import CompileCompanyFacts
 from trader.download.infra import company_facts_index, company_field_publication
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
-from trader.download.infra.company_field_publication import PrepareCompanyFieldResults, CompanyFieldProofRulesHash
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
-
 
 _AT = fixtures.NOW
 _DETAIL = "本公告仅说明本次事项的实际执行情况。相关安排已经正式披露，公司将根据实际执行情况及时披露后续进度。"

@@ -6,17 +6,17 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from scripts.download.company import company_document_download_audit as audit
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company.company_field_recovery import CommitCompanyDocument
+from tests.helpers.download.company_resources import CompanyDocumentFilesFixture
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.http_contracts import HttpResponse, HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
-from trader.infra.sqlite_connection import SQLiteSession
 from trader.infra.process_lock import ProcessLock, ProcessLockError
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture
+from trader.infra.sqlite_connection import SQLiteSession
 
 _TEXT = (
     "证券代码：600001\n本公司控股股东拟减持股份，占公司总股本的比例为2%。\n"

@@ -10,9 +10,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FEATURE_NAMES, TOMORROW_SEQUENCE_FEATURE_NAMES
+from trader.recommendation.domain.market.tomorrow_probability import (
+    TOMORROW_FEATURE_NAMES,
+    TOMORROW_SEQUENCE_FEATURE_NAMES,
+)
 from trader.training.infra.sample_index import TrainingSampleMatrix
-from trader.training.infra.tcn.binary_fitting import FittedBinaryTcn, FitBinaryTcn
+from trader.training.infra.tcn.binary_fitting import FitBinaryTcn, FittedBinaryTcn
 from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
 from trader.training.infra.tcn.tensors import TcnTensor
 

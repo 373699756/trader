@@ -3,18 +3,15 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from scripts.core.reporting import EmitReport
-from scripts.core.reporting import SummarizeLatencyMs
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport, SummarizeLatencyMs
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 PROJECT_ROOT = TOOL_ROOT
 
@@ -100,9 +97,9 @@ def _collect(codes: tuple[str, ...], args: argparse.Namespace) -> dict[str, obje
 
 
 def _audit_transport(args: argparse.Namespace, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
+    from scripts.download.market.market_factor_inputs import ReadReferences
     from trader.bootstrap import BuildHttpExecutor, BuildPerformanceExecutor, OpenExternalHttp
     from trader.infra.settings import LoadRuntimeSettings
-    from scripts.download.market.market_factor_inputs import ReadReferences
 
     settings = LoadRuntimeSettings(args.runtime_config)
     references = ReadReferences(settings.data_paths.reference, datetime.now(_SHANGHAI), sqlite_policy=sqlite_policy)

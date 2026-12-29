@@ -1,7 +1,5 @@
 """Every download filters current and historical ST before business requests."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -9,13 +7,14 @@ from threading import enumerate as enumerate_threads
 
 import pytest
 
-from tests.helpers.download.qfq import QfqWindowFixture
-from tests.helpers.download.history.infra.history_sync import NOW
+from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from tests.helpers.download.history.history_supplier_router import Baseline, BuildCurrentUniverse
+from tests.helpers.download.history.infra.history_sync import NOW
+from tests.helpers.download.qfq import QfqWindowFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader import bootstrap
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.download.domain.history_reference import HistoryStEvidence
-from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.tencent_qfq_supplier import TencentQfqSupplier
 from trader.infra.http_contracts import HttpError

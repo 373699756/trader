@@ -24,7 +24,6 @@ from lightgbm import Booster
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CacheIdentity, CachePolicy, CacheStats
 from trader.infra.serialization.canonical import ContentHash
-from trader.recommendation.infra.settings.models import StrategySettings
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import CandidatePlanningContext
 from trader.recommendation.application.pipeline.candidate_pool.candidate_pipeline import ExecuteCandidatePipeline
 from trader.recommendation.application.pipeline.data_source.input_identity import InputVersionClock
@@ -34,27 +33,37 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     ScoredProjectionInputs,
 )
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-from trader.recommendation.application.pipeline.stage_output import StageOutput
 from trader.recommendation.application.pipeline.quality_check.input_quality_service import (
     PrepareNativeQualityBatch,
     QualityScoringBatch,
 )
-from trader.recommendation.application.ports.loaded_profile import IndustryPredictionPort, ModelComputationStatus, ModelScoringContext
+from trader.recommendation.application.pipeline.stage_output import StageOutput
+from trader.recommendation.application.ports.loaded_profile import (
+    IndustryPredictionPort,
+    ModelComputationStatus,
+    ModelScoringContext,
+)
 from trader.recommendation.application.ports.scoring import D25NativeInput, ScoredNativeInput, TomorrowNativeInput
-from trader.recommendation.domain.evidence.pipeline import PipelineStage, PipelineStageSnapshot, SourceHealth, SourceHealthState
+from trader.recommendation.domain.evidence.pipeline import (
+    PipelineStage,
+    PipelineStageSnapshot,
+    SourceHealth,
+    SourceHealthState,
+)
 from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.publication.freeze_identity import FreezeOverlay
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.normalization.features import FeatureBuilder
+from trader.recommendation.infra.performance.candidate_selection import SCORING_CANDIDATES
 from trader.recommendation.infra.performance.cpu_trace import PerformanceCpuTrace
 from trader.recommendation.infra.performance.fixtures import BuildPerformanceHistory
+from trader.recommendation.infra.performance.industry_prediction import ParallelIndustryPrediction
 from trader.recommendation.infra.performance.model_workload import PerformanceProfileWorkload
 from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
 from trader.recommendation.infra.performance.raw_factor_reuse import RAW_FACTOR_REUSE_CANDIDATE, RawFactorReuseBuilder
 from trader.recommendation.infra.performance.scoring_inputs_reuse import ScoringInputsReuse
-from trader.recommendation.infra.performance.candidate_selection import SCORING_CANDIDATES
-from trader.recommendation.infra.performance.industry_prediction import ParallelIndustryPrediction
+from trader.recommendation.infra.settings.models import StrategySettings
 
 _T = TypeVar("_T")
 _SCENARIOS = ("unchanged", "observation_time", "delivery_time", "quote_time", "one_price", "all_prices", "stale")

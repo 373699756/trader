@@ -1,7 +1,4 @@
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from dataclasses import asdict, replace
 from datetime import date, timedelta
 from importlib.util import find_spec
@@ -9,6 +6,9 @@ from importlib.util import find_spec
 import numpy as np
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.tcn.configuration import (
     DecodeTcnConfiguration,
@@ -17,7 +17,6 @@ from trader.training.infra.tcn.configuration import (
 )
 from trader.training.infra.tcn.settings import TcnArchitecture
 from trader.training.infra.tcn.tensors import DecodeTcnNetwork
-from tests.helpers.training.configuration import TcnFittingParametersFixture
 
 
 def TcnFittingParameters(minimum_industry_training_rows=5000, **changes):
@@ -134,9 +133,9 @@ def test_fitting_parameters_invalidate_models_but_only_fit_window_invalidates_sa
     from tests.helpers.training.synthetic_history import ROOT, BuildTrainingHistory
     from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
     from trader.recommendation.domain.publication.models import Strategy
+    from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
     from trader.training.infra.engine import ProfileTrainingRequest, _sample_cache_for
     from trader.training.infra.training_contract import BuildTrainingContractHash
-    from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
     from trader.training.infra.training_settings import LoadD25TrainingSettings
 
     profile = V5_D25_PROFILE

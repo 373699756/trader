@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from trader.recommendation.application.ports.loaded_profile import ModelInput
-from trader.training.infra.d25.model_fields import ParseD25ModelNumber, ParseD25ModelFields, ParseD25ModelVector
+from trader.training.infra.d25.model_fields import ParseD25ModelFields, ParseD25ModelNumber, ParseD25ModelVector
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 
 ALGORITHM = "l2_logistic"

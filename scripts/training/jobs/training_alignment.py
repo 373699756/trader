@@ -17,19 +17,27 @@ from zoneinfo import ZoneInfo
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport
-from scripts.training.jobs.history_inputs import InspectHistoryInputs, PublishedInputSignature, RequireHistoryCopyReference
+from scripts.training.jobs.history_inputs import (
+    InspectHistoryInputs,
+    PublishedInputSignature,
+    RequireHistoryCopyReference,
+)
 from scripts.training.jobs.workload_measurement import MeasureSamplePreparation, MeasureTrainingRun, PeakProcessRssBytes
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.resources.execution_selection import (
-    COMPUTATION_CANDIDATES, ComputationCandidate,
-    CpuCandidate, ExecutionCandidate, ExecutionComponent, FanoutCandidate, ParseExecutionComponents,
+    COMPUTATION_CANDIDATES,
+    ComputationCandidate,
+    CpuCandidate,
+    ExecutionCandidate,
+    ExecutionComponent,
+    FanoutCandidate,
+    ParseExecutionComponents,
 )
 
 if TYPE_CHECKING:
     from scripts.training.resources.execution_candidates import TrainingExecutionExperiment
+    from scripts.training.resources.scheduling_candidates import SchedulingCandidate, SchedulingExperiment
     from scripts.training.samples.computation_candidates import ComputationCandidateCounts
-    from scripts.training.resources.scheduling_candidates import SchedulingCandidate
-    from scripts.training.resources.scheduling_candidates import SchedulingExperiment
     from trader.download.domain.current_industry import CurrentIndustrySnapshot
     from trader.infra.settings import RuntimeSettings
     from trader.infra.sqlite_policy import SQLiteIoPolicy
@@ -70,7 +78,6 @@ def _probe(
     # Load diagnostic types only after main selects the measured product checkout.
     from scripts.training.jobs.training_performance import TrainingReuseFailures
     from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
-
     from trader.bootstrap import ReadIndustrySnapshot
     from trader.infra.settings import LoadRuntimeSettings
     from trader.infra.settings.data_paths import DataPaths
@@ -114,9 +121,11 @@ def _probe(
     if scheduling_candidate != "baseline":
         if scheduling_evidence is None:
             raise ValueError("training_scheduling_requires_measured_evidence")
-        from scripts.training.resources.scheduling_candidates import LoadSchedulingEvidence
-        from scripts.training.resources.scheduling_candidates import ProjectSchedulingExperiment
-        from scripts.training.resources.scheduling_candidates import UseSchedulingCandidate
+        from scripts.training.resources.scheduling_candidates import (
+            LoadSchedulingEvidence,
+            ProjectSchedulingExperiment,
+            UseSchedulingCandidate,
+        )
         from trader.infra.disk_probe import DiskProbe
 
         medium = runtime.disk_medium or DiskProbe().inspect(runtime.data_paths.root).kind
@@ -134,8 +143,7 @@ def _probe(
     computation_scope: AbstractContextManager[ComputationCandidateCounts | None] = nullcontext(None)
     computation_report: dict[str, object] = {"name": "baseline", "production_enabled": False, "performance_evidence": False}
     if computation_candidate != "baseline":
-        from scripts.training.samples.computation_candidates import ProjectComputationCandidate
-        from scripts.training.samples.computation_candidates import UseComputationCandidate
+        from scripts.training.samples.computation_candidates import ProjectComputationCandidate, UseComputationCandidate
 
         computation_scope = UseComputationCandidate(computation_candidate)
     execution_scope: AbstractContextManager[TrainingExecutionExperiment | None] = nullcontext(None)
@@ -143,7 +151,10 @@ def _probe(
     if execution_candidate != "baseline" or cpu_candidate != "baseline" or fanout_candidate != "baseline" or execution_components:
         if not (runtime.project_root / "src/trader/training/infra/execution_options.py").is_file():
             raise ValueError("training_execution_candidate_unsupported_checkout")
-        from scripts.training.resources.execution_candidates import ProjectTrainingExecutionExperiment, UseTrainingExecutionCandidate
+        from scripts.training.resources.execution_candidates import (
+            ProjectTrainingExecutionExperiment,
+            UseTrainingExecutionCandidate,
+        )
 
         execution_scope = UseTrainingExecutionCandidate(
             execution_candidate, cpu_candidate, components=execution_components, fanout=fanout_candidate,
@@ -267,8 +278,10 @@ def _sample_reuse(
     transfer: Literal["copy", "hardlink"] = "copy",
     measure_sample_components: bool = False,
 ) -> dict[str, object]:
-    from scripts.training.jobs.training_performance import TrainingSamplePreparationFailures
-    from scripts.training.jobs.training_performance import TrainingSampleReuseFailures
+    from scripts.training.jobs.training_performance import (
+        TrainingSamplePreparationFailures,
+        TrainingSampleReuseFailures,
+    )
 
     selected = tuple(profile for profile in profiles if profile != "v1")
     result: dict[str, object] = {

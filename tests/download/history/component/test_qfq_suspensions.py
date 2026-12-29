@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from tests.helpers.download.history.qfq_windows import PlainFeedback, QfqUpdater, SHANGHAI, Supplier
+from tests.helpers.download.history.qfq_windows import SHANGHAI, PlainFeedback, QfqUpdater, Supplier
 from tests.helpers.download.qfq import DAYS
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.domain.qfq_window import QfqPendingReason

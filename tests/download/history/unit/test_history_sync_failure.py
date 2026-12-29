@@ -3,8 +3,8 @@
 import sqlite3
 
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
-from trader.infra.sqlite_connection import OpenSQLiteConnection
 from trader.infra.http_contracts import HttpStatusError
+from trader.infra.sqlite_connection import OpenSQLiteConnection
 
 
 def test_sqlite_failure_detail_keeps_safe_error_name_without_message() -> None:

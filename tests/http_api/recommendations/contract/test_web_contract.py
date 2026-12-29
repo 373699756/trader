@@ -7,9 +7,22 @@ from threading import RLock
 
 import pytest
 
+from tests.helpers.recommendation.runtime.long_runtime import BuildLongRuntime, LongQuotes
+from tests.helpers.recommendation.runtime.official_static_population import (
+    BuildReferenceReader,
+    BuildStaticPopulationFixture,
+)
+from tests.helpers.shared.reference_fixtures import PreparedFixture
+from tests.helpers.shared.web_contract import (
+    NOW,
+    PIPELINE_STAGE_KEYS,
+    BuildWebApp,
+    BuildWebFreeze,
+    WebContractClock,
+    WebFreezeRecords,
+)
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebApiConfig
 from trader.infra.shutdown import ShutdownDeadline
-from trader.recommendation.application.ports.long import LongRefreshRequest
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import BuildFreezeCommitted
@@ -18,36 +31,33 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
     OutcomeTierSummary,
     UnifiedFreezeQueries,
 )
-from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex, UnifiedProfilePair
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import (
+    UnifiedFreezeIndex,
+    UnifiedProfilePair,
+)
+from trader.recommendation.application.ports.long import LongRefreshRequest
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
 from trader.recommendation.domain.market.models import ModelIndustryReference
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FreezeOverlay, SelectionDiagnostics
-from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
-from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
-from trader.recommendation.domain.publication.models import RecommendationAction, ScoredHeadGap, Strategy
+from trader.recommendation.domain.publication.freeze_identity import (
+    CommittedFreezeRecord,
+    FreezeOverlay,
+    SelectionDiagnostics,
+)
 from trader.recommendation.domain.publication.model_overview import BuildModelOverview
+from trader.recommendation.domain.publication.models import RecommendationAction, ScoredHeadGap, Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     D25_MODEL_IDS,
     TOMORROW_PROBABILITY_SCORE_SCALE,
     WEIGHTED_EVIDENCE_SCORE_SCALE,
 )
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
+from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.training.domain.model_publication import HeadTrainingStatus, ModelPublicationIdentity, TrainingAttempt
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.history.history_training_projection import ProjectHeadTrainingStatus
 from trader.web import CreateApp
-from tests.helpers.recommendation.runtime.long_runtime import BuildLongRuntime, LongQuotes
-from tests.helpers.recommendation.runtime.official_static_population import BuildReferenceReader, BuildStaticPopulationFixture
-from tests.helpers.shared.reference_fixtures import PreparedFixture
-from tests.helpers.shared.web_contract import (
-    NOW,
-    PIPELINE_STAGE_KEYS,
-    WebContractClock,
-    WebFreezeRecords,
-    BuildWebApp,
-    BuildWebFreeze,
-)
 
 
 def test_status_read_failure_keeps_published_heads_and_recovers():

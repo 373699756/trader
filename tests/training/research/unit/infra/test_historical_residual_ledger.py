@@ -1,11 +1,11 @@
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 import json
 from dataclasses import replace
 from datetime import date
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.training.domain.evaluation.historical_residual_ledger import (
     HistoricalOutcomeRecord,

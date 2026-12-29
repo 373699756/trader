@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_publication import SqlitePublicationError
-from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
-
 import logging
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -15,7 +11,11 @@ from pathlib import Path
 from stat import S_ISREG
 
 from trader.download.domain.baostock_daily import BAOSTOCK_MAX_SESSIONS
-from trader.download.domain.published_history import PublishedHistoryManifest, PublishedHistoryWindow, ValidatePublishedHistoryCodes
+from trader.download.domain.published_history import (
+    PublishedHistoryManifest,
+    PublishedHistoryWindow,
+    ValidatePublishedHistoryCodes,
+)
 from trader.download.infra.history_control_index import HistoryControlError, HistoryControlIndex
 from trader.download.infra.history_reference_index import ReferenceFileStamp
 from trader.download.infra.history_snapshot_inspection import (
@@ -25,6 +25,9 @@ from trader.download.infra.history_snapshot_inspection import (
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, HistorySnapshotReadError
 from trader.download.infra.history_sqlite_read_connection import PrefetchHistoryPricePages
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import SqlitePublicationError
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 _LOGGER = logging.getLogger(__name__)
 

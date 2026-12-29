@@ -1,37 +1,22 @@
 from __future__ import annotations
 
 import json
-
 from dataclasses import replace
-
 from datetime import timedelta
-
-
-from trader.recommendation.domain.evidence.review import (
-    ReviewOutcome,
-)
-
-
-from trader.recommendation.domain.publication.models import Strategy
-
-
-
-
-
-
-
-
-
-from trader.recommendation.infra.deepseek.schema_prompts import ReviewCacheKey
 
 from tests.helpers.recommendation.risk.deepseek_schema import (
     NOW,
-    ReviewResponse,
+    BuildPrimaryReviewPayload,
     BuildSchemaReviewBudget,
     BuildSchemaReviewCandidate,
-    BuildPrimaryReviewPayload,
     BuildSchemaReviewer,
+    ReviewResponse,
 )
+from trader.recommendation.domain.evidence.review import (
+    ReviewOutcome,
+)
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.deepseek.schema_prompts import ReviewCacheKey
 
 
 def test_review_cache_reuses_same_facts_after_delivery_refresh() -> None:

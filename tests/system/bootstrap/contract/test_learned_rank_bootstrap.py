@@ -1,19 +1,13 @@
 from __future__ import annotations
 
 import threading
-
 from pathlib import Path
 
 from tests.helpers.shared.bootstrap import BuildBootstrapConfig
-
 from trader.bootstrap import BuildProfiledSystem, BuildSystem
-
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
-
 from trader.entrypoints.cli import BuildParser as CliParser
-
 from trader.entrypoints.performance import Run as PerformanceRun
-
 
 
 def test_explicit_v1_build_is_lazy_authorized_and_binds_complete_published_history(tmp_path: Path, monkeypatch) -> None:

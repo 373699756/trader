@@ -1,10 +1,17 @@
 from __future__ import annotations
+
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
+
 from trader.recommendation.domain.market.models import Board
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FreezeItem, FreezeQuote, ScoredFreeze
-from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
+from trader.recommendation.domain.publication.freeze_identity import (
+    CommittedFreezeRecord,
+    FreezeItem,
+    FreezeQuote,
+    ScoredFreeze,
+)
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 

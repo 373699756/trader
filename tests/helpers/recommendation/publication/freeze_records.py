@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CacheDatasetPolicy, CacheGroupPolicy, CachePolicy

@@ -1,26 +1,23 @@
 from __future__ import annotations
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from scripts.recommendation.long.long_watchlist import AuditCode
-from scripts.recommendation.long.long_watchlist import AssessFinancialAdmission
-from scripts.recommendation.long.long_watchlist import HistoricalExclusions
 from scripts.core.catalog import SelectionArguments
+from scripts.recommendation.long.long_watchlist import AssessFinancialAdmission, AuditCode, HistoricalExclusions
+from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles
+from tests.helpers.download.company_resources import CompanyResearchFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.domain.company_evidence import CompanyFinancial, StructuredCompanyPage, StructuredCompanyQuery
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles, CompanyResearchFixture
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason
 from trader.recommendation.domain.market.research import FinancialReport
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 PROJECT_ROOT = Path(__file__).resolve().parents[4]

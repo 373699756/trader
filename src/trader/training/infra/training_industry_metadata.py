@@ -5,10 +5,13 @@ from datetime import date, datetime
 from typing import cast
 
 from trader.download.domain.current_industry import (
-    CurrentIndustryGap, CurrentIndustryMember, CurrentIndustryReference, CurrentIndustrySnapshot,
+    CurrentIndustryGap,
+    CurrentIndustryMember,
+    CurrentIndustryReference,
+    CurrentIndustrySnapshot,
 )
 from trader.infra.serialization.fields import IsSha256Text
-from trader.training.domain.training_input_identity import BuildTrainingInputHash, TRAINING_INDUSTRY_POLICY
+from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY, BuildTrainingInputHash
 
 _SNAPSHOT_FIELDS = {
     "members", "gaps", "observed_at", "refresh_after", "source", "classification", "publication_hash", "content_hash",

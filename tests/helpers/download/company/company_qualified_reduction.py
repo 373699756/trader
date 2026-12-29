@@ -1,8 +1,7 @@
 """Reduced source wording from CNInfo 1225583255, preserving actor boundaries."""
 
-from trader.download.domain.company_evidence import CompanyDocument
 from tests.helpers.download.company.company_evidence import DisclosureFixture
-
+from trader.download.domain.company_evidence import CompanyDocument
 
 TITLE = "关于持股5%以上股东、部分董事、高级管理人员减持股份的预披露公告"
 STATEMENT = (

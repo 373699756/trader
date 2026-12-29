@@ -1,13 +1,21 @@
 from __future__ import annotations
+
 from collections import Counter
 from datetime import date, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
+
 from trader.recommendation.domain.market.feature_contracts import FeatureVector
 from trader.recommendation.domain.market.models import Board
-from trader.recommendation.domain.publication.models import Strategy
-from trader.training.domain.evaluation.candidate_recall_ledger import CANDIDATE_RECALL_STAGES, CandidateRecallDayTrace, CandidateRecallDownstreamBoundary, CandidateRecallDownstreamTrace, CandidateRecallStageLatency
 from trader.recommendation.domain.outcomes.models import OutcomeExitStatus, RecommendationOutcome
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.domain.evaluation.candidate_recall_ledger import (
+    CANDIDATE_RECALL_STAGES,
+    CandidateRecallDayTrace,
+    CandidateRecallDownstreamBoundary,
+    CandidateRecallDownstreamTrace,
+    CandidateRecallStageLatency,
+)
 from trader.training.domain.evaluation.point_in_time_dataset import (
     POINT_IN_TIME_BOUNDARIES,
     PointInTimeBoardPopulation,

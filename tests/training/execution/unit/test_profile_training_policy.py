@@ -6,10 +6,10 @@ from datetime import date, timedelta
 
 import pytest
 
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from trader.download.infra.price_columns import PublishedTrainingFields
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
-from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.application.profile_training import (
     HeadTrainingResult,
     InspectProfileReuse,
@@ -19,12 +19,16 @@ from trader.training.application.profile_training import (
     PublishedTrainingHead,
     TrainProfile,
 )
-from trader.training.domain.profile_training import ProfileTrainingHead, ProfileTrainingSource, ProfileTrainingDateRequirements
-from trader.training.domain.sample_coverage import SampleCoverage
-from trader.download.infra.price_columns import PublishedTrainingFields
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
 from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
+from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.profile_training import (
+    ProfileTrainingDateRequirements,
+    ProfileTrainingHead,
+    ProfileTrainingSource,
+)
+from trader.training.domain.sample_coverage import SampleCoverage
 from trader.training.entrypoints.profile_training import ProjectProfileTrainingResult
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 
 
 def _source():

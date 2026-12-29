@@ -8,12 +8,15 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from trader.download.domain.company_evidence import CompanyFinancial
 from trader.download.domain.company_events import CompanyMeasurements, IncreaseMeasurements, RepurchaseMeasurements
+from trader.download.domain.company_evidence import CompanyFinancial
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.domain.company_source_records import (
-    CompanyFinancialField, CompanyFinancialScoringObservation, CompanyFinancialSourceObservation, CompanyFinancialSourceValues,
+    CompanyFinancialField,
+    CompanyFinancialScoringObservation,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceValues,
 )
 from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.infra.company_facts_index import CompanyPublicationIdentity
@@ -22,7 +25,6 @@ from trader.download.infra.company_financial_observations import ReadRoundLatest
 from trader.infra.sqlite_connection import SQLiteConnection
 from trader.recommendation.domain.market.research import FinancialReportIsFresh, ProjectCompanyFinancialReport
 from trader.recommendation.domain.scoring.company import CompanyScoringPolicy
-
 
 _FINANCIAL_USES: dict[CompanyFinancialField, str] = {
     "basic_eps": "d25_valuation", "book_value_per_share": "d25_valuation",

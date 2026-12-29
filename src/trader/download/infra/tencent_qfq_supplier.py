@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import math
-import time
 import platform
+import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -14,21 +14,21 @@ from functools import partial
 from queue import Queue
 from typing import Literal
 
+from trader.download.application.download_failure import DownloadFailurePort
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockSourceVersions,
     DailyCellStatus,
 )
-from trader.download.domain.security_master import ListedSecurity
+from trader.download.domain.download_failure import DownloadFailureContext
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError, HistorySupplierPendingReason
 from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncProgress, HistorySyncProgressPort
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
 from trader.download.domain.qfq_window import MAX_QFQ_WINDOW_SESSIONS
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.tencent_daily import FetchTencentDailyRows, TencentDailyQuery, TencentDailyRow
 from trader.infra.http_contracts import HttpCancelled, HttpError, HttpTransport
-from trader.download.application.download_failure import DownloadFailurePort
-from trader.download.domain.download_failure import DownloadFailureContext
 
 _QFQ_PAGE_ROWS = 640
 _MAX_QFQ_PAGES = 5

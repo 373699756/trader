@@ -4,10 +4,16 @@ from dataclasses import replace
 from datetime import datetime
 
 from trader.download.domain.company_event_extraction import (
-    ExtractCompanyLinkCandidate, IsCompanyRepurchaseCancellationOnly,
+    ExtractCompanyLinkCandidate,
+    IsCompanyRepurchaseCancellationOnly,
 )
 from trader.download.domain.company_events import (
-    CompanyEventPolicy, CompanyPositiveType, CompanySubject, RepurchaseMeasurements, IncreaseMeasurements, ContractMeasurements,
+    CompanyEventPolicy,
+    CompanyPositiveType,
+    CompanySubject,
+    ContractMeasurements,
+    IncreaseMeasurements,
+    RepurchaseMeasurements,
 )
 from trader.download.domain.company_evidence import CompanyDocument
 from trader.download.domain.company_facts import CompanyFacts

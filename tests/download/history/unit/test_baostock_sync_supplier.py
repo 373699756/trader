@@ -6,10 +6,10 @@ from typing import cast
 
 import pytest
 
-from tests.helpers.download.history.baostock_gateway import BaoStockResult
-from trader.download.domain.security_master import ListedSecurity
-from trader.download.domain.history_sync import HistorySyncProgress
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
+from tests.helpers.download.history.baostock_gateway import BaoStockResult
+from trader.download.domain.history_sync import HistorySyncProgress
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.baostock_gateway import BaoStockRowResult
 from trader.download.infra.baostock_sync_supplier import (
     BaoStockHistorySupplier,
@@ -46,6 +46,7 @@ def test_supplier_serializes_callers_and_rejects_another_vendor_owner(tmp_path, 
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
     from time import sleep
+
     from trader.infra.process_lock import ProcessLock, ProcessLockError
 
     supplier = BaoStockHistorySupplier(HistorySyncConfiguration(tmp_path / "history", tmp_path / "reference"))
@@ -210,9 +211,10 @@ class _LiveProcess:
 def test_price_poll_deadline_stops_pages_and_allows_next_stock(tmp_path, monkeypatch) -> None:
     from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
+
+    from tests.helpers.download.history.infra.history_sync import BuildCodeDownload
     from trader.download.infra import baostock_sync_supplier as supplier_module
     from trader.infra.process_lock import ProcessLock
-    from tests.helpers.download.history.infra.history_sync import BuildCodeDownload
 
     clock = _Clock()
     starts = []
@@ -454,8 +456,8 @@ def test_supplier_keeps_context_and_price_request_policies_separate(tmp_path, mo
 @pytest.mark.parametrize("recovery_attempt", (2, 3, 4, None))
 @pytest.mark.parametrize("failure_reason", ("supplier_daily_raw_timeout", "supplier_login_timeout"))
 def test_price_timeout_restarts_session_with_bounded_retries(tmp_path, monkeypatch, recovery_attempt, failure_reason):
-    from trader.download.infra import baostock_sync_supplier as supplier_module
     from tests.helpers.download.history.infra.history_sync import BuildCodeDownload
+    from trader.download.infra import baostock_sync_supplier as supplier_module
 
     failures = []
     clock = _Clock()
@@ -508,8 +510,8 @@ def test_price_timeout_restarts_session_with_bounded_retries(tmp_path, monkeypat
 
 
 def test_late_success_is_discarded_before_retrying_with_a_fresh_price_deadline(tmp_path, monkeypatch):
-    from trader.download.infra import baostock_sync_supplier as supplier_module
     from tests.helpers.download.history.infra.history_sync import BuildCodeDownload
+    from trader.download.infra import baostock_sync_supplier as supplier_module
 
     clock = _Clock()
     attempts, failures, closes = [], [], []
@@ -570,6 +572,7 @@ def test_price_retry_backoff_is_cancelled_without_starting_another_attempt(tmp_p
 def test_close_bounds_grace_by_remaining_price_deadline(tmp_path, deadline, expected_wait):
     from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
+
     from trader.infra.process_lock import ProcessLock
 
     clock = _Clock(42.0)

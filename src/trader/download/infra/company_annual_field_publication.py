@@ -7,7 +7,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from trader.download.domain.company_annual_report import COMPANY_ANNUAL_REPORT_DIGEST, COMPANY_ANNUAL_REPORT_DISCLOSURE_RULE, ExtractCompanyAnnualReportRevenue
+from trader.download.domain.company_annual_report import (
+    COMPANY_ANNUAL_REPORT_DIGEST,
+    COMPANY_ANNUAL_REPORT_DISCLOSURE_RULE,
+    ExtractCompanyAnnualReportRevenue,
+)
 from trader.download.domain.company_events import CompanyPositiveEvent, CompanySubject, ContractMeasurements
 from trader.download.domain.company_evidence import CompanyDocument, Disclosure
 from trader.download.domain.company_facts import CompanyFacts
@@ -15,9 +19,8 @@ from trader.download.domain.company_field_results import CompanyFieldConclusion,
 from trader.download.domain.company_field_source import BuildCompanyFieldEvidence
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_index import CompanyInputReceipt
-from trader.infra.sqlite_connection import SQLiteConnection
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-
+from trader.infra.sqlite_connection import SQLiteConnection
 
 _RULE = "explicit_cny_annual_operating_revenue"
 

@@ -1,8 +1,19 @@
 from __future__ import annotations
+
 from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
-from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, PipelineStageKey, PipelineStageSnapshot, PipelineStageStatus, RecommendationPipelineStatus, SourceHealth, SourceHealthState, StageState
+
+from trader.recommendation.domain.evidence.pipeline import (
+    PIPELINE_STAGES,
+    PipelineStageKey,
+    PipelineStageSnapshot,
+    PipelineStageStatus,
+    RecommendationPipelineStatus,
+    SourceHealth,
+    SourceHealthState,
+    StageState,
+)
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.freeze_identity import FreezeItem, FreezeQuote, ScoredFreeze
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy

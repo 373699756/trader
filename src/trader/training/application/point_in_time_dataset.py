@@ -13,12 +13,6 @@ from zoneinfo import ZoneInfo
 from trader.recommendation.domain.evidence.review import RiskRule
 from trader.recommendation.domain.market.feature_contracts import FeatureValue, FeatureVectorManifest
 from trader.recommendation.domain.market.models import FeatureSnapshot
-from trader.recommendation.domain.publication.models import ScoredStockEvaluation, Strategy
-from trader.recommendation.domain.selection.scored_selection import (
-    ScoredSelectionPolicy,
-    ScoredSelectionRequest,
-    SelectScored,
-)
 from trader.recommendation.domain.outcomes.evaluation import CanonicalOutcomeEvaluator, OutcomeEvaluationRequest
 from trader.recommendation.domain.outcomes.models import (
     BenchmarkConstituentReturn,
@@ -26,6 +20,12 @@ from trader.recommendation.domain.outcomes.models import (
     OutcomeBar,
     OutcomeTarget,
     RecommendationOutcome,
+)
+from trader.recommendation.domain.publication.models import ScoredStockEvaluation, Strategy
+from trader.recommendation.domain.selection.scored_selection import (
+    ScoredSelectionPolicy,
+    ScoredSelectionRequest,
+    SelectScored,
 )
 from trader.training.domain.evaluation.point_in_time_data_qualification import PointInTimeDataQualificationReport
 from trader.training.domain.evaluation.point_in_time_dataset import (

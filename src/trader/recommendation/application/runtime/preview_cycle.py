@@ -15,8 +15,8 @@ from trader.recommendation.application.ports.runtime import (
     PipelineTaskRequest,
 )
 from trader.recommendation.application.runtime.cadence import PipelineTask, ScheduledPipelineTask
-from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
 from trader.recommendation.application.runtime.round_inputs import RoundInputCancelled
+from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.schedule_requests import FailureCode
 from trader.recommendation.application.runtime.trading_session import SessionGuard

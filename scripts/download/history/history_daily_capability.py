@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import io
 from contextlib import redirect_stderr, redirect_stdout
@@ -15,6 +13,7 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Literal
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT

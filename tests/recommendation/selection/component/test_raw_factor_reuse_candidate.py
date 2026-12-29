@@ -22,9 +22,18 @@ from tests.helpers.recommendation.market_data import (
     BuildTailMinuteBars,
 )
 from trader.infra.cache import BoundedLruCache
-from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, HistoryAdjustmentError, PriceAdjustment
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.domain.market.research import CorporateRiskCategory, CorporateRiskFact, FinancialReport, ResearchObservation
+from trader.recommendation.domain.market.history_metrics import (
+    BuildHistoryContext,
+    HistoryAdjustmentError,
+    PriceAdjustment,
+)
+from trader.recommendation.domain.market.research import (
+    CorporateRiskCategory,
+    CorporateRiskFact,
+    FinancialReport,
+    ResearchObservation,
+)
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.performance.raw_factor_reuse import RAW_FACTOR_REUSE_CANDIDATE, RawFactorReuseBuilder
 

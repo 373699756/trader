@@ -9,16 +9,23 @@ import pytest
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from trader.download.application.download_history import DownloadHistoryUseCase
 from trader.download.application.history_ports import (
-    HistoryReviewBusyError, HistoryReviewDeferredError, HistoryReviewPreparation,
-    HistorySyncDependencies, HistorySyncFailureReport,
+    HistoryReviewBusyError,
+    HistoryReviewDeferredError,
+    HistoryReviewPreparation,
+    HistorySyncDependencies,
+    HistorySyncFailureReport,
 )
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
-from trader.download.domain.history_download import BuildHistoryControlIdentities, HistoryBatchInput, HistoryDownloadBatch
+from trader.download.domain.history_download import (
+    BuildHistoryControlIdentities,
+    HistoryBatchInput,
+    HistoryDownloadBatch,
+)
 from trader.download.domain.history_reference import HistoryReferenceSnapshot, HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewBudgetExhausted
+from trader.download.domain.security_master import ListedSecurity
 
 DAY = date(2026, 9, 1)
 NOW = datetime(2026, 9, 1, 20, tzinfo=ZoneInfo("Asia/Shanghai"))

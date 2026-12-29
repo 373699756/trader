@@ -46,10 +46,10 @@ from trader.training.domain.evaluation.study_schedule import (
 )
 from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyMatrix
-from trader.training.infra.research.study_scoring import FitStudyScores
-from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_features import StudyAdmission
+from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
+from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 

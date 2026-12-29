@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-
 FINANCIAL_RECEIVED_AT = datetime(2026, 11, 16, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 

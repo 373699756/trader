@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
+
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot
 from trader.training.application.historical_extraction_models import (
     AdjustmentFactorWindow,

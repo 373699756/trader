@@ -8,10 +8,10 @@ from datetime import date
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
-from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutParentState, TerminalStrategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
 from trader.training.domain.evaluation.research_registration import ResearchNotReadyError, ResearchStateRegistration
+from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutParentState, TerminalStrategy
 
 
 @dataclass(frozen=True)

@@ -10,8 +10,14 @@ from trader.infra.settings.parser import Integer, Number, RequireExactKeys, Requ
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.research_registration import (
-    CandidateResearchRegistration, ResearchComponentRole, ResearchModelComponent, ResearchModelFamily, ResearchParameter,
-    ResearchStateDay, ResearchStateRegistration, ResearchStateRule,
+    CandidateResearchRegistration,
+    ResearchComponentRole,
+    ResearchModelComponent,
+    ResearchModelFamily,
+    ResearchParameter,
+    ResearchStateDay,
+    ResearchStateRegistration,
+    ResearchStateRule,
 )
 
 

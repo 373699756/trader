@@ -10,7 +10,12 @@ from trader.download.domain.company_event_extraction import CompanyDocumentNeeds
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.infra.company_facts_index import CompanyInputReceipt
-from trader.download.infra.company_facts_protocol import DATA_STATES, EncodeCompanyDate, EncodeCompanyTime, RequireCompanyTime
+from trader.download.infra.company_facts_protocol import (
+    DATA_STATES,
+    EncodeCompanyDate,
+    EncodeCompanyTime,
+    RequireCompanyTime,
+)
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection
 

@@ -4,7 +4,10 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.training.research.application.historical_extraction import HistoricalEvaluator, HistoricalExtractionPort
+from tests.helpers.training.research.application.historical_extraction import (
+    HistoricalEvaluator,
+    HistoricalExtractionPort,
+)
 from tests.helpers.training.research.application.historical_ports import BuildHistoricalSummary
 from trader.infra.serialization.canonical_codec import EncodeCanonicalValue
 from trader.training.application.baseline_replay_report import BaselineReplaySelection

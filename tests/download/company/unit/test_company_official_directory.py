@@ -6,7 +6,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from scripts.download.company.company_official_directory_audit import AuditCompanyOfficialDirectoryPages, ProbeCompanyOfficialCinfo
+from scripts.download.company.company_official_directory_audit import (
+    AuditCompanyOfficialDirectoryPages,
+    ProbeCompanyOfficialCinfo,
+)
 from trader.download.domain.company_source_records import CompanyOfficialDirectoryQuery
 from trader.download.infra.company_official_directory import DecodeCompanyOfficialDirectory
 from trader.infra.http_contracts import HttpAttempt, HttpConnectionError, HttpResponse

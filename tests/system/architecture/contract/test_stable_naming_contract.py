@@ -4,11 +4,10 @@ import re
 import subprocess
 from pathlib import Path
 
-from tests.helpers.shared.python_source import ReadSourceText
-
-from tests.helpers.shared.scoring_profiles import IsScoringProfilePath
-
 import pytest
+
+from tests.helpers.shared.python_source import ReadSourceText
+from tests.helpers.shared.scoring_profiles import IsScoringProfilePath
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 SCANNED_ROOTS = (

@@ -24,8 +24,7 @@ from trader.infra.linux_process import ReadLinuxProcessGroupMembers, ReadLinuxPr
 from trader.infra.process_family import ProcessFamily
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 

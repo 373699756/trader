@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import math
 import sqlite3
 from dataclasses import replace
@@ -10,6 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 from tests.helpers.download.qfq import QFQ_CONFIGURATION
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.update_qfq import QfqPairPublicationError
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache

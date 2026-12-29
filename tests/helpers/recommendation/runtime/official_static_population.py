@@ -1,4 +1,5 @@
 from datetime import date
+
 from tests.helpers.recommendation.market_data import (
     FEATURE_WEIGHT_POLICY,
     LONG_POLICY,
@@ -6,13 +7,13 @@ from tests.helpers.recommendation.market_data import (
     NEWS_POLICY,
     NOW,
     TAIL_POLICY,
-    CountingHistoryClient,
-    FeatureBuilder,
-    StaticGateway,
     BuildHistoryBars,
     BuildHistoryPriceBasis,
     BuildMarketQuote,
     BuildMarketService,
+    CountingHistoryClient,
+    FeatureBuilder,
+    StaticGateway,
 )
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.security_master import ListedSecurity

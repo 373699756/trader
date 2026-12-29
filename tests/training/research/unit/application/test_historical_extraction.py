@@ -1,19 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-
 from datetime import date
-
-from tests.helpers.training.research.application.historical_ports import TRADE_DATE, BuildHistoricalSummary
-
-
-from trader.training.application.extraction import HistoricalExtractionPolicy, HistoricalExtractor
-from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-
-
-from trader.training.domain.evaluation.historical import ScoreComponent
-
-from trader.training.domain.evaluation.specification import PREREGISTERED_RESEARCH_SPEC
 
 from tests.helpers.training.research.application.historical_extraction import (
     CoverageOnlyPort,
@@ -21,6 +9,11 @@ from tests.helpers.training.research.application.historical_extraction import (
     HistoricalExtractionPort,
     HistoricalWindowPort,
 )
+from tests.helpers.training.research.application.historical_ports import TRADE_DATE, BuildHistoricalSummary
+from trader.training.application.extraction import HistoricalExtractionPolicy, HistoricalExtractor
+from trader.training.domain.evaluation.historical import ScoreComponent
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.specification import PREREGISTERED_RESEARCH_SPEC
 
 
 def test_extractor_is_deterministic_and_keeps_true_coverage_status() -> None:

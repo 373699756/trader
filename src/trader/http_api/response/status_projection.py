@@ -8,7 +8,9 @@ from datetime import date, datetime, timedelta
 
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedEventStreamStatus
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
-    CompanySourceErrorCode, FreezeView, PublicTaskName,
+    CompanySourceErrorCode,
+    FreezeView,
+    PublicTaskName,
 )
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS

@@ -17,7 +17,13 @@ from trader.download.domain.company_field_results import (
     CompanyFieldUnit,
 )
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
-from trader.download.infra.company_facts_protocol import CompanyInteger, DecodeCompanyEnum, EncodeCompanyTime, RequireCompanyTime, SUBJECTS
+from trader.download.infra.company_facts_protocol import (
+    SUBJECTS,
+    CompanyInteger,
+    DecodeCompanyEnum,
+    EncodeCompanyTime,
+    RequireCompanyTime,
+)
 from trader.infra.sqlite_connection import SQLiteConnection
 
 

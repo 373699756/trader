@@ -17,7 +17,11 @@ from flask import Flask
 from trader.entrypoints import server as server_entrypoint
 from trader.infra.settings import RuntimeSettings
 from trader.infra.shutdown import (
-    ShutdownDeadline, ShutdownIncompleteError, ShutdownReport, ShutdownSignalController, ShutdownStep,
+    ShutdownDeadline,
+    ShutdownIncompleteError,
+    ShutdownReport,
+    ShutdownSignalController,
+    ShutdownStep,
     ShutdownWatchdogStartError,
 )
 

@@ -8,8 +8,12 @@ from datetime import datetime
 
 from trader.download.domain.company_descriptions import CompanyRiskDescription
 from trader.download.domain.company_events import (
-    CompanyDataState, CompanyEventStatus, CompanyRiskEvent, CompanyRiskType,
-    CompanySeverityBasis, CompanySubject,
+    CompanyDataState,
+    CompanyEventStatus,
+    CompanyRiskEvent,
+    CompanyRiskType,
+    CompanySeverityBasis,
+    CompanySubject,
 )
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.infra.company_facts_index import CompanyInputReceipt

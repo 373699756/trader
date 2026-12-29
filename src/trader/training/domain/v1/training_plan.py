@@ -4,12 +4,14 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal, cast
 
-from trader.recommendation.domain.publication.models import Strategy
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
-from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.training_date_coverage import TrainingDatePartition, TrainingDateRequirement
+from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import (
-    BuildLearnedRankDateSplit, LearnedRankDateSplit, V1TrainingSettings,
+    BuildLearnedRankDateSplit,
+    LearnedRankDateSplit,
+    V1TrainingSettings,
 )
 
 

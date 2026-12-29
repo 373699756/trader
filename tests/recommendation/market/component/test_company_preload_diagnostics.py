@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-from tests.helpers.recommendation.market_data import NOW
 from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture
+from tests.helpers.recommendation.market_data import NOW
 from trader.infra.settings.models import CompanyPreloadSettings
 from trader.infra.sqlite_connection import SQLiteSession
 

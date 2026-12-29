@@ -14,29 +14,29 @@ from typing import Literal
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.market.factors import RoundScore
-from trader.training.domain.evaluation.baseline import MeasureSeatTurnover, PopulationSpearman, ReturnNdcgAtSix
-from trader.training.domain.evaluation.constrained_oracle import ConstrainedOraclePolicy
-from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
 from trader.recommendation.domain.scoring.profile_identity import (
-    D25ScoreScale,
     LEARNED_RANK_SCORE_SCALE,
     MODEL_PREDICTION_RANK_SCORE_SCALE,
     MODEL_RANK_SCORE_SCALES,
     SCORING_PROFILE_IDS,
     TOMORROW_PROBABILITY_SCORE_SCALE,
     WEIGHTED_EVIDENCE_SCORE_SCALE,
+    D25ScoreScale,
     ScoringProfileId,
     TomorrowScoreScale,
 )
+from trader.training.domain.evaluation.baseline import MeasureSeatTurnover, PopulationSpearman, ReturnNdcgAtSix
+from trader.training.domain.evaluation.constrained_oracle import ConstrainedOraclePolicy
+from trader.training.domain.evaluation.paired_statistics import (
+    PairedMovingBlockStatistics,
+    PreregisteredBootstrapPlan,
+)
+from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
 from trader.training.domain.evaluation.research_registration import (
     CandidateResearchRegistration,
     IsSevereLoss,
     ValidateDailyModelRanks,
     ValidateResearchBoard,
-)
-from trader.training.domain.evaluation.paired_statistics import (
-    PairedMovingBlockStatistics,
-    PreregisteredBootstrapPlan,
 )
 from trader.training.domain.evaluation.selection_experiment import (
     SELECTION_COST_BPS,

@@ -11,7 +11,6 @@ from trader.download.domain.company_facts import CompanyFacts
 from trader.download.infra import company_facts_reader
 from trader.infra import sqlite_publication
 
-
 _AT = datetime(2026, 11, 6, 15, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import hashlib
 import json
 import math
@@ -24,6 +22,7 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.application.historical_backtest import HistoricalScreeningDay
 from trader.training.application.historical_screening import (
     HistoricalPriceHistoryIdentity,

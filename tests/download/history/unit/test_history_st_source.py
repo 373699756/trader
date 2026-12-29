@@ -17,7 +17,13 @@ from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.infra.history_st_source import HistoryStNameSource
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.http_contracts import (
-    HttpCancelled, HttpConnectionError, HttpError, HttpResponse, HttpStatusError, HttpTimeout, HttpTransport,
+    HttpCancelled,
+    HttpConnectionError,
+    HttpError,
+    HttpResponse,
+    HttpStatusError,
+    HttpTimeout,
+    HttpTransport,
 )
 
 _DAY = date(2026, 11, 8)

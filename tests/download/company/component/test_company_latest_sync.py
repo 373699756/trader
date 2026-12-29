@@ -5,20 +5,32 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.helpers.download.company.announcement_material import CommitAnnouncement, DISCLOSURE_DETAIL
+from tests.helpers.download.company.announcement_material import DISCLOSURE_DETAIL, CommitAnnouncement
 from tests.helpers.download.company.normalized_round import FinancialObservation, FinancialPage
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company_round import CompanySyncRoundFixture
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_document_demand import IsCompanyResearchNotice
 from trader.download.domain.company_evidence import (
-    BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyDocumentFailure, CompanyRatio, CompanySourceFailure,
-    Disclosure, DisclosurePage, DisclosurePartition,
-    StructuredCompanyPage, StructuredCompanyQuery,
+    BuildCompanyDocumentPolicies,
+    CompanyDocumentExtraction,
+    CompanyDocumentFailure,
+    CompanyRatio,
+    CompanySourceFailure,
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
 )
-from trader.download.domain.company_sync import CompanyDocumentGaps, CompanyDownloadIssue, CompanySyncBudget, CompanySyncFamily
+from trader.download.domain.company_sync import (
+    CompanyDocumentGaps,
+    CompanyDownloadIssue,
+    CompanySyncBudget,
+    CompanySyncFamily,
+)
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.infra.sqlite_connection import SQLiteSession

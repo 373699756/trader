@@ -62,8 +62,8 @@ from trader.recommendation.domain.publication.freeze_identity import (  # noqa: 
     ScoredFreeze,
     SelectionDiagnostics,
 )
-from trader.recommendation.domain.publication.long_groups import LongGroupDefinition  # noqa: E402
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord  # noqa: E402
+from trader.recommendation.domain.publication.long_groups import LongGroupDefinition  # noqa: E402
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy  # noqa: E402
 from trader.recommendation.domain.publication.preview import PreviewContext  # noqa: E402
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes  # noqa: E402

@@ -14,9 +14,13 @@ from scripts.download.company.source_queries import (
     BuildCompanyStructuredWindowQuery,
 )
 from trader.download.application.company_failures import CompanyFailureCode
-from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanySourceFailure, StructuredCompanyQuery
-from trader.download.domain.download_failure import DownloadValidationFailure
+from trader.download.domain.company_evidence import (
+    CompanyInputValidationFailure,
+    CompanySourceFailure,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage, CompanyFinancialSourceValues
+from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_structured_source import EastmoneyCompanySource
 from trader.infra.http_contracts import HttpAttempt, HttpTransport
 

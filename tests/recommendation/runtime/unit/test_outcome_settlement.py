@@ -6,11 +6,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from trader.recommendation.application.ports.runtime import SettlementUnavailableError
+from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
 from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError, OutcomeScanConflictError
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
+from trader.recommendation.application.ports.runtime import SettlementUnavailableError
 from trader.recommendation.domain.outcomes.models import (
     BenchmarkReturn,
     OutcomeBar,
@@ -18,6 +17,7 @@ from trader.recommendation.domain.outcomes.models import (
     OutcomeTarget,
     OutcomeTradingStatus,
 )
+from trader.recommendation.domain.publication.models import Strategy
 
 NOW = datetime(2026, 7, 21, 15, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 

@@ -1,24 +1,16 @@
 
 from dataclasses import replace
 
-
-
 import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
-
-
-from trader.download.domain.company_evidence import DisclosurePage, DisclosurePartition
-
-from trader.infra.sqlite_connection import SQLiteSession
-
-from trader.download.infra.company_facts_index import CompanyInputReceipt,ReadCompanyPublicationIdentity
-
-
 from tests.helpers.download.company.company_pipeline import (
     NOW,
     SeedCompanyDisclosures,
 )
+from trader.download.domain.company_evidence import DisclosurePage, DisclosurePartition
+from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 @pytest.mark.parametrize("stage", ["downloading", "downloaded", "analyzing", "ocr_pending"])

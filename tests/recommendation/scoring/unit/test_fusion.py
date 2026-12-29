@@ -1,32 +1,25 @@
 from __future__ import annotations
 
 from dataclasses import replace
-
 from datetime import timedelta
 
 import pytest
-
-from trader.recommendation.domain.candidate.composition import LocalScoreResult
-
-from trader.recommendation.domain.evidence.review import DeepSeekReview, DimensionAssessment, ReviewOutcome, RiskRule
-
-from trader.recommendation.domain.market.models import Evidence
-
-from trader.recommendation.domain.publication.models import FusionMode
-
-from trader.recommendation.domain.risk.fusion import DIMENSION_NAMES, FusionPolicy
-
-from trader.recommendation.domain.risk.rules import DeepseekRiskRuleCode
 
 from tests.helpers.recommendation.scoring.fusion import (
     DIMENSION_WEIGHTS,
     FUSION_POLICY,
     NOW,
     BuildFusionEvidence,
-    FuseFixtureScore,
     BuildFusionReview,
     BuildFusionRiskFact,
+    FuseFixtureScore,
 )
+from trader.recommendation.domain.candidate.composition import LocalScoreResult
+from trader.recommendation.domain.evidence.review import DeepSeekReview, DimensionAssessment, ReviewOutcome, RiskRule
+from trader.recommendation.domain.market.models import Evidence
+from trader.recommendation.domain.publication.models import FusionMode
+from trader.recommendation.domain.risk.fusion import DIMENSION_NAMES, FusionPolicy
+from trader.recommendation.domain.risk.rules import DeepseekRiskRuleCode
 
 
 def test_review_dimensions_do_not_change_local_final_score() -> None:

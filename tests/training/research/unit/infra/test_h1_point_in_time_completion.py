@@ -1,9 +1,9 @@
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from datetime import date
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.training.application.h1_point_in_time_completion import CompleteH1Research
 from trader.training.domain.evaluation.h1_point_in_time import (
     BuildH1CapabilityAudit,

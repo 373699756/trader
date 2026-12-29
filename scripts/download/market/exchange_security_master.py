@@ -3,25 +3,24 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 from collections import Counter
 from datetime import datetime
 from functools import partial
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
 from trader.bootstrap import OpenExternalHttp  # noqa: E402
-from trader.infra.http_transport import HttpRequestScope  # noqa: E402
 from trader.download.infra.exchange_security_master import (  # noqa: E402
     ExchangeSecurityMasterClient,
     FetchSseListings,
     FetchSzseListings,
 )
+from trader.infra.http_transport import HttpRequestScope  # noqa: E402
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 

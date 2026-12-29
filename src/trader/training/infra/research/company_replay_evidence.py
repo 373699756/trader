@@ -25,8 +25,15 @@ from trader.recommendation.domain.publication.models import RecommendationAction
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.selection.scored_selection import SplitFilterReasonCounts
 from trader.training.application.company_replay import (
-    BlindReplayDay, CompanyReplayEvidenceKind, CompanyReplayInputAudit, CompanyReplayReadiness,
-    FallbackPredictionRequest, FallbackPredictionReview, FallbackVerification, RealReplayEvidence, SettlementAudit,
+    BlindReplayDay,
+    CompanyReplayEvidenceKind,
+    CompanyReplayInputAudit,
+    CompanyReplayReadiness,
+    FallbackPredictionRequest,
+    FallbackPredictionReview,
+    FallbackVerification,
+    RealReplayEvidence,
+    SettlementAudit,
 )
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.company_replay import (
@@ -41,8 +48,8 @@ from trader.training.domain.evaluation.company_replay import (
 from trader.training.infra.research.company_replay_outcomes import CompanyReplayPriceLedger, RealCompanyReplayDay
 
 if TYPE_CHECKING:
-    from trader.training.application.daily_predictions import PredictionGroup
     from trader.recommendation.application.pipeline.final_selection.company_replay import CompanyReplayResult
+    from trader.training.application.daily_predictions import PredictionGroup
     from trader.training.infra.research.company_replay_blind import BlindDecisions
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")

@@ -3,7 +3,12 @@
 from datetime import datetime
 
 from trader.download.domain.company_sync import (
-    COMPANY_SYNC_FAMILIES, CompanySyncFamily, CompanySyncFamilyResult, CompanySyncRoundResult, CompanySyncRoundScope, CompanySyncStepResult,
+    COMPANY_SYNC_FAMILIES,
+    CompanySyncFamily,
+    CompanySyncFamilyResult,
+    CompanySyncRoundResult,
+    CompanySyncRoundScope,
+    CompanySyncStepResult,
 )
 
 

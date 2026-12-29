@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-from scripts.download.company.output_paths import RequireNewOcrDirectory
-
-import time
 import hashlib
 import json
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.download.company.output_paths import RequireNewOcrDirectory
 from trader.bootstrap import OpenExternalHttp
 from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentFailure, Disclosure
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
@@ -19,11 +18,11 @@ from trader.download.infra.company_document_ocr import CompanyOcrEngine, DetectC
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
-from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
-from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.serialization.sealing import PublishImmutable
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 def _copy_local_pdf(

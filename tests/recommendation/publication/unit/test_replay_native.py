@@ -30,7 +30,13 @@ from trader.download.domain.company_source_records import (
 from trader.recommendation.application.ports.scoring import D25NativeInput, ScoredNativeInput, TomorrowNativeInput
 from trader.recommendation.domain.evidence.review import RiskFact
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
-from trader.recommendation.domain.market.models import Board, BoardPopulation, CrossSectionStats, Evidence, FeatureSnapshot
+from trader.recommendation.domain.market.models import (
+    Board,
+    BoardPopulation,
+    CrossSectionStats,
+    Evidence,
+    FeatureSnapshot,
+)
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.publication.preview import PreviewContext

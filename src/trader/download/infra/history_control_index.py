@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError, VerifySQLiteFile
-from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
-
 import os
 import shutil
 import sqlite3
@@ -51,6 +47,9 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 FaultInjector = Callable[[str], None]
 

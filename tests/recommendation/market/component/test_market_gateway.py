@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import pytest
+
 from tests.helpers.recommendation.market_data import (
     FEATURE_WEIGHT_POLICY,
     LONG_POLICY,
@@ -12,6 +14,8 @@ from tests.helpers.recommendation.market_data import (
     BlockingMarketClient,
     BoundedExecutor,
     BoundedLruCache,
+    BuildMarketQuote,
+    BuildMarketService,
     CountingMarketClient,
     FailingMarketClient,
     FeatureBuilder,
@@ -28,8 +32,6 @@ from tests.helpers.recommendation.market_data import (
     StaticHistoryClient,
     StaticMarketClient,
     StaticTencentClient,
-    BuildMarketQuote,
-    BuildMarketService,
     gateway_module,
     replace,
     threading,
@@ -38,9 +40,6 @@ from tests.helpers.recommendation.market_data import (
 )
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler
-
-import pytest
-
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.infra.normalization.merge import MergeMarketObservations, ObservationFromQuote
 

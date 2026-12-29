@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import sqlite3
 import threading
 from pathlib import Path
@@ -16,6 +14,7 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _SCHEMA = SQLiteSchema(
     (

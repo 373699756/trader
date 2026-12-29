@@ -12,7 +12,6 @@ from trader.download.domain.company_announcement_numbers import ExtractCompanyAn
 from trader.download.domain.company_events import CompanySubject, ReductionPlan
 from trader.download.domain.company_evidence import CompanyDocument
 
-
 _SUMMARY = r"特别提示[：:](.{1,5000}?)(?=(?:本公司|公司)于近日收到)"
 _NUMBER = r"(?:^|(?<=[。；;]))([1-8])[、.]"
 _DECLARATION = r"(?:持股5%以上股东|5%以上股东)([^、，,。；;：:0-9]{2,100})(?=[、，,。；;])"

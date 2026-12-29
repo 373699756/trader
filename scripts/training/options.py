@@ -16,8 +16,7 @@ from scripts.training.resources.execution_selection import (
     FanoutCandidate,
     ParseExecutionComponents,
 )
-
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId, SCORING_PROFILE_IDS
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 
 
 @dataclass(frozen=True)

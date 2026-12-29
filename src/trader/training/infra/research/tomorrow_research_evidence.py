@@ -12,6 +12,7 @@ from typing import Literal, cast
 
 from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.serialization.canonical import FileSha256
+from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 from trader.infra.serialization.fields import AsSequence, IsBoolean, IsInteger, IsNumber
 from trader.infra.serialization.sealing import PublishImmutable, PublishImmutableFile, ReplaceFile
 from trader.training.application.tomorrow_research_evidence import (
@@ -28,7 +29,6 @@ from trader.training.application.tomorrow_research_evidence import (
     TomorrowResearchTerminalStatus,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 
 
 class TomorrowResearchEvidenceIndexError(RuntimeError):

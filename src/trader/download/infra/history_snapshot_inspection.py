@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_publication import SqlitePublicationError, VerifySQLiteFile
-from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
-
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -25,6 +21,9 @@ from trader.download.infra.history_prices import (
     HistoryPricePartitionError,
 )
 from trader.download.infra.history_reference_index import ReadBoundHistoryReference
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import SqlitePublicationError, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 
 class HistorySnapshotInspectionError(RuntimeError):

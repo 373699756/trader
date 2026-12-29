@@ -15,7 +15,11 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
-from trader.training.infra.d25.probability_model import D25ProbabilityModel, D25ProbabilityBinding, PublishD25Probability
+from trader.training.infra.d25.probability_model import (
+    D25ProbabilityBinding,
+    D25ProbabilityModel,
+    PublishD25Probability,
+)
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 

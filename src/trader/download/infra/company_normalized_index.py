@@ -1,7 +1,7 @@
 """Persist normalized inputs before a pure formal commit and exact acknowledgement."""
 
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
-from collections.abc import Iterator, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import chain
@@ -12,32 +12,46 @@ from sqlite3 import Row
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
-from trader.download.infra.company_sync_io import CompanySyncIoBudget
-from trader.download.domain.company_evidence import CompanyInputValidationFailure
-from trader.download.domain.company_evidence import CompanyLatestFinancialQuery, StructuredCompanyQuery
-from trader.download.domain.company_events import CompanyEventPolicy
-from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.infra.company_document_link_rows import PreserveCheckedCompanyLinks, ReadCompanyDocumentLinks
-from trader.download.infra.company_financial_series import (
-    CompanyFinancialPageScope, CompanyLatestFinancialScope, ReadCompanyLatestFinancialSeries, RecordCompanyFinancialSeriesPage,
-    ReplanCompanyFinancialGroup,
+from trader.download.domain.company_events import CompanyEventPolicy
+from trader.download.domain.company_evidence import (
+    CompanyInputValidationFailure,
+    CompanyLatestFinancialQuery,
+    StructuredCompanyQuery,
 )
+from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.domain.company_normalization import CompanyNormalizationCommit, NormalizeCompanyFinancialFacts
 from trader.download.domain.company_source_records import (
-    CompanyFinancialBatchCoverage, CompanyFinancialSourceObservation, CompanyFinancialSourcePage,
+    CompanyFinancialBatchCoverage,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourcePage,
 )
-from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
+from trader.download.infra.company_document_link_rows import PreserveCheckedCompanyLinks, ReadCompanyDocumentLinks
 from trader.download.infra.company_evidence_adoption import (
-    COMPANY_FINANCIAL_ADOPTION, COMPANY_RISK_ADOPTION, CompanyEvidenceAdoptionWitness, CompanyEvidenceAdoptionWitnessDigest,
-    ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses,
+    COMPANY_FINANCIAL_ADOPTION,
+    COMPANY_RISK_ADOPTION,
+    CompanyEvidenceAdoptionWitness,
+    CompanyEvidenceAdoptionWitnessDigest,
+    ProjectCompanyEvidenceAdoptions,
+    ReadCompanyEvidenceAdoptionWitnesses,
 )
-from trader.download.infra.company_field_result_rows import ReadCompanyFactsWithFieldResults, ReadCompanyFieldResults
+from trader.download.infra.company_fact_inputs import BindCompanyEvidenceSource
+from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
 from trader.download.infra.company_facts_index import (
-    CompanyInputReceipt, CompanyPublicationIdentity, ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex,
+    CompanyInputReceipt,
+    CompanyPublicationIdentity,
+    ReadCompanyPublicationIdentity,
+    SQLiteCompanyFactsIndex,
 )
-from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EncodeCompanyTime, EVIDENCE_SOURCES, RequireCompanyTime
+from trader.download.infra.company_facts_protocol import (
+    EVIDENCE_SOURCES,
+    DecodeCompanyLabel,
+    EncodeCompanyTime,
+    RequireCompanyTime,
+)
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_field_result_rows import ReadCompanyFactsWithFieldResults, ReadCompanyFieldResults
 from trader.download.infra.company_financial_observations import (
     COMPANY_FINANCIAL_SCORING_POLICY_PREFIX,
     CompanyFinancialScoringSourceKey,
@@ -48,13 +62,23 @@ from trader.download.infra.company_financial_observations import (
     ReadRoundLatestCompanyFinancialObservations,
     WriteCompanyFinancialObservations,
 )
-from trader.download.infra.company_fact_inputs import BindCompanyEvidenceSource
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_financial_series import (
+    CompanyFinancialPageScope,
+    CompanyLatestFinancialScope,
+    ReadCompanyLatestFinancialSeries,
+    RecordCompanyFinancialSeriesPage,
+    ReplanCompanyFinancialGroup,
+)
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
+from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import (
-    EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 

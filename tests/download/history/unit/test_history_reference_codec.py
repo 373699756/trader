@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date, timedelta
@@ -9,16 +7,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
+from tests.helpers.download.history.history_supplier_router import Baseline, BuildCurrentUniverse, Prices
+from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier
 from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier
-from tests.helpers.download.history.history_supplier_router import Baseline, Prices, BuildCurrentUniverse
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.domain.baostock_daily import BaoStockIndustryInterval
 from trader.download.domain.history_reference import HistoryReferenceSnapshot, HistoryStEvidence
 from trader.download.domain.history_sync import HistoryStCheckProgress, HistoryStEligibilitySummary
-from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryWindow
 from trader.download.domain.security_eligibility import IsStSecurityName
 from trader.download.infra.history_control_index import HistoryControlIndex
@@ -83,7 +82,7 @@ def test_st_name_rule_normalizes_current_and_historical_evidence(name, expected)
 
 
 def test_st_filter_downloads_unknown_without_claiming_verified_non_st(tmp_path):
-    from tests.helpers.download.history.history_supplier_router import PrepareHistoryReference, HistorySyncAfter
+    from tests.helpers.download.history.history_supplier_router import HistorySyncAfter, PrepareHistoryReference
 
     dates = (date(2026, 9, 8), date(2026, 9, 9))
     reference = PrepareHistoryReference(BuildCurrentUniverse("600001", "600002", "600003"), dates)
@@ -122,7 +121,7 @@ def test_st_filter_downloads_unknown_without_claiming_verified_non_st(tmp_path):
 @pytest.mark.parametrize("initial_state", ("pending", "published"))
 def test_expanded_unknown_population_reuses_prices_and_resumes_only_new_stock(tmp_path, monkeypatch, initial_state):
     import trader.download.domain.prepared_reference as prepared_module
-    from tests.helpers.download.history.history_supplier_router import PrepareHistoryReference, HistorySyncAfter
+    from tests.helpers.download.history.history_supplier_router import HistorySyncAfter, PrepareHistoryReference
 
     dates = tuple(date(2026, 9, day) for day in (7, 8, 9, 10, 11, 14))
     reference = PrepareHistoryReference(BuildCurrentUniverse("600001", "600002", "600003"), dates)

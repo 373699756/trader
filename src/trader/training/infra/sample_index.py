@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import math
 import mmap
 from collections.abc import Callable, Generator, Iterable, Iterator
@@ -25,14 +23,18 @@ from trader.infra.sqlite_connection import (
     SQLiteResult,
     SQLiteTransaction,
 )
-from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan, TrainingSampleDatePartitions
-from trader.training.domain.training_dates import TrainingDateSplit
-from trader.training.domain.sample_coverage import SampleCoverage, SampleDateGap, TrainingSplitName
-from trader.training.application.resources import TrainingSampleSettings
-from trader.training.infra.model_bundles.contracts import TrainedHeadContract
-from trader.training.infra.sample_sequences import SampleSequenceLayout, SampleSequenceReader, SampleSequenceWriter
-from trader.training.infra.sample_schema import D25_HIT_COLUMN, SampleFeatureHash, TrainingSampleSchema
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.resources import TrainingSampleSettings
+from trader.training.domain.production_diagnostic_dates import (
+    ProductionDiagnosticDatePlan,
+    TrainingSampleDatePartitions,
+)
+from trader.training.domain.sample_coverage import SampleCoverage, SampleDateGap, TrainingSplitName
+from trader.training.domain.training_dates import TrainingDateSplit
+from trader.training.infra.model_bundles.contracts import TrainedHeadContract
+from trader.training.infra.sample_schema import D25_HIT_COLUMN, SampleFeatureHash, TrainingSampleSchema
+from trader.training.infra.sample_sequences import SampleSequenceLayout, SampleSequenceReader, SampleSequenceWriter
 
 
 @dataclass(frozen=True)

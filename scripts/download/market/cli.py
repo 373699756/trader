@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
-from scripts.download.market.options import MarketOptions
 from scripts.download.market.market_factor_budget import MARKET_SOURCE_LOOP_LIMIT_SECONDS, MARKET_TASK_LIMIT_SECONDS
+from scripts.download.market.options import MarketOptions
 
 _MARKET_SOURCES = ("tencent", "eastmoney", "sina", "cninfo")
 

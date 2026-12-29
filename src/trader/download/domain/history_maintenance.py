@@ -7,8 +7,8 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from trader.download.domain.price_review import PriceReviewExhaustionReason
 from trader.download.domain.history_sync import HistoryIndustryReadiness
+from trader.download.domain.price_review import PriceReviewExhaustionReason
 
 HistoryMaintenanceState = Literal[
     "blocked",

@@ -27,11 +27,11 @@ def PrepareTrainingHistoryCopy(
     sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
     """Back up a published input and its references into a new external directory."""
+    from trader.bootstrap import ReadIndustrySnapshot
     from trader.infra.atomic_files.json import AtomicWriteJson
+    from trader.infra.settings.data_paths import DataPaths
     from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
     from trader.infra.sqlite_publication import PublishSQLiteFile, VerifySQLiteFile
-    from trader.infra.settings.data_paths import DataPaths
-    from trader.bootstrap import ReadIndustrySnapshot
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 
     project = TOOL_ROOT

@@ -9,10 +9,10 @@ from zoneinfo import ZoneInfo
 
 from scripts.core.catalog import WorkerArguments
 from scripts.core.contracts import DiagnosticCommand
-from scripts.download.company.options import CompanyOptions
-from scripts.download.company.source_queries import BuildCompanySourceQuery
-from scripts.download.company.output_paths import RequireIsolatedReplay, RequireNewOcrDirectory
 from scripts.core.paths import PROJECT_ROOT
+from scripts.download.company.options import CompanyOptions
+from scripts.download.company.output_paths import RequireIsolatedReplay, RequireNewOcrDirectory
+from scripts.download.company.source_queries import BuildCompanySourceQuery
 
 
 def BuildCommands(

@@ -1,40 +1,30 @@
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
-
 from dataclasses import replace
-
 from datetime import date, timedelta
 
 import pytest
 
 from tests.helpers.recommendation.market.candidate_history_tail import CALENDAR, NOW, HistoryInput
-
-from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
-
-from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryManifest, PublishedHistoryWindow
-
-from trader.infra.settings.models import HistoryPreloadSettings
-
-from trader.infra.shutdown import ShutdownDeadline
-
-from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
-
-from trader.recommendation.domain.outcomes.models import OutcomeTarget
-
-from trader.recommendation.domain.publication.models import Strategy
-
-from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
-
-from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
-
-from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
-
-from trader.recommendation.infra.performance.history_context_reuse import ReusableHistoryContexts
-
 from tests.helpers.recommendation.publication.shared_history_projection import (
     BuildHistoryProjectionCache,
 )
+from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
+from trader.download.domain.published_history import (
+    PublishedHistoryCell,
+    PublishedHistoryManifest,
+    PublishedHistoryWindow,
+)
+from trader.infra.settings.models import HistoryPreloadSettings
+from trader.infra.shutdown import ShutdownDeadline
+from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
+from trader.recommendation.domain.outcomes.models import OutcomeTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
+from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
+from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
+from trader.recommendation.infra.performance.history_context_reuse import ReusableHistoryContexts
 
 
 @pytest.mark.parametrize("reuse", (False, True))

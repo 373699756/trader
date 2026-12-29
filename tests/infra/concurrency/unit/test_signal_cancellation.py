@@ -1,15 +1,15 @@
-import signal
-import threading
 import os
+import signal
 import subprocess
 import sys
 import textwrap
+import threading
 from threading import Event
 
 import pytest
 
-from trader.infra.signal_cancellation import ManualCancellation
 from trader.infra.shutdown import ShutdownSignalController, ShutdownStep, ShutdownWatchdogStartError
+from trader.infra.signal_cancellation import ManualCancellation
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires a POSIX pipe")

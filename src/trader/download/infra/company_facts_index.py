@@ -2,42 +2,52 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_publication import PublishSQLiteFile, VerifiedSQLitePublication, VerifySQLiteFile
-
-from collections.abc import Iterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from trader.download.infra.company_sync_io import CompanySyncIoBudget
+from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEventPolicy
-from trader.download.domain.company_field_plan import BuildCompanyFieldResults
-from trader.download.domain.company_field_results import (
-    CompanyFieldConclusion, CompanyFieldConclusionState, CompanyFieldName,
-)
 from trader.download.domain.company_exclusions import CompanyExclusion, CompanyExclusionReason, CompanyExclusionSource
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.infra.company_document_link_rows import PreserveCheckedCompanyLinks, ReadCompanyDocumentLinks, WriteCompanyDocumentLinks
+from trader.download.domain.company_field_plan import BuildCompanyFieldResults
+from trader.download.domain.company_field_results import (
+    CompanyFieldConclusion,
+    CompanyFieldConclusionState,
+    CompanyFieldName,
+)
 from trader.download.domain.company_normalization import CompanyNormalizationCommit
 from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
-from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
+from trader.download.infra.company_document_link_rows import (
+    PreserveCheckedCompanyLinks,
+    ReadCompanyDocumentLinks,
+    WriteCompanyDocumentLinks,
+)
+from trader.download.infra.company_evidence_adoption import (
+    COMPANY_FINANCIAL_ADOPTION,
+    COMPANY_RISK_ADOPTION,
+    CompanyEvidenceAdoptionInputs,
+    CompanyEvidenceAdoptionWitness,
+    CompanyEvidenceAdoptionWitnessDigest,
+    ProjectCompanyEvidenceAdoptions,
+    ReadCompanyEvidenceAdoptionTime,
+    RestoreCompanyEvidenceAdoptionWitnesses,
+)
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows, WriteCompanyFactRows
-from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults, WriteCompanyFieldResults
 from trader.download.infra.company_facts_protocol import (
-    CompanyExtractionHash, EVIDENCE_SOURCES,
+    EVIDENCE_SOURCES,
+    CompanyExtractionHash,
     EncodeCompanyTime,
     RequireCompanyTime,
 )
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
-from trader.download.infra.company_evidence_adoption import (
-    COMPANY_FINANCIAL_ADOPTION, COMPANY_RISK_ADOPTION, CompanyEvidenceAdoptionInputs, CompanyEvidenceAdoptionWitness, CompanyEvidenceAdoptionWitnessDigest,
-    ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionTime, RestoreCompanyEvidenceAdoptionWitnesses,
-)
+from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults, WriteCompanyFieldResults
+from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
+from trader.download.infra.company_sync_io import CompanySyncIoBudget
+from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import (
     EnsureSQLiteSchema,
     HasSQLiteSchema,
@@ -46,7 +56,9 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
-from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import PublishSQLiteFile, VerifiedSQLitePublication, VerifySQLiteFile
+
 
 @dataclass(frozen=True, slots=True)
 class CompanyPublicationIdentity:

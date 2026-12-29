@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING, TypedDict
 if TYPE_CHECKING:
     from typing_extensions import Unpack
 
-from trader.recommendation.domain.market.history_metrics import DailyBar
 from trader.recommendation.application.runtime.round_inputs import RoundFactors
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.history_metrics import DailyBar
 from trader.recommendation.domain.market.industry import QuoteWithIndustry
 from trader.recommendation.domain.market.models import (
     CrossSectionStats,

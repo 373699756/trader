@@ -350,6 +350,7 @@ def test_oversize_candidate_is_not_trimmed_to_free_quota(tmp_path, monkeypatch):
 def test_posix_atomic_write_syncs_contents_then_replacement_directory(tmp_path, monkeypatch):
     import os
     import stat
+
     from trader.infra.atomic_files import json as atomic_json
 
     if os.name == "nt":
@@ -384,6 +385,7 @@ def test_atomic_directory_sync_failure_is_reported_after_replace(tmp_path, monke
 def test_windows_replacement_requests_write_through_and_propagates_failure(tmp_path, monkeypatch):
     import ctypes
     from unittest.mock import Mock
+
     from trader.infra.atomic_files import json as atomic_json
 
     move = Mock(return_value=1)
@@ -400,7 +402,13 @@ def test_windows_replacement_requests_write_through_and_propagates_failure(tmp_p
 
 
 def test_reviewer_sends_http_only_after_durable_reservation(tmp_path, monkeypatch):
-    from tests.helpers.recommendation.risk.deepseek import FakeHttpResponse, BuildCandidateWithEvidence, BuildReviewerPolicy, BuildDeepSeekSettings, BuildValidReviewPayload
+    from tests.helpers.recommendation.risk.deepseek import (
+        BuildCandidateWithEvidence,
+        BuildDeepSeekSettings,
+        BuildReviewerPolicy,
+        BuildValidReviewPayload,
+        FakeHttpResponse,
+    )
     from trader.recommendation.infra.deepseek.cache import ReviewCache
     from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
     from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer

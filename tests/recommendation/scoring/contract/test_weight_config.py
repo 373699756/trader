@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from tests.helpers.shared.python_source import ReadSourceText, ParseSourceTree
+from tests.helpers.shared.python_source import ParseSourceTree, ReadSourceText
 
 ROOT = Path(__file__).resolve().parents[4]
 

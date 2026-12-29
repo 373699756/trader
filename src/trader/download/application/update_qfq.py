@@ -13,37 +13,48 @@ from typing import Literal, Protocol, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from trader.download.application.progress_message import ProgressField, ProgressLevel
+from trader.download.application.download_failure import DownloadFailurePort
 from trader.download.application.progress_events import (
-    DownloadProgressPort, ProgressCount, ProgressRatio, ProgressMeasure, ProgressDate, ProgressSource, QfqNotice,
+    DownloadProgressPort,
+    ProgressCount,
+    ProgressDate,
+    ProgressMeasure,
+    ProgressRatio,
+    ProgressSource,
+    QfqNotice,
 )
+from trader.download.application.progress_message import ProgressField, ProgressLevel
 from trader.download.application.qfq_download_progress import (
     QfqDownloadProgress,
     QfqFailureCode,
     QfqStockFeedback,
 )
-from trader.download.domain.security_master import ListedSecurity
-from trader.download.domain.history_sync import HistorySupplierContext
-from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
+from trader.download.domain.download_failure import DownloadFailureContext
 from trader.download.domain.history_price_qualification import QualifyReplacementWindow, RetainTencentRawFacts
+from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
+from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_repair import PriceIssue
+from trader.download.domain.price_review import (
+    PriceReviewBudgetExhausted,
+    PriceReviewBudgetPort,
+    PriceReviewExhaustionReason,
+    PriceReviewRequestBudgetPort,
+)
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryWindow
-from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted, PriceReviewExhaustionReason, PriceReviewRequestBudgetPort
 from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqPlanningSnapshot, QfqPlanningState
 from trader.download.domain.qfq_window import (
     CompletedDailyCutoff,
     MergeDailyTail,
+    QfqPendingReason,
+    QfqPriceReviewSummary,
     QfqUpdateResult,
     QfqWindowConfiguration,
     QfqWindowSnapshot,
-    QfqPendingReason,
-    QfqPriceReviewSummary,
 )
-from trader.infra.workers import SubmitWithBackpressure, WorkerExecutor, WorkerResourceRejectedError
+from trader.download.domain.security_master import ListedSecurity
 from trader.infra.future_cleanup import CloseAfterFutures
 from trader.infra.shutdown import ShutdownBudget, ShutdownDeadline
-from trader.download.application.download_failure import DownloadFailurePort
-from trader.download.domain.download_failure import DownloadFailureContext
+from trader.infra.workers import SubmitWithBackpressure, WorkerExecutor, WorkerResourceRejectedError
 
 
 class QfqPairPublicationError(RuntimeError):

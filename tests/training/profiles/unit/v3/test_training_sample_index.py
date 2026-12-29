@@ -1,12 +1,11 @@
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.training.domain.training_dates import BuildTrainingDateSplit

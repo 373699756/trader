@@ -8,7 +8,11 @@ from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 from trader.recommendation.domain.market.models import MarketQuote
-from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor, HistoryPriceBasis, ResolveHistoryPriceScale
+from trader.recommendation.domain.market.price_basis import (
+    HistoryPriceAnchor,
+    HistoryPriceBasis,
+    ResolveHistoryPriceScale,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 

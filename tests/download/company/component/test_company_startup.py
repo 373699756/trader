@@ -1,32 +1,23 @@
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-
 from datetime import date, datetime, timedelta
 
-
 import pytest
-
-
-from trader.download.domain.company_evidence import CompanyRatio
-
-
-from trader.recommendation.domain.market.research import DeriveCorporateRiskFeatures, ResearchComponentsFromObservation
-
-from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
-
-from trader.infra.settings.models import CompanyPreloadSettings
 
 from tests.helpers.download.company.company_startup import (
     _AT,
     _DATES,
-    CompanySnapshotReader,
     BuildCompanyResearch,
+    CompanySnapshotReader,
     _snapshot,
 )
-
-import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
+from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
+from trader.download.domain.company_evidence import CompanyRatio
+from trader.infra.settings.models import CompanyPreloadSettings
+from trader.recommendation.domain.market.research import DeriveCorporateRiskFeatures, ResearchComponentsFromObservation
 from trader.recommendation.infra.market_data import published_company_research
 
 

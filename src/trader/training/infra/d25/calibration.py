@@ -1,18 +1,18 @@
 """Calibration of the D25 hit probability from the observed label partitions."""
 
+import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date
-import logging
 
 import numpy as np
 
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.training_progress import TrainingProgress
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.probability_calibration import FitProbabilityCalibration
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
 
 class D25ProbabilityCalibrationError(ValueError):

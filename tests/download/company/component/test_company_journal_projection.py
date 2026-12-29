@@ -1,26 +1,33 @@
 """The incremental journal view follows committed steps, exact receipts and external commits."""
 
-from dataclasses import replace
+import multiprocessing
+import os
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-import multiprocessing
+from dataclasses import replace
 from multiprocessing.process import BaseProcess
-import os
 from pathlib import Path
 from threading import Event
 from time import monotonic
-import sqlite3
 
 import pytest
 
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.download.domain.company_sync import CompanySourceBudgetError, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncStepResult
+from trader.download.domain.company_sync import (
+    CompanySourceBudgetError,
+    CompanySyncFamily,
+    CompanySyncInterrupted,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncStepResult,
+)
 from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.company_journal_projection import CompanyJournalProjection
-from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
+from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.infra.http_contracts import HttpAttempt, HttpRequest
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 

@@ -1,7 +1,7 @@
 """Bounded OCR capability and subprocess contracts."""
 
-import io
 import hashlib
+import io
 import subprocess
 import time
 from pathlib import Path

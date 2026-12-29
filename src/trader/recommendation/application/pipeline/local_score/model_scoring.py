@@ -44,8 +44,8 @@ from trader.recommendation.domain.market.models import Board, FeatureSnapshot, M
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    D25ScoreScale,
     LEARNED_RANK_SCORE_SCALE,
+    D25ScoreScale,
     ScoringProfileId,
 )
 from trader.recommendation.domain.scoring.residualization import ExposureContract, ResidualizeExposure

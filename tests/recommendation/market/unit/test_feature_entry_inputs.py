@@ -14,11 +14,11 @@ from trader.recommendation.domain.market.history_metrics import (
     PriceAdjustment,
     SummarizeHistoryMetrics,
 )
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.risk.downside import DeriveEntrySetup
 from trader.recommendation.infra.normalization.features import FeatureBuilder
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 ROOT = Path(__file__).resolve().parents[4]
 NOW = datetime(2026, 7, 16, 14, 50, tzinfo=ZoneInfo("Asia/Shanghai"))

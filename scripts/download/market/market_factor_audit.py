@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
+from scripts.download.market.market_factor_inputs import FactorInputs
 from trader.recommendation.domain.market.factors import PRODUCTION_FACTOR_IDS
 from trader.recommendation.domain.market.feature_contracts import FEATURE_SPEC_CATALOG, V2_FEATURE_SPEC_CATALOG
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, MarketQuote
@@ -16,8 +17,6 @@ from trader.recommendation.domain.scoring.scoring import (
     BuildBoardCrossSection,
 )
 from trader.recommendation.infra.normalization.merge import ObservationFromQuote
-
-from scripts.download.market.market_factor_inputs import FactorInputs
 
 CORE_QUOTE_FIELDS = ("price", "pct_change", "amount")
 SCORING_QUOTE_FIELDS = (

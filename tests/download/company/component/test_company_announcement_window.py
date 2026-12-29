@@ -7,15 +7,20 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.download.company.announcement_material import CommitAnnouncement, DISCLOSURE_DETAIL, REPURCHASE_PLAN
+from tests.helpers.download.company.announcement_material import DISCLOSURE_DETAIL, REPURCHASE_PLAN, CommitAnnouncement
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import (
-    CompanyDataState, CompanyEventStatus, CompanyEvidenceLink, CompanyPositiveStatus, CompanyReviewReason,
-    CompanyRiskType, ContractMeasurements,
+    CompanyDataState,
+    CompanyEventStatus,
+    CompanyEvidenceLink,
+    CompanyPositiveStatus,
+    CompanyReviewReason,
+    CompanyRiskType,
+    ContractMeasurements,
 )
 from trader.download.domain.company_evidence import CompanyDocumentExtraction, Disclosure
 from trader.download.domain.company_facts import CompanyFacts

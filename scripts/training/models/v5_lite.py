@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import hashlib
 import json
 import math
 import os
-import sqlite3
 import shutil
+import sqlite3
 import statistics
 import sys
 import time
@@ -24,22 +20,27 @@ from typing import cast
 
 import numpy as np
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
 from trader.infra.settings.parser import Integer, ProfileMapping, ReadJsonObject, RequireExactKeys, RequireMapping
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from trader.training.application.training_progress import TrainingFitDetail
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.application.resources import TrainingSampleSettings
+from trader.training.application.training_progress import TrainingFitDetail
 from trader.training.domain.evaluation.baseline import MeanRankIc, PopulationSpearman
 from trader.training.infra.d25.calibration import (
-    AssessD25Probabilities, CalibrateD25Probability, CalibratedD25Probabilities, HasD25ProbabilityLabels,
+    AssessD25Probabilities,
+    CalibrateD25Probability,
+    CalibratedD25Probabilities,
+    HasD25ProbabilityLabels,
 )
-from trader.training.infra.d25.v5.probability import DecodeD25Tcn, EncodeD25Tcn, FitD25Tcn
-from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
-from trader.training.infra.tcn.configuration import ParseTcnParameters, TcnConfigurationDocument
-from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
+from trader.training.infra.d25.v5.probability import DecodeD25Tcn, EncodeD25Tcn, FitD25Tcn
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingIndustryCounts
 from trader.training.infra.sample_schema import SampleFormatId
+from trader.training.infra.tcn.configuration import ParseTcnParameters, TcnConfigurationDocument
+from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
 
 
 def ProbeLiteKernels() -> dict[str, object]:

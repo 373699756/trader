@@ -31,8 +31,8 @@ from trader.recommendation.application.runtime.cadence import (
     CadencePlanner,
 )
 from trader.recommendation.application.runtime.latency import LatencyWaterfall
-from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
+from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.domain.publication.models import Strategy
 
 

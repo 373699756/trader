@@ -3,10 +3,14 @@
 from collections import OrderedDict
 from dataclasses import dataclass
 
-from trader.recommendation.domain.market.history_metrics import (
-    BuildHistoryContext, DailyBar, HistoryContext, HistoryProfile, SummarizeHistoryMetrics,
-)
 from trader.infra.serialization.canonical import ContentHash
+from trader.recommendation.domain.market.history_metrics import (
+    BuildHistoryContext,
+    DailyBar,
+    HistoryContext,
+    HistoryProfile,
+    SummarizeHistoryMetrics,
+)
 
 
 @dataclass(frozen=True)

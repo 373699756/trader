@@ -17,13 +17,13 @@ from types import TracebackType
 from typing import Literal, ParamSpec, Protocol, TypeVar
 from unittest.mock import patch
 
+from scripts.infra.database.database_measurement import DatabaseMeasurement
 from trader.download.domain.history_control import HistorySnapshotPartition
 from trader.download.infra import history_control_index, history_prices, history_sync_io
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 from trader.infra.sqlite_publication import (
     PreparedSQLitePublication,
     PrepareSQLiteFilePublication,
@@ -33,8 +33,7 @@ from trader.infra.sqlite_publication import (
     VerifiedSQLitePublication,
     VerifySQLiteFile,
 )
-
-from scripts.infra.database.database_measurement import DatabaseMeasurement
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 _Parameters = ParamSpec("_Parameters")
 _Value = TypeVar("_Value")

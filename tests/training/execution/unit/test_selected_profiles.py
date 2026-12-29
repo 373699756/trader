@@ -1,10 +1,3 @@
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -15,33 +8,38 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers.training.model_publication import CrashProfilePublication
-from tests.helpers.training.synthetic_history import BuildTrainingHistory
-from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, D25ProbabilityModelMissingError
-from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-from trader.training.application.selected_training import SelectedTrainingTask, TrainingLocations
-from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.cpu_admission import TrainingCpuBudget
-
-from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
-from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
-from trader.training.infra.tomorrow.training import TomorrowHistoryReads
-from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
-from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult, TomorrowProbabilityTrainingResult
-from trader.training.application.selected_training import TrainSelectedProfiles
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.execution.selected_profiles import (
     ROOT,
-    FourProfileSeed,
-    _Progress,
-    ReadModelFiles,
     BuildFourProfileRequest,
+    FourProfileSeed,
+    ReadModelFiles,
+    _Progress,
+)
+from tests.helpers.training.execution.selected_profiles import (
     four_profile_seed as four_profile_seed,
 )
-
+from tests.helpers.training.model_publication import CrashProfilePublication
+from tests.helpers.training.synthetic_history import BuildTrainingHistory
+from tests.helpers.training.training_resources import TrainingResourceSettingsFixture, TrainingSampleSettingsFixture
+from trader.infra.settings import LoadRuntimeSettings
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.application.selected_training import SelectedTrainingTask, TrainingLocations, TrainSelectedProfiles
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.tomorrow_probability import (
+    TomorrowProbabilityProfileResult,
+    TomorrowProbabilityTrainingResult,
+)
+from trader.training.infra.cpu_admission import TrainingCpuBudget
+from trader.training.infra.d25.probability_model import D25ProbabilityModelMissingError, LoadD25ScoringProfile
+from trader.training.infra.memory_admission import TrainingMemoryBudget
+from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
+from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
+from trader.training.infra.tomorrow.training import TomorrowHistoryReads
 
 _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}" for number in range(6))))
 
@@ -195,6 +193,7 @@ def test_four_real_workers_one_scan_then_standard_model_or_sample_reuse(
     tmp_path, monkeypatch, publication_exit, four_profile_seed: FourProfileSeed,
 ):
     import torch
+
     from trader.training.infra.tcn import network
 
     original_threads = torch.get_num_threads()

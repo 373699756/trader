@@ -3,10 +3,10 @@
 import pytest
 
 from tests.helpers.download.company.field_material import (
-    MATERIAL_TIME,
     MATERIAL_TEXT,
-    ReadFieldDependencies,
+    MATERIAL_TIME,
     PublishFieldMaterial,
+    ReadFieldDependencies,
     RegisterFieldMaterial,
 )
 from trader.download.domain.company_sync import CompanySyncRoundScope

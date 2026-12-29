@@ -1,10 +1,3 @@
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from scripts.core.catalog import SelectionArguments
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 import hashlib
 import json
 import os
@@ -12,14 +5,17 @@ import time
 
 import pytest
 
-from scripts.training.models.v5_lite import QualityPassed
-from scripts.training.models.v5_lite import _prepare
+from scripts.core.catalog import SelectionArguments
+from scripts.training.models.v5_lite import QualityPassed, _prepare
+from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
+from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.infra.atomic_files.json import AtomicWriteJson
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from trader.training.infra.sample_schema import SampleFormatId
-from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
-from tests.helpers.training.configuration import TcnFittingParametersFixture
+from trader.training.infra.sample_schema import SampleFormatId
 
 
 def test_lite_comparison_rejects_a_retired_epoch_count_before_loading_samples(tmp_path):

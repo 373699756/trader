@@ -14,6 +14,7 @@ from typing import Protocol
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeHistoryReaderPort
 from trader.recommendation.application.ports.market_data import MarketDataPendingError
+from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.market.frozen_performance import FrozenClosePerformance, FrozenPerformance
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
@@ -24,7 +25,6 @@ from trader.recommendation.domain.market.quote_freshness import (
 )
 from trader.recommendation.domain.publication.freeze_identity import VisibleScoredSeats
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.application.runtime.schedule import SHANGHAI
 
 _PRICE_BATCH_SIZE = 16
 _DESKTOP_LEASE_SECONDS = 120

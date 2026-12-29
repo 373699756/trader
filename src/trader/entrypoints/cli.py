@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import json
 import os
@@ -13,22 +11,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
+from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask
 from trader.download.application.sync_data import SyncResult
 from trader.download.domain.company_evidence import CompanyDatabaseRole
 from trader.download.domain.company_sync import CompanySyncRoundRebuildBlocked
-from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask
 from trader.download.entrypoints.sync_progress import SyncProgress
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.infra.signal_cancellation import ManualCancellation
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.training.entrypoints.research_evidence import COMMAND_SCHEMAS, AddResearchEvidenceParsers
 
 if TYPE_CHECKING:
-    from trader.training.entrypoints.training_progress import TrainingProgressPrinter
     from trader.training.entrypoints.report_output import TrainingReportOutput
+    from trader.training.entrypoints.training_progress import TrainingProgressPrinter
 
 
 def _parse_training_scope(value: str) -> tuple[ScoringProfileId, ...] | Strategy:
@@ -310,7 +309,11 @@ def _run_training_command(
 
 def _run_train(args: argparse.Namespace) -> int:
     from trader.training.application.error_diagnostics import CaptureTrainingError
-    from trader.training.entrypoints.report_output import ProjectTrainingError, TrainingErrorSummary, TrainingReportOutput
+    from trader.training.entrypoints.report_output import (
+        ProjectTrainingError,
+        TrainingErrorSummary,
+        TrainingReportOutput,
+    )
     from trader.training.entrypoints.training_progress import TrainingProgressPrinter
 
     try:
@@ -327,9 +330,9 @@ def _run_train(args: argparse.Namespace) -> int:
 
 
 def _execute_train(args: argparse.Namespace, reports: TrainingReportOutput) -> int:
+    from trader.bootstrap import PrepareRuntimeDisk
     from trader.training.application.error_diagnostics import CaptureTrainingError
     from trader.training.entrypoints.report_output import ProjectTrainingError, TrainingErrorSummary
-    from trader.bootstrap import PrepareRuntimeDisk
     from trader.training.entrypoints.training_progress import ReadTrainingProgressLayout, TrainingProgressPrinter
 
     inherited = os.environ.pop("TRADER_COMMAND_STARTED_MONOTONIC", None)

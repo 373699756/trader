@@ -6,7 +6,6 @@ from trader.download.domain.company_field_results import CompanyFieldName
 from trader.download.domain.company_source_records import CompanyFinancialBatchCoverage
 from trader.download.domain.company_sync import CompanyRawCapacityProgress
 
-
 _FINANCIAL_OBSERVATION_LABELS = {
     "basic_eps": "EPS",
     "book_value_per_share": "每股净资产",

@@ -8,19 +8,19 @@ import math
 import re
 import shutil
 import subprocess
-from contextlib import contextmanager
-from collections.abc import Iterator
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 
 from trader.download.domain.company_evidence import CompanyDocumentFailure, CompanyOcrDiagnostic
 from trader.download.infra.company_document_process import CaptureDocumentTool, CompanyDocumentProbeTimeout
-from trader.infra.http_contracts import HttpCancelled
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
+from trader.infra.http_contracts import HttpCancelled
 
 _MAX_RENDERED_BYTES = 256 * 1024 * 1024
 _MAX_TSV_BYTES = 8 * 1024 * 1024

@@ -1,9 +1,9 @@
 """Bounded offline industry concurrency using an explicitly owned executor."""
 
+import threading
 from collections.abc import Callable
 from concurrent.futures import Executor, Future, wait
 from dataclasses import dataclass
-import threading
 
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
 

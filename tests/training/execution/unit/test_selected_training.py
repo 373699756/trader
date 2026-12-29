@@ -1,7 +1,5 @@
 """Real worker fan-out, failure isolation, cancellation and memory admission."""
 
-from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
-
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager, nullcontext
 from datetime import date
@@ -11,6 +9,7 @@ from threading import Barrier, Event
 import pytest
 
 from scripts.core.reporting import ReadJsonReports
+from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.application.selected_training import RunSelectedTrainingTasks, SelectedTrainingTask
@@ -305,8 +304,8 @@ def test_composed_command_owns_worker_shutdown_and_reports_independent_failure(
     from tests.helpers.shared.cold_start import BuildColdStartConfig
     from trader.bootstrap import ExecuteSelectedTraining
     from trader.infra.settings import LoadRuntimeSettings
-    from trader.training.application.selected_training import SelectedTrainingOutcome, SelectedTrainingRun
     from trader.training.application.learned_rank_training import V1TrainingResult
+    from trader.training.application.selected_training import SelectedTrainingOutcome, SelectedTrainingRun
 
     executors = []
 
@@ -360,8 +359,8 @@ def test_single_profile_projects_actual_scan_evidence(tmp_path, monkeypatch, cap
     from tests.helpers.shared.cold_start import BuildColdStartConfig
     from trader.bootstrap import ExecuteSelectedTraining
     from trader.infra.settings import LoadRuntimeSettings
-    from trader.training.application.selected_training import SelectedTrainingOutcome, SelectedTrainingRun
     from trader.training.application.learned_rank_training import V1TrainingResult
+    from trader.training.application.selected_training import SelectedTrainingOutcome, SelectedTrainingRun
 
     requests = []
 

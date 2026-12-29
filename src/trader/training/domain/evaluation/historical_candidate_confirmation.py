@@ -16,7 +16,10 @@ from trader.training.domain.evaluation.paired_statistics import (
     PreregisteredBootstrapResult,
     PreregisteredHolmFreeze,
 )
-from trader.training.domain.evaluation.preregistered_rule_candidate import PreregisteredRuleCandidateFamily, RuleCandidateHash
+from trader.training.domain.evaluation.preregistered_rule_candidate import (
+    PreregisteredRuleCandidateFamily,
+    RuleCandidateHash,
+)
 
 ConfirmationStatus = Literal["historical_candidate_ready", "historical_rejected", "historical_data_insufficient"]
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")

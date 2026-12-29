@@ -3,12 +3,16 @@
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from trader.download.domain.company_evidence import CompanyFinancial, CompanyInputValidationFailure
-from trader.download.domain.company_events import CompanyDataState, CompanyReviewReason
 from trader.download.domain.company_descriptions import CompanyReviewDescription
+from trader.download.domain.company_events import CompanyDataState, CompanyReviewReason
+from trader.download.domain.company_evidence import CompanyFinancial, CompanyInputValidationFailure
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_financial_admission import CompanyFinancialAdmission
-from trader.download.domain.company_source_records import CompanyFinancialField, CompanyFinancialSourceObservation, CompanyFinancialSourceValues
+from trader.download.domain.company_source_records import (
+    CompanyFinancialField,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceValues,
+)
 
 
 @dataclass(frozen=True, slots=True)

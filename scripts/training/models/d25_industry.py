@@ -18,7 +18,10 @@ import numpy as np
 
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
 from scripts.training.models.d25_industry_metrics import (
-    IndustryDiagnostics, IndustryScores, PublishedRankings, PublishedSeatDiagnostics,
+    IndustryDiagnostics,
+    IndustryScores,
+    PublishedRankings,
+    PublishedSeatDiagnostics,
 )
 from scripts.training.models.d25_industry_returns import RankEvidenceError, RankReturnDiagnostics
 from scripts.training.output_paths import RequireIndependentOutput
@@ -38,7 +41,10 @@ from trader.training.application.tomorrow_training import ProductionTrainingWind
 from trader.training.application.training_progress import TrainingProgress
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.history.history_training_input import HistoryTrainingInputError, SQLiteHistoryTrainingInputSnapshot
+from trader.training.infra.history.history_training_input import (
+    HistoryTrainingInputError,
+    SQLiteHistoryTrainingInputSnapshot,
+)
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
 from trader.training.infra.research_settings import LoadEvaluationCostScenarios
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings

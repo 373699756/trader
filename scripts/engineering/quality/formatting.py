@@ -11,8 +11,7 @@ from collections.abc import Iterator
 from itertools import accumulate
 from pathlib import Path
 
-from scripts.engineering.quality.files import Change
-from scripts.engineering.quality.files import SourceFile
+from scripts.engineering.quality.files import Change, SourceFile, SourceLineLimit
 
 
 def _syntax_nodes(tree: ast.AST) -> Iterator[ast.AST]:
@@ -136,6 +135,7 @@ def FormatSource(source: SourceFile, config: Path) -> Change:
         raise ValueError(f"format changed comments: {source.path}")
     if _ruff(_commas(formatted), source.path, config) != formatted:
         raise ValueError(f"format is not idempotent: {source.path}")
-    if source.path.startswith("src/trader/") and len(formatted.splitlines()) > 1500:
-        raise ValueError(f"formatted source exceeds 1500 lines: {source.path}")
+    limit = SourceLineLimit(source.path)
+    if source.path.startswith("src/trader/") and len(formatted.splitlines()) > limit:
+        raise ValueError(f"formatted source exceeds {limit} lines: {source.path}")
     return Change(source, formatted)

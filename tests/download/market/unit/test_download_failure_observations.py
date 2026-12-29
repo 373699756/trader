@@ -8,8 +8,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from trader.download.domain.download_failure import DownloadFailureContext, DownloadValidationFailure
 from trader.download.domain.company_evidence import CompanyDocumentFailure, CompanyOcrDiagnostic
+from trader.download.domain.download_failure import DownloadFailureContext, DownloadValidationFailure
 from trader.download.infra.download_failure_diagnostics import DownloadFailureDiagnostics
 from trader.infra.http_contracts import HttpStatusError
 from trader.infra.sqlite_connection import SQLiteSession

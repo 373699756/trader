@@ -11,7 +11,11 @@ from pathlib import Path
 
 from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.domain.history_sync import HistorySupplierContext
-from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted, PriceReviewConfiguration
+from trader.download.domain.price_review import (
+    PriceReviewBudgetExhausted,
+    PriceReviewBudgetPort,
+    PriceReviewConfiguration,
+)
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy

@@ -1,28 +1,27 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import hashlib
 import json
 import shutil
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
-from tests.helpers.training.research.registrations import CandidateRegistrationFixture, RegistrationPayloadFixture
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.research.registrations import CandidateRegistrationFixture, RegistrationPayloadFixture
 from trader import bootstrap
 from trader.entrypoints.cli import Main
-from trader.training.application.selection_execution import ExecuteSelectionResearch
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.research_commands import SelectionCommand
+from trader.training.application.selection_execution import ExecuteSelectionResearch
+from trader.training.domain.evaluation.research_registration import ResearchStrategy
 from trader.training.entrypoints.selection_projection import ProjectSelectionValidation
 from trader.training.infra.research.selection_evidence import SelectionEvidenceReader
-from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.research.selection_reports import PublishSelectionReport
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.domain.evaluation.research_registration import ResearchStrategy
+from trader.training.infra.research_settings import LoadResearchPlan
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 _CONFIG = PROJECT_ROOT / "config"

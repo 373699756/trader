@@ -8,8 +8,8 @@ from trader.recommendation.domain.market.history_alignment import AlignMarketSes
 from trader.recommendation.domain.market.v5.features import CalculatePriceVolumeSequence, PriceVolumePoint
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.infra.history.aligned_training_rows import AlignTrainingFacts, AlignTrainingRows
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.history.aligned_training_rows import AlignTrainingFacts, AlignTrainingRows
 from trader.training.infra.sample_builder import _finalize_sample_day, _PendingSample
 
 

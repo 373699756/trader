@@ -16,9 +16,19 @@ from trader.training.infra.d25.v2.probability import FitD25LightGBM
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 from trader.training.infra.research.study_algorithms import (
-    MARKET_HALF_LIVES, RECENT_HALF_LIFE,
-    Check, DailyGroups, Features, HeadPairs, IndustryFitCollector, Scores, StudyAlgorithmUnavailableError, StudyIndustryGroups,
-    RankFitCollector, StudyMatrix, TomorrowAuxiliaryTargets,
+    MARKET_HALF_LIVES,
+    RECENT_HALF_LIFE,
+    Check,
+    DailyGroups,
+    Features,
+    HeadPairs,
+    IndustryFitCollector,
+    RankFitCollector,
+    Scores,
+    StudyAlgorithmUnavailableError,
+    StudyIndustryGroups,
+    StudyMatrix,
+    TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.sample_index import TrainingSampleMatrix
 

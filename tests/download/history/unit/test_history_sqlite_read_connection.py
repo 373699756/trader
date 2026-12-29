@@ -1,11 +1,10 @@
 """A transient SQLite lock cannot abort a resumable history download."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import sqlite3
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.infra import history_sqlite_read_connection
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
 from trader.infra import sqlite_connection

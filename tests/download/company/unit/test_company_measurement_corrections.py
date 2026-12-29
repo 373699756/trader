@@ -9,7 +9,11 @@ from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from trader.download.domain.company_event_extraction import ExtractCompanyLinkCandidate
 from trader.download.domain.company_events import (
-    CompanyDataState, CompanyLevelMilestone, CompanyPositiveStatus, CompanyReviewReason, RepurchaseMeasurements,
+    CompanyDataState,
+    CompanyLevelMilestone,
+    CompanyPositiveStatus,
+    CompanyReviewReason,
+    RepurchaseMeasurements,
 )
 from trader.download.domain.company_evidence import CompanyDocument, Disclosure
 from trader.download.domain.company_facts import CompanyFacts

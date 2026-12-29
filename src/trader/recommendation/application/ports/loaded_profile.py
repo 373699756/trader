@@ -15,8 +15,8 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE_GAIN_TARGET
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    ScoringProfileId,
     WEIGHTED_EVIDENCE_SCORE_SCALE,
+    ScoringProfileId,
 )
 from trader.recommendation.domain.scoring.residualization import ExposureContract
 from trader.training.domain.model_publication import HeadTrainingStatus, ModelPublicationIdentity

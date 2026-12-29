@@ -12,8 +12,8 @@ from trader.recommendation.application.ports.read_only_queries import InputQuali
 from trader.recommendation.application.ports.runtime import ResearchRuntimeStatus, SharedDeepSeekRuntimeContract
 from trader.recommendation.application.runtime.cadence import CadencePlannerStatus
 from trader.recommendation.application.runtime.latest_wins import LatestWinsStatus
-from trader.recommendation.application.runtime.runtime_issues import RuntimeIssue
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRoundStatus
+from trader.recommendation.application.runtime.runtime_issues import RuntimeIssue
 from trader.recommendation.application.runtime.schedule import MarketPhase
 from trader.recommendation.application.runtime.trading_session import TradingSessionStatus
 from trader.recommendation.domain.publication.preview import PreviewContext

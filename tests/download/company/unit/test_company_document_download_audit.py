@@ -1,19 +1,14 @@
 """Failed-PDF diagnostics are bounded, read-only and expose only aggregate request metadata."""
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
-
 import pytest
 
+from scripts.core.catalog import SelectionArguments
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.download.company import company_document_download_audit as audit
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-
-
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 
 
 def test_probe_without_failed_documents_does_not_contact_source(tmp_path, monkeypatch):

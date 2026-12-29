@@ -1,35 +1,26 @@
 from dataclasses import replace
-
 from datetime import timedelta
 
 import pytest
 
+from tests.helpers.recommendation.scoring.tomorrow_production_model import (
+    NOW,
+    BuildModelFeature,
+    TomorrowModelPredictor,
+)
 from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
-
-from tests.helpers.recommendation.scoring.tomorrow_production_model import NOW, BuildModelFeature, TomorrowModelPredictor
-
-
-from trader.recommendation.application.ports.loaded_profile import ModelScoringContext, ModelScoringDeadlineError
-
-from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
-
-from trader.recommendation.domain.market.models import ModelIndustryReference
-
-from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
-
-from trader.recommendation.domain.publication.models import Strategy
-
-from trader.recommendation.domain.scoring.profile_identity import MODEL_PREDICTION_RANK_SCORE_SCALE
-
-from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-
-
-from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-
 from tests.helpers.recommendation.selection.v5_model_filtering import (
     SequencePredictor,
 )
+from trader.recommendation.application.ports.loaded_profile import ModelScoringContext, ModelScoringDeadlineError
+from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.models import ModelIndustryReference
+from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import MODEL_PREDICTION_RANK_SCORE_SCALE
+from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
+from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
 
 
 @pytest.mark.parametrize("prediction", (0.02, 0.0, 1.0))

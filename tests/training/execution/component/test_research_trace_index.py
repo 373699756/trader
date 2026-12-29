@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import base64
 import json
 from dataclasses import fields, replace
-from pathlib import Path
 from datetime import date, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.research.baseline_freezes import BuildBaselineRecord
 from trader.entrypoints.cli import Main
 from trader.infra.settings.data_paths import DataPaths
@@ -32,12 +31,14 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import (
-    CommitKind, CommittedFreezeRecord, FormalScoredFreeze, ScoredFreeze,
+    CommitKind,
+    CommittedFreezeRecord,
+    FormalScoredFreeze,
+    ScoredFreeze,
 )
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
-from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import (
     ResearchTraceConflictError,
@@ -45,16 +46,21 @@ from trader.recommendation.infra.persistence.freeze_trace_index import (
     SQLiteFreezeTraceIndex,
     _observation_from_bytes,
 )
-from trader.recommendation.infra.persistence.trace_capacity import ResearchTraceCapacityError
+from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.recommendation.infra.persistence.trace_capacity import ResearchTraceCapacityError
+from trader.recommendation.infra.persistence.trace_codec import (
+    DEFAULT_DECODED_PAYLOAD_BYTES,
+    DecodedPayloadBytes,
+    PersistedPayloadBytes,
+)
 from trader.recommendation.infra.persistence.trace_projection import ObservationBytes
-from trader.recommendation.infra.persistence.trace_codec import DEFAULT_DECODED_PAYLOAD_BYTES, DecodedPayloadBytes, PersistedPayloadBytes
 from trader.training.application.company_replay import CompanyReplayInputAudit
 from trader.training.application.freeze_selection_audit import ReviewFrozenSelection
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
-    HistoricalResearchAudit,
     HasCompleteResearchEvidence,
+    HistoricalResearchAudit,
     PointInTimePopulationHash,
     ResearchCandidateAudit,
     ResearchDecisionAudit,

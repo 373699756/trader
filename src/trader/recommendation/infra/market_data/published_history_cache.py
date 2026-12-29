@@ -11,19 +11,23 @@ from decimal import Decimal
 from functools import partial
 
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
-from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryManifest, PublishedHistoryWindow
+from trader.download.domain.published_history import (
+    PublishedHistoryCell,
+    PublishedHistoryManifest,
+    PublishedHistoryWindow,
+)
 from trader.infra.cache_contracts import CanonicalJsonBytes
 from trader.recommendation.application.history_quotes import FrozenPriceSource
+from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
+from trader.recommendation.application.runtime.schedule import SHANGHAI
+from trader.recommendation.domain.market.epochs import DailyFeaturePack, DailyFeatureRow, DataPlaneCoverageEvidence
+from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.history_metrics import (
     BuildHistoryContext,
     DailyBar,
     HistoryContext,
     RequireQfqHistory,
 )
-from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
-from trader.recommendation.application.runtime.schedule import SHANGHAI
-from trader.recommendation.domain.market.epochs import DailyFeaturePack, DailyFeatureRow, DataPlaneCoverageEvidence
-from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor, HistoryPriceBasis
 from trader.recommendation.domain.market.quality import FieldQualityState, FieldValue
 from trader.recommendation.domain.market.v1.features import (
@@ -37,11 +41,16 @@ from trader.recommendation.domain.market.v5.features import (
     ModelPriceVolumeSequence,
     PriceVolumePoint,
 )
+from trader.recommendation.domain.outcomes.models import (
+    D25CloseEvidence,
+    OutcomeBar,
+    OutcomeTarget,
+    TomorrowCloseEvidence,
+)
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.aligned_history_bars import AlignedHistoryBars
 from trader.recommendation.infra.market_data.published_history_bars import OutcomeBars
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
-from trader.recommendation.domain.outcomes.models import D25CloseEvidence, OutcomeBar, OutcomeTarget, TomorrowCloseEvidence
 
 _RAW_RETENTION_SESSIONS = 20
 

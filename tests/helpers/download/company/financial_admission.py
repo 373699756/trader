@@ -13,7 +13,6 @@ from trader.download.domain.company_source_records import (
     CompanyFinancialSourceValues,
 )
 
-
 ADMISSION_CUTOFF = AT + timedelta(days=1)
 REPORT_PERIOD = date(2026, 9, 30)
 _PARENT = "归属于上市公司股东的净利润（元）  80.00  12.00%  -170.00  -16.08%\n"

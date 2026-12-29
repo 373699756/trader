@@ -10,7 +10,12 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
-from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, PROJECT_ROOT, _native_input, _verified_feature
+from tests.helpers.recommendation.publication.tomorrow_projection import (
+    EVALUATED_AT,
+    PROJECT_ROOT,
+    _native_input,
+    _verified_feature,
+)
 from tests.helpers.recommendation.runtime.scheduler import FixedClock
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.http_api.response.freeze_projection import SerializeFreezeView
@@ -23,7 +28,10 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     _official_close_evidence,
 )
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
-from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import FreezeRuntimeIdentity, ScoredFreezeCoordinator
+from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import (
+    FreezeRuntimeIdentity,
+    ScoredFreezeCoordinator,
+)
 from trader.recommendation.application.pipeline.freeze_publish.history_views import HistoryReadViews
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
     FreezeQuerySources,
@@ -37,15 +45,18 @@ from trader.recommendation.application.pipeline.local_score.tomorrow_probability
     TomorrowProbabilityCapability,
     TomorrowScoringPlan,
 )
-from trader.recommendation.application.ports.freeze_records import FreezeRecordConflictError, FreezeRecordUnavailableError
+from trader.recommendation.application.ports.freeze_records import (
+    FreezeRecordConflictError,
+    FreezeRecordUnavailableError,
+)
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
 from trader.recommendation.application.ports.runtime import SettlementUnavailableError
 from trader.recommendation.application.ports.scoring import TomorrowNativeInput
-from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
 from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v5.plan import V5_TOMORROW_PLAN
+from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.models import Board, Evidence, FeatureSnapshot
 from trader.recommendation.domain.market.tomorrow_probability import BuildTomorrowFeatures
@@ -55,9 +66,12 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE_GAIN_TARGET
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import TOMORROW_PROBABILITY_SCORE_SCALE, WEIGHTED_EVIDENCE_SCORE_SCALE
+from trader.recommendation.domain.scoring.profile_identity import (
+    TOMORROW_PROBABILITY_SCORE_SCALE,
+    WEIGHTED_EVIDENCE_SCORE_SCALE,
+)
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
-from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords, _GROUPED_SCHEMA
+from trader.recommendation.infra.persistence.freeze_records import _GROUPED_SCHEMA, SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.strategy_freeze_records import StrategyFreezeRecords
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy

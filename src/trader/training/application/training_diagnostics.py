@@ -1,11 +1,11 @@
 """Immutable operation diagnostics kept separate from model quality and admission."""
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 from typing import Literal
 
-from trader.training.application.training_progress import TrainingProgress, TrainingProgressPort
 from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
+from trader.training.application.training_progress import TrainingProgress, TrainingProgressPort
 
 TrainingIssueStage = Literal[
     "completion_notification", "sample_cleanup", "scope_cleanup", "outcome_notification",

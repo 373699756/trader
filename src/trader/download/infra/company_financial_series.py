@@ -1,8 +1,8 @@
 """Durable report order, market-prefix closure and exact issuer receipts for latest financials."""
 
+import json
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-import json
 
 from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanyLatestFinancialQuery
 from trader.download.domain.company_source_records import CompanyFinancialOrderIncreases, CompanyFinancialSourcePage

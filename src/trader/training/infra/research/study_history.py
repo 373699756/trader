@@ -17,13 +17,15 @@ from trader.download.application.prepare_reference import IndustryPublicationExp
 from trader.download.domain.baostock_daily import BaoStockCellStatus
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyRiskType
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_source_records import CompanyFinancialScoringObservation, CompanyFinancialSourceValues
+from trader.download.domain.company_source_records import (
+    CompanyFinancialScoringObservation,
+    CompanyFinancialSourceValues,
+)
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_control import HistorySecurityIdentity
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.download.domain.prepared_reference import PreparedReferenceObservation
 from trader.download.domain.published_history import PublishedHistoryCell
-from trader.infra.sqlite_publication import SqlitePublicationError
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.current_industry_publication import CurrentIndustryCache
@@ -34,6 +36,7 @@ from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import SqlitePublicationError
 from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.market.history_alignment import (
     AlignedMarketSession,

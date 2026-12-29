@@ -3,7 +3,9 @@
 from datetime import datetime
 
 from scripts.download.company.company_sync_round_audit import (
-    AuditCompanySyncRestart, AuditCompanySyncRounds, PrepareCompanySyncCliAudit,
+    AuditCompanySyncRestart,
+    AuditCompanySyncRounds,
+    PrepareCompanySyncCliAudit,
 )
 from tests.helpers.shared.configuration import RuntimeSettingsFixture
 from trader import bootstrap

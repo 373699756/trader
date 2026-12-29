@@ -15,8 +15,19 @@ from torch.nn import functional as functional
 
 from trader.training.domain.evaluation.study_schedule import KRONOS_FEATURE_LIMIT, TCN_BATCH_ROWS
 from trader.training.infra.research.study_algorithms import (
-    SEQUENCE_WIDTH, Check, DailyGroups, Features, FrozenKronosMini, Scores, StudyAlgorithmUnavailableError, StudyMatrix,
-    HeadPairs, IndustryFitCollector, StudyIndustryGroups, StudySequenceWindows, TomorrowAuxiliaryTargets,
+    SEQUENCE_WIDTH,
+    Check,
+    DailyGroups,
+    Features,
+    FrozenKronosMini,
+    HeadPairs,
+    IndustryFitCollector,
+    Scores,
+    StudyAlgorithmUnavailableError,
+    StudyIndustryGroups,
+    StudyMatrix,
+    StudySequenceWindows,
+    TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.tcn.binary_fitting import FitBinaryTcn, FittedBinaryTcn
 from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime, TcnNetwork

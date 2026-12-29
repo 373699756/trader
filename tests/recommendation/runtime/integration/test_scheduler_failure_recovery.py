@@ -30,7 +30,7 @@ from trader.recommendation.application.ports.runtime import (
 )
 from trader.recommendation.application.runtime.cadence import PipelineTask, ScheduledPipelineTask
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
-from trader.recommendation.application.runtime.schedule import MarketPhase, SHANGHAI
+from trader.recommendation.application.runtime.schedule import SHANGHAI, MarketPhase
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.status_projection import RuntimeStatus

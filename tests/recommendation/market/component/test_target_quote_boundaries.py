@@ -10,8 +10,16 @@ from datetime import datetime, timedelta
 import pytest
 
 from tests.helpers.recommendation.market_data import (
-    FEATURE_WEIGHT_POLICY, LONG_POLICY, MARKET_REGIME_POLICY, NEWS_POLICY, NOW, TAIL_POLICY,
-    FeatureBuilder, StaticMarketClient, BuildMarketQuote, BuildMarketService,
+    FEATURE_WEIGHT_POLICY,
+    LONG_POLICY,
+    MARKET_REGIME_POLICY,
+    NEWS_POLICY,
+    NOW,
+    TAIL_POLICY,
+    BuildMarketQuote,
+    BuildMarketService,
+    FeatureBuilder,
+    StaticMarketClient,
 )
 from tests.helpers.recommendation.runtime.long_runtime import BuildLongRuntime
 from trader.recommendation.application.ports.long import LongRefreshRequest

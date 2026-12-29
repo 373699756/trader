@@ -1,14 +1,13 @@
 """Mounted cgroup memory limits and atomic cancellation-safe fitting budgets."""
 
-from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
-
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import sys
 from threading import Event
 
 import pytest
 
+from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.history import read_ahead
 from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget, TrainingReadHeadroom

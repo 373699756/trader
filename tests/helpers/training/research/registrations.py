@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
 from typing import cast
+from zoneinfo import ZoneInfo
 
 from trader.infra.serialization.canonical import CanonicalJsonText
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.research_registration import (
-    CandidateResearchRegistration, ResearchModelComponent, ResearchModelFamily, ResearchParameter, ResearchStateDay,
-    ResearchStateRegistration, ResearchStateRule, ResearchStrategy,
+    CandidateResearchRegistration,
+    ResearchModelComponent,
+    ResearchModelFamily,
+    ResearchParameter,
+    ResearchStateDay,
+    ResearchStateRegistration,
+    ResearchStateRule,
+    ResearchStrategy,
 )
 
 

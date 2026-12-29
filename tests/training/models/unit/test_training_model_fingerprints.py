@@ -8,12 +8,17 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts.training.models.model_fingerprints import (
-    BuildModelFingerprints, LoadModelEvidence, ProjectLightGBMModel,
+    BuildModelFingerprints,
+    LoadModelEvidence,
+    ProjectLightGBMModel,
 )
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.history_training_due import BindDiagnosticRun
 from tests.helpers.training.scripts.training_model_fingerprints import (
-    fitted_models as fitted_models, models_by_profile as models_by_profile,
+    fitted_models as fitted_models,
+)
+from tests.helpers.training.scripts.training_model_fingerprints import (
+    models_by_profile as models_by_profile,
 )
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings import LoadRuntimeSettings
@@ -22,8 +27,12 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
-from trader.training.infra.d25.probability_model import D25ProbabilityModel, D25ProbabilityBinding, PublishD25Probability
 from trader.training.infra.d25.contracts import StandardD25Profile
+from trader.training.infra.d25.probability_model import (
+    D25ProbabilityBinding,
+    D25ProbabilityModel,
+    PublishD25Probability,
+)
 from trader.training.infra.d25.tree import D25TreeModel
 
 

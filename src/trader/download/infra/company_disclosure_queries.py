@@ -16,7 +16,6 @@ from trader.download.domain.company_evidence import (
 )
 from trader.infra.sqlite_connection import SQLiteConnection
 
-
 DISCLOSURE_PAGE_DRIFT = frozenset({
     "cninfo_partition_changed", "cninfo_page_truncated", "cninfo_page_count_inconsistent", "cninfo_duplicate_page_links",
 })

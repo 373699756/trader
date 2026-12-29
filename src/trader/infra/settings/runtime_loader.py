@@ -12,6 +12,7 @@ from pathlib import Path
 
 from trader.infra.settings.credentials import CREDENTIAL_FILE_NAME, ReadCredentialFile
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.settings.disk_medium import ParseDiskMedium
 from trader.infra.settings.execution import ParseExecutionSettings
 from trader.infra.settings.market_policy import (
     ParseCachePolicy as _parse_cache_policy,
@@ -21,13 +22,13 @@ from trader.infra.settings.market_policy import (
 )
 from trader.infra.settings.models import (
     ApiSettings,
+    CompanyPreloadSettings,
     DeepSeekAdaptiveSettings,
     DeepSeekSettings,
     HistoryPreloadSettings,
     MarketDataSettings,
     MarketSessionSettings,
     PipelineSettings,
-    CompanyPreloadSettings,
     RuntimeSettings,
     ServerSettings,
     TushareSettings,
@@ -72,7 +73,6 @@ from trader.infra.settings.parser import (
 from trader.infra.settings.parser import (
     Text as _text,
 )
-from trader.infra.settings.disk_medium import ParseDiskMedium
 from trader.infra.settings.sqlite_policy import ParseSQLiteSettings
 
 

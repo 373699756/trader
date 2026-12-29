@@ -26,7 +26,10 @@ from trader.download.infra.history_partition_repack import RequireHistoryRepackI
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
-from trader.training.domain.evaluation.history_qualification import AggregateHistoryQualification, HistoryDayQualification
+from trader.training.domain.evaluation.history_qualification import (
+    AggregateHistoryQualification,
+    HistoryDayQualification,
+)
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
 from trader.training.domain.evaluation.study_inputs import StudyDay
@@ -34,7 +37,9 @@ from trader.training.domain.evaluation.study_metrics import CandidateMetrics, Me
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudyCandidate, StudySplit
 from trader.training.infra.memory_admission import (
-    FittingMemoryCapacity, TrainingMemoryBudget, TrainingMemoryRequestExceedsBudget,
+    FittingMemoryCapacity,
+    TrainingMemoryBudget,
+    TrainingMemoryRequestExceedsBudget,
 )
 from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError
 from trader.training.infra.research.study_features import StudyPopulation

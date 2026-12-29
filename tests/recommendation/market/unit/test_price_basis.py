@@ -6,17 +6,28 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.helpers.recommendation.market.candidate_history_tail import NOW, HistoryInput
 from tests.helpers.recommendation.market_data import (
-    AFTERNOON, FEATURE_WEIGHT_POLICY, LONG_POLICY, MARKET_REGIME_POLICY, NEWS_POLICY, TAIL_POLICY,
-    BuildHistoryPriceBasis, BuildMarketQuote, BuildTailMinuteBars,
+    AFTERNOON,
+    FEATURE_WEIGHT_POLICY,
+    LONG_POLICY,
+    MARKET_REGIME_POLICY,
+    NEWS_POLICY,
+    TAIL_POLICY,
+    BuildHistoryPriceBasis,
+    BuildMarketQuote,
+    BuildTailMinuteBars,
 )
-from tests.helpers.recommendation.market.candidate_history_tail import HistoryInput, NOW
 from tests.helpers.recommendation.publication.shared_history_projection import BuildHistoryProjectionCache
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryWindow
 from trader.infra.cache import BoundedLruCache
-from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor, HistoryPriceBasis, ResolveHistoryPriceScale
+from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
+from trader.recommendation.domain.market.price_basis import (
+    HistoryPriceAnchor,
+    HistoryPriceBasis,
+    ResolveHistoryPriceScale,
+)
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.aligned_history_bars import BuildAlignedHistoryBars
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache, QuoteCacheDependencies

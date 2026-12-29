@@ -2,7 +2,12 @@
 
 from trader.training.domain.evaluation.paired_statistics import PreregisteredBootstrapResult
 from trader.training.domain.evaluation.study_coefficients import SummarizeStudyCoefficients
-from trader.training.domain.evaluation.study_inference import StudyCostInference, StudyInference, StudyRisk, StudySegment
+from trader.training.domain.evaluation.study_inference import (
+    StudyCostInference,
+    StudyInference,
+    StudyRisk,
+    StudySegment,
+)
 from trader.training.domain.evaluation.study_run import CalibrationReceipt
 
 

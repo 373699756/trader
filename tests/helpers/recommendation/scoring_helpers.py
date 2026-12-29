@@ -6,17 +6,19 @@ from collections.abc import Callable
 from trader.recommendation.application.d25.v2.plan import V2_D25_PLAN
 from trader.recommendation.application.d25.v3.plan import V3_D25_PLAN
 from trader.recommendation.application.d25.v5.plan import V5_D25_PLAN
-from trader.recommendation.application.pipeline.local_score.model_scoring import ProductionModelScoringService, SharedModelFeatureCache
+from trader.recommendation.application.pipeline.local_score.model_scoring import (
+    ProductionModelScoringService,
+    SharedModelFeatureCache,
+)
 from trader.recommendation.application.ports.loaded_profile import (
     HeadRuntime,
     LoadedScoringProfile,
     ModelPredictorPort,
     ProfileEvidence,
 )
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.residualization import ExposureContract
-
 
 BOARD_AMOUNT_EXPOSURE_FIXTURE = ExposureContract(("market", "board", "log_average_amount_20d"))
 

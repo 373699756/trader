@@ -1,10 +1,13 @@
 import hashlib
 from dataclasses import replace
 
-from tests.helpers.recommendation.publication.freeze_queries import FreezeQueryRecords
-from tests.helpers.recommendation.runtime.recommendation_boundaries import BuildRecommendationFeatures, BuildRuntimePolicy
-from tests.helpers.recommendation.publication.tomorrow_projection import _native_input
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
+from tests.helpers.recommendation.publication.freeze_queries import FreezeQueryRecords
+from tests.helpers.recommendation.publication.tomorrow_projection import _native_input
+from tests.helpers.recommendation.runtime.recommendation_boundaries import (
+    BuildRecommendationFeatures,
+    BuildRuntimePolicy,
+)
 from trader.http_api.response.freeze_projection import SerializeEvent
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream

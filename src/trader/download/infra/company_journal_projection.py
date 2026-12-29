@@ -13,7 +13,6 @@ from trader.download.domain.company_evidence import COMPANY_DOCUMENT_OCR_REQUIRE
 from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncFamilyResult, CompanySyncStepResult
 from trader.infra.sqlite_connection import SQLiteConnection
 
-
 DIRECTORY_RECOVERY_GAP_PREFIX = "directory_response_recovered:"
 DOCUMENT_RECOVERY_GAP_PREFIX = "document_original_recovered:"
 DOCUMENT_RETRY_AT_PREFIX = "document_verification_retry_at:"

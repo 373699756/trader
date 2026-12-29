@@ -16,9 +16,16 @@ from trader.infra.settings.data_paths import DataPaths
 from trader.infra.settings.parser import RequireExactKeys, Text
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.final_selection.company_replay import (
-    CompanyReplayInputs, CompanyReplayResult, CompanyReplayRow, ProjectCompanyReplayDecision, ReplayCompanyDecisions,
+    CompanyReplayInputs,
+    CompanyReplayResult,
+    CompanyReplayRow,
+    ProjectCompanyReplayDecision,
+    ReplayCompanyDecisions,
 )
-from trader.recommendation.application.pipeline.final_selection.freeze_projection import BuildScoredLocal, ScoredLocalProjection
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
+    BuildScoredLocal,
+    ScoredLocalProjection,
+)
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import VisibleScoredSeats
 from trader.recommendation.domain.publication.model_use import PredictionDates
@@ -33,7 +40,11 @@ from trader.training.application.terminal_holdout_execution import ResearchCance
 from trader.training.domain.evaluation.company_replay import ReplaySignal
 from trader.training.infra.research.baseline_freezes import CheckedBaselineFreeze
 from trader.training.infra.research.company_replay_freezes import ReadReplayBaseline
-from trader.training.infra.research.company_replay_quotes import InspectReplayQuotes, ReadBoundReplayCapture, ReplayQuoteError
+from trader.training.infra.research.company_replay_quotes import (
+    InspectReplayQuotes,
+    ReadBoundReplayCapture,
+    ReplayQuoteError,
+)
 from trader.training.infra.research.company_replay_reference import VerifyReplayReference
 
 

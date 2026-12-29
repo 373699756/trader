@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 from datetime import date
 from pathlib import Path
 
@@ -14,6 +12,7 @@ from trader.download.infra.history_snapshot_inspection import (
     VerifyPublishedHistorySnapshot,
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.domain.evaluation.historical_industry_facts import (
     BuildHistoricalIndustryDatasetReport,
     BuildHistoricalIndustrySourceAudit,

@@ -1,32 +1,22 @@
-from dataclasses import replace
-
-from datetime import timedelta
-
 import threading
-
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 
-from trader.download.application.company_exclusions import PublishCompanyExclusions
-
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
-
-from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
-
-from trader.infra.shutdown import ShutdownDeadline
-
-from trader.infra.workers import BoundedExecutor
-
-from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason
-
-from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
-from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
-
 from tests.helpers.recommendation.runtime.issuer_eligibility_index import (
     AT,
     BuildEligibilityFact,
     BuildEligibilityReader,
 )
+from trader.download.application.company_exclusions import PublishCompanyExclusions
+from trader.infra.shutdown import ShutdownDeadline
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.infra.workers import BoundedExecutor
+from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
+from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason
+from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 
 
 def test_non_st_exclusion_is_idempotent_and_keeps_effective_time(tmp_path):

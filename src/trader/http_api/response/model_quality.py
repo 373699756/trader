@@ -6,7 +6,6 @@ from datetime import date
 
 from trader.recommendation.domain.publication.model_overview import ModelOverviewRow
 
-
 _CALIBRATION = (
     "method", "raw_slope", "intercept", "slope", "rows", "positive_rows", "mean_probability", "constant_scores",
 )

@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 from collections import defaultdict
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 
 from trader.download.domain.company_announcement_numbers import CompanyAnnouncementNumbers
 from trader.download.domain.company_event_extraction import CompanyLinkCandidate
 from trader.download.infra.company_pipeline_queries import MarkCompanyDirty
 from trader.infra.sqlite_connection import SQLiteConnection
+
 
 def _rule() -> str:
     parser = Path(__file__).resolve().parents[1] / "domain/company_announcement_numbers.py"

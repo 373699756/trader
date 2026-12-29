@@ -11,17 +11,17 @@ import pytest
 from scripts.download.company.company_field_audit import AuditCompanyFields
 from scripts.download.company.company_financial_replay import AuditCompanyFinancialAdoption
 from scripts.download.company.company_publication_audit import AuditCompanyPublication
+from tests.helpers.download.company.company_financial_report import AT, ReportDocument
 from tests.helpers.download.company.financial_admission import (
     ADMISSION_CUTOFF,
-    REPORT_PERIOD,
     ORIGINAL_REPORT,
+    REPORT_PERIOD,
     AdmissionObservation,
 )
-from tests.helpers.download.company.company_financial_report import AT, ReportDocument
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.download.domain.company_evidence import CompanyEvidenceInput
 from trader.download.domain.company_events import CompanyDataState
+from trader.download.domain.company_evidence import CompanyEvidenceInput
 from trader.download.domain.company_facts import CompileCompanyFacts
 from trader.download.domain.company_financial_admission import (
     CompanyFinancialAdmission,
@@ -36,6 +36,12 @@ from trader.download.domain.company_source_records import (
     CompanyFinancialSourceRecordHash,
     CompanyFinancialSourceValues,
 )
+from trader.download.infra.company_evidence_adoption import (
+    ProjectCompanyEvidenceAdoptions,
+    ReadCompanyEvidenceAdoptionWitnesses,
+)
+from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
+from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
 from trader.download.infra.company_financial_publication import (
     CompanyFinancialAdmissionReceipts,
     IsCompanyFinancialDirectoryEvidence,
@@ -43,11 +49,9 @@ from trader.download.infra.company_financial_publication import (
     ReadCompanyFinancialIssuerEvidence,
     ReadCompanyFinancialRevisionNotices,
 )
-from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
-from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses
-from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
+
 
 @pytest.mark.parametrize(("title", "period", "matches"), (
     ("发行人2026年一季度报告", date(2026, 3, 31), True),

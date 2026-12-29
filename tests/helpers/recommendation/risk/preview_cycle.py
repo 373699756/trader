@@ -1,20 +1,23 @@
 from __future__ import annotations
+
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
+
 import pytest
+
+from tests.helpers.recommendation.publication.preview_identity import STARTED_AT, BuildPreviewFreeze
 from tests.helpers.recommendation.runtime.scheduler import (
+    CadenceFixture,
     DataRefresh,
     FixedClock,
     Freezes,
+    NoopResearchRuntime,
     Sealing,
     Settlement,
     SharedReviews,
     TradingCalendar,
-    CadenceFixture,
-    NoopResearchRuntime,
 )
-from tests.helpers.recommendation.publication.preview_identity import STARTED_AT, BuildPreviewFreeze
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex

@@ -7,7 +7,6 @@ from dataclasses import asdict
 from datetime import datetime
 
 from trader.http_api.response.model_quality import ProjectModelQuality
-
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import (
     FreezeBatchPayload,
     FreezeEventPayload,
@@ -43,8 +42,8 @@ from trader.recommendation.domain.publication.historical_pipeline import (
     HistoricalStageSnapshot,
     HistoricalStageStatus,
 )
-from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.model_use import ModelUse
+from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedgerPayload
 

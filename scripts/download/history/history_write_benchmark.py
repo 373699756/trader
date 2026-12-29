@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import math
 import resource
@@ -21,6 +17,14 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
+from scripts.download.history.history_publication_measurement import (
+    HistoryPublicationMeasurement,
+    ProfilePublishedHistory,
+)
+from scripts.infra.database.database_measurement import DatabaseMeasurement
+from trader.bootstrap import ExecuteHistorySync
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockCodeBatch,
@@ -31,9 +35,12 @@ from trader.download.domain.baostock_daily import (
     BaoStockIndustryInterval,
     BaoStockSourceVersions,
 )
-from trader.download.domain.security_master import ListedSecurity
+from trader.download.domain.current_industry import (
+    CurrentIndustryMember,
+    CurrentIndustryReference,
+    CurrentIndustrySnapshot,
+)
 from trader.download.domain.history_reference import HistoryStEvidence
-from trader.download.domain.current_industry import CurrentIndustryMember, CurrentIndustryReference, CurrentIndustrySnapshot
 from trader.download.domain.history_sync import (
     HistoryPipelineProgress,
     HistorySupplierContext,
@@ -43,28 +50,24 @@ from trader.download.domain.history_sync import (
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.download_settings import LoadHistorySyncConfiguration
-from trader.bootstrap import ExecuteHistorySync
 from trader.download.infra.history_sync_io import HistorySyncResources
 from trader.download.infra.history_write_tuning import (
     HistoryWriteTuning,
 )
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.infra.disk_probe import DiskProbe
+from trader.infra.disk_types import DiskKind
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import (
     SQLiteConnectionOptions,
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import SqlitePublicationError
-from trader.infra.disk_probe import DiskProbe
-from trader.infra.disk_types import DiskKind
-
-from scripts.infra.database.database_measurement import DatabaseMeasurement
-from scripts.download.history.history_publication_measurement import HistoryPublicationMeasurement
-from scripts.download.history.history_publication_measurement import ProfilePublishedHistory
-from scripts.core.reporting import EmitReport
 
 
 def SyntheticIndustrySnapshot(codes: tuple[str, ...], observed_at: datetime) -> CurrentIndustrySnapshot:

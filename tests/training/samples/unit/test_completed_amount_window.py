@@ -13,11 +13,11 @@ from trader.recommendation.domain.market.v5.features import PriceVolumePoint
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.normalization.factor_history import BuildFactorHistory
-from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
-from trader.training.infra.sample_builder import _SampleBuildState, _pending_sample
+from trader.training.infra.model_bundles.contracts import TrainedProfileContract
+from trader.training.infra.sample_builder import _pending_sample, _SampleBuildState
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 
 

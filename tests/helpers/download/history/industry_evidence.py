@@ -5,9 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.industry_evidence import OfficialIndustryEvidence
-
+from trader.download.domain.security_master import ListedSecurity
 
 INDUSTRY_RECEIVED_AT = datetime(2026, 11, 6, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
 INDUSTRY_DATES = (date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7))

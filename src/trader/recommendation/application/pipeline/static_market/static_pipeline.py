@@ -11,7 +11,6 @@ from datetime import datetime
 from functools import partial
 
 from trader.recommendation.application.pipeline.data_source.input_identity import InputVersionClock
-from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, QuoteSessionTimes
 from trader.recommendation.application.pipeline.dynamic_market.market_snapshot_service import (
     BuildDynamicMarketSnapshot,
 )
@@ -38,9 +37,8 @@ from trader.recommendation.domain.evidence.pipeline import (
     StageState,
 )
 from trader.recommendation.domain.market.eligibility import (
-    EligibilityFactsFromStaticIssuer,
     EligibilityFactsFromQuote,
-    QuoteStReasons,
+    EligibilityFactsFromStaticIssuer,
     HistoricalStEligibilitySnapshot,
     IssuerEligibilityBatch,
     IssuerEligibilityFact,
@@ -48,9 +46,11 @@ from trader.recommendation.domain.market.eligibility import (
     IssuerEligibilityReason,
     IssuerEligibilityReasonCount,
     IssuerEligibilityState,
+    QuoteStReasons,
     ResolveIssuerEligibility,
 )
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, QuoteSessionTimes
 from trader.recommendation.domain.market.static import NormalizeStaticIssuer, StaticIssuer
 
 

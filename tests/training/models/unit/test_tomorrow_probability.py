@@ -17,9 +17,9 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
-from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.recommendation.infra.market_data.aligned_history_bars import BuildAlignedHistoryBars
 from trader.recommendation.infra.market_data.published_history_cache import _model_sequences
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.domain.tomorrow_probability import TomorrowProbabilityTrainingResult
 from trader.training.entrypoints.selected_training import _project_tomorrow
 from trader.training.infra.cpu_admission import TrainingCpuBudget

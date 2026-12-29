@@ -6,7 +6,11 @@ from dataclasses import replace
 import pytest
 
 from tests.helpers.recommendation.market_data import NOW, BuildMarketQuote
-from tests.helpers.recommendation.runtime.official_static_population import BuildStaticPopulationFixture, BuildOfficialPopulation, BuildReferenceReader
+from tests.helpers.recommendation.runtime.official_static_population import (
+    BuildOfficialPopulation,
+    BuildReferenceReader,
+    BuildStaticPopulationFixture,
+)
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.domain.history_reference import HistoryStEvidence
@@ -213,9 +217,11 @@ def test_expired_st_reference_blocks_new_directed_requests(monkeypatch):
 
 
 def test_company_startup_uses_the_static_cut_before_any_history_initialization(monkeypatch):
+    from tests.helpers.recommendation.company_research import (
+        PublishedCompanyResearchFixture as PublishedCompanyResearch,
+    )
     from tests.helpers.recommendation.market.candidate_history_tail import HistoryInput
     from tests.helpers.recommendation.publication.shared_history_projection import BuildHistoryProjectionCache
-    from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
 
     reference = _mixed_reference()
     class History(HistoryInput):

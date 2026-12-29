@@ -1,16 +1,23 @@
 """Only real supplier operations used by the finite company round."""
 
 from collections.abc import Callable
-from datetime import date,datetime
-from typing import Literal,Protocol
+from datetime import date, datetime
+from typing import Literal, Protocol
 
-from trader.download.domain.company_annual_income import CompanyAnnualIncome,CompanyAnnualIncomeRequest
+from trader.download.domain.company_annual_income import CompanyAnnualIncome, CompanyAnnualIncomeRequest
 from trader.download.domain.company_evidence import (
-    CompanyDocumentExtraction,Disclosure,DisclosurePage,DisclosurePartition,DisclosureQuery,DisclosureSecurity,DocumentRoute,
-    StructuredCompanyPage,StructuredCompanyQuery,
+    CompanyDocumentExtraction,
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+    DisclosureQuery,
+    DisclosureSecurity,
+    DocumentRoute,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
 )
-from trader.download.domain.company_source_records import CompanyFinancialSourcePage
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
+from trader.download.domain.company_source_records import CompanyFinancialSourcePage
 
 
 class CompanyFinancialObservationSourcePort(Protocol):

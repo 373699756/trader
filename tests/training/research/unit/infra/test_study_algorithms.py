@@ -12,21 +12,28 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.research_commands import KronosEvidence
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_factors import STUDY_FACTOR_NAMES
 from trader.training.domain.evaluation.study_schedule import (
-    INTERACTION_FACTORS, INTERACTION_PAIRS, TCN_BATCH_ROWS, StudyCandidate, StudyWorkspaceBytes,
+    INTERACTION_FACTORS,
+    INTERACTION_PAIRS,
+    TCN_BATCH_ROWS,
+    StudyCandidate,
+    StudyWorkspaceBytes,
 )
 from trader.training.infra.research import study_algorithms, study_trees
 from trader.training.infra.research.study_algorithms import (
-    DailyGroups, FrozenKronosMini, StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix,
+    DailyGroups,
+    FrozenKronosMini,
+    StudyAlgorithms,
+    StudyAlgorithmUnavailableError,
+    StudyMatrix,
     TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.research.study_scoring import FitStudyScores
-
 
 _PROBE = KronosEvidence("a" * 64, date(2020, 1, 1), "b" * 64, 0.1, 1024, 512)
 

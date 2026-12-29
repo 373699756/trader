@@ -5,22 +5,32 @@ import pytest
 
 from tests.helpers.download.company.announcement_material import CommitAnnouncement
 from tests.helpers.download.company.normalized_round import FinancialObservation, FinancialPage
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_sync import RunCompanySyncRound
 from trader.download.domain.company_evidence import (
-    BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyFinancial, CompanySourceFailure, Disclosure, DisclosurePage,
+    BuildCompanyDocumentPolicies,
+    CompanyDocumentExtraction,
+    CompanyFinancial,
+    CompanySourceFailure,
+    Disclosure,
+    DisclosurePage,
     StructuredCompanyQuery,
 )
 from trader.download.domain.company_source_records import (
-    CompanyFinancialMissingField, CompanyFinancialSourceObservation, CompanyFinancialSourceRecordHash,
+    CompanyFinancialMissingField,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceRecordHash,
 )
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
-from trader.download.infra.company_financial_document_work import CompanyFinancialDirectoryLookup, CompanyFinancialDocumentWork
+from trader.download.infra.company_financial_document_work import (
+    CompanyFinancialDirectoryLookup,
+    CompanyFinancialDocumentWork,
+)
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.infra.sqlite_connection import SQLiteSession
 

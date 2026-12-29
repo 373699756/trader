@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
-import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,9 +15,9 @@ from urllib.parse import urljoin, urlsplit
 from scripts.download.company.output_paths import RequireIsolatedReplay
 from trader.download.domain.company_source_records import CompanyOfficialDirectoryPage, CompanyOfficialDirectoryQuery
 from trader.download.infra.company_official_directory import DecodeCompanyOfficialDirectory
-from trader.infra.regular_file import OpenRegularFile
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.http_contracts import HttpAttempt, HttpError, HttpTransport
+from trader.infra.regular_file import OpenRegularFile
 
 _CINFO_URL = "https://english.sse.com.cn/markets/dataservice/cpd/cinfo/"
 

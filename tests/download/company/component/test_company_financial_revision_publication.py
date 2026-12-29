@@ -5,17 +5,24 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.download.company.normalized_round import FinancialPage
-from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
-from tests.helpers.download.company.financial_admission import ADMISSION_CUTOFF, ORIGINAL_REPORT, AdmissionObservation
 from tests.helpers.download.company.company_evidence import DocumentExtraction
 from tests.helpers.download.company.company_financial_report import AT
-from trader.download.domain.company_evidence import Disclosure, DisclosurePage, DisclosurePartition, StructuredCompanyQuery
+from tests.helpers.download.company.financial_admission import ADMISSION_CUTOFF, ORIGINAL_REPORT, AdmissionObservation
+from tests.helpers.download.company.normalized_round import FinancialPage
+from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from trader.download.domain.company_events import CompanyDataState
+from trader.download.domain.company_evidence import (
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
 from trader.download.infra.company_financial_publication import (
-    CompanyFinancialAdmissionNeedsReceipts, PrepareCompanyFinancialAdmissions, ReadCompanyFinancialIssuerEvidence,
+    CompanyFinancialAdmissionNeedsReceipts,
+    PrepareCompanyFinancialAdmissions,
+    ReadCompanyFinancialIssuerEvidence,
 )
 from trader.infra.sqlite_connection import SQLiteSession
 

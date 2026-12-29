@@ -3,6 +3,7 @@
 import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
 from trader.infra.http_contracts import HttpResponse
 
 NOW = datetime(2026, 10, 18, 9, 15, tzinfo=ZoneInfo("Asia/Shanghai"))

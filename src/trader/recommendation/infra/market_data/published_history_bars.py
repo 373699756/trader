@@ -4,8 +4,8 @@ from typing import cast
 
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
 from trader.recommendation.domain.market.history_metrics import DailyBar, HistorySessionKind, PriceAdjustment
-from trader.recommendation.infra.market_data.outcome_history import BuildOutcomeBar
 from trader.recommendation.domain.outcomes.models import OutcomeBar, OutcomePrice
+from trader.recommendation.infra.market_data.outcome_history import BuildOutcomeBar
 
 _DailyValues = tuple[float, float, float, float, float, float]
 

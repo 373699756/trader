@@ -9,11 +9,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from trader.download.domain.company_event_extraction import ExtractCompanyFieldEvidence, COMPANY_REPURCHASE_MAINTENANCE_DIGEST, COMPANY_REPURCHASE_ACTUAL_DIGEST
 from trader.download.domain.company_contract_fields import COMPANY_CONTRACT_FIELD_RULES
-from trader.download.domain.company_reduction_scope import COMPANY_QUALIFIED_REDUCTION_DIGEST
-from trader.download.domain.company_events import CompanyEventPolicy, CompanyPositiveEvent, CompanyRiskEvent, RepurchaseMeasurements
-from trader.download.infra.company_annual_field_publication import CanReuseCompanyAnnualFieldResults, IsCompanyAnnualFieldEvidence, PrepareCompanyAnnualFieldResults
+from trader.download.domain.company_event_extraction import (
+    COMPANY_REPURCHASE_ACTUAL_DIGEST,
+    COMPANY_REPURCHASE_MAINTENANCE_DIGEST,
+    ExtractCompanyFieldEvidence,
+)
+from trader.download.domain.company_events import (
+    CompanyEventPolicy,
+    CompanyPositiveEvent,
+    CompanyRiskEvent,
+    RepurchaseMeasurements,
+)
 from trader.download.domain.company_evidence import CompanyDocument
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_field_plan import BuildCompanyFieldResults
@@ -22,12 +29,18 @@ from trader.download.domain.company_field_results import (
     CompanyFieldConclusionState,
     CompanyFieldName,
 )
+from trader.download.domain.company_reduction_scope import COMPANY_QUALIFIED_REDUCTION_DIGEST
+from trader.download.infra.company_annual_field_publication import (
+    CanReuseCompanyAnnualFieldResults,
+    IsCompanyAnnualFieldEvidence,
+    PrepareCompanyAnnualFieldResults,
+)
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_field_recovery import COMPANY_FIELD_RULES
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.infra.sqlite_connection import SQLiteConnection
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_connection import SQLiteConnection
 
 _PROOF_RULE = "field_source_lines"
 _RISK_FIELDS = frozenset({"start_date", "end_date", "planned_pct", "completion_disclosed_at"})

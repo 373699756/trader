@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from scripts.infra.database.database_workspace import DatabaseProbeLocation
-from scripts.training import cli as training_cli, commands as training_commands
+from scripts.training import cli as training_cli
+from scripts.training import commands as training_commands
 from scripts.training.samples import training_read_comparison, training_samples
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, CommandValue, ParseBusinessOptions, ParseToolArguments

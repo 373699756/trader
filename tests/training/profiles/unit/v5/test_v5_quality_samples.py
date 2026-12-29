@@ -1,16 +1,15 @@
 """Retained V5 quality caches use fixed inputs without adopting model authority."""
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
+import time
 from dataclasses import replace
 from pathlib import Path
-import time
 
 import pytest
 
 from scripts.training.samples.v5_quality_samples import PrepareV5QualitySamples
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.synthetic_history import BuildTrainingHistory
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.infra.atomic_files.json import AtomicReadJson
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths

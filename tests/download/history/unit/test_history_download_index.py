@@ -1,16 +1,15 @@
 """The durable gap index distinguishes retryable gaps from source-unusable qfq dates."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
-from dataclasses import replace
-from datetime import date, timedelta
 import sqlite3
 import sys
+from dataclasses import replace
+from datetime import date, timedelta
 
 import pytest
 
-from trader.download.infra.history_control_index import HistoryControlIndex
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.history_download import HistoryDownloadBatch, HistoryDownloadCompletion, HistoryDownloadTask
+from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_price_repair import HistoryPriceRepair
 from trader.download.infra.price_repair_attempts import PriceRepairAttempts

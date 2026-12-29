@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import json
 import math
 import time
+from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
-from collections.abc import Callable
 
 from trader.infra.http_contracts import HttpError, HttpTimeout
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ParseScoringProfile
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
-
 from trader.training.application.research_commands import (
     BaselineCommand,
     CapabilityCommand,
@@ -487,9 +485,15 @@ def _write(payload: dict[str, object], output: Path | None) -> None:
 def _error_code(exc: BaseException, command: str) -> str:
     from trader.infra.process_lock import ProcessLockError
     from trader.training.application.company_replay import CompanyCaptureError
-    from trader.training.application.terminal_holdout_execution import ResearchCancelledError, TerminalHoldoutAlreadyOpenedError
+    from trader.training.application.terminal_holdout_execution import (
+        ResearchCancelledError,
+        TerminalHoldoutAlreadyOpenedError,
+    )
     from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
-    from trader.training.infra.research.selection_reports import SelectionReportConflictError, StudyReportBudgetExceededError
+    from trader.training.infra.research.selection_reports import (
+        SelectionReportConflictError,
+        StudyReportBudgetExceededError,
+    )
 
     if isinstance(exc, CompanyCaptureError):
         return str(exc)

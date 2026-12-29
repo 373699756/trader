@@ -2,28 +2,24 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
+import hashlib
 import json
 import os
+import platform
 import statistics
 import subprocess
 import sys
-from pathlib import Path
 from importlib.metadata import version
-import hashlib
-import platform
+from pathlib import Path
 from typing import TypedDict, cast
 
-from trader.infra.settings import LoadRuntimeSettings
-
-from scripts.infra.database.database_workspace import PrepareDatabaseProbeDirectory
-from scripts.infra.database.database_workspace import ProjectDatabaseProbeLocation
-from scripts.training.samples.training_read_comparison import PrepareTrainingHistory
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.infra.database.database_workspace import PrepareDatabaseProbeDirectory, ProjectDatabaseProbeLocation
 from scripts.training.output_paths import RequireIndependentOutput
+from scripts.training.samples.training_read_comparison import PrepareTrainingHistory
+from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class _Case(TypedDict, total=False):

@@ -1,9 +1,9 @@
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.infra.persistence.publication_sequence import PublicationSequence
 

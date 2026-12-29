@@ -11,10 +11,13 @@ import numpy as np
 from trader.infra.clock.shanghai import InShanghaiTime
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.training_progress import TrainingProgress
-from trader.training.infra.d25.probability_model import D25ProbabilityModel
 from trader.training.infra.d25.calibration import (
-    AssessD25Probabilities, CalibrateD25Probability, HasD25ProbabilityLabels, ReportD25Calibration,
+    AssessD25Probabilities,
+    CalibrateD25Probability,
+    HasD25ProbabilityLabels,
+    ReportD25Calibration,
 )
+from trader.training.infra.d25.probability_model import D25ProbabilityModel
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker

@@ -8,12 +8,12 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.download.company import company_publication_audit as audit
 from scripts.download.company import company_resume
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink

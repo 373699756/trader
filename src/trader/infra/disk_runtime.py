@@ -7,11 +7,11 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from trader.infra.settings import LoadRuntimeSettings
-from trader.infra.settings.models import RuntimeSettings
-from trader.infra.settings.disk_medium import SaveDiskMedium
 from trader.infra.disk_probe import DiskProbe
 from trader.infra.disk_types import DiskLocation, DiskMedium
+from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.settings.disk_medium import SaveDiskMedium
+from trader.infra.settings.models import RuntimeSettings
 
 _REASONS = {
     "path_unavailable": "目录或其父目录不可访问",

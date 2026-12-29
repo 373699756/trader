@@ -31,9 +31,9 @@ from trader.recommendation.domain.market.models import (
     MarketQuote,
 )
 from trader.recommendation.infra.market_data.gateway_runtime import (
-    IsBeforeDeadline,
     ClassifyMarketCacheError,
     ElapsedMilliseconds,
+    IsBeforeDeadline,
     MarketSourceFetch,
     StripSourcePrefix,
 )

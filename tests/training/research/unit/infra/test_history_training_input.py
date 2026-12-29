@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
-
 import hashlib
 import json
 import shutil
@@ -19,10 +15,14 @@ import pytest
 
 import trader.training.infra.history.history_training_due as due_module
 from scripts.download.history.history_sqlite_performance import InspectHistorySQLitePerformance
+from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.qfq import PublishWindows
-from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.history_training_due import D25PublicationFixture, HistoryTrainingExpectationFixture
 from tests.helpers.training.synthetic_history import FlatDailySide
+from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockCodeBatch,
@@ -32,32 +32,42 @@ from trader.download.domain.baostock_daily import (
     BaoStockIndustryInterval,
     BaoStockSourceVersions,
 )
-from trader.download.domain.security_master import ListedSecurity
-from trader.download.domain.history_control import HistoryPublishedControlState, HistorySnapshot, HistorySnapshotPartition
+from trader.download.domain.history_control import (
+    HistoryPublishedControlState,
+    HistorySnapshot,
+    HistorySnapshotPartition,
+)
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
-from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
-from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import history_prices, price_columns
+from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_prices import HistoryPricePartition
-from trader.download.infra.history_snapshot_inspection import HistorySnapshotInspectionError, LoadPublishedHistorySnapshot
+from trader.download.infra.history_snapshot_inspection import (
+    HistorySnapshotInspectionError,
+    LoadPublishedHistorySnapshot,
+)
 from trader.download.infra.history_snapshot_reader import HistoryPartitionRevisionComparison
 from trader.download.infra.published_history_snapshot import PublishedHistoryReadError, SQLitePublishedHistorySnapshot
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
+from trader.infra.settings.models import HistoryPreloadSettings
 from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_publication import PublishSQLiteFile
 from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.training_due import TrainingDueState
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from trader.training.infra.d25.labels import D25HitLabel
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.history.history_training_due import (
     EvaluateAllHistoryTrainingDue,
     EvaluateHistoryTrainingDue,
@@ -65,15 +75,13 @@ from trader.training.infra.history.history_training_due import (
     PublishedTrainingState,
     _revised_dates_since_bundle,
 )
-from trader.training.infra.history.history_training_input import HistoryTrainingInputError, SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
+from trader.training.infra.history.history_training_input import (
+    HistoryTrainingInputError,
+    SQLiteHistoryTrainingInputSnapshot,
+)
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceIndex
 from trader.training.infra.history.training_reminder_status import ReadTrainingReminderStatus
-from tests.helpers.training.history_training_due import D25PublicationFixture
-from trader.training.infra.d25.labels import D25HitLabel
-from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
-from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput
 
 NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))

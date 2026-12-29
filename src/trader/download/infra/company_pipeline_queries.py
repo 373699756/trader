@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
+from pathlib import Path
 
-from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentOutsideSubjectScope
+from trader.download.domain.company_event_extraction import (
+    CompanyDocumentNeedsReview,
+    CompanyDocumentOutsideSubjectScope,
+)
 from trader.download.domain.company_evidence import (
     Disclosure,
     DisclosurePartition,
     EvidenceMarket,
     Market,
 )
-from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice
 from trader.download.domain.company_pledge import IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
+from trader.download.domain.company_unlock_notice import (
+    IsCompanyUnlockListingNotice,
+    IsCompanyUnlockListingRevision,
+    IsCompanyUnlockScheduleNotice,
+)
 from trader.download.infra.company_financial_publication import IsCompanyFinancialDirectoryEvidence
-import hashlib
-from pathlib import Path
 from trader.infra.sqlite_connection import SQLiteConnection
+
 
 def _work_policy() -> str:
     domain = Path(__file__).resolve().parents[1] / "domain"

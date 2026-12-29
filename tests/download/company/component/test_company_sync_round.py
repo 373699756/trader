@@ -12,8 +12,16 @@ from trader.download.application.company_sync import ResumeCompanySyncPendingSte
 from trader.download.application.sync_data import SyncResult, SyncTaskResult
 from trader.download.domain.company_evidence import CompanyRatio, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_sync import (
-    CompanySyncBudget, CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundScope, CompanySyncStepResult, CompanySyncInterrupted,
-    CompanySourceBudgetError, UnconfirmedDirectoryRequestError,
+    CompanySourceBudgetError,
+    CompanySourceCancelled,
+    CompanySyncBudget,
+    CompanySyncFamily,
+    CompanySyncInterrupted,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncRoundScope,
+    CompanySyncStepResult,
+    UnconfirmedDirectoryRequestError,
 )
 from trader.download.entrypoints.company_result_feedback import FormatCompanySyncSummary
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
@@ -24,7 +32,6 @@ from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_producers import CompanyRatioProducer
 from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
-from trader.download.domain.company_sync import CompanySourceCancelled
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction

@@ -5,6 +5,7 @@ from threading import Event
 
 import pytest
 
+from tests.helpers.recommendation.publication.freeze_queries import NOW, BuildHistoryFreeze, FreezeQueryRecords
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
 from trader.recommendation.application.history_quotes import FrozenPriceSource, HistoryQuoteMonth, HistoryQuotes
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
@@ -20,7 +21,6 @@ from trader.recommendation.domain.publication.freeze_identity import CommittedFr
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.history_quotes import LoadHistoryQuoteSettings
 from trader.web import CreateApp
-from tests.helpers.recommendation.publication.freeze_queries import NOW, FreezeQueryRecords, BuildHistoryFreeze
 
 
 def _quote(now=NOW):

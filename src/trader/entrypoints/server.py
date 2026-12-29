@@ -17,8 +17,8 @@ from typing import Generic, Protocol, TypeVar, cast
 from flask import Flask
 from werkzeug.serving import WSGIRequestHandler, make_server
 
-from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.linux_process import ReadLinuxProcessIdentity
+from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.infra.shutdown import (
     ObserveShutdownStep,

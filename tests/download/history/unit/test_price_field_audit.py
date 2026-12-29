@@ -6,8 +6,8 @@ import hashlib
 import json
 import shutil
 import sqlite3
-from dataclasses import replace
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -21,16 +21,16 @@ from scripts.download.history.price_audit_sources import PriceAuditBudget, Price
 from scripts.download.history.qfq_sqlite import AuditQfqPriceFields
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.download.history.history_supplier_router import HistorySyncAfter
-from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
+from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
 from tests.helpers.shared.configuration import PROJECT_ROOT, SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.history_control_index import HistoryControlIndex
-from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.history_revision_codec import RevisionColumnValues, RevisionFromColumns
+from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
+from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_publication import PublishSQLiteFile

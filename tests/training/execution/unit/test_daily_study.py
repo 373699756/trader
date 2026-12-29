@@ -15,20 +15,25 @@ from trader.entrypoints.cli import Main
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.application.daily_study import ExecuteDailyStudy
 from trader.training.application import daily_study
+from trader.training.application.daily_study import ExecuteDailyStudy
 from trader.training.application.research_commands import DailyStudyCommand
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
-from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses, StudyIndustryReceipt, StudySecurity
+from trader.training.domain.evaluation.study_inputs import (
+    StudyDay,
+    StudyHeatPasses,
+    StudyIndustryReceipt,
+    StudySecurity,
+)
 from trader.training.domain.evaluation.study_local import ConstrainedLocalWeights, LocalRanks, MeasureLocalSpread
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
 from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudyCandidate, StudyEvaluationDates
 from trader.training.domain.evaluation.study_selection import StudyForecast, StudyRealization, StudySignal
-from trader.training.infra.research import study_history
 from trader.training.infra import memory_admission
-from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.memory_admission import TrainingMemoryBudget
+from trader.training.infra.research import study_history
+from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research_settings import LoadResearchPlan
 
 _CONFIG = Path(__file__).resolve().parents[4] / "config"

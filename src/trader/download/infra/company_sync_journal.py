@@ -3,8 +3,8 @@
 import base64
 import hashlib
 import json
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
-from collections.abc import Iterator, Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -13,34 +13,56 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from trader.download.application.company_round_progress import CompanyRequestProgress
-from trader.download.application.company_sync import CompanyDirectoryResponseReceipt, CompanyDocumentRequestIntent, CompanyDocumentTransfer
-from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole
-from trader.download.infra.company_journal_projection import (
-    CanRetryJournalRejection, CompanyJournalProjection, DIRECTORY_RECOVERY_GAP_PREFIX, DOCUMENT_RECOVERY_GAP_PREFIX,
-    DOCUMENT_REPLACED, DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX, JournalStrings,
+from trader.download.application.company_sync import (
+    CompanyDirectoryResponseReceipt,
+    CompanyDocumentRequestIntent,
+    CompanyDocumentTransfer,
 )
-from trader.download.infra.company_document_transfer import (
-    CompanyDocumentVerificationRetryFailure, ReadCompanyDocumentRequest, RetainCompanyDocumentTransfer,
-)
-from trader.download.domain.company_evidence import Disclosure
-from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL, CompanyDownloadCapacityError
-from trader.download.infra.company_structured_source import EastmoneyCompanySource
-from trader.download.infra.company_sync_io import CompanySyncIoBudget
-from trader.download.domain.company_sync import CompanySyncRequestHash, CompanySyncRoundIdentity
+from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole, Disclosure
 from trader.download.domain.company_sync import (
-    CompanySyncFamily, CompanySyncFamilyResult, CompanySyncPhasePlan, CompanySyncPhaseState,
-    CompanySyncResume, CompanySyncRoundScope, CompanySourceBudgetError, CompanySyncStepResult,
+    CompanySourceBudgetError,
+    CompanySyncFamily,
+    CompanySyncFamilyResult,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncRequestHash,
+    CompanySyncResume,
+    CompanySyncRoundIdentity,
+    CompanySyncRoundScope,
+    CompanySyncStepResult,
     UnconfirmedDirectoryRequestError,
 )
+from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL, CompanyDownloadCapacityError
+from trader.download.infra.company_document_transfer import (
+    CompanyDocumentVerificationRetryFailure,
+    ReadCompanyDocumentRequest,
+    RetainCompanyDocumentTransfer,
+)
+from trader.download.infra.company_journal_projection import (
+    DIRECTORY_RECOVERY_GAP_PREFIX,
+    DOCUMENT_RECOVERY_GAP_PREFIX,
+    DOCUMENT_REPLACED,
+    DOCUMENT_RETRY_AT_PREFIX,
+    DOCUMENT_VERIFICATION_ORIGIN_PREFIX,
+    CanRetryJournalRejection,
+    CompanyJournalProjection,
+    JournalStrings,
+)
+from trader.download.infra.company_structured_source import EastmoneyCompanySource
+from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import (
-    EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSchema, SQLiteSession, SQLiteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 
 _DIRECTORY_HOST = urlsplit(CNINFO_DIRECTORY_URL).hostname
 _DIRECTORY_RESPONSE_LIMIT = 16 * 1024 * 1024

@@ -14,7 +14,11 @@ from trader.download.domain.company_pledge import (
     IsCompanyPledgeRevision,
     IsCompanyPledgeSummaryNotice,
 )
-from trader.download.infra.company_fact_inputs import CompanyRevisionRange, ReadCompanyRevisionWindow, ReadRetainedCompanyDocument
+from trader.download.infra.company_fact_inputs import (
+    CompanyRevisionRange,
+    ReadCompanyRevisionWindow,
+    ReadRetainedCompanyDocument,
+)
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection
 

@@ -17,19 +17,23 @@ from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
 from tests.helpers.recommendation.publication.tomorrow_projection import _verified_feature, _with_model_features
 from tests.helpers.recommendation.runtime.input_runtime import (
-    CycleRequestFixture, FreezeDependencies, MarketFixture, PolicyFixture, PrimeScoringCache,
+    CycleRequestFixture,
+    FreezeDependencies,
+    MarketFixture,
+    PolicyFixture,
+    PrimeScoringCache,
 )
 from tests.helpers.recommendation.runtime.official_static_population import BuildStaticPopulationFixture
 from tests.helpers.recommendation.runtime.scheduler import (
+    CadenceFixture,
     DataRefresh,
     FixedClock,
     Freezes,
+    NoopResearchRuntime,
     Sealing,
     Settlement,
     SharedReviews,
     TradingCalendar,
-    CadenceFixture,
-    NoopResearchRuntime,
 )
 from tests.helpers.recommendation.scoring_helpers import BuildTestProfile
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
@@ -41,7 +45,10 @@ from trader.infra.settings.data_paths import DataPaths
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
-from trader.recommendation.application.pipeline.final_selection.freeze_projection import BuildScoredLocal, ScoredProjectionInputs
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
+    BuildScoredLocal,
+    ScoredProjectionInputs,
+)
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import (
     FreezeRuntimeIdentity,

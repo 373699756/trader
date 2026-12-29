@@ -7,7 +7,7 @@ import pytest
 from scripts.core.catalog import SelectionArguments
 from scripts.download.history import price_repair_audit
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
-from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
+from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments

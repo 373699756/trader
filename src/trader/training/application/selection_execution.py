@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
 from datetime import datetime
+from typing import Protocol
 
 from trader.training.application.selection_experiment import (
     PairedSelectionExperimentBuilder,
     SelectionExperimentEvidencePort,
     SelectionExperimentPrerequisite,
 )
+from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
 from trader.training.domain.evaluation.selection_experiment import (
     PairedSelectionExperimentReport,
     PairedSelectionSpecification,
 )
 from trader.training.domain.evaluation.selection_statistics import EvaluateSelectionStatistics, SelectionInference
-from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
 
 
 @dataclass(frozen=True)

@@ -1,8 +1,8 @@
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.training.application.historical_screening import HistoricalSecurity
 from trader.training.domain.evaluation.h1_point_in_time import H1PointInTimeRecord, H1PointInTimeSpec
 from trader.training.domain.evaluation.historical_screening import HistoricalPriceBar

@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from scripts.core.paths import PROJECT_ROOT
-
-from typing import Literal
 
 ScoringProfileSelection = Literal["v1", "v2", "v3", "v5", "v1,v2,v3,v5"]
 

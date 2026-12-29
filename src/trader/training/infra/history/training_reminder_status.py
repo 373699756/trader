@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 from datetime import datetime
 from pathlib import Path
 
@@ -11,6 +9,7 @@ from trader.download.infra.history_control_index import (
     HistoryControlError,
     HistoryControlIndex,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.domain.training_reminder import DeriveTrainingReminderStatus, TrainingReminderStatus
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceError, TrainingMaintenanceIndex
 

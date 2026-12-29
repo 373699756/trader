@@ -6,12 +6,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
+from trader.download.domain.company_annual_income import ApplyCompanyAnnualIncome
 from trader.download.domain.company_descriptions import (
     CompanyPositiveDescription,
     CompanyReviewDescription,
     CompanyRiskDescription,
 )
-from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyExtractedEvents, ExtractCompanyEvents
+from trader.download.domain.company_event_extraction import (
+    CompanyDocumentNeedsReview,
+    CompanyExtractedEvents,
+    ExtractCompanyEvents,
+)
 from trader.download.domain.company_events import (
     CompanyDataState,
     CompanyEventPolicy,
@@ -20,7 +25,6 @@ from trader.download.domain.company_events import (
     CompanyRiskEvent,
 )
 from trader.download.domain.company_evidence import CompanyEvidenceInput, CompanyFinancial, CompanyRatio, EvidenceMarket
-from trader.download.domain.company_annual_income import ApplyCompanyAnnualIncome
 
 
 @dataclass(frozen=True, slots=True)

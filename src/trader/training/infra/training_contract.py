@@ -10,9 +10,9 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.tomorrow_training import TOMORROW_TRAINING_COMPUTE_THREADS
 from trader.training.domain.production_diagnostic_dates import PRODUCTION_DIAGNOSTIC_CONTRACT
 from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY
+from trader.training.infra.fitting_settings import FittingParameterDocument
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract, TrainedProfileContract
-from trader.training.infra.fitting_settings import FittingParameterDocument
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_settings import ProfileTrainingSettings
 

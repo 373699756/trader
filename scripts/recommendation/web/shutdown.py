@@ -23,7 +23,9 @@ if TYPE_CHECKING:
 from scripts.core.contracts import CheckStatus, ToolOutcome
 from trader.infra.linux_process import (
     LinuxProcessIdentity,
-    OpenLinuxProcessDescriptor, ReadLinuxProcessIdentity, SignalLinuxProcessDescriptor,
+    OpenLinuxProcessDescriptor,
+    ReadLinuxProcessIdentity,
+    SignalLinuxProcessDescriptor,
 )
 
 _LOG_LIMIT = 1024 * 1024

@@ -4,27 +4,18 @@ from dataclasses import replace
 
 import pytest
 
+from tests.helpers.training.research.application.factor_diagnostics import (
+    BuildFactorEvidence,
+    GenericReplayEvaluator,
+)
 from tests.helpers.training.research.application.historical_extraction import HistoricalEvaluator, HistoricalWindowPort
-
-
-
 from trader.training.application.extraction import HistoricalExtractor
-
 from trader.training.application.factor_diagnostic_report import (
     FactorDiagnosticDimensionRecord,
     FactorDiagnosticDimensions,
 )
-
 from trader.training.application.factor_diagnostics import NativeFactorDiagnosticEvaluator
-
-
 from trader.training.application.replay import HistoricalBaselineReplayer
-
-
-from tests.helpers.training.research.application.factor_diagnostics import (
-    GenericReplayEvaluator,
-    BuildFactorEvidence,
-)
 
 
 def test_native_factor_report_covers_metrics_and_binds_r2_r3_evidence() -> None:

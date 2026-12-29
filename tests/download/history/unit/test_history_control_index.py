@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
@@ -12,8 +10,8 @@ import pytest
 
 import trader.download.infra.history_control_index as control_index_module
 import trader.training.infra.history.training_maintenance_index as maintenance_module
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import (
     HistoryCalendarIdentity,
     HistoryControlState,
@@ -26,6 +24,7 @@ from trader.download.domain.history_control import (
     HistoryUniverseIdentity,
 )
 from trader.download.domain.history_reference import HistoryReferenceSnapshot, HistoryStEvidence
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_control_index import (
     HistoryControlConflictError,
     HistoryControlError,

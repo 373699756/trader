@@ -32,18 +32,17 @@ from trader.recommendation.domain.scoring.company import VisibleD25FinancialScor
 from trader.recommendation.domain.scoring.scoring_calculations import (
     MAX_FALLBACK_SESSIONS,
     MIN_BOARD_SAMPLE,
-    SupportedWeight,
-    CalculateBaseReliability,
     BuildDefaultCompetitionGroup,
-    BuildScoringDistributions,
-    ClassifyLiquidityBucket,
-    NormalizeScoringFeatures,
     BuildPopulationVersion,
-    PopulationVersionIdentity,
+    BuildScoringDistributions,
+    CalculateBaseReliability,
     CalculateScoringQuantile,
+    ClassifyLiquidityBucket,
     IsValueMissing,
+    NormalizeScoringFeatures,
+    PopulationVersionIdentity,
+    SupportedWeight,
 )
-
 
 
 @dataclass(frozen=True)

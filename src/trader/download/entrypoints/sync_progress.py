@@ -10,17 +10,20 @@ from dataclasses import dataclass, replace
 from threading import Lock
 from typing import TypeVar
 
-from trader.infra.progress_format import ProgressDuration
-from trader.infra.progress_heartbeat import ProgressHeartbeat
-from trader.infra.signal_cancellation import ManualCancellationScope
-from trader.infra.shutdown import ShutdownStep
+from trader.download.application.progress_events import DownloadProgressEvent
+from trader.download.application.progress_message import (
+    ProgressField,
+    ProgressLevel,
+    ProgressMessage,
+    ProgressTask,
+)
 from trader.download.domain.download_failure import DownloadFailureContext
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
 from trader.download.infra.progress_projection import ProjectDownloadProgress, WithProgressTime
-from trader.download.application.progress_events import DownloadProgressEvent
-from trader.download.application.progress_message import (
-    ProgressField, ProgressLevel, ProgressMessage, ProgressTask,
-)
+from trader.infra.progress_format import ProgressDuration
+from trader.infra.progress_heartbeat import ProgressHeartbeat
+from trader.infra.shutdown import ShutdownStep
+from trader.infra.signal_cancellation import ManualCancellationScope
 
 _Result = TypeVar("_Result")
 

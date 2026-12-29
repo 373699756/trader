@@ -12,16 +12,33 @@ from pathlib import Path
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
 from trader.download.domain.company_annual_report import COMPANY_ANNUAL_REPORT_DISCLOSURE_RULE
 from trader.download.domain.company_contract_fields import COMPANY_CONTRACT_FIELD_RULES
-from trader.download.domain.company_events import CompanyPositiveEvent, CompanyPositiveStatus, CompanyRiskEvent, IncreaseMeasurements, RepurchaseMeasurements
+from trader.download.domain.company_events import (
+    CompanyPositiveEvent,
+    CompanyPositiveStatus,
+    CompanyRiskEvent,
+    IncreaseMeasurements,
+    RepurchaseMeasurements,
+)
 from trader.download.domain.company_evidence import CompanyDocumentFailureRules
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_field_plan import BuildCompanyFieldGaps, CompanyFieldGap, CompanyFieldMaterial, CompanyFieldRecovery, PlanCompanyFieldRecovery
+from trader.download.domain.company_field_plan import (
+    BuildCompanyFieldGaps,
+    CompanyFieldGap,
+    CompanyFieldMaterial,
+    CompanyFieldRecovery,
+    PlanCompanyFieldRecovery,
+)
+from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
+from trader.download.infra.company_facts_protocol import (
+    EVIDENCE_SOURCES,
+    REVIEW_REASONS,
+    REVIEW_SCOPES,
+    DecodeCompanyLabel,
+)
 from trader.download.infra.company_field_result_rows import ReadCompanyFactsWithFieldResults
 from trader.download.infra.company_financial_publication import ReadCompanyFinancialMaterials
-from trader.download.infra.company_document_files import CompanyDocumentFiles
-from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES, REVIEW_REASONS, REVIEW_SCOPES
 from trader.infra.sqlite_connection import SQLiteConnection
 
 COMPANY_FIELD_RULES = (

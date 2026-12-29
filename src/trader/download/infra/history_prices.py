@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
-
 import os
 import re
 import shutil
@@ -17,12 +14,12 @@ from itertools import islice
 from pathlib import Path
 from typing import Literal, cast
 
-from trader.download.domain.baostock_daily import BaoStockCellStatus
 from trader.download.application.history_ports import HistoryRepairTiming
-from trader.download.domain.security_master import ListingBoard
+from trader.download.domain.baostock_daily import BaoStockCellStatus
 from trader.download.domain.history_control import HistorySnapshotPartition
 from trader.download.domain.history_revision import HistoryRevision, HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.domain.published_history import PublishedHistoryCell, ValidatePublishedHistoryCodes
+from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.trading_price_range import ValidateTradingPriceRange
 from trader.download.infra.history_partition_repack_state import HistoryRepackPartitionEvidence
 from trader.download.infra.history_revision_codec import (
@@ -33,16 +30,8 @@ from trader.download.infra.history_revision_codec import (
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.download.infra.history_sqlite_read_connection import OpenHistoryPriceReader, WatchHistoryRead
 from trader.download.infra.price_columns import PRICE_COLUMNS, PRICE_SQL, PriceValues
-from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate, EncodeHash
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_publication import (
-    PrepareSQLiteFilePublication,
-    PublishPreparedSQLiteFile,
-    PublishSQLiteFile,
-    SqlitePublicationError,
-    SQLitePublicationFingerprint,
-    VerifySQLiteFile,
-)
+from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import (
     EnsureSQLiteSchema,
     OpenSQLiteConnection,
@@ -52,6 +41,16 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import (
+    PrepareSQLiteFilePublication,
+    PublishPreparedSQLiteFile,
+    PublishSQLiteFile,
+    SqlitePublicationError,
+    SQLitePublicationFingerprint,
+    VerifySQLiteFile,
+)
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 _CODE = re.compile(r"^[0-9]{6}$")
 HistoryPartitionVerificationPhase = Literal["hash", "integrity", "row_count", "logical"]

@@ -5,17 +5,17 @@ from __future__ import annotations
 import json
 from datetime import date
 from pathlib import Path
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 
+from trader.infra.serialization.canonical_codec import CanonicalText
 from trader.infra.serialization.fields import IsTextSequence
 from trader.infra.serialization.sealing import PublishImmutable
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.terminal_holdout import (
     TerminalHoldoutMetrics,
     TerminalHoldoutReport,
     TerminalStrategy,
 )
-from trader.infra.serialization.canonical_codec import CanonicalText
 
 
 class TerminalHoldoutReportConflictError(RuntimeError):

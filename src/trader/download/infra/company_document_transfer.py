@@ -1,14 +1,21 @@
 """Match a completed PDF stream with its exact fixed-round reservation."""
 
+import json
 from collections.abc import Callable
 from datetime import datetime
-import json
 from pathlib import Path
 
-from trader.download.application.company_sync import CompanyDocumentRequestIntent, CompanyDocumentTransfer, CompanyDocumentVerificationRetry
 from trader.download.application.company_failures import IsRetryableCompanySourceFailure
+from trader.download.application.company_sync import (
+    CompanyDocumentRequestIntent,
+    CompanyDocumentTransfer,
+    CompanyDocumentVerificationRetry,
+)
 from trader.download.infra.company_journal_projection import (
-    DOCUMENT_REPLACED, DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX, JournalStrings,
+    DOCUMENT_REPLACED,
+    DOCUMENT_RETRY_AT_PREFIX,
+    DOCUMENT_VERIFICATION_ORIGIN_PREFIX,
+    JournalStrings,
 )
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.regular_file import OpenRegularFile

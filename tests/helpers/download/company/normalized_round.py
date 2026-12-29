@@ -6,10 +6,10 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company.company_annual_income import PublishAnnualContract
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_evidence import CompanyFinancial, DisclosurePage, DisclosurePartition
 from trader.download.domain.company_source_records import (
@@ -20,12 +20,11 @@ from trader.download.domain.company_source_records import (
     CompanyFinancialSourceValues,
 )
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES, RequireCompanyTime
+from trader.download.infra.company_facts_protocol import EVIDENCE_SOURCES, DecodeCompanyLabel, RequireCompanyTime
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, SQLiteCompanyNormalizedIndex
 from trader.infra.sqlite_connection import SQLiteSession
-
 
 FINANCIAL_CUTOFF = fixtures.NOW + timedelta(days=31)
 NOTICE_TIME = fixtures.NOW + timedelta(days=14)

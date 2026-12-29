@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from trader.entrypoints import server
-from trader.infra.linux_process import ParseLinuxTaskStat, ReadLinuxProcessIdentity, ReadLinuxProcessGroupMembers
+from trader.infra.linux_process import ParseLinuxTaskStat, ReadLinuxProcessGroupMembers, ReadLinuxProcessIdentity
 from trader.infra.shutdown import RecordShutdownEvent, ShutdownDeadline, ShutdownReport, ShutdownStep
 
 

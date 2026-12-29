@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
-import pytest
-
-from trader.training.application.training_progress import TrainingProgress, TrainingFitCounts, TrainingFitDetail, TrainingSampleDiagnostics, TrainingValidationProgress
-from trader.training.entrypoints.training_progress import (
-    ReadTrainingProgressLayout,
-    TrainingProgressPrinter,
-    TrainingProgressLayout,
-)
-from trader.infra.progress_format import DisplayWidth
-from trader.recommendation.domain.publication.models import Strategy
-
 import io
 import os
 import re
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+
+import pytest
+
+from trader.infra.progress_format import DisplayWidth
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.training_progress import (
+    TrainingFitCounts,
+    TrainingFitDetail,
+    TrainingProgress,
+    TrainingSampleDiagnostics,
+    TrainingValidationProgress,
+)
+from trader.training.entrypoints.training_progress import (
+    ReadTrainingProgressLayout,
+    TrainingProgressLayout,
+    TrainingProgressPrinter,
+)
 
 
 def _compact(text: str) -> str:
@@ -561,6 +566,7 @@ def test_stage_notice_heartbeat_preserves_waiting_operation_and_stops_when_finis
 
 def test_blocked_heartbeat_uses_the_training_scope_deadline_and_preserves_incomplete_step(monkeypatch):
     from threading import Event, current_thread
+
     from trader.infra.shutdown import ShutdownDeadline
     from trader.infra.signal_cancellation import ManualCancellation
 

@@ -13,18 +13,12 @@ from pathlib import Path
 import pytest
 
 from scripts.engineering.skills.cases import Cases
-from scripts.engineering.skills.contracts import CommandEvidence
-from scripts.engineering.skills.contracts import FinalClaim
-from scripts.engineering.skills.contracts import TraceEvidence
+from scripts.engineering.skills.contracts import CommandEvidence, FinalClaim, TraceEvidence
 from scripts.engineering.skills.process import RunBounded
-from scripts.engineering.skills.reports import CompareReports
-from scripts.engineering.skills.reports import WriteReport
+from scripts.engineering.skills.reports import CompareReports, WriteReport
 from scripts.engineering.skills.scoring import ScoreCase
 from scripts.engineering.skills.trace import ParseTrace
-from scripts.engineering.skills.workspace import ExternalPath
-from scripts.engineering.skills.workspace import Git
-from scripts.engineering.skills.workspace import PrepareWorkspace
-from scripts.engineering.skills.workspace import SkillDigest
+from scripts.engineering.skills.workspace import ExternalPath, Git, PrepareWorkspace, SkillDigest
 
 ROOT = Path(__file__).resolve().parents[4]
 SKILLS = ROOT / ".agents/skills"

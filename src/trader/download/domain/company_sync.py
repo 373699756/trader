@@ -9,8 +9,13 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
+from trader.download.domain.company_evidence import (
+    DisclosurePartition,
+    DocumentRoute,
+    EvidenceMarket,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
-from trader.download.domain.company_evidence import DisclosurePartition, DocumentRoute, EvidenceMarket, StructuredCompanyQuery
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 

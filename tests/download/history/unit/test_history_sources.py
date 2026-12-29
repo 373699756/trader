@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from argparse import Namespace
 
-from scripts.download.history.history_sources import HistoryObservation
-from scripts.download.history.history_sources import BuildHistorySourceReport
+from scripts.download.history.history_sources import BuildHistorySourceReport, HistoryObservation
 
 
 def _args(**overrides: object) -> Namespace:

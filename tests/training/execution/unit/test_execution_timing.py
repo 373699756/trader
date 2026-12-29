@@ -1,28 +1,28 @@
 """Reservation failures, bounded backpressure and exact timing with an injected clock."""
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
-
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from datetime import date
 from threading import Barrier, Event, get_native_id, local
-import time
 
 import pytest
 
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
+from tests.helpers.training.training_resources import TrainingResourceSettingsFixture, TrainingSampleSettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingRow
-from trader.training.application.resources import TrainingExecutionTiming, TrainingFanoutSettings, TrainingProfileTiming, TrainingResourceTiming
-from trader.training.application.selected_training import RunSelectedTrainingTasks, SelectedTrainingTask
-from trader.training.application.selected_training import _TrainingQueue
+from trader.training.application.resources import (
+    TrainingExecutionTiming,
+    TrainingFanoutSettings,
+    TrainingProfileTiming,
+    TrainingResourceTiming,
+)
+from trader.training.application.selected_training import RunSelectedTrainingTasks, SelectedTrainingTask, _TrainingQueue
 from trader.training.entrypoints.training_timing_projection import ProjectTrainingExecutionTiming
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-
 
 _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}" for number in range(6))))
 
@@ -548,13 +548,17 @@ def test_entry_reports_finished_reservations_on_success_failure_and_cancel(
     from tests.helpers.shared.configuration import SQLitePolicyFixture
     from trader.infra.settings import LoadRuntimeSettings
     from trader.infra.workers import BoundedExecutor
-    from trader.training.application.selected_training import SelectedTrainingOutcome, SelectedTrainingRun, TrainingLocations
-    from trader.training.entrypoints.selected_training import RunSelectedTraining
-    from trader.training.entrypoints.report_output import TrainingReportOutput
-    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
     from trader.recommendation.domain.publication.models import Strategy
-    from trader.training.infra.selected_training import SelectedTrainingAdapter
+    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
     from trader.training.application.learned_rank_training import V1TrainingResult
+    from trader.training.application.selected_training import (
+        SelectedTrainingOutcome,
+        SelectedTrainingRun,
+        TrainingLocations,
+    )
+    from trader.training.entrypoints.report_output import TrainingReportOutput
+    from trader.training.entrypoints.selected_training import RunSelectedTraining
+    from trader.training.infra.selected_training import SelectedTrainingAdapter
 
     def train(operations, _executor):
         request = operations.request

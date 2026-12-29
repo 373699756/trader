@@ -22,9 +22,9 @@ from trader.download.application.prepare_reference import (
 from trader.download.application.progress_message import ProgressLevel, ProgressMessage
 from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
-from trader.download.infra.terminal_progress import TerminalDownloadProgress
 from trader.download.infra.akshare_calendar import AkshareCalendarTimeoutError, FetchAkshareCalendar
 from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.download.infra.terminal_progress import TerminalDownloadProgress
 
 _NOW = datetime(2026, 12, 25, 13, tzinfo=ZoneInfo("Asia/Shanghai"))
 _SHORT = (_NOW.date(), *(date(2026, 12, day) for day in (28, 29, 30, 31)))

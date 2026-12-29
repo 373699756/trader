@@ -1,13 +1,11 @@
 """The opt-in V5 probe requires an explicit external output directory."""
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
 from pathlib import Path
 
 import pytest
 
+from scripts.core.catalog import SelectionArguments
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 
 
 def test_v5_probe_requires_explicit_external_directory(tmp_path: Path):

@@ -16,11 +16,10 @@ from tests.helpers.shared.module_boundaries import (
     SourceImportTargets,
     SourceModuleName,
 )
-from tests.helpers.shared.python_source import ReadSourceText, ParseSourceTree
+from tests.helpers.shared.python_source import ParseSourceTree, ReadSourceText
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-
 
 SOURCE_ROOT = Path(__file__).resolve().parents[4] / "src" / "trader"
 PROJECT_ROOT = SOURCE_ROOT.parents[1]

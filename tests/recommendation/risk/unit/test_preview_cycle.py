@@ -1,49 +1,34 @@
 from __future__ import annotations
 
 import threading
-
-
 from concurrent.futures import ThreadPoolExecutor
-
 from dataclasses import replace
-
 from datetime import timedelta
 
 import pytest
 
-
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
-
 from tests.helpers.recommendation.publication.preview_identity import MARKET_DATE, STARTED_AT, BuildPreviewFreeze
-
-
-from trader.recommendation.application.pipeline.data_source.input_assembly import TaskDeadline
-
-
-
-from trader.recommendation.application.ports.runtime import CycleRequest, DataRefreshPendingError, DataRefreshUnavailableError, PipelineTaskRequest
-
-from trader.recommendation.application.runtime.cadence import PipelineTask
-
-from trader.recommendation.application.runtime.preview_cycle import PreviewCycleRunner
-
-from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
-
-
-
-from trader.recommendation.application.runtime.trading_session import TradingSession
-
-from trader.recommendation.domain.publication.models import Strategy
-
-from trader.recommendation.domain.publication.preview import PreviewContext
-
 from tests.helpers.recommendation.risk.preview_cycle import (
-    PreviewData,
-    BuildScheduledPreviewTask,
-    BuildPreviewDependencies,
     BuildPairPublisher,
+    BuildPreviewDependencies,
     BuildPreviewRequest,
+    BuildScheduledPreviewTask,
+    PreviewData,
 )
+from trader.recommendation.application.pipeline.data_source.input_assembly import TaskDeadline
+from trader.recommendation.application.ports.runtime import (
+    CycleRequest,
+    DataRefreshPendingError,
+    DataRefreshUnavailableError,
+    PipelineTaskRequest,
+)
+from trader.recommendation.application.runtime.cadence import PipelineTask
+from trader.recommendation.application.runtime.preview_cycle import PreviewCycleRunner
+from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
+from trader.recommendation.application.runtime.trading_session import TradingSession
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.preview import PreviewContext
 
 
 @pytest.mark.parametrize(

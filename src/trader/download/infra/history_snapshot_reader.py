@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import calendar
 import heapq
 import re
@@ -17,8 +15,8 @@ from pathlib import Path
 from typing import cast
 
 from trader.download.domain.baostock_daily import BAOSTOCK_MAX_SESSIONS
-from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_revision import (
     MAX_HISTORY_TRAINING_WINDOW_SESSIONS,
     HistoryRevision,
@@ -36,6 +34,7 @@ from trader.download.infra.history_reference_index import (
     ReadBoundHistoryReference,
     ReferenceFileStamp,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import SqlitePublicationError, VerifiedSQLitePublication, VerifySQLiteFile
 from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 

@@ -1,38 +1,32 @@
 from __future__ import annotations
 
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.shared.module_boundaries import SourceImportTargets
-
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.module_boundaries import SourceImportTargets
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.training_resources import TrainingResourceSettingsFixture, TrainingSampleSettingsFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.infra.research_settings import LoadEvaluationCostScenarios
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from trader.training.infra.engine import ProfileTrainingRequest
-from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-from trader.training.infra.tcn.settings import TcnFittingParameters
-from trader.training.infra.research_settings import LoadResearchSettings
+from trader.training.infra.engine import ProfileTrainingRequest
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
+from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchSettings
 from trader.training.infra.sample_builder import (
     BuildTrainingSamples,
     TrainingSampleBuildRequest,
 )
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
+from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 

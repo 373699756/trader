@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import re
-from math import isfinite
 from bisect import bisect_left
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
+from math import isfinite
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryWindow
 from trader.download.domain.price_review import PriceReviewConfiguration, PriceReviewExhaustionReason
+from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryWindow
 
 DAILY_READY_AT = time(15, 15)
 MAX_QFQ_WINDOW_SESSIONS = 2000

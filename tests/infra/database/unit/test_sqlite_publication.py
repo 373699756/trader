@@ -1,8 +1,8 @@
 """Publication checks operate on files, including WAL, without scanning table rows."""
 
-from pathlib import Path
-import sqlite3
 import json
+import sqlite3
+from pathlib import Path
 
 import pytest
 

@@ -105,6 +105,7 @@ def InstallTomorrowHistory(monkeypatch: MonkeyPatch, dates: tuple[date, ...], sn
 def PublishBenchmarkIndustry(history: Path, sqlite_policy: SQLiteIoPolicy) -> None:
     from urllib.parse import parse_qs, urlsplit
     from zoneinfo import ZoneInfo
+
     from trader.download.domain.security_master import ListedSecurity
     from trader.download.infra.cninfo_industry import CninfoIndustryClient
     from trader.download.infra.current_industry_publication import CurrentIndustryPublication

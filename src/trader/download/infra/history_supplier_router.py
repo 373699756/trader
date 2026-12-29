@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_price_qualification import (
     HISTORY_TAIL_CONTRACT,
     HISTORY_UNIVERSE_CONTRACT,
 )
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.prepared_reference import HistoryReferenceBinding, PreparedReference
-from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
+from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier
-from collections.abc import Callable
-
 from trader.download.infra.tencent_qfq_supplier import TencentQfqSupplier
+
 
 class HistorySupplierRouter:
     def __init__(

@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 import re
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
+
 from trader.download.application.stock_download_progress import StockDownloadProgress
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 

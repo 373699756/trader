@@ -1,30 +1,23 @@
 
 
 import sqlite3
-
 import time
-
-
 from datetime import timedelta
-
-
 
 import pytest
 
+from tests.helpers.download.company.company_evidence import NOW, BuildCompanyEvidence
+from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles
+from tests.helpers.download.company_resources import CompanyResearchFixture
+from tests.helpers.download.company_resources import SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
+from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
+from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-
-
-
 from trader.infra.sqlite_connection import (
     SQLiteConnectionOptions,
     SQLiteSession,
     SQLiteTransaction,
 )
-
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles, CompanyResearchFixture, SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader, SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
-from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
-
-from tests.helpers.download.company.company_evidence import NOW, BuildCompanyEvidence
 
 
 def test_compact_reader_cancels_before_decoding_and_delivers_no_partial_rows(tmp_path):

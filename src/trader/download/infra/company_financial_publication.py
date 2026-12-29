@@ -11,11 +11,34 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from trader.download.domain.company_evidence import CompanyFinancial, Disclosure, EvidenceMarket
-from trader.download.domain.company_financial_admission import CompanyFinancialAdmission, CompanyFinancialRevisionProof, ConfirmsCompanyFinancialOriginal, MatchCompanyFinancialOriginal
-from trader.download.domain.company_financial_report import COMPANY_FINANCIAL_REPORT_DIGEST, COMPANY_FINANCIAL_REPORT_FIELDS, CompanyFinancialReportField, CompanyFinancialReportState, CompanyFinancialTitlePeriods, IsCompanyFinancialReportTitle
-from trader.download.domain.company_source_records import CompanyFinancialField, CompanyFinancialSourceObservation, CompanyFinancialSourceValues
-from trader.download.infra.company_evidence_adoption import CompanyFinancialEvidenceAdoption, ReadCompanyEvidenceAdoptionTime
-from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure, ReadCompanyRevisionWindow, ReadRetainedCompanyDocument
+from trader.download.domain.company_financial_admission import (
+    CompanyFinancialAdmission,
+    CompanyFinancialRevisionProof,
+    ConfirmsCompanyFinancialOriginal,
+    MatchCompanyFinancialOriginal,
+)
+from trader.download.domain.company_financial_report import (
+    COMPANY_FINANCIAL_REPORT_DIGEST,
+    COMPANY_FINANCIAL_REPORT_FIELDS,
+    CompanyFinancialReportField,
+    CompanyFinancialReportState,
+    CompanyFinancialTitlePeriods,
+    IsCompanyFinancialReportTitle,
+)
+from trader.download.domain.company_source_records import (
+    CompanyFinancialField,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceValues,
+)
+from trader.download.infra.company_evidence_adoption import (
+    CompanyFinancialEvidenceAdoption,
+    ReadCompanyEvidenceAdoptionTime,
+)
+from trader.download.infra.company_fact_inputs import (
+    DecodeCompanyDisclosure,
+    ReadCompanyRevisionWindow,
+    ReadRetainedCompanyDocument,
+)
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime, RequireCompanyTime
 from trader.download.infra.company_financial_observations import ReadCompanyFinancialObservation

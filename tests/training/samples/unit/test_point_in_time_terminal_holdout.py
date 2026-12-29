@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import json
 from datetime import date
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.entrypoints.cli import Main as cli_main
 from trader.training.application.h1_point_in_time_completion import CompleteH1Research
 from trader.training.domain.evaluation.h1_point_in_time import (
@@ -12,11 +11,11 @@ from trader.training.domain.evaluation.h1_point_in_time import (
     H1CapabilityProbe,
     H1PointInTimeSpec,
 )
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.infra.research.h1_point_in_time_capability import H1CapabilityEvidenceIndex
 from trader.training.infra.research.h1_point_in_time_completion import H1ResearchCompletionEvidenceFiles
 from trader.training.infra.research.h1_point_in_time_snapshot import SQLiteH1PointInTimeSnapshot
 from trader.training.infra.research.historical_label_evidence import HistoricalLabelEvidenceIndex
-from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 
 
 def _run_holdout(argv):

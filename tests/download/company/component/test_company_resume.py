@@ -4,8 +4,8 @@
 import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
-from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from tests.helpers.download.company_resources import SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 NOW = fixtures.NOW
 
@@ -43,11 +43,12 @@ NOW = fixtures.NOW
 @pytest.mark.parametrize("number", (3, 4))
 def test_company_reader_and_writer_reject_old_columns_without_migration(tmp_path, number):
     import sqlite3
+
     from tests.helpers.download.configuration import CompanyEventPolicyFixture
     from tests.helpers.shared.configuration import SQLitePolicyFixture
+    from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
     from trader.download.infra.company_facts_protocol import CompanyExtractionHash, EncodeCompanyTime
     from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
-    from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
     from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteSchema
     from trader.infra.sqlite_publication import PublishSQLiteFile
 

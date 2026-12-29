@@ -1,9 +1,5 @@
 """Named V1 columns preserve exact doubles, target masks and matrix lifetimes."""
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import math
 import sqlite3
 from contextlib import ExitStack, closing
@@ -13,9 +9,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteTransaction
-from trader.training.infra.d25.v1.samples import LEARNED_RANK_SAMPLE_COLUMNS, LearnedRankMatrixRequest, LearnedRankSampleIndex
+from trader.training.infra.d25.v1.samples import (
+    LEARNED_RANK_SAMPLE_COLUMNS,
+    LearnedRankMatrixRequest,
+    LearnedRankSampleIndex,
+)
 
 _FIRST_DAY = date(2026, 1, 5)
 _INSERT = "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(15)) + ")"

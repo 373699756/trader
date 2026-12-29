@@ -1,45 +1,40 @@
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import replace
-
 from datetime import timedelta
-
 
 import pytest
 
-from trader.download.domain.company_descriptions import CompanyPositiveDescription, CompanyRiskDescription
-
-from trader.download.domain.company_event_extraction import ExtractCompanyEvents, ExtractCompanyLinkCandidate
-
-from trader.download.domain.company_events import CompanyDataState, CompanyPositiveStatus, CompanyPositiveType, CompanySubject, RepurchasePurpose
-
-
-
-from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
-
-from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
-
-from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
-
-from trader.recommendation.domain.evidence.review import RiskFact
-
-from trader.recommendation.domain.publication.score_ledger import ScoreLedgerPayload
-
-from trader.recommendation.domain.scoring.company import BuildCompanyScoringContext, CompanyScoringCalendar, BuildScoreLedger, IsCompanyRiskEffective, ScoreLedgerInput
-
-from trader.recommendation.infra.persistence.score_ledger_codec import DecodeScoreLedger
-
-
 from tests.helpers.download.company.company_score_ledger import (
     AT,
-    CompanyEventPolicy,
-    CompanyScoringPolicy,
-    BuildScoreAdjustment,
     AssessCompanyFacts,
     BuildCompanyDocument,
     BuildCompanyFacts,
+    BuildScoreAdjustment,
+    CompanyEventPolicy,
+    CompanyScoringPolicy,
 )
-
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.domain.company_descriptions import CompanyPositiveDescription, CompanyRiskDescription
+from trader.download.domain.company_event_extraction import ExtractCompanyEvents, ExtractCompanyLinkCandidate
+from trader.download.domain.company_events import (
+    CompanyDataState,
+    CompanyPositiveStatus,
+    CompanyPositiveType,
+    CompanySubject,
+    RepurchasePurpose,
+)
+from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
+from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.recommendation.domain.evidence.review import RiskFact
+from trader.recommendation.domain.publication.score_ledger import ScoreLedgerPayload
+from trader.recommendation.domain.scoring.company import (
+    BuildCompanyScoringContext,
+    BuildScoreLedger,
+    CompanyScoringCalendar,
+    IsCompanyRiskEffective,
+    ScoreLedgerInput,
+)
+from trader.recommendation.infra.persistence.score_ledger_codec import DecodeScoreLedger
 
 
 @pytest.mark.parametrize(

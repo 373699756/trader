@@ -3,40 +3,46 @@
 import base64
 import hashlib
 import json
-from datetime import date, timedelta
 from dataclasses import replace
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.recommendation.publication.freeze_records import BuildCommittedRecord
 from tests.helpers.recommendation.publication.freeze_identity import BuildFreezePipeline
+from tests.helpers.recommendation.publication.freeze_records import BuildCommittedRecord
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.infra.sqlite_connection import SQLiteSession
-from trader.infra.sqlite_connection import SQLiteConnectionOptions
-from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.web import CreateApp
-from trader.http_api.route_services import UnifiedWebServices
 from trader.http_api.response.freeze_projection import SerializeEvent
+from trader.http_api.route_services import UnifiedWebServices
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
-from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex, UnifiedProfilePair
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import HistoricalFreezeObservation
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import (
+    UnifiedFreezeIndex,
+    UnifiedProfilePair,
+)
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FreezeOverlay
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.publication.model_use import ModelUse, PredictionDates
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit, HistoricalStageStatus
+from trader.recommendation.domain.publication.model_use import ModelUse, PredictionDates
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import ReportSettlementHistory, SQLiteFreezeRecords
-from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex, _observation_from_bytes
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
-from trader.training.application.research_audit import CommittedResearchAudit, HistoricalResearchAudit, HasCompleteResearchEvidence
+from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.training.application.research_audit import (
+    CommittedResearchAudit,
+    HasCompleteResearchEvidence,
+    HistoricalResearchAudit,
+)
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.web import CreateApp
 
 _FIXTURE = Path(__file__).parents[3] / "fixtures/recommendation/history_553e9cc0.json"
 

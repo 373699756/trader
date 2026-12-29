@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from trader.infra.settings.models import SQLiteSettings
-from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.settings.parser import ConfigurationError, Integer, Number, RequireExactKeys, RequireMapping, Text
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 def ParseSQLiteSettings(raw: Mapping[str, object]) -> SQLiteSettings:

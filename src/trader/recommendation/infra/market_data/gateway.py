@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
-import math
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from concurrent.futures import wait
@@ -39,7 +39,11 @@ from trader.recommendation.domain.market.models import (
     MarketQuote,
 )
 from trader.recommendation.domain.market.quote_freshness import (
-    DEFAULT_QUOTE_SESSION_TIMES, IsProvisionalClose, QuoteFreshnessAgeSeconds, QuoteSessionTimes, QuoteSnapshotTime,
+    DEFAULT_QUOTE_SESSION_TIMES,
+    IsProvisionalClose,
+    QuoteFreshnessAgeSeconds,
+    QuoteSessionTimes,
+    QuoteSnapshotTime,
 )
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.gateway_health import (
@@ -47,16 +51,16 @@ from trader.recommendation.infra.market_data.gateway_health import (
     MarketSourceHealthStatus,
 )
 from trader.recommendation.infra.market_data.gateway_runtime import (
-    ClassifyMarketCacheError,
-    MarketCircuitState,
-    ElapsedMilliseconds,
-    DescribeMarketRouteError,
     BuildMarketRouteOutcome,
     BuildObservationVersion,
-    CalculateMarketLatencyPercentile,
-    PreserveNewerQuotes,
-    MarketCollectionSingleFlight,
     BuildSourceDegradedReasons,
+    CalculateMarketLatencyPercentile,
+    ClassifyMarketCacheError,
+    DescribeMarketRouteError,
+    ElapsedMilliseconds,
+    MarketCircuitState,
+    MarketCollectionSingleFlight,
+    PreserveNewerQuotes,
 )
 from trader.recommendation.infra.market_data.provider_ports import (
     CandidateQuoteSourcePort,

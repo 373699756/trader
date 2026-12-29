@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-from itertools import combinations
-
 import threading
 from dataclasses import replace
 from datetime import timedelta
+from itertools import combinations
 
 import pytest
 
-from tests.helpers.recommendation.runtime.scheduler import FixedClock, Freezes, NoopResearchRuntime, Sealing, Settlement
-from tests.helpers.recommendation.runtime.long_runtime import LongQuotes, BuildLongRuntime
-from tests.helpers.recommendation.risk.preview_cycle import PreviewData, BuildPreviewDependencies
 from tests.helpers.recommendation.publication.preview_identity import MARKET_DATE, STARTED_AT, BuildPreviewFreeze
+from tests.helpers.recommendation.risk.preview_cycle import BuildPreviewDependencies, PreviewData
+from tests.helpers.recommendation.runtime.long_runtime import BuildLongRuntime, LongQuotes
+from tests.helpers.recommendation.runtime.scheduler import FixedClock, Freezes, NoopResearchRuntime, Sealing, Settlement
 from trader.infra.shutdown import ShutdownDeadline
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.ports.runtime import (
     CycleRequest,
     DataRefreshPendingError,
@@ -21,12 +21,11 @@ from trader.recommendation.application.ports.runtime import (
     ReviewUnavailableError,
 )
 from trader.recommendation.application.runtime.cadence import PipelineTask
-from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
+from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.domain.publication.freeze_identity import LongProjection, ScoredFreeze
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 
 
 class PreviewFreezes(Freezes):

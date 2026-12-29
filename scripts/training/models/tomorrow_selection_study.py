@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import argparse
-from array import array
-from collections.abc import Callable, Generator
-from dataclasses import asdict, dataclass, replace
-from datetime import date, datetime, time as clock_time
-from hashlib import sha256
-from importlib.metadata import version
 import json
-from pathlib import Path
 import sqlite3
 import sys
 import time
+from array import array
+from collections.abc import Callable, Generator
+from dataclasses import asdict, dataclass, replace
+from datetime import date, datetime
+from datetime import time as clock_time
+from hashlib import sha256
+from importlib.metadata import version
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -24,7 +25,11 @@ from scripts.training.models.study_implementation import StudyImplementationIden
 from scripts.training.models.tomorrow_breadth import AddBreadthColumn, BreadthInteraction
 from scripts.training.models.tomorrow_downside import DownsideLabel, FitDownside
 from scripts.training.models.tomorrow_loss_weight import (
-    INDEPENDENT_WINDOW, LAST_OBSERVED, LOSS_WEIGHT_CHANGE, PrepareLossWeightedTree, RequireIndependentDay,
+    INDEPENDENT_WINDOW,
+    LAST_OBSERVED,
+    LOSS_WEIGHT_CHANGE,
+    PrepareLossWeightedTree,
+    RequireIndependentDay,
 )
 from scripts.training.models.tomorrow_rank_metrics import RankAdmission
 from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, SelectionComparison, VolatilityDay
@@ -33,16 +38,28 @@ from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
-from trader.training.domain.evaluation.history_qualification import AggregateHistoryQualification, HistoryDayQualification
+from trader.training.domain.evaluation.history_qualification import (
+    AggregateHistoryQualification,
+    HistoryDayQualification,
+)
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
 from trader.training.domain.evaluation.study_factors import ComputeStudyFactors
 from trader.training.domain.evaluation.study_inputs import StudyDay
 from trader.training.domain.evaluation.study_local import (
-    ConstrainedLocalWeights, LocalStudyRanks, LocalStudyScores, LocalWeights, MeasureLocalSpread,
+    ConstrainedLocalWeights,
+    LocalStudyRanks,
+    LocalStudyScores,
+    LocalWeights,
+    MeasureLocalSpread,
 )
 from trader.training.domain.evaluation.study_run import StudyRun
-from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudyCandidate, StudySplit, StudyWorkspaceBytes
+from trader.training.domain.evaluation.study_schedule import (
+    RollingStudySplits,
+    StudyCandidate,
+    StudySplit,
+    StudyWorkspaceBytes,
+)
 from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyMatrix
 from trader.training.infra.research.study_features import StudyAdmission, StudyPopulation

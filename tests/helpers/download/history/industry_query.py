@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 from trader.download.domain.history_sync import HistorySyncProgress
 from trader.download.infra.industry_query_index import IndustrySourceDocument
 
-
 QUERY_RECEIVED_AT = datetime(2026, 11, 6, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
 QUERY_FIRST_DATE = date(2020, 1, 1)
 QUERY_LAST_DATE = date(2026, 11, 6)

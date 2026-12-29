@@ -14,11 +14,11 @@ from scripts.training.resources.execution_selection import CpuCandidate, Executi
 from tests.helpers.training.scripts.training_execution_performance import (
     BENCHMARK_MODES,
     BenchmarkDigest,
-    RequireBenchmarkMapping,
-    BuildBenchmarkOptions,
     BenchmarkRecords,
-    BuildBenchmarkResults,
     BenchmarkSummary,
+    BuildBenchmarkOptions,
+    BuildBenchmarkResults,
+    RequireBenchmarkMapping,
 )
 
 

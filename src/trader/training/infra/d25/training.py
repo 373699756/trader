@@ -6,31 +6,38 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import partial
+
 import numpy as np
 
 from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.clock.utc import UtcNow
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.training_progress import (
-    TrainingProgress, TrainingProgressState, TrainingFitCounts, TrainingFitDetail,
+    TrainingFitCounts,
+    TrainingFitDetail,
+    TrainingProgress,
+    TrainingProgressState,
 )
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
+from trader.training.infra.d25.calibration import (
+    AssessD25Probabilities,
+    CalibrateD25Probability,
+    HasD25ProbabilityLabels,
+    ReportD25Calibration,
+)
 from trader.training.infra.d25.probability_model import (
     D25Model,
-    D25ProbabilityModel,
     D25ProbabilityBinding,
-)
-from trader.training.infra.d25.calibration import (
-    AssessD25Probabilities, CalibrateD25Probability, HasD25ProbabilityLabels, ReportD25Calibration,
+    D25ProbabilityModel,
 )
 from trader.training.infra.d25.v2.probability import FitD25LightGBM
 from trader.training.infra.d25.v3.fitting import FitV3D25Probability
 from trader.training.infra.d25.v5.probability import FitD25Tcn
-from trader.training.infra.model_bundles.contracts import TrainedHeadContract
 from trader.training.infra.fitting_settings import LightGBMFittingParameters, ModelFittingParameters
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.model_bundles.contracts import TrainedHeadContract
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSampleMatrix
+from trader.training.infra.tcn.settings import TcnFittingParameters
 
 
 @dataclass(frozen=True, slots=True)

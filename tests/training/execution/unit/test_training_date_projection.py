@@ -7,7 +7,9 @@ from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.profile_training import HeadTrainingResult, TrainingRunResult
 from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.entrypoints.profile_training import (
-    ProjectLearnedRankTrainingResult, ProjectProfileTrainingResult, TrainingDateCoverageSummary,
+    ProjectLearnedRankTrainingResult,
+    ProjectProfileTrainingResult,
+    TrainingDateCoverageSummary,
 )
 
 

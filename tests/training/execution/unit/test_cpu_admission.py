@@ -1,7 +1,5 @@
 """Shared CPU admission with real worker/native limits and bounded cancellation."""
 
-from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
-
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date
@@ -13,11 +11,11 @@ import numpy as np
 import pytest
 from threadpoolctl import threadpool_info
 
+from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.application.selected_training import RunSelectedTrainingTasks, SelectedTrainingTask
 from trader.training.infra.cpu_admission import AvailableTrainingCpus, TrainingCpuBudget
-
 
 SELECTIONS = tuple(group for count in range(1, 5) for group in combinations(SCORING_PROFILE_IDS, count))
 

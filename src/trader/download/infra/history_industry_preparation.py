@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from contextlib import closing, nullcontext
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-import re
 
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.historical_industry import BuildHistoricalIndustryPreparation, HistoricalIndustryPreparation
 from trader.download.domain.history_sync import HistorySyncProgress, HistorySyncProgressPort
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.cninfo_industry import CninfoIndustryError, ParseCninfoIndustryChanges
 from trader.download.infra.industry_query_index import IndustrySourceDocumentRead, SQLiteIndustryQueryIndex
 

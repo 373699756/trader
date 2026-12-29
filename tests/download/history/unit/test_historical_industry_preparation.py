@@ -8,23 +8,24 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.download.configuration import HistorySyncConfigurationFixture
+from tests.helpers.download.history.history_supplier_router import Baseline, PrepareHistoryReference, Prices
 from tests.helpers.download.history.industry_evidence import (
-    INDUSTRY_RECEIVED_AT,
     INDUSTRY_DATES,
+    INDUSTRY_RECEIVED_AT,
     INDUSTRY_SECURITY,
     IndustryEvidence,
 )
-from tests.helpers.download.history.history_supplier_router import Baseline, Prices, PrepareHistoryReference
-from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.historical_industry import BuildHistoricalIndustryPreparation
-from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
 from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.history_supplier_router import HistorySupplierRouter
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+
 
 def _index(root):
     return SQLiteIndustryQueryIndex(root / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SQLitePolicyFixture())

@@ -10,8 +10,10 @@ import pytest
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _History, _settings
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.domain.baostock_daily import BaoStockCalendar
+from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.tomorrow_training import ProductionTrainingWindow
 from trader.training.application.training_progress import (
     TrainingAlignmentProgress,
@@ -23,12 +25,14 @@ from trader.training.domain.production_diagnostic_dates import BuildProductionDi
 from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
 from trader.training.domain.v1.training_plan import BuildLearnedRankReadDates
 from trader.training.entrypoints.training_progress import TrainingProgressPrinter
-from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankSampleIndex, LearnedRankSampleStream
+from trader.training.infra.d25.v1.samples import (
+    BuildLearnedRankSamples,
+    LearnedRankSampleIndex,
+    LearnedRankSampleStream,
+)
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker

@@ -15,10 +15,10 @@ import torch
 from torch import nn
 from torch.nn import functional
 
-from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime, TcnNetwork
-from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
 from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
+from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime, TcnNetwork
+from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
 
 
 class _ReferenceBlock(Protocol):

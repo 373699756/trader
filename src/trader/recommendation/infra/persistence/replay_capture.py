@@ -17,8 +17,12 @@ from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.parser import Integer, RequireExactKeys, RequireMapping, Text
 from trader.recommendation.domain.market.epochs import CompanyAdoption
 from trader.recommendation.infra.persistence.replay_native import (
-    MAX_REPLAY_NATIVE_BYTES, MAX_SOURCE_QUOTE_BYTES, DecodeReplayNative, DecodeSourceQuotes,
-    EncodeReplayNative, EncodeSourceQuotes,
+    MAX_REPLAY_NATIVE_BYTES,
+    MAX_SOURCE_QUOTE_BYTES,
+    DecodeReplayNative,
+    DecodeSourceQuotes,
+    EncodeReplayNative,
+    EncodeSourceQuotes,
 )
 from trader.recommendation.infra.persistence.trace_codec import DecodedPayloadBytes, PersistedPayloadBytes, Sha256
 from trader.training.application.research_audit import ReplayCapture

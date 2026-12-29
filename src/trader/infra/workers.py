@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
-import math
 from collections.abc import Callable
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass
 from functools import partial
-from typing import ParamSpec, Protocol, TypeVar, cast
 from types import TracebackType
+from typing import ParamSpec, Protocol, TypeVar, cast
 
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.infra.sqlite_observation import CurrentSQLiteObservation

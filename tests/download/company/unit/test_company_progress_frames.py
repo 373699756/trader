@@ -1,19 +1,19 @@
 """Three-line company snapshots share one time and one terminal write boundary."""
 
-from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from io import StringIO
 from threading import Barrier, Event, Lock
 
 import pytest
 
-from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.application.progress_message import (
     ProgressField,
     ProgressMessage,
     ProgressRow,
     ProgressTask,
 )
+from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.progress_projection import WithProgressTime
 from trader.download.infra.terminal_progress import RenderProgress, TerminalDownloadProgress
 

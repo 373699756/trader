@@ -14,16 +14,16 @@ if TYPE_CHECKING:
 
 
 from trader.infra.http_contracts import HttpError, HttpTransport
-from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
 from trader.infra.workers import BoundedExecutor
+from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
 from trader.recommendation.domain.market.tail import MinuteBar
+from trader.recommendation.domain.outcomes.models import OutcomeBar
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.market_cache_identity import MinuteContentVersion
 from trader.recommendation.infra.market_data.outcome_history import PairOutcomeHistory
 from trader.recommendation.infra.normalization.quote import (
     ToFloat,
 )
-from trader.recommendation.domain.outcomes.models import OutcomeBar
 
 
 class JsonResponse(Protocol):

@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.reference_fixtures import PreparedFixture
-from trader.recommendation.infra.market_data.published_references import PublishedReferences
-
 from tests.helpers.recommendation.market_data import (
     FEATURE_WEIGHT_POLICY,
     LONG_POLICY,
@@ -14,6 +11,8 @@ from tests.helpers.recommendation.market_data import (
     BlockingTencentClient,
     BoundedExecutor,
     BoundedLruCache,
+    BuildMarketQuote,
+    BuildMarketService,
     FeatureBuilder,
     LatencyWaterfall,
     LatestRequestLane,
@@ -28,14 +27,14 @@ from tests.helpers.recommendation.market_data import (
     StaticHistoryClient,
     StaticMarketClient,
     StaticTencentClient,
-    BuildMarketQuote,
-    BuildMarketService,
     pytest,
     replace,
     threading,
     time,
     timedelta,
 )
+from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
 
 
 def test_queued_source_request_uses_its_own_sqlite_observation():

@@ -1,16 +1,15 @@
 """Read-only disk inventory for the unified diagnostic command."""
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import json
 import sys
 from pathlib import Path
 
-from trader.infra.settings import LoadRuntimeSettings
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.infra.disk.disk_policy_audit import AuditSQLitePolicyConsumers
 from trader.infra.disk_probe import DiskProbe
 from trader.infra.disk_runtime import DisplayDiskPath, InspectDataDisk, ReportDiskProfiles
-from scripts.infra.disk.disk_policy_audit import AuditSQLitePolicyConsumers
+from trader.infra.settings import LoadRuntimeSettings
 
 
 def Main() -> int:

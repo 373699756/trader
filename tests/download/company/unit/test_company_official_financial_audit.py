@@ -6,11 +6,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from scripts.download.company.company_official_financial_audit import ProjectCompanyOfficialFinancialAudit
+from scripts.core.paths import PROJECT_ROOT
 from scripts.download.company.cli import BuildParser, ParseOptions
 from scripts.download.company.commands import BuildCommands
-from scripts.core.paths import PROJECT_ROOT
-
+from scripts.download.company.company_official_financial_audit import ProjectCompanyOfficialFinancialAudit
 
 _DISCLOSED = datetime(2026, 10, 28, tzinfo=ZoneInfo("Asia/Shanghai"))
 _OBSERVED = _DISCLOSED.replace(month=11, day=15)

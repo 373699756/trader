@@ -10,19 +10,6 @@ from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
-from trader.recommendation.infra.settings.company import ParseCompanyScoringPolicy
-from trader.recommendation.infra.settings.factor_validation import ParseFactorDefinition, StrategyContractIdentity
-from trader.recommendation.infra.settings.models import (
-    FusionSettings,
-    HardFilterSettings,
-    LongWatchGroup,
-    LongWatchGroupSection,
-    LongWatchItem,
-    LongWatchlist,
-    RiskRuleSettings,
-    SelectionSettings,
-    StrategySettings,
-)
 from trader.infra.settings.parser import (
     Boolean as _boolean,
 )
@@ -54,7 +41,6 @@ from trader.infra.settings.parser import (
     Text as _text,
 )
 from trader.infra.settings.parser import TripleNestedNumberMapping as _triple_nested_number_mapping
-from trader.recommendation.infra.settings.strategy_validation import ValidateStrategySettings
 from trader.recommendation.domain.market.news import NewsSignalPolicy
 from trader.recommendation.domain.market.research import (
     FeatureComponentWeightPolicy,
@@ -62,9 +48,31 @@ from trader.recommendation.domain.market.research import (
     MarketRegimePolicy,
 )
 from trader.recommendation.domain.market.tail import TailSignalPolicy
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets, ProfilePredictionTargets
+from trader.recommendation.domain.outcomes.prediction_target import (
+    PredictionTarget,
+    PredictionTargets,
+    ProfilePredictionTargets,
+)
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ParseScoringProfile, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import (
+    SCORING_PROFILE_IDS,
+    ParseScoringProfile,
+    ScoringProfileId,
+)
+from trader.recommendation.infra.settings.company import ParseCompanyScoringPolicy
+from trader.recommendation.infra.settings.factor_validation import ParseFactorDefinition, StrategyContractIdentity
+from trader.recommendation.infra.settings.models import (
+    FusionSettings,
+    HardFilterSettings,
+    LongWatchGroup,
+    LongWatchGroupSection,
+    LongWatchItem,
+    LongWatchlist,
+    RiskRuleSettings,
+    SelectionSettings,
+    StrategySettings,
+)
+from trader.recommendation.infra.settings.strategy_validation import ValidateStrategySettings
 
 _STRATEGY_KEYS = {
     "company_scoring",

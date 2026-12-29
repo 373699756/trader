@@ -9,8 +9,11 @@ from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeModelFixt
 from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.d25.probability_model import (
-    D25ProbabilityModelInvalidError, D25ProbabilityModelMissingError,
-    LoadD25ScoringProfile, PublishD25Probability, ReadD25ProbabilityModel,
+    D25ProbabilityModelInvalidError,
+    D25ProbabilityModelMissingError,
+    LoadD25ScoringProfile,
+    PublishD25Probability,
+    ReadD25ProbabilityModel,
 )
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE

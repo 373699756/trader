@@ -1,11 +1,5 @@
 """The public company diagnostic isolates writes and retains bounded recovery evidence."""
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import json
 import sys
 import time
@@ -15,13 +9,14 @@ from datetime import timedelta
 
 import pytest
 
+from scripts.core.catalog import SelectionArguments
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
-from scripts.download.company import company_pipeline_audit
-from scripts.download.company import company_ocr_audit
-from scripts.download.company.company_resume import Main
-from scripts.download.company.company_resume import _copy
+from scripts.download.company import company_ocr_audit, company_pipeline_audit
+from scripts.download.company.company_resume import Main, _copy
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.domain.company_evidence import CompanyDocumentFailure, DisclosurePage
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
@@ -61,6 +56,7 @@ def test_ocr_concurrent_result_cannot_be_overwritten(tmp_path, monkeypatch):
 def test_ocr_comparison_reuses_seven_identical_pdfs_without_writing_collection(tmp_path, monkeypatch):
     import hashlib
     from contextlib import nullcontext
+
     from tests.helpers.download.company.company_pipeline import SeedCompanyDisclosures
 
     index = fixtures.BuildCompanyEvidence(tmp_path)

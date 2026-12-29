@@ -1,10 +1,23 @@
 from __future__ import annotations
+
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
-from tests.helpers.recommendation.epoch_helpers import CandidateFieldValues, BuildFieldCoverage, DailyFieldValues, MarketFieldValues
+
+from tests.helpers.recommendation.epoch_helpers import (
+    BuildFieldCoverage,
+    CandidateFieldValues,
+    DailyFieldValues,
+    MarketFieldValues,
+)
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot
-from trader.recommendation.domain.market.epochs import CandidateFeatureRow, CandidateQuoteEpoch, DailyFeaturePack, DailyFeatureRow, MarketEpoch
+from trader.recommendation.domain.market.epochs import (
+    CandidateFeatureRow,
+    CandidateQuoteEpoch,
+    DailyFeaturePack,
+    DailyFeatureRow,
+    MarketEpoch,
+)
 from trader.recommendation.domain.market.models import Board, LiveQuote, MarketQuote
 from trader.recommendation.domain.publication.models import Strategy
 

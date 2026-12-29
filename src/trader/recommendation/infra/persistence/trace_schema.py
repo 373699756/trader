@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -15,6 +13,7 @@ from trader.infra.sqlite_connection import (
     SQLiteSchema,
     SQLiteSession,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 TRACE_SCHEMA = SQLiteSchema(
     (

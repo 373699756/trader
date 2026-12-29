@@ -6,6 +6,7 @@ from datetime import date
 
 import pytest
 
+from trader.infra.serialization.canonical_codec import CanonicalText
 from trader.training.application.tomorrow_research_evidence import (
     TomorrowResearchEvidenceGraph,
     TomorrowResearchEvidencePartitionRef,
@@ -18,7 +19,6 @@ from trader.training.application.tomorrow_research_orchestrator import (
     TomorrowResearchPrerequisiteStatus,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText
 from trader.training.infra.research.tomorrow_research_evidence import (
     TomorrowResearchEvidenceIndex,
     TomorrowResearchEvidenceIndexError,

@@ -3,33 +3,35 @@
 import hashlib
 import json
 import socket
-from datetime import timedelta
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from scripts.download.company import company_field_replay as replay
 from scripts.download.company import company_resume
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, CompanyResearchFixture
-from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
 from tests.helpers.download.company.company_startup import _snapshot
-from trader.download.domain.company_facts import CompileCompanyFacts
+from tests.helpers.download.company_resources import (
+    CompanyDocumentFilesFixture,
+    CompanyResearchFixture,
+    SQLiteCompanyFactsIndexFixture,
+)
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from trader.download.domain.company_evidence import CompanyListing, DisclosurePage, DisclosurePartition
+from trader.download.domain.company_facts import CompileCompanyFacts
 from trader.download.domain.company_field_plan import BuildCompanyFieldResults
 from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_field_result_rows import WriteCompanyFieldResults
+from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import CompanyExtractionHash, EncodeCompanyDate, EncodeCompanyTime
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
-from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
+from trader.download.infra.company_field_result_rows import WriteCompanyFieldResults
 from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import PublishSQLiteFile
-
 
 _AT = fixtures.NOW
 _IO = SQLiteIoPolicy(1.0, 128, 128, "PASSIVE")

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.training.application.historical_screening import HistoricalSecurity
 from trader.training.domain.evaluation.historical_screening import HISTORICAL_SCREENING_SPEC, HistoricalPriceBar

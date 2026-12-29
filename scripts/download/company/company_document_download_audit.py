@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import hashlib
+import json
+import math
 import subprocess
 import tempfile
 import time
-import json
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -17,37 +15,45 @@ from functools import partial
 from pathlib import Path
 from typing import cast
 
-from trader.bootstrap import OpenExternalHttp
-from scripts.download.company.output_paths import RequireIsolatedReplay
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.download.company.company_failure_audit import ParseCompanyFailureIdentity
 from scripts.download.company.company_field_replay import BackupCompanyCollection, BackupCompanyFacts
+from scripts.download.company.output_paths import RequireIsolatedReplay
+from trader.bootstrap import OpenExternalHttp
 from trader.download.application.company_failures import CompanyFailureCode
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentFailure, Disclosure
-from trader.download.domain.company_events import CompanyEventPolicy
-from trader.download.domain.company_events import RepurchaseMeasurements, IncreaseMeasurements
 from trader.download.domain.company_event_extraction import ExtractCompanyFieldEvidence, ExtractCompanyLinkCandidate
-from trader.download.domain.company_evidence import CompanyDocument
-from trader.download.domain.company_field_results import CompanyFieldConclusion
+from trader.download.domain.company_events import CompanyEventPolicy, IncreaseMeasurements, RepurchaseMeasurements
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies,
+    CompanyDocument,
+    CompanyDocumentFailure,
+    Disclosure,
+)
 from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
+from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_document_ocr import CompanyOcrEngine, DetectCompanyOcr
 from trader.download.infra.company_document_parser import DetectCompanyText
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
-from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
+from trader.download.infra.company_facts_index import (
+    CompanyInputReceipt,
+    ReadCompanyPublicationIdentity,
+    SQLiteCompanyFactsIndex,
+)
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
-from trader.download.infra.company_field_recovery import RegisterCompanyMaterialDependencies, RecoverRequiredCompanyText
-from trader.download.infra.company_document_files import CompanyDocumentFiles
+from trader.download.infra.company_field_recovery import RecoverRequiredCompanyText, RegisterCompanyMaterialDependencies
+from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.http_contracts import HttpAttempt, HttpError, HttpRequest, HttpTransport
+from trader.infra.process_lock import ProcessLock
+from trader.infra.regular_file import OpenRegularFile
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import VerifySQLiteFile
-from trader.infra.regular_file import OpenRegularFile
-from trader.infra.process_lock import ProcessLock
 
 
 def _field_value(field: CompanyFieldConclusion) -> str | float | None:

@@ -10,7 +10,10 @@ from datetime import date, datetime, time, timedelta
 
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
 from trader.download.domain.company_contract_fields import (
-    COMPANY_CONTRACT_FIELD_RULES, CompanyContractActor, ExtractCompanyContractFields, IdentifyCompanyContractActor,
+    COMPANY_CONTRACT_FIELD_RULES,
+    CompanyContractActor,
+    ExtractCompanyContractFields,
+    IdentifyCompanyContractActor,
 )
 from trader.download.domain.company_events import (
     CompanyEventPolicy,
@@ -32,17 +35,31 @@ from trader.download.domain.company_events import (
     RepurchasePurpose,
 )
 from trader.download.domain.company_evidence import CompanyDocument
-from trader.download.domain.company_investigation import HasIssuerInvestigationEvidence, IsCompanyInvestigationNotice
-from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice, ReadCompanyRegulatorWarningDecision
-from trader.download.domain.company_risk_closure import (
-    COMPANY_CLOSURES_REQUIRING_PROOF, CompanyRiskClosureTypes, ConfirmedCompanyRiskClosures, IsCompanyPositiveCancellation,
-)
 from trader.download.domain.company_field_results import CompanyFieldConclusion, CompanyFieldName, CompanyFieldUnit
 from trader.download.domain.company_field_source import BuildCompanyFieldEvidence
-from trader.download.domain.company_reduction_scope import CompanyQualifiedReduction, ExtractCompanyQualifiedReduction, IsCompanyJudicialReductionNotice, COMPANY_REDUCTION_NONPARTICIPANT_DECLARATION
+from trader.download.domain.company_investigation import HasIssuerInvestigationEvidence, IsCompanyInvestigationNotice
+from trader.download.domain.company_reduction_scope import (
+    COMPANY_REDUCTION_NONPARTICIPANT_DECLARATION,
+    CompanyQualifiedReduction,
+    ExtractCompanyQualifiedReduction,
+    IsCompanyJudicialReductionNotice,
+)
+from trader.download.domain.company_regulatory_warning import (
+    IsCompanyRegulatorWarningNotice,
+    ReadCompanyRegulatorWarningDecision,
+)
 from trader.download.domain.company_repurchase_fields import (
-    COMPANY_REPURCHASE_FIELDS_DIGEST, CompanyRepurchaseActionPrefix, CompanyRepurchasePurposeStatement,
-    CompanyRepurchaseTableConflict, ExtractCompanyRepurchaseTable,
+    COMPANY_REPURCHASE_FIELDS_DIGEST,
+    CompanyRepurchaseActionPrefix,
+    CompanyRepurchasePurposeStatement,
+    CompanyRepurchaseTableConflict,
+    ExtractCompanyRepurchaseTable,
+)
+from trader.download.domain.company_risk_closure import (
+    COMPANY_CLOSURES_REQUIRING_PROOF,
+    CompanyRiskClosureTypes,
+    ConfirmedCompanyRiskClosures,
+    IsCompanyPositiveCancellation,
 )
 
 _RISK_HINTS = (

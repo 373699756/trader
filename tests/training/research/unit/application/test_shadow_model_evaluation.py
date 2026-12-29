@@ -1,26 +1,17 @@
 from __future__ import annotations
 
-
 from dataclasses import replace
-
 from datetime import timedelta
-
 
 import pytest
 
-from trader.training.application.shadow_model_evaluation import TomorrowShadowModelEvaluator
-
-
-from trader.training.application.shadow_model_report import ShadowSettlementLabel
-
-
-
-
 from tests.helpers.training.research.application.shadow_model_evaluation import (
     START,
-    RecordingTrainer,
     BuildShadowLabeledDay,
+    RecordingTrainer,
 )
+from trader.training.application.shadow_model_evaluation import TomorrowShadowModelEvaluator
+from trader.training.application.shadow_model_report import ShadowSettlementLabel
 
 
 def test_shadow_model_evaluation_use_walk_forward_embargo_same_data_and_complete_predictions() -> None:

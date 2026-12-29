@@ -9,7 +9,6 @@ import pytest
 
 from tests.helpers.recommendation.pipeline_helpers import ObservedInputStages, ObservedMarketBatch
 from tests.helpers.recommendation.publication.tomorrow_projection import _verified_feature
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import CandidatePlanningContext
 from trader.recommendation.application.pipeline.candidate_pool.candidate_pipeline import (
     AssembleCandidateInputs,
@@ -25,6 +24,7 @@ from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, Sour
 from trader.recommendation.domain.market.static import StaticIssuer
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 AS_OF = datetime(2026, 9, 23, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
 ROOT = Path(__file__).resolve().parents[4]

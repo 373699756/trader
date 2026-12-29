@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import cProfile
 import hashlib
@@ -21,17 +19,51 @@ from pathlib import Path
 from typing import cast
 from zoneinfo import ZoneInfo
 
+from scripts.core.reporting import EmitReport, SummarizeLatencyMs
+from scripts.download.market.market_factor_audit import (
+    DERIVABLE_QUOTE_FIELDS,
+    IGNORED_REALTIME_FIELDS,
+    OPTIONAL_FALLBACK_QUOTE_FIELDS,
+    QUOTE_FIELDS,
+    REQUIRED_FREEZE_QUOTE_FIELDS,
+    SCORING_QUOTE_FIELDS,
+    VALIDATION_QUOTE_FIELDS,
+    FactorAudit,
+    MissingQuoteCodes,
+    QuoteAudit,
+    QuoteFieldsComplete,
+)
+from scripts.download.market.market_factor_auxiliary import AuxiliaryInputs, ProbeAuxiliary
+from scripts.download.market.market_factor_budget import (
+    MARKET_SOURCE_LOOP_LIMIT_SECONDS,
+    MARKET_TASK_LIMIT_SECONDS,
+    DiagnosticBudget,
+)
+from scripts.download.market.market_factor_eastmoney import FetchEastmoneyQuotes
+from scripts.download.market.market_factor_industry import (
+    IndustryCapability,
+    IndustrySourceResults,
+    ProbeIndustryReferences,
+)
+from scripts.download.market.market_factor_inputs import (
+    AttachModelIndustries,
+    FactorInputs,
+    FixedReferences,
+    LoadFactorInputs,
+    ReadReferences,
+)
+from scripts.download.market.market_factor_routes import RoutePlan, RoutePlans
 from trader.bootstrap import CreateCompanyEligibilityReader, OpenExternalHttp
-from trader.infra.http_transport import HttpRequestScope
 from trader.download.infra.exchange_security_master import (
     ExchangeSecurityMasterClient,
     FetchSseListings,
     FetchSzseListings,
 )
 from trader.infra.http_contracts import HttpError
+from trader.infra.http_transport import HttpRequestScope
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import (
     BuildCandidatePlans,
@@ -51,36 +83,7 @@ from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.providers.sina import SinaClient
 from trader.recommendation.infra.market_data.providers.tencent import TencentClient, TencentFullMarketSource
 from trader.recommendation.infra.normalization.merge import MergeMarketObservations, ObservationFromQuote
-
-from scripts.download.market.market_factor_audit import DERIVABLE_QUOTE_FIELDS
-from scripts.download.market.market_factor_audit import IGNORED_REALTIME_FIELDS
-from scripts.download.market.market_factor_audit import OPTIONAL_FALLBACK_QUOTE_FIELDS
-from scripts.download.market.market_factor_audit import QUOTE_FIELDS
-from scripts.download.market.market_factor_audit import REQUIRED_FREEZE_QUOTE_FIELDS
-from scripts.download.market.market_factor_audit import SCORING_QUOTE_FIELDS
-from scripts.download.market.market_factor_audit import VALIDATION_QUOTE_FIELDS
-from scripts.download.market.market_factor_audit import FactorAudit
-from scripts.download.market.market_factor_audit import MissingQuoteCodes
-from scripts.download.market.market_factor_audit import QuoteAudit
-from scripts.download.market.market_factor_audit import QuoteFieldsComplete
-from scripts.download.market.market_factor_auxiliary import AuxiliaryInputs
-from scripts.download.market.market_factor_auxiliary import ProbeAuxiliary
-from scripts.download.market.market_factor_industry import IndustryCapability
-from scripts.download.market.market_factor_industry import IndustrySourceResults
-from scripts.download.market.market_factor_industry import ProbeIndustryReferences
-from scripts.download.market.market_factor_budget import MARKET_SOURCE_LOOP_LIMIT_SECONDS
-from scripts.download.market.market_factor_budget import MARKET_TASK_LIMIT_SECONDS
-from scripts.download.market.market_factor_budget import DiagnosticBudget
-from scripts.download.market.market_factor_eastmoney import FetchEastmoneyQuotes
-from scripts.download.market.market_factor_inputs import AttachModelIndustries
-from scripts.download.market.market_factor_inputs import FactorInputs
-from scripts.download.market.market_factor_inputs import FixedReferences
-from scripts.download.market.market_factor_inputs import LoadFactorInputs
-from scripts.download.market.market_factor_inputs import ReadReferences
-from scripts.download.market.market_factor_routes import RoutePlan
-from scripts.download.market.market_factor_routes import RoutePlans
-from scripts.core.reporting import EmitReport
-from scripts.core.reporting import SummarizeLatencyMs
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _SOURCES = ("tencent", "eastmoney", "sina", "cninfo")

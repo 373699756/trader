@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Literal
 
 from scripts.core.paths import PROJECT_ROOT
-
 from scripts.recommendation.pipeline.options import ScoringProfileSelection
 
 WebStrategy = Literal["tomorrow", "d25"]

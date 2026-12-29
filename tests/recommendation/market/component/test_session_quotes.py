@@ -7,27 +7,39 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
+from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
 from tests.helpers.recommendation.market_data import (
-    AFTERNOON, FEATURE_WEIGHT_POLICY, LONG_POLICY, MARKET_REGIME_POLICY, NEWS_POLICY, NOW, TAIL_POLICY,
-    BuildMarketQuote, BuildMarketService, CountingHistoryClient, CountingMarketClient, FeatureBuilder,
-    SequenceMarketClient, StaticIntradayClient, replace,
+    AFTERNOON,
+    FEATURE_WEIGHT_POLICY,
+    LONG_POLICY,
+    MARKET_REGIME_POLICY,
+    NEWS_POLICY,
+    NOW,
+    TAIL_POLICY,
+    BuildMarketQuote,
+    BuildMarketService,
+    CountingHistoryClient,
+    CountingMarketClient,
+    FeatureBuilder,
+    SequenceMarketClient,
+    StaticIntradayClient,
+    replace,
 )
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.company_exclusions import PublishCompanyExclusions
+from trader.infra.settings import LoadRuntimeSettings
+from trader.recommendation.application.pipeline.dynamic_market.market_snapshot_service import DynamicSourceHealth
 from trader.recommendation.application.ports.market_data import MarketDataDeadlineExceededError
 from trader.recommendation.application.runtime.cadence import CadencePlanner, CadencePolicy
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
-from trader.recommendation.domain.market.eligibility import EligibilityFactsFromQuote
-from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, QuoteSessionTimes
 from trader.recommendation.domain.candidate.filters import LevelOneFilterRules
-from trader.recommendation.application.pipeline.dynamic_market.market_snapshot_service import DynamicSourceHealth
-from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
+from trader.recommendation.domain.market.eligibility import EligibilityFactsFromQuote
+from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, QuoteSessionTimes
+from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.normalization.merge import ObservationFromQuote
-from trader.infra.settings import LoadRuntimeSettings
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 

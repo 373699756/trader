@@ -1,22 +1,20 @@
 from __future__ import annotations
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
 import hashlib
 import json
 from datetime import date
 
 import pytest
 
+from scripts.core.catalog import SelectionArguments
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.download.history.history_publication_audit import AuditHistoryPublication
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
-from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier
 from tests.helpers.download.history_fixtures import RunHistoryFixture
-from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_prices import HistoryPricePartitionError
 from trader.infra.sqlite_codec import EncodeDate

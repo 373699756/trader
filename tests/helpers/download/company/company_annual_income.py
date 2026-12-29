@@ -9,7 +9,12 @@ from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company_resources import CompanyResearchFixture
 from trader.download.domain.company_annual_income import CompanyAnnualIncome
 from trader.download.domain.company_evidence import (
-    CompanyFinancial, Disclosure, DisclosurePage, DisclosurePartition, StructuredCompanyPage, StructuredCompanyQuery,
+    CompanyFinancial,
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
 )
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows

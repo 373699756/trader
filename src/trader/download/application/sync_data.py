@@ -5,12 +5,12 @@ from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from typing import Literal
 
-from trader.download.domain.company_sync import CompanySyncRoundRebuildBlocked, CompanySyncRoundResult
+from trader.download.application.download_failure import DownloadFailurePort
 from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole
+from trader.download.domain.company_sync import CompanySyncRoundRebuildBlocked, CompanySyncRoundResult
+from trader.download.domain.download_failure import DownloadFailureContext, DownloadValidationFailure
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.prepared_reference import PreparedReference
-from trader.download.application.download_failure import DownloadFailurePort
-from trader.download.domain.download_failure import DownloadFailureContext, DownloadValidationFailure
 
 SyncTarget = Literal["all", "history", "company"]
 

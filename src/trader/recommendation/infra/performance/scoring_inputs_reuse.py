@@ -2,29 +2,36 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 import hashlib
 import json
 import threading
 import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import cast
 
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CacheIdentity, RequestKey
 from trader.infra.serialization.canonical_codec import EncodeCanonicalValue
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
-    FilterFeatureCandidates, ScoredSelectionIdentity, ScoredSelectionOptions,
+    FilterFeatureCandidates,
+    ScoredSelectionIdentity,
+    ScoredSelectionOptions,
 )
 from trader.recommendation.application.pipeline.final_selection.grouped_ranking import (
-    RankingSelectionResult, RankingSelectionService,
+    RankingSelectionResult,
+    RankingSelectionService,
 )
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.selection.scored_selection import (
-    BuildScoredCandidateReferences, FilteredCandidateInputs, RankFilteredCandidates, ScoredCandidateReferences,
+    BuildScoredCandidateReferences,
+    FilteredCandidateInputs,
+    RankFilteredCandidates,
+    ScoredCandidateReferences,
     ScorePlannedLocalEvidence,
 )
+
 
 @dataclass(frozen=True)
 class ScoringReuseCounts:

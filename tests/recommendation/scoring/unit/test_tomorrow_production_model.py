@@ -1,51 +1,36 @@
 from __future__ import annotations
 
-
+import threading
+import time
 from collections.abc import Sequence
+from concurrent.futures import CancelledError
 from dataclasses import replace
-
-
 
 import pytest
 
+from tests.helpers.recommendation.scoring.tomorrow_production_model import (
+    NOW,
+    BuildModelFeature,
+    BuildStrategyModelService,
+    BuildTomorrowModelService,
+    TomorrowModelPredictor,
+)
 from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
-
-
 from trader.recommendation.application.pipeline.local_score import model_scoring
-
+from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.model_scoring import (
     SharedModelFeatureCache,
     _market_state_values,
 )
-
 from trader.recommendation.application.ports.loaded_profile import (
     ModelInput,
     ModelPrediction,
     ModelScoringContext,
     ModelScoringDeadlineError,
 )
-
 from trader.recommendation.domain.market.models import Board, ModelIndustryReference
-
 from trader.recommendation.domain.publication.models import Strategy
-
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-
-
-
-
-from tests.helpers.recommendation.scoring.tomorrow_production_model import (
-    NOW,
-    TomorrowModelPredictor,
-    BuildModelFeature,
-    BuildTomorrowModelService,
-    BuildStrategyModelService,
-)
-
-import threading
-import time
-from concurrent.futures import CancelledError
-from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 
 
 def test_v2_market_state_reads_120_and_250_day_columns() -> None:

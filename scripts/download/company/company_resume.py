@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import hashlib
 import json
@@ -15,22 +11,26 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.download.company.cli import ParseCompanyReplayObservation
+from scripts.download.company.company_document_download_audit import (
+    AuditCompanyDocumentDownloads,
+    AuditCompanyFieldProofRecovery,
+)
+from scripts.download.company.company_field_audit import InspectCompanyFieldMaterial
+from scripts.download.company.company_field_proof_audit import AuditCompanyFieldProofs
+from scripts.download.company.company_ocr_audit import AuditCompanyOcr
 from scripts.download.company.company_pagination_audit import AuditCompanyPagination
 from scripts.download.company.company_pipeline_audit import AuditCompanyPipeline
-from scripts.download.company.company_ocr_audit import AuditCompanyOcr
-from scripts.download.company.company_document_download_audit import AuditCompanyDocumentDownloads, AuditCompanyFieldProofRecovery
-from scripts.download.company.company_field_audit import InspectCompanyFieldMaterial
-from scripts.download.company.output_paths import RequireIsolatedReplay
-from scripts.download.company.company_query_audit import AuditCompanyQueries
-from scripts.download.company.company_query_audit import AuditCompanyDatabase
 from scripts.download.company.company_publication_audit import AuditCompanyConsumer
-from scripts.download.company.company_field_proof_audit import AuditCompanyFieldProofs
+from scripts.download.company.company_query_audit import AuditCompanyDatabase, AuditCompanyQueries
+from scripts.download.company.output_paths import RequireIsolatedReplay
 from trader.bootstrap import OpenExternalHttp
 from trader.download.infra.company_pipeline_queries import ReleaseCompletedCompanyQueryRows
 from trader.infra.http_contracts import HttpAttempt
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 _ROOT = TOOL_ROOT
 
@@ -213,7 +213,10 @@ def Main() -> int:
     if args.replay_observed_at is not None and args.field_replay_keys is None:
         parser.error("--replay-observed-at requires --field-replay-keys")
     if args.source_qualification_only:
-        from scripts.download.company.company_source_qualification import AuditCompanySourceQualification, COMPANY_SOURCE_AUDIT_RETRY_REASONS
+        from scripts.download.company.company_source_qualification import (
+            COMPANY_SOURCE_AUDIT_RETRY_REASONS,
+            AuditCompanySourceQualification,
+        )
         from scripts.download.company.company_stock_fields import StockFieldReport
         from trader.download.infra.company_document_files import CompanyDocumentFiles
         from trader.download.infra.download_settings import LoadCompanySyncConfiguration

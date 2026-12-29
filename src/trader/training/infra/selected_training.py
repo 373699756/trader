@@ -2,68 +2,76 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.clock.utc import UtcNow
-from dataclasses import field
-
 import logging
 import time
 from collections.abc import Callable, Generator, Iterator
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from functools import cache, partial
 from pathlib import Path
 from threading import Event, Lock
 from typing import Literal
+
 from threadpoolctl import ThreadpoolController
 
-from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot, PublishedHistoryLoaderPort
+from trader.infra.clock.utc import UtcNow
+from trader.infra.future_cleanup import CloseAfterFutures
 from trader.infra.settings import RuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.shutdown import ShutdownDeadline
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.error_diagnostics import CaptureTrainingError
-from trader.training.application.resources import TrainingExecutionObserverPort, TrainingFanoutSettings, TrainingMemoryAdmissionPort, TrainingSampleSettings
+from trader.training.application.learned_rank_training import V1TrainingResult
+from trader.training.application.profile_training import TrainingRunResult
+from trader.training.application.resources import (
+    TrainingExecutionObserverPort,
+    TrainingFanoutSettings,
+    TrainingMemoryAdmissionPort,
+    TrainingSampleSettings,
+)
 from trader.training.application.selected_training import (
     SelectedD25IndustryUnavailable,
     SelectedProfileResult,
+    SelectedTrainingDrainError,
     SelectedTrainingOutcome,
     SelectedTrainingPreparationError,
     SelectedTrainingRun,
     SelectedTrainingSessionPort,
     SelectedTrainingTask,
-    SelectedTrainingDrainError,
     TrainingLocations,
 )
-from trader.training.application.training_progress import CancellableTrainingProgress, TrainingProgress, TrainingProgressPort
-from trader.infra.future_cleanup import CloseAfterFutures
-from trader.infra.shutdown import ShutdownDeadline
-from trader.training.domain.v1.training_plan import BuildLearnedRankReadDates
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTargets
-from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult
+from trader.training.application.training_progress import (
+    CancellableTrainingProgress,
+    TrainingProgress,
+    TrainingProgressPort,
+)
 from trader.training.domain.model_publication import TrainingAttempt
-from trader.training.application.profile_training import TrainingRunResult
-from trader.training.infra.training_attempts import WriteTrainingAttempt
+from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult
+from trader.training.domain.v1.training_plan import BuildLearnedRankReadDates
+from trader.training.infra.cpu_admission import TrainingCpuBudget
+from trader.training.infra.d25.contracts import StandardD25Profile
+from trader.training.infra.d25.v1.training import InspectV1Training, InspectV1TrainingDates, RunV1Training
 from trader.training.infra.engine import FitSelectedProfile, InspectSelectedProfile, ProfileTrainingRequest
+from trader.training.infra.execution_options import TrainingExecutionOptions
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.implementation_identity import PrepareLaneTrainingImplementation
-from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
-from trader.training.infra.d25.v1.training import InspectV1Training, InspectV1TrainingDates, RunV1Training
-from trader.training.infra.tcn.settings import TcnFittingParameters
-from trader.training.infra.training_settings import LoadD25TrainingSettings
-from trader.training.infra.cpu_admission import TrainingCpuBudget
-from trader.training.infra.execution_options import TrainingExecutionOptions
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
+from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput, TomorrowHistoryReads, TomorrowTrainerPort
+from trader.training.infra.training_attempts import WriteTrainingAttempt
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 
 def ResolveTrainingLocations(

@@ -17,9 +17,9 @@ from trader.recommendation.domain.market.factors import AverageRankPercentiles, 
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.scoring.profile_identity import (
-    D25ScoreScale,
     MODEL_PREDICTION_RANK_SCORE_SCALE,
     SCORING_PROFILE_IDS,
+    D25ScoreScale,
     ScoringProfileId,
     TomorrowScoreScale,
 )

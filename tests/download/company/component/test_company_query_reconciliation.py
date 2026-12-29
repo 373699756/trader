@@ -8,8 +8,8 @@ from urllib.parse import parse_qsl, urlencode
 import pytest
 
 from tests.helpers.download.company.company_sources import Session
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_sync import RunCompanySyncRound
@@ -22,7 +22,12 @@ from trader.download.domain.company_evidence import (
     DisclosureQuery,
     DisclosureSecurity,
 )
-from trader.download.domain.company_sync import CompanyDisclosureDownloadProgress, CompanyDownloadIssue, CompanySyncBudget, CompanySyncFamily
+from trader.download.domain.company_sync import (
+    CompanyDisclosureDownloadProgress,
+    CompanyDownloadIssue,
+    CompanySyncBudget,
+    CompanySyncFamily,
+)
 from trader.download.infra.company_announcement_preparation import (
     IsCompanyAnnouncementDirectoryComplete,
     ReadCompanyAnnouncementCoverage,

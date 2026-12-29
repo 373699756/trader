@@ -2,12 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_publication import PublishSQLiteFile, VerifiedSQLitePublication, VerifySQLiteFile
-from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
-from trader.download.domain.download_failure import DownloadFailureConfiguration, DownloadFailureRecord
-from trader.download.infra.download_failure_diagnostics import FAILURE_DIAGNOSTICS_SQL, WriteDownloadFailure
-
 import hashlib
 import json
 import sqlite3
@@ -20,15 +14,17 @@ from typing import Literal, TypeAlias
 from uuid import uuid4
 
 from trader.download.application.update_qfq import QfqPairPublicationError, QfqWindowPort
-from trader.download.domain.published_history import PublishedHistoryManifest, PublishedHistoryWindow, ValidatePublishedHistoryCodes
+from trader.download.domain.download_failure import DownloadFailureConfiguration, DownloadFailureRecord
 from trader.download.domain.price_repair import PriceIssue
-from trader.download.infra.price_repair_attempts import PRICE_REPAIR_ATTEMPT_SQL, PRICE_SOURCE_CHECK_SQL, PriceRepairAttempts, RecordTencentCheck
-from trader.download.infra.published_history_codec import EncodePublishedHistoryCell, DecodePublishedHistoryCellPayload
-from trader.download.domain.qfq_window import QfqWindowConfiguration, QfqWindowSnapshot, QfqWindowState
-from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqPlanningSnapshot, QfqPlanningState
-from trader.download.infra.qfq_nontrading import ReadNonTradingFacts, ReplaceNonTradingFacts
 from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
-from trader.download.infra.qfq_review_guard import GuardQfqReviewSQLite
+from trader.download.domain.published_history import (
+    PublishedHistoryManifest,
+    PublishedHistoryWindow,
+    ValidatePublishedHistoryCodes,
+)
+from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqPlanningSnapshot, QfqPlanningState
+from trader.download.domain.qfq_window import QfqWindowConfiguration, QfqWindowSnapshot, QfqWindowState
+from trader.download.infra.download_failure_diagnostics import FAILURE_DIAGNOSTICS_SQL, WriteDownloadFailure
 from trader.download.infra.history_sqlite_read_connection import WatchHistoryRead
 from trader.download.infra.price_columns import (
     PRICE_COLUMNS,
@@ -38,6 +34,15 @@ from trader.download.infra.price_columns import (
     PriceColumnValues,
     PriceValues,
 )
+from trader.download.infra.price_repair_attempts import (
+    PRICE_REPAIR_ATTEMPT_SQL,
+    PRICE_SOURCE_CHECK_SQL,
+    PriceRepairAttempts,
+    RecordTencentCheck,
+)
+from trader.download.infra.published_history_codec import DecodePublishedHistoryCellPayload, EncodePublishedHistoryCell
+from trader.download.infra.qfq_nontrading import ReadNonTradingFacts, ReplaceNonTradingFacts
+from trader.download.infra.qfq_review_guard import GuardQfqReviewSQLite
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import (
     EnsureSQLiteSchema,
@@ -48,6 +53,9 @@ from trader.infra.sqlite_connection import (
     SQLiteSchema,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import PublishSQLiteFile, VerifiedSQLitePublication, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 _Rows: TypeAlias = tuple[tuple[int, PriceValues], ...]
 _SELECT = ",".join(PRICE_COLUMNS)

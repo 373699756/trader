@@ -7,12 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from scripts.engineering.skills.contracts import CheckResult
-from scripts.engineering.skills.contracts import EvaluationCase
-from scripts.engineering.skills.contracts import TraceEvidence
-from scripts.engineering.skills.workspace import Fingerprints
-from scripts.engineering.skills.workspace import Git
-from scripts.engineering.skills.workspace import Workspace
+from scripts.engineering.skills.contracts import CheckResult, EvaluationCase, TraceEvidence
+from scripts.engineering.skills.workspace import Fingerprints, Git, Workspace
 
 
 def _check(name: str, passed: bool, evidence: str) -> CheckResult:

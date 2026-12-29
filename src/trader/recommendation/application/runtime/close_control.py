@@ -41,7 +41,6 @@ from trader.recommendation.domain.publication.freeze_identity import (
 )
 from trader.recommendation.domain.publication.models import Strategy
 
-
 _FREEZE_WRITE_FAILURES = frozenset({"persistence_failed", "index_commit_conflict", "index_restore_conflict"})
 
 

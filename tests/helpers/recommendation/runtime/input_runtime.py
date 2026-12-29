@@ -1,12 +1,13 @@
 from __future__ import annotations
+
 import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import create_autospec
+
 from tests.helpers.recommendation.cycle_fixture import CycleFixture, CycleFixtureDependencies
 from tests.helpers.recommendation.pipeline_helpers import ObservedMarketBatch
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.application.long_runtime import LongRuntime
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
@@ -21,6 +22,7 @@ from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQu
 from trader.recommendation.domain.market.refresh import IntradayRefreshResult, ResearchRefreshResult
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 

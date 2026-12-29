@@ -7,7 +7,12 @@ from unittest.mock import Mock
 import pytest
 
 from scripts.training.samples.d25_history_coverage import (
-    HistoryWindowCoverage, _check_extra_days, _Counts, _Day, _Window, _coverage,
+    HistoryWindowCoverage,
+    _check_extra_days,
+    _Counts,
+    _coverage,
+    _Day,
+    _Window,
 )
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.infra.sqlite_codec import EncodeDate

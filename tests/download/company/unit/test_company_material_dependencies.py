@@ -1,20 +1,25 @@
 """Unresolved review inputs have versioned dependencies, never fake field completion."""
 
 import zlib
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
-from contextlib import contextmanager
 
 import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.company_resources import (
+    CompanyDocumentFilesFixture,
+    CompanyResearchFixture,
+    SQLiteCompanyEvidenceReaderFixture,
+    SQLiteCompanyFactsIndexFixture,
+)
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, CompanyResearchFixture, SQLiteCompanyEvidenceReaderFixture, SQLiteCompanyFactsIndexFixture
 from trader.download.domain.company_events import CompanyReviewReason
 from trader.download.domain.company_evidence import DisclosurePage, DisclosurePartition
 from trader.download.infra import company_material_cleanup
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_document_recovery import RepairCompanyDocumentFiles
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_field_recovery import (
     ReadRequiredCompanyMaterialDependencies,
     RegisterCompanyMaterialDependencies,
@@ -66,7 +71,7 @@ def _publish_formal_fact(index, fact):
     formal_index = SQLiteCompanyFactsIndexFixture(index.facts_path)
     with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
-    from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash,PrepareCompanyFieldResults
+    from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
     with SQLiteSession(index.path) as raw,SQLiteSession(index.facts_path) as formal:
         prepared = PrepareCompanyFieldResults(raw,formal,fact,(),observed_at=NOW+timedelta(minutes=1),
             extraction_hash=formal_index.extraction_hash,event_policy=index._event_policy,

@@ -1,39 +1,48 @@
 """Offline candidates retain business results and explicit resource boundaries."""
 
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
-import threading
 
 import pytest
 
-from tests.helpers.recommendation.market_data import BuildHistoryBars
 from tests.helpers.download.company.company_score_ledger import BuildCompanyFacts
-from tests.helpers.recommendation.runtime.recommendation_boundaries import BuildRecommendationFeatures, BuildRuntimePolicy
-from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT
+from tests.helpers.recommendation.market_data import BuildHistoryBars
+from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input
+from tests.helpers.recommendation.runtime.recommendation_boundaries import (
+    BuildRecommendationFeatures,
+    BuildRuntimePolicy,
+)
 from trader.infra.cache import BoundedLruCache
-from trader.recommendation.domain.market.history_metrics import BuildHistoryContext
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import ScoredSelectionIdentity, ScoredSelectionOptions
+from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
+    FilterFeatureCandidates,
+    ScoredSelectionIdentity,
+    ScoredSelectionOptions,
+)
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
+    BuildScoredLocal,
+    ScoredProjectionInputs,
+)
 from trader.recommendation.application.pipeline.final_selection.grouped_ranking import RankingSelectionService
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
-from trader.recommendation.infra.performance.history_context_reuse import ReusableHistoryContexts
-from trader.recommendation.infra.performance.industry_prediction import ParallelIndustryPrediction
-from trader.recommendation.infra.performance.scoring_inputs_reuse import ScoringInputsReuse
-
-from tests.helpers.recommendation.publication.tomorrow_projection import _native_input
-from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import FilterFeatureCandidates
-from trader.recommendation.application.pipeline.final_selection.freeze_projection import BuildScoredLocal, ScoredProjectionInputs
 from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
 from trader.recommendation.domain.evidence.review import RiskFact
+from trader.recommendation.domain.market.history_metrics import BuildHistoryContext
 from trader.recommendation.domain.market.models import Evidence
 from trader.recommendation.domain.publication.models import ScoredDisposition
 from trader.recommendation.domain.scoring.company import CompanyScoringContext
 from trader.recommendation.domain.selection.scored_selection import (
-    BuildScoredCandidateReferences, PreselectionReplayFeature, RankFilteredCandidates,
+    BuildScoredCandidateReferences,
+    PreselectionReplayFeature,
+    RankFilteredCandidates,
 )
+from trader.recommendation.infra.performance.history_context_reuse import ReusableHistoryContexts
+from trader.recommendation.infra.performance.industry_prediction import ParallelIndustryPrediction
+from trader.recommendation.infra.performance.scoring_inputs_reuse import ScoringInputsReuse
 
 
 @pytest.fixture

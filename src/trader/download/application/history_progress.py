@@ -1,7 +1,10 @@
 """Best-effort typed history progress at application and I/O boundaries."""
 
 from trader.download.domain.history_sync import (
-    HistorySyncProgress, HistorySyncProgressPort, HistorySyncProgressStage, HistorySyncProgressState,
+    HistorySyncProgress,
+    HistorySyncProgressPort,
+    HistorySyncProgressStage,
+    HistorySyncProgressState,
 )
 
 

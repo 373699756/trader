@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import ctypes
 import json
 import os
@@ -12,11 +10,12 @@ from pathlib import Path
 
 from trader.download.domain.history_snapshot_status import HistorySnapshotStatus
 from trader.download.infra.history_snapshot_inspection import InspectHistorySnapshot
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.settings import RuntimeSettings
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.training.application.historical_label import HistoricalLabelPreregistrationService
 from trader.training.application.tomorrow_research_evidence import (
     DeriveTomorrowResearchRunId,

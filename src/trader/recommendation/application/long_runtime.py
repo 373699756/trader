@@ -18,7 +18,9 @@ from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.application.runtime.trading_session import SessionGuard, StaleSessionError
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.quote_freshness import (
-    DEFAULT_QUOTE_SESSION_TIMES, QuoteFreshnessAgeSeconds, QuoteSessionTimes,
+    DEFAULT_QUOTE_SESSION_TIMES,
+    QuoteFreshnessAgeSeconds,
+    QuoteSessionTimes,
 )
 from trader.recommendation.domain.publication.freeze_identity import LongProjection, LongProjectionItem
 from trader.recommendation.domain.publication.long_groups import LongGroupDefinition, LongWatchItemDefinition

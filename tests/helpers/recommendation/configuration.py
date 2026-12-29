@@ -12,10 +12,10 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
 from trader.download.domain.company_events import CompanyEventPolicy
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
-from trader.recommendation.infra.settings.models import StrategySettings
 from trader.recommendation.domain.candidate.filters import HardFilterPolicy
 from trader.recommendation.domain.scoring.company import CompanyScoringPolicy
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
+from trader.recommendation.infra.settings.models import StrategySettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 

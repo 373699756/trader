@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from tests.helpers.download.history.qfq_windows import IncompleteSupplier, PlainFeedback, QfqUpdater, SHANGHAI, Supplier
+from tests.helpers.download.history.qfq_windows import SHANGHAI, IncompleteSupplier, PlainFeedback, QfqUpdater, Supplier
 from tests.helpers.download.qfq import DAYS, PublishWindows, QfqWindowFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 

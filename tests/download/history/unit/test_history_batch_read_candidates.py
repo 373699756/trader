@@ -5,13 +5,13 @@ from datetime import date
 
 import pytest
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.history.history_supplier_router import HistorySyncAfter
-from tests.helpers.download.history.infra.history_sync import FakeSupplier, BuildHistoryConfiguration, BuildCodeDownload
+from tests.helpers.download.history.infra.history_sync import BuildCodeDownload, BuildHistoryConfiguration, FakeSupplier
+from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.domain.history_download import HistoryDownloadTask
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.infra.history_direct_prices import HistoryDirectPrices, HistoryPriceResult
-from trader.download.domain.history_download import HistoryDownloadTask
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 

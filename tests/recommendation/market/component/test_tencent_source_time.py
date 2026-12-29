@@ -7,7 +7,6 @@ from tests.helpers.recommendation.market_data import FakeSession
 from trader.recommendation.domain.market.quote_freshness import IsProvisionalClose
 from trader.recommendation.infra.market_data.providers.tencent import TencentClient
 
-
 _SOURCE_TIME = datetime(2026, 7, 16, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 

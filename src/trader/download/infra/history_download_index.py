@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
-from trader.download.domain.history_download import HistoryDownloadTask, HistoryDownloadCompletion, HistoryDownloadBatch
+from trader.download.domain.history_download import HistoryDownloadBatch, HistoryDownloadCompletion, HistoryDownloadTask
 from trader.download.domain.history_maintenance import HistoryPriceGapReason, HistoryPriceGapSummary
-from trader.download.infra.price_repair_attempts import PRICE_REPAIR_ATTEMPT_SQL, PRICE_SOURCE_CHECK_SQL, PriceRepairAttempts
 from trader.download.infra.history_inferred_review import HISTORY_INFERRED_REVIEW_SQL, RecordHistoryInferredSuspensions
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
+from trader.download.infra.price_repair_attempts import (
+    PRICE_REPAIR_ATTEMPT_SQL,
+    PRICE_SOURCE_CHECK_SQL,
+    PriceRepairAttempts,
+)
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import (
     SQLiteConnectionOptions,
@@ -22,6 +24,7 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _QFQ_UNUSABLE_RECHECK_SESSIONS = 20
 

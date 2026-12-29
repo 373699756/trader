@@ -1,11 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import json
 import os
 import subprocess
@@ -18,24 +12,25 @@ from threading import Event
 
 import pytest
 
+from scripts.core.catalog import SelectionArguments
+from scripts.core.contracts import CommandPreparation, DiagnosticCommand
 from scripts.core.execution import ExecuteCommand
-from scripts.infra.database import database_workspace
-from scripts.infra.database.database_baseline import MeasureSyncBaseline
-from scripts.infra.database.database_baseline import _compare
-from scripts.infra.database.database_measurement import DatabaseMeasurement
-from scripts.infra.database.database_workspace import DatabaseWorkerEnvironment
-from scripts.infra.database.database_workspace import PrepareDatabaseProbeDirectory
-from scripts.infra.database.database_workspace import ProjectDatabaseProbeLocation
-from scripts.core.process import RunBoundedCommand
-from scripts.core.contracts import CommandPreparation
 from scripts.core.paths import PROJECT_ROOT
-from scripts.core.contracts import DiagnosticCommand
-from trader.infra.settings import LoadRuntimeSettings
+from scripts.core.process import RunBoundedCommand
+from scripts.infra.database import database_baseline, database_measurement, database_workspace
+from scripts.infra.database.database_baseline import MeasureSyncBaseline, _compare
+from scripts.infra.database.database_measurement import DatabaseMeasurement
+from scripts.infra.database.database_workspace import (
+    DatabaseWorkerEnvironment,
+    PrepareDatabaseProbeDirectory,
+    ProjectDatabaseProbeLocation,
+)
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.infra import sqlite_connection
-from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLiteTransaction
 from trader.infra.disk_types import DiskProfile
-from scripts.infra.database import database_baseline
-from scripts.infra.database import database_measurement
+from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLiteTransaction
 
 _CONFIG = PROJECT_ROOT / "config/runtime.json"
 

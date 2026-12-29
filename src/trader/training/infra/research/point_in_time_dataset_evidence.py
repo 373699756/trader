@@ -8,15 +8,16 @@ from pathlib import Path
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
+from trader.infra.serialization.canonical_codec import CanonicalText
 from trader.infra.serialization.fields import IsBoolean, IsInteger, IsNumber, IsTextSequence
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.recommendation.domain.market.feature_contracts import FeatureVector
 from trader.recommendation.domain.market.models import Board
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.models import (
     OutcomeExitStatus,
     RecommendationOutcome,
 )
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.point_in_time_dataset import (
     PointInTimeBoardPopulation,
     PointInTimeBoundaryCount,
@@ -36,7 +37,6 @@ from trader.training.domain.evaluation.point_in_time_dataset import (
     PointInTimeSourceIdentity,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText
 
 
 class PointInTimeDatasetEvidenceConflictError(RuntimeError):

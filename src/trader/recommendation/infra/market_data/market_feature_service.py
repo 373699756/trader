@@ -21,8 +21,9 @@ from trader.recommendation.application.ports.market_data import (
     MarketSnapshotMetadata,
     TargetedQuotes,
 )
-from trader.recommendation.application.runtime.schedule import FREEZE_TIME, SHANGHAI, ShanghaiNow
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs
+from trader.recommendation.application.runtime.schedule import FREEZE_TIME, SHANGHAI, ShanghaiNow
+from trader.recommendation.domain.evidence.pipeline import SourceHealthState
 from trader.recommendation.domain.market.eligibility import (
     EligibilityFactsFromQuote,
     IssuerEligibilityFact,
@@ -34,22 +35,26 @@ from trader.recommendation.domain.market.models import (
     LiveQuote,
     MarketQuote,
 )
-from trader.recommendation.domain.market.refresh import IntradayRefreshResult
 from trader.recommendation.domain.market.quote_freshness import IsProvisionalClose
+from trader.recommendation.domain.market.refresh import IntradayRefreshResult
+from trader.recommendation.domain.outcomes.models import (
+    D25CloseEvidence,
+    OutcomeBar,
+    OutcomeTarget,
+    TomorrowCloseEvidence,
+)
 from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.recommendation.domain.evidence.pipeline import SourceHealthState
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache
 from trader.recommendation.infra.market_data.intraday_loader import IntradayLoader
 from trader.recommendation.infra.market_data.market_cache_identity import (
-    SelectHistoryPopulationCodes,
     NormalizeMarketCodes,
+    SelectHistoryPopulationCodes,
 )
 from trader.recommendation.infra.market_data.market_data_health import MarketDataHealth
 from trader.recommendation.infra.market_data.market_task_runner import MarketTaskRunner
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
-from trader.recommendation.domain.outcomes.models import D25CloseEvidence, OutcomeBar, OutcomeTarget, TomorrowCloseEvidence
 
 
 @dataclass(frozen=True)

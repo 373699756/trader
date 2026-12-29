@@ -8,28 +8,28 @@ never creates worker processes.
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import io
 import math
 import socket
 import time
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from collections.abc import Iterable
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
+from trader.download.domain.history_sync import HistorySyncProgress  # noqa: E402
 from trader.download.infra.baostock_session import (  # noqa: E402
     BaoStockSessionSdkPort,
     LoadBaostockSdk,
@@ -37,7 +37,6 @@ from trader.download.infra.baostock_session import (  # noqa: E402
     LogoutBaostock,
     RateLimitedBaoStockSdk,
 )
-from trader.download.domain.history_sync import HistorySyncProgress  # noqa: E402
 
 _DEFAULT_CODES = (
     "600519",

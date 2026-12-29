@@ -9,11 +9,16 @@ from hashlib import sha256
 
 import pytest
 
+from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.http_api.response.freeze_projection import SerializeFreezeView
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.application.d25_outcome_settlement import D25OutcomeSettlementService
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeQuerySources, UnifiedFreezeQueries
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
+    FreezeQuerySources,
+    UnifiedFreezeQueries,
+)
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.ports.freeze_records import InvalidFreezeRecordError
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
@@ -26,8 +31,6 @@ from trader.recommendation.infra.persistence.freeze_record_codec import Committe
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.strategy_freeze_records import StrategyFreezeRecords
-from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 
 def _d25_record(target, close_at, *, historical=False, profile="v2"):

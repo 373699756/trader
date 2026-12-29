@@ -8,11 +8,11 @@ from zoneinfo import ZoneInfo
 
 from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
+from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
-from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
 
 
 def test_typed_company_publication_reads_full_population_without_network(tmp_path: Path) -> None:

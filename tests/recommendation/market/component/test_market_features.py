@@ -13,7 +13,12 @@ from tests.helpers.recommendation.market_data import (
     NEWS_POLICY,
     NOW,
     TAIL_POLICY,
+    BuildHistoryBars,
     BuildHistoryContext,
+    BuildHistoryPriceBasis,
+    BuildMarketQuote,
+    BuildMarketService,
+    BuildTailMinuteBars,
     ConfigurationError,
     CountingHistoryClient,
     DailyBar,
@@ -24,23 +29,18 @@ from tests.helpers.recommendation.market_data import (
     PriceAdjustment,
     StaticGateway,
     StaticHistoryClient,
-    BuildHistoryBars,
-    BuildHistoryPriceBasis,
-    BuildMarketQuote,
-    BuildMarketService,
-    BuildTailMinuteBars,
     json,
     pytest,
     replace,
 )
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from trader.recommendation.infra.market_data.market_data_health import MarketDataHealth, MarketDataHealthDependencies
 from trader.infra.settings.models import HistoryPreloadSettings
-from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
-from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
-from trader.recommendation.infra.market_data.published_references import PublishedReferences
-from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
 from trader.recommendation.application.ports.market_data import MarketDataDeadlineExceededError
+from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
+from trader.recommendation.infra.market_data.market_data_health import MarketDataHealth, MarketDataHealthDependencies
+from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
+from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 
 
 def test_profile_candidate_features_share_one_quote_cut_without_hot_database_connections(monkeypatch):

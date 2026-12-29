@@ -10,10 +10,13 @@ from pathlib import Path
 import pytest
 
 from scripts.download.history import history_write_benchmark as worker
-from scripts.download.history.history_publication_measurement import HistoryPublicationMeasurement, ProfilePublishedHistory
+from scripts.download.history.history_publication_measurement import (
+    HistoryPublicationMeasurement,
+    ProfilePublishedHistory,
+)
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.bootstrap import ExecuteHistorySync
+from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.infra.settings.data_paths import DataPaths
 
 

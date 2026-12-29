@@ -10,12 +10,12 @@ from tests.helpers.recommendation.market_data import (
     NEWS_POLICY,
     NOW,
     TAIL_POLICY,
-    StaticGateway,
-    StaticHistoryClient,
     BuildHistoryBars,
     BuildHistoryPriceBasis,
     BuildMarketQuote,
     BuildMarketService,
+    StaticGateway,
+    StaticHistoryClient,
 )
 from trader.recommendation.domain.market.models import Evidence
 from trader.recommendation.infra.normalization import feature_cross_section

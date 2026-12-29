@@ -1,19 +1,19 @@
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 from threading import Event
-import time
+from zoneinfo import ZoneInfo
 
 import pytest
 from threadpoolctl import threadpool_info
 
-from tests.helpers.download.qfq import DailyPriceCell
 from tests.helpers.download.published_history import PublishHistoryFixture
+from tests.helpers.download.qfq import DailyPriceCell
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _settings
@@ -23,25 +23,34 @@ from trader.download.domain.baostock_daily import (
     BaoStockIndustryInterval,
     BaoStockSourceVersions,
 )
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.infra.history_control_index import HistoryMaintenanceAlreadyRunningError, HistoryMaintenanceLock
 from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.shutdown import ShutdownDeadline
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.learned_rank_training import V1TrainingResult
-from trader.training.application.selected_training import SelectedD25IndustryUnavailable, SelectedTrainingDrainError, SelectedTrainingRun, SelectedTrainingTask, TrainSelectedProfiles, TrainingLocations
+from trader.training.application.selected_training import (
+    SelectedD25IndustryUnavailable,
+    SelectedTrainingDrainError,
+    SelectedTrainingRun,
+    SelectedTrainingTask,
+    TrainingLocations,
+    TrainSelectedProfiles,
+)
 from trader.training.application.training_progress import TrainingProgress
-from trader.download.infra.history_control_index import HistoryMaintenanceAlreadyRunningError, HistoryMaintenanceLock
-from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult, TomorrowProbabilityTrainingResult
-from trader.infra.shutdown import ShutdownDeadline
+from trader.training.domain.tomorrow_probability import (
+    TomorrowProbabilityProfileResult,
+    TomorrowProbabilityTrainingResult,
+)
 from trader.training.infra import selected_training
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
 from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
 from trader.training.infra.training_attempts import ReadTrainingAttempt

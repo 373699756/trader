@@ -7,31 +7,35 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import cached_property
-from typing import Literal, TypeAlias, Protocol
+from typing import Literal, Protocol, TypeAlias
 from zoneinfo import ZoneInfo
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest, EncodeCanonicalValue
-from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, PipelineStageSnapshot, RecommendationPipelineStatus
+from trader.recommendation.domain.evidence.pipeline import (
+    PIPELINE_STAGES,
+    PipelineStageSnapshot,
+    RecommendationPipelineStatus,
+)
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
+from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
 from trader.recommendation.domain.publication.historical_pipeline import (
     HistoricalPipelineAudit,
     HistoricalStageSnapshot,
 )
-from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
-from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.long_groups import LongGroupDefinition
+from trader.recommendation.domain.publication.model_use import ModelUse
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger, ScoreLedgerPayload
-from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
 from trader.recommendation.domain.scoring.profile_identity import (
     D25_MODEL_IDS,
-    D25ScoreScale,
     LEARNED_RANK_SCORE_SCALE,
     MODEL_RANK_SCORE_SCALES,
     SCORING_PROFILE_IDS,
     TOMORROW_PROBABILITY_SCORE_SCALE,
     WEIGHTED_EVIDENCE_SCORE_SCALE,
+    D25ScoreScale,
 )
 
 FreezeStage = Literal["local", "hybrid"]

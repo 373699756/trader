@@ -1,29 +1,26 @@
 from __future__ import annotations
 
 import json
-
 from dataclasses import replace
-
 from datetime import datetime, timedelta, timezone
-
 
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
-
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze, IsPreviewFreeze, IsShadowFreeze
-
-
-from trader.recommendation.domain.publication.preview import PreviewContext
-
-from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
-
 from tests.helpers.recommendation.publication.preview_identity import (
     MARKET_DATE,
     SHANGHAI,
     STARTED_AT,
     BuildPreviewFreeze,
 )
+from trader.recommendation.domain.publication.freeze_identity import (
+    CommittedFreezeRecord,
+    FormalScoredFreeze,
+    IsPreviewFreeze,
+    IsShadowFreeze,
+)
+from trader.recommendation.domain.publication.preview import PreviewContext
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
 
 
 @pytest.mark.parametrize("minute", (0, 1, 15))

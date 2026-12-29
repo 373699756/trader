@@ -1,7 +1,7 @@
 """Fixture injection and cleanup are observable without production I/O."""
 
-from dataclasses import replace
 import threading
+from dataclasses import replace
 
 import pytest
 

@@ -8,11 +8,11 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError
 from trader.download.domain.industry_evidence import OfficialIndustryEvidence
 from trader.download.infra.cninfo_industry import ParseCninfoIndustryChanges
 from trader.download.infra.industry_evidence_codec import IndustryEvidencePayload, ParseIndustryEvidence
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
-from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _ZONE = ZoneInfo("Asia/Shanghai")

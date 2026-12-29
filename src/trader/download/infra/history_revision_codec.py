@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import cast
 
 from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
-from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryCell, PublishedHistorySide
+from trader.download.domain.security_master import ListingBoard
 from trader.download.infra.price_columns import PRICE_COLUMNS, PriceCellFromColumns, PriceColumnValues, PriceValues
 from trader.infra.sqlite_codec import DecodeHash
 

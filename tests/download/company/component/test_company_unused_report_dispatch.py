@@ -5,8 +5,8 @@ import pytest
 
 from tests.helpers.download.company.announcement_material import CommitAnnouncement
 from tests.helpers.download.company.normalized_round import FinancialObservation, FinancialPage
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, Disclosure, StructuredCompanyQuery

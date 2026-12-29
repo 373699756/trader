@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.download.company_round import CompanySyncRoundFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.prepare_reference import (
@@ -17,9 +18,8 @@ from trader.download.application.prepare_reference import (
     ReferencePreparationSources,
     ReferenceStEvidenceChangedError,
 )
-from trader.download.application.sync_data import SyncData
 from trader.download.application.progress_message import ProgressLevel
-from tests.helpers.download.company_round import CompanySyncRoundFixture
+from trader.download.application.sync_data import SyncData
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 

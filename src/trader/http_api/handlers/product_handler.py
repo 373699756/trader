@@ -12,16 +12,15 @@ from trader.http_api.response.freeze_projection import SerializeError, Serialize
 from trader.http_api.response.model_quality import ProjectModelOverview
 from trader.http_api.response.status_projection import SerializeRuntimeStatus
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebServices
+from trader.recommendation.application.history_quotes import HistoryQuoteMonth
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedSubscriberLimitError
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
-
     FreezeView,
     HistoryPendingError,
     UnifiedFreezeQueries,
 )
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.application.history_quotes import HistoryQuoteMonth
+from trader.recommendation.domain.publication.models import Strategy
 
 RouteResponse = Response | tuple[Response, int]
 def RegisterRoutes(app: Flask, services: WebServices | None) -> None:

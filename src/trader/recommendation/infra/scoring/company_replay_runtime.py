@@ -50,7 +50,11 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ParseScoringProfile, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import (
+    SCORING_PROFILE_IDS,
+    ParseScoringProfile,
+    ScoringProfileId,
+)
 from trader.recommendation.domain.selection.scored_selection import PlanQuoteRefresh
 from trader.recommendation.infra import policy_settings
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring

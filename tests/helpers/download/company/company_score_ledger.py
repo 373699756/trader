@@ -2,14 +2,21 @@
 
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
+from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture
 from trader.download.domain.company_event_extraction import ExtractCompanyEvents
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, CompanyRatio, Disclosure
 from trader.download.domain.company_facts import CompanyFacts
 from trader.recommendation.domain.publication.score_ledger import ScoreAdjustmentItem
-from trader.recommendation.domain.scoring.company import AssessCompanyAdjustments, BuildCompanyScoringContext, CompanyScoringCalendar, CompanyAdjustments, CompanyFinancialScores
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture
+from trader.recommendation.domain.scoring.company import (
+    AssessCompanyAdjustments,
+    BuildCompanyScoringContext,
+    CompanyAdjustments,
+    CompanyFinancialScores,
+    CompanyScoringCalendar,
+)
 
 AT = datetime(2026, 10, 27, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 

@@ -1,39 +1,27 @@
 from __future__ import annotations
 
 from dataclasses import replace
-
 from datetime import datetime, timedelta
-
 from itertools import count
 
-
 import pytest
-
-from trader.infra.shutdown import ShutdownDeadline
-
-from trader.recommendation.application.long_runtime import LongRuntime, LongRuntimeDependencies
-
-from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-
-from trader.recommendation.application.ports.long import LongRefreshRequest
-
-from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
-
-from trader.recommendation.domain.publication.freeze_identity import LongProjection
-
-from trader.recommendation.domain.publication.long_groups import LongGroupDefinition, LongWatchItemDefinition
-
-from trader.recommendation.domain.publication.models import Strategy
-
-from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.recommendation.domain.market.quote_freshness import QuoteSessionTimes
 
 from tests.helpers.recommendation.runtime.long_runtime import (
     NOW,
     SHANGHAI,
-    LongQuotes,
     BuildLongRuntime,
+    LongQuotes,
 )
+from trader.infra.shutdown import ShutdownDeadline
+from trader.recommendation.application.long_runtime import LongRuntime, LongRuntimeDependencies
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.application.ports.long import LongRefreshRequest
+from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
+from trader.recommendation.domain.market.quote_freshness import QuoteSessionTimes
+from trader.recommendation.domain.publication.freeze_identity import LongProjection
+from trader.recommendation.domain.publication.long_groups import LongGroupDefinition, LongWatchItemDefinition
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.preview import PreviewContext
 
 
 def test_long_uses_configured_lunch_window_and_keeps_actual_source_time(application_feature_factory):

@@ -8,16 +8,10 @@ from pathlib import Path
 import pytest
 
 from scripts.engineering.quality.cli import Main
-from scripts.engineering.quality.files import Change
-from scripts.engineering.quality.files import ReadSources
-from scripts.engineering.quality.files import SourceFile
-from scripts.engineering.quality.files import WriteChanges
+from scripts.engineering.quality.files import Change, ReadSources, SourceFile, WriteChanges
 from scripts.engineering.quality.formatting import FormatSource
 from scripts.engineering.quality.manifest import ParseManifest
-from scripts.engineering.quality.naming import Audit
-from scripts.engineering.quality.naming import NameIssues
-from scripts.engineering.quality.naming import Symbols
-from scripts.engineering.quality.naming import Words
+from scripts.engineering.quality.naming import Audit, NameIssues, Symbols, Words
 
 CONFIG = Path(__file__).resolve().parents[4] / "pyproject.toml"
 

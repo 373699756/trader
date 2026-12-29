@@ -76,18 +76,18 @@ def Main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
     _configure_resources()
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
     from scripts.training.models.model_fingerprints import BuildModelFingerprints, LoadModelEvidence
+    from trader.bootstrap import BuildSQLitePolicy, ReadIndustrySnapshot
+    from trader.recommendation.domain.publication.models import Strategy
+    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
     from trader.training.application.profile_training import TrainingRunResult
     from trader.training.entrypoints.training_progress import TrainingProgressPrinter
     from trader.training.infra.d25.contracts import StandardD25Profile
     from trader.training.infra.engine import ProfileTrainingRequest, RunRepackProfileTraining
     from trader.training.infra.training_settings import LoadD25TrainingSettings
-    from trader.recommendation.domain.publication.models import Strategy
-    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-
-    from trader.bootstrap import BuildSQLitePolicy, ReadIndustrySnapshot
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
     sqlite_policy = BuildSQLitePolicy(runtime)
     industry = ReadIndustrySnapshot(reference, datetime.now(ZoneInfo("Asia/Shanghai")), sqlite_policy)
     os.nice(10)

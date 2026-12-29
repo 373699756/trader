@@ -9,8 +9,12 @@ from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeModelFixt
 from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
 from trader.training.infra.d25.probability_model import (
-    D25ProbabilityModelInvalidError, LoadD25ScoringProfile, PublishD25Probability, ReadD25Metadata,
-    ReadD25ProbabilityReceipt, RecoverD25ProbabilityModel,
+    D25ProbabilityModelInvalidError,
+    LoadD25ScoringProfile,
+    PublishD25Probability,
+    ReadD25Metadata,
+    ReadD25ProbabilityReceipt,
+    RecoverD25ProbabilityModel,
 )
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 

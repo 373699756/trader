@@ -10,7 +10,9 @@ from tests.helpers.recommendation.company_replay_fixture import BuildCompanyRepl
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input, _verified_feature
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from trader.download.domain.company_source_records import (
-    CompanyFinancialScoringObservation, CompanyFinancialSourceObservation, CompanyFinancialSourceRecordHash,
+    CompanyFinancialScoringObservation,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceRecordHash,
 )
 from trader.recommendation.application.pipeline.final_selection.company_replay import (
     CompanyReplayInputs,
@@ -18,7 +20,10 @@ from trader.recommendation.application.pipeline.final_selection.company_replay i
     ProjectCompanyReplayDecision,
     ReplayCompanyDecisions,
 )
-from trader.recommendation.application.pipeline.final_selection.freeze_projection import BuildScoredLocal, ScoredProjectionInputs
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
+    BuildScoredLocal,
+    ScoredProjectionInputs,
+)
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.tomorrow_probability import TomorrowProbabilityCapability
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN

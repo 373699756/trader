@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.training.profiles.v3.profile import D25_TARGET, _publish_profile
+from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, RecoverD25ProbabilityModel
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationBusyError,
     ProfilePublicationLock,
@@ -16,11 +20,11 @@ from trader.training.infra.model_bundles.profile_publication import (
     RecoverStrategyPublication,
     RequireStrategyPublicationReady,
 )
-from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, RecoverD25ProbabilityModel
-from tests.helpers.training.profiles.v3.profile import D25_TARGET, _publish_profile
-from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
-from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel, PublishTomorrowProbabilityModel, RecoverTomorrowProbabilityModel
+from trader.training.infra.tomorrow.probability_model import (
+    LoadTomorrowProbabilityModel,
+    PublishTomorrowProbabilityModel,
+    RecoverTomorrowProbabilityModel,
+)
 
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))

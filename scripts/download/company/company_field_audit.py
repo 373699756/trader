@@ -2,38 +2,51 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from pathlib import Path
-from collections.abc import Mapping
 from collections import Counter
+from collections.abc import Mapping
 from datetime import date, datetime
 from functools import lru_cache
 from math import isfinite
+from pathlib import Path
 
-from trader.infra.sqlite_connection import SQLiteConnection
-from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.download.domain.company_events import CompanyEventPolicy, CompanyPositiveEvent, ContractMeasurements, IncreaseMeasurements, RepurchaseMeasurements
-from trader.download.domain.company_field_results import CompanyFieldConclusion
-from trader.download.domain.company_event_extraction import ExtractCompanyLinkCandidate
-from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, Disclosure
-from trader.download.domain.company_source_records import CompanyFinancialSourceValues
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.projection_values import ProjectMapping, SafeNonnegativeInt, SafeStringList, SafeText
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
+from trader.download.domain.company_event_extraction import ExtractCompanyLinkCandidate
+from trader.download.domain.company_events import (
+    CompanyEventPolicy,
+    CompanyPositiveEvent,
+    ContractMeasurements,
+    IncreaseMeasurements,
+    RepurchaseMeasurements,
+)
+from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, Disclosure
+from trader.download.domain.company_field_results import CompanyFieldConclusion
+from trader.download.domain.company_source_records import CompanyFinancialSourceValues
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_facts_protocol import DecodeCompanyDate, EncodeCompanyTime, EVIDENCE_SOURCES, RequireCompanyTime
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
+from trader.download.infra.company_facts_protocol import (
+    EVIDENCE_SOURCES,
+    DecodeCompanyDate,
+    EncodeCompanyTime,
+    RequireCompanyTime,
+)
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_field_recovery import (
+    ReadCompanyFieldRecovery,
+    ReadRequiredCompanyMaterialDependencies,
+)
+from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports
 from trader.download.infra.company_financial_publication import (
-    CompanyFinancialIssuerEvidence, ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialSourceProofs,
+    CompanyFinancialIssuerEvidence,
+    ReadCompanyFinancialIssuerEvidence,
+    ReadCompanyFinancialSourceProofs,
 )
-from scripts.core.projection_values import SafeStringList, SafeNonnegativeInt, SafeText, ProjectMapping
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
-from trader.download.infra.company_field_recovery import ReadCompanyFieldRecovery
-from trader.download.infra.company_field_recovery import ReadRequiredCompanyMaterialDependencies
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 def InspectCompanyFieldMaterial(

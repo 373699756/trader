@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal, cast
 
+from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.training.application.baseline_replay_report import (
     BaselineAggregateMetrics,
@@ -15,7 +16,6 @@ from trader.training.application.baseline_replay_report import (
     HistoricalBaselineReport,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 
 _REPORT_NAME = "historical-baseline-report.json"
 

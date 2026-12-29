@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 
 
 @pytest.mark.parametrize("profile", ("v1", "v2", "v3", "v5"))

@@ -9,8 +9,16 @@ from enum import Enum
 
 from trader.download.domain.company_event_extraction import CompanyLinkCandidate
 from trader.download.domain.company_events import (
-    CompanyLevelMilestone, CompanyPositiveEvent, CompanyPositiveStatus, CompanyPositiveType,
-    CompanyRiskType, CompanySubject, ContractMeasurements, IncreaseMeasurements, RepurchaseMeasurements, RepurchasePurpose,
+    CompanyLevelMilestone,
+    CompanyPositiveEvent,
+    CompanyPositiveStatus,
+    CompanyPositiveType,
+    CompanyRiskType,
+    CompanySubject,
+    ContractMeasurements,
+    IncreaseMeasurements,
+    RepurchaseMeasurements,
+    RepurchasePurpose,
 )
 
 

@@ -1,43 +1,35 @@
 from __future__ import annotations
 
 import json
-
 from dataclasses import replace
-
 from datetime import date, timedelta
 
 import pytest
-
-from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
-
-
-from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
-from trader.download.domain.history_sync import HistorySyncProgress, HistoryTencentSummary
-from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
-from trader.download.entrypoints.sync_progress import SyncProgress
-
-from trader.download.infra import tencent_daily
-from trader.download.infra.history_supplier_router import FetchTencentHistoryWindow
-from trader.download.infra.tencent_daily import DecodeTencentDailyRows, TencentDailyQuery
-
-from trader.download.infra.tencent_qfq_supplier import (
-    TencentQfqDependencies,
-    TencentQfqSupplier,
-    TencentSessionPool,
-)
-
-from trader.infra.http_contracts import HttpTimeout
-from trader.recommendation.domain.outcomes.models import OutcomeTradingStatus
-from trader.recommendation.infra.market_data.published_history_bars import OutcomeBars
 
 from tests.helpers.download.history.tencent_history_supplier import (
     DAY,
     ROW,
     SECURITY,
-    TencentHttp,
     PagedTencentHttp,
     SuspensionHttp,
+    TencentHttp,
 )
+from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
+from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
+from trader.download.domain.history_sync import HistorySyncProgress, HistoryTencentSummary
+from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
+from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.infra import tencent_daily
+from trader.download.infra.history_supplier_router import FetchTencentHistoryWindow
+from trader.download.infra.tencent_daily import DecodeTencentDailyRows, TencentDailyQuery
+from trader.download.infra.tencent_qfq_supplier import (
+    TencentQfqDependencies,
+    TencentQfqSupplier,
+    TencentSessionPool,
+)
+from trader.infra.http_contracts import HttpTimeout
+from trader.recommendation.domain.outcomes.models import OutcomeTradingStatus
+from trader.recommendation.infra.market_data.published_history_bars import OutcomeBars
 
 
 def test_pairs_preserve_units_and_leave_unavailable_facts_missing():

@@ -9,8 +9,8 @@ from trader.recommendation.application.pipeline.freeze_publish.publication_io im
 from trader.recommendation.application.ports.loaded_profile import ScoringHeadRuntimeStatus, ScoringProfileRuntimeStatus
 from trader.recommendation.application.ports.read_only_queries import InputQualityStatus
 from trader.recommendation.application.runtime.cadence import CadencePlannerStatus
-from trader.recommendation.application.runtime.runtime_issues import RuntimeIssue
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRoundStatus
+from trader.recommendation.application.runtime.runtime_issues import RuntimeIssue
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.application.runtime.status import SchedulerRuntimeStatus
 from trader.recommendation.domain.evidence.pipeline import (

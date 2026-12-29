@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from dataclasses import replace
+
 from trader.training.application.baseline_replay_report import BaselineReplaySelection
 
 

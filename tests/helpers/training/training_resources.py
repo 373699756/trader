@@ -1,11 +1,11 @@
 """Training resource fixtures loaded from the sole production configuration."""
 
-from functools import lru_cache
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
-from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 from trader.training.application.resources import TrainingResourceSettings, TrainingSampleSettings
+from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
 
 @lru_cache(maxsize=1)

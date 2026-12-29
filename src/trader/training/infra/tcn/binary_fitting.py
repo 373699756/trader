@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
+from trader.training.infra.sample_index import TrainingSampleMatrix
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tcn.transforms import FitTcnFeatureTransforms
-from trader.training.infra.sample_index import TrainingSampleMatrix
 
 if TYPE_CHECKING:
     from trader.training.infra.tcn.network import TcnNetwork

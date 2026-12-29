@@ -2,13 +2,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-
-from trader.training.application.cost_aware_selection import TomorrowCostAwareSelectionEvaluator
-
-
 from tests.helpers.training.research.application.cost_aware_selection import (
     BuildShadowReport,
 )
+from trader.training.application.cost_aware_selection import TomorrowCostAwareSelectionEvaluator
 
 
 def test_cost_aware_report_covers_every_shadow_prediction_and_model_family() -> None:

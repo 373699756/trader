@@ -7,7 +7,7 @@ from math import fsum
 from statistics import fmean
 
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
-from trader.training.domain.evaluation.selection_experiment import MaximumExcessDrawdown, SELECTION_COST_BPS
+from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS, MaximumExcessDrawdown
 from trader.training.domain.evaluation.study_selection import SelectionDay
 
 

@@ -12,27 +12,34 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from scripts.download.company.company_financial_alternatives import AuditCompanyFinancialAlternatives
+from scripts.download.company.company_official_financial_audit import AuditCompanyOfficialFinancialSources
+from scripts.download.company.company_st_source_audit import AuditCompanyStSources, CompanyStSourceRequest
+from scripts.download.company.company_structured_field_audit import (
+    AuditCompanyAnnualIncome,
+    AuditCompanyFinancialRevision,
+    AuditCompanyStructuredPage,
+    AuditCompanyStructuredSources,
+)
+from scripts.download.company.company_structured_window_audit import AuditCompanyStructuredWindow
+from scripts.download.company.options import CompanyOptions
+from scripts.download.company.output_paths import RequireIsolatedReplay
+from scripts.download.company.source_queries import BuildCompanySourceQuery, CompanyFinancialRevisionRequest
 from trader.bootstrap import BuildSQLitePolicy, OpenExternalHttp
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, DisclosurePartition, StructuredCompanyQuery
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies,
+    DisclosurePartition,
+    StructuredCompanyQuery,
+)
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
+from trader.download.infra.company_document_parser import DetectCompanyText
+from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_structured_source import EastmoneyCompanySource
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
-from scripts.download.company.company_st_source_audit import AuditCompanyStSources, CompanyStSourceRequest
-from scripts.download.company.company_structured_field_audit import AuditCompanyAnnualIncome
-from scripts.download.company.company_structured_field_audit import AuditCompanyStructuredSources
-from scripts.download.company.company_structured_field_audit import AuditCompanyFinancialRevision, AuditCompanyStructuredPage
-from scripts.download.company.company_structured_window_audit import AuditCompanyStructuredWindow
-from scripts.download.company.company_financial_alternatives import AuditCompanyFinancialAlternatives
-from scripts.download.company.options import CompanyOptions
-from scripts.download.company.source_queries import BuildCompanySourceQuery, CompanyFinancialRevisionRequest
-from scripts.download.company.company_official_financial_audit import AuditCompanyOfficialFinancialSources
-from scripts.download.company.output_paths import RequireIsolatedReplay
-from trader.download.infra.company_raw_files import CompanyRawFiles
-from trader.download.infra.company_document_parser import DetectCompanyText
 from trader.infra.http_contracts import HttpAttempt
+from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 

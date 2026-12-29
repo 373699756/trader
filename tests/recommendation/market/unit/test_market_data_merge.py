@@ -1,45 +1,35 @@
 from __future__ import annotations
 
 from dataclasses import replace
-
 from datetime import timedelta
 
 import pytest
 
-
+from tests.helpers.recommendation.market.market_data_merge import (
+    NOW,
+    BuildMarketObservation,
+)
 from trader.infra.market_data.observations import SourceObservation
-
 from trader.recommendation.domain.market.models import CanonicalMarketSnapshot
-
 from trader.recommendation.infra.normalization import columnar_merge as columnar_merge_module
-
 from trader.recommendation.infra.normalization.columnar import (
     ColumnarQuoteBatch,
     MarketChanges,
     TargetedMarketChanges,
 )
-
 from trader.recommendation.infra.normalization.columnar_merge import (
     CompleteRealtimeNormalization,
     TryMergeCompleteRealtime,
     TryNormalizeCompleteRealtimeRows,
 )
-
 from trader.recommendation.infra.normalization.merge import (
     MergeMarketObservations,
     MergeObservationLimits,
     ObservationFromQuote,
     OverlayCanonicalSnapshot,
 )
-
 from trader.recommendation.infra.normalization.merge_quote import MergeCode
-
 from trader.recommendation.infra.normalization.quote import BuildMarketQuote, MarketQuoteInput
-
-from tests.helpers.recommendation.market.market_data_merge import (
-    NOW,
-    BuildMarketObservation,
-)
 
 
 def test_merge_is_deterministic_and_prefers_eastmoney_at_equal_time() -> None:

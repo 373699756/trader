@@ -5,29 +5,39 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.helpers.download.company.normalized_round import (
-    BuildNormalizationBaseline,
-    FINANCIAL_CUTOFF,
-    BuildNormalizedIndex,
-    FinancialObservation,
-    FinancialPage,
-)
-from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.company.financial_source import (
     FINANCIAL_RECEIVED_AT,
     FinancialSourcePayload,
     FinancialSourceRow,
 )
-from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery, ResolveCompanyFinancialScoringQuery
-from trader.download.domain.company_evidence import (
-    CompanyInputValidationFailure, CompanyLatestFinancialQuery, CompanyRatio, StructuredCompanyPage,
+from tests.helpers.download.company.normalized_round import (
+    FINANCIAL_CUTOFF,
+    BuildNormalizationBaseline,
+    BuildNormalizedIndex,
+    FinancialObservation,
+    FinancialPage,
 )
-from trader.download.domain.company_sync import CompanyFinancialRequestIdentity, CompanySyncBudget, CompanySyncFamily, CompanySyncPhasePlan
+from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from trader.download.application.company_financial_producer import (
+    BuildCompanyFinancialRoundQuery,
+    ResolveCompanyFinancialScoringQuery,
+)
+from trader.download.domain.company_evidence import (
+    CompanyInputValidationFailure,
+    CompanyLatestFinancialQuery,
+    CompanyRatio,
+    StructuredCompanyPage,
+)
+from trader.download.domain.company_sync import (
+    CompanyFinancialRequestIdentity,
+    CompanySyncBudget,
+    CompanySyncFamily,
+    CompanySyncPhasePlan,
+)
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_structured_source import DecodeCompanyFinancialSourcePage, EastmoneyCompanySource
 from trader.infra.http_contracts import HttpRequest
 from trader.infra.sqlite_connection import SQLiteSession
-
 
 _Q3 = date(2026, 9, 30)
 _H1 = date(2026, 6, 30)

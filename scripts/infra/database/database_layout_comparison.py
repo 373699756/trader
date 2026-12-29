@@ -6,8 +6,6 @@ legacy API selection exists only in this offline comparison, never in product co
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import json
 import os
@@ -25,6 +23,8 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from typing import TYPE_CHECKING, TypedDict
 from zoneinfo import ZoneInfo
+
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
 if TYPE_CHECKING:
     from trader.download.domain.history_sync import HistorySyncConfiguration
@@ -379,16 +379,15 @@ def _sqlite_adapter_cases(
 ) -> None:
     """Exercise unchanged adapter contracts against each checkout, using identical typed inputs."""
     sqlite_arguments: _SQLiteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
+    from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
     from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
     from trader.download.domain.history_revision import HistoryRevision
     from trader.download.infra.company_facts_index import CompanyPublicationIdentity, SQLiteCompanyFactsIndex
     from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
     from trader.download.infra.history_prices import HistoryPricePartition
+    from trader.recommendation.infra.settings.loading import LoadStrategySettings
     from trader.training.infra.d25.v3.contracts import V3_D25_HEAD
     from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
-
-    from trader.recommendation.infra.settings.loading import LoadStrategySettings
-    from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
 
     codes = tuple(f"600{number:03d}" for number in range(size))
     days = tuple(date(2026, 1, day) for day in range(1, 21))
@@ -508,10 +507,10 @@ def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SQLiteIoPo
     else:
         # This worker imports the retired checkout's fixture, whose API is unchanged there.
         from scripts.download.history.history_write_benchmark import _FixtureSupplier as SupplierBase
+    from trader.bootstrap import ExecuteHistorySync
     from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncConfiguration
     from trader.download.infra.history_control_index import HistoryControlIndex
     from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-    from trader.bootstrap import ExecuteHistorySync
     from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
     from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
     from trader.recommendation.infra.market_data.published_history_bars import QfqBars

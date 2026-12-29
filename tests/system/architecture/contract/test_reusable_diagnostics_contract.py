@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tests.helpers.shared.python_source import ReadSourceText, ParseSourceTree
+from tests.helpers.shared.python_source import ParseSourceTree, ReadSourceText
 
 ROOT = Path(__file__).resolve().parents[4]
 UNIFIED_TOOL = ROOT / "scripts" / "tools.py"
@@ -51,6 +51,7 @@ def test_unified_tool_is_the_only_public_parameterized_script() -> None:
 
 def test_legacy_diagnostic_wrappers_are_deleted_after_unified_cli_migration() -> None:
     import ast
+
     from scripts.core.catalog import WORKERS
     for wrapper in REMOVED_DIAGNOSTIC_WRAPPERS:
         assert not wrapper.exists()

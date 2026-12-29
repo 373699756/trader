@@ -1,9 +1,11 @@
 from __future__ import annotations
+
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+
 from trader.infra.http_contracts import HttpStatusError
-from trader.infra.settings import DeepSeekSettings
 from trader.infra.process_lock import ProcessLock
+from trader.infra.settings import DeepSeekSettings
 from trader.recommendation.domain.market.models import (
     Evidence,
     FeatureSnapshot,

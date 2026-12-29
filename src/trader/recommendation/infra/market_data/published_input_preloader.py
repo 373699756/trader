@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import math
 import logging
+import math
 import sqlite3
 import threading
 from collections.abc import Callable

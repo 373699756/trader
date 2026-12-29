@@ -213,8 +213,8 @@ def test_industry_append_probe_checks_non_null_labels_and_refuses_reused_output(
 
 @pytest.mark.parametrize("existing_profiler", ("thread_hook", "cprofile"))
 def test_function_profile_rejects_existing_profiler_without_changing_it(tmp_path, existing_profiler):
-    from cProfile import Profile
     from contextlib import ExitStack
+    from cProfile import Profile
 
     if sys.getprofile() is not None:
         pytest.skip("the test must preserve an external profiling hook")

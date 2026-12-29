@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from trader.download.domain.history_sync import HistorySyncProgressStage
-from trader.infra.workers import WorkerResourceRejectedError
 from trader.infra.http_contracts import HttpStatusError
+from trader.infra.workers import WorkerResourceRejectedError
 
 
 class HistorySyncFailureError(RuntimeError):

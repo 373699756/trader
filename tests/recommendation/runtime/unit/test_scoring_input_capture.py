@@ -9,11 +9,11 @@ import pytest
 
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.runtime.input_runtime import (
+    TEST_NOW,
     CycleRequestFixture,
     FreezeDependencies,
     MarketFixture,
     PrimeScoringCache,
-    TEST_NOW,
 )
 from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
 from trader.recommendation.application.ports.runtime import (

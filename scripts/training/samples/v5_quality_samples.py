@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import shutil
 import math
+import shutil
 import sys
 import time
 from contextlib import closing
@@ -13,27 +13,27 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource, RequireDiagnosticSampleRoot
+from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from trader.bootstrap import ReadIndustrySnapshot
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.infra.atomic_files.json import AtomicWriteJson
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings import RuntimeSettings
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.application.resources import TrainingSampleSettings
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.application.training_progress import TrainingProgress
-from trader.training.application.resources import TrainingSampleSettings
 from trader.training.domain.training_dates import BuildTrainingDateSplit
+from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_schema import TrainingFeatureNames
 from trader.training.infra.training_settings import LoadD25TrainingSettings
-from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 
 
 @dataclass(frozen=True)

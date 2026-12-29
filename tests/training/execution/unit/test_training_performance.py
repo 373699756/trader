@@ -1,16 +1,7 @@
 """Benchmark isolation, direct supervision, and honest comparison admission."""
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from tests.helpers.training.scripts.benchmark_history import BuildD25HistoryPoint, InstallTomorrowHistory
-from tests.helpers.training.scripts.training_execution_performance import BuildBenchmarkRun, BuildSampleScenario
-
-import json
 import hashlib
+import json
 import shutil
 from copy import deepcopy
 from dataclasses import replace
@@ -19,12 +10,20 @@ from types import SimpleNamespace
 
 import pytest
 
+from scripts.core.catalog import SelectionArguments
+from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.training.jobs import training_alignment
-from scripts.core.contracts import DiagnosticResult
-from scripts.training.jobs.training_performance import SummarizeTrainingBenchmark
-from scripts.training.jobs.training_performance import TrainingReuseFailures
-from scripts.training.jobs.training_performance import TrainingSampleReuseFailures
+from scripts.training.jobs.training_performance import (
+    SummarizeTrainingBenchmark,
+    TrainingReuseFailures,
+    TrainingSampleReuseFailures,
+)
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.scripts.benchmark_history import BuildD25HistoryPoint, InstallTomorrowHistory
+from tests.helpers.training.scripts.training_execution_performance import BuildBenchmarkRun, BuildSampleScenario
 
 
 def test_benchmark_plans_direct_children_with_distinct_external_outputs(tmp_path):

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
 from trader.recommendation.application.ports.outcomes import (
     OutcomeEvidenceConflictError,
     OutcomeScanConflictError,
@@ -15,13 +16,16 @@ from trader.recommendation.application.ports.outcomes import (
     OutcomeTargetReaderPort,
     OutcomeWriterPort,
 )
-from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
 from trader.recommendation.application.ports.runtime import SettlementUnavailableError
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.outcomes.evaluation import CanonicalOutcomeEvaluator, OutcomeEvaluationRequest
-from trader.recommendation.domain.outcomes.models import BenchmarkConstituentReturn, BenchmarkReturn, OutcomeHorizons, OutcomeTarget
-
+from trader.recommendation.domain.outcomes.models import (
+    BenchmarkConstituentReturn,
+    BenchmarkReturn,
+    OutcomeHorizons,
+    OutcomeTarget,
+)
 
 _BenchmarkStatus = Literal["existing", "recorded", "pending"]
 

@@ -1,21 +1,32 @@
 """Current typed source observations; independent from request and publication logs."""
 
-from collections.abc import Iterator, Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from trader.download.infra.company_sync_io import CompanySyncIoBudget
-from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.download.domain.company_annual_income import CompanyAnnualIncome, CompanyAnnualIncomeRequest
-from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanyRatio, DisclosurePartition, Market, StructuredCompanyPage, StructuredCompanyQuery
+from trader.download.domain.company_evidence import (
+    CompanyInputValidationFailure,
+    CompanyRatio,
+    DisclosurePartition,
+    Market,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_sync import CompanyStructuredDownloadProgress, CompanySyncFamily
+from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
+from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import (
-    EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 

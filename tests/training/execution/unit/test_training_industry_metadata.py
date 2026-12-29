@@ -6,9 +6,11 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from trader.training.domain.training_input_identity import BuildTrainingInputHash, TRAINING_INDUSTRY_POLICY
+from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY, BuildTrainingInputHash
 from trader.training.infra.training_industry_metadata import (
-    ParseTrainingIndustrySnapshot, ProjectTrainingIndustrySnapshot, ValidateTrainingInputIdentity,
+    ParseTrainingIndustrySnapshot,
+    ProjectTrainingIndustrySnapshot,
+    ValidateTrainingInputIdentity,
 )
 
 

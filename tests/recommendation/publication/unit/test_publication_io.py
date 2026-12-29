@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import FrozenInstanceError, replace
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.recommendation.runtime.tomorrow_freezing import AssertFormalCurrentAndHistory, TomorrowFreezeTime, TomorrowFreezeClock
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
+from tests.helpers.recommendation.runtime.tomorrow_freezing import (
+    AssertFormalCurrentAndHistory,
+    TomorrowFreezeClock,
+    TomorrowFreezeTime,
+)
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import (
     FreezeRuntimeIdentity,
     ScoredFreezeCoordinator,

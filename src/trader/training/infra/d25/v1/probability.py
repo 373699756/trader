@@ -11,8 +11,8 @@ from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.clock.utc import UtcNow
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.training.domain.v1.learned_rank import LearnedRankDateSplit, V1TrainingSettings
-from trader.training.infra.d25.probability_model import D25ProbabilityModel, D25ProbabilityBinding
 from trader.training.infra.d25.calibration import AssessD25Probabilities, CalibrateD25Probability
+from trader.training.infra.d25.probability_model import D25ProbabilityBinding, D25ProbabilityModel
 from trader.training.infra.d25.v1.model import FitD25Logistic
 from trader.training.infra.d25.v1.samples import CheckV1Cancellation, LearnedRankMatrixRequest, LearnedRankSampleIndex
 

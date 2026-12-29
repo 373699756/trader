@@ -1,7 +1,7 @@
 """Read the bounded published population authorized for company news."""
 
-from datetime import datetime, timedelta
 from collections.abc import Callable
+from datetime import datetime, timedelta
 
 from trader.recommendation.application.ports.freeze_records import FreezeRecordPort, FreezeRecordUnavailableError
 from trader.recommendation.domain.publication.freeze_identity import DisplayQuoteCodes

@@ -25,8 +25,8 @@ from trader.training.domain.evaluation.historical import (
     OptimisticFinalUpperBound,
     ResearchSelectionPool,
 )
-from trader.training.domain.evaluation.specification import HISTORICAL_RESEARCH_SPEC, ScoringResearchSpec
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.specification import HISTORICAL_RESEARCH_SPEC, ScoringResearchSpec
 
 
 @dataclass(frozen=True)

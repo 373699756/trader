@@ -14,7 +14,11 @@ from trader.download.domain.history_control import (
     HistorySyncState,
     HistoryUniverseIdentity,
 )
-from trader.download.domain.prepared_reference import HistoryReferenceBinding, PreparedReference, RecordedHistoryPopulations
+from trader.download.domain.prepared_reference import (
+    HistoryReferenceBinding,
+    PreparedReference,
+    RecordedHistoryPopulations,
+)
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, DecodeTime, EncodeDate, EncodeHash, EncodeTime
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSchema

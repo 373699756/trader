@@ -4,8 +4,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.infra.sqlite_connection import SQLiteSession

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import threading
 import logging
 import os
 import subprocess
 import sys
+import threading
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +24,10 @@ from trader.infra.shutdown import (
     ShutdownSignalController,
     ShutdownStep,
 )
-from trader.recommendation.application.runtime.resource_orchestration import ApplicationResources, StopApplicationResources
+from trader.recommendation.application.runtime.resource_orchestration import (
+    ApplicationResources,
+    StopApplicationResources,
+)
 from trader.recommendation.infra.runtime.profiled_application import ProfiledApplicationSystem
 
 

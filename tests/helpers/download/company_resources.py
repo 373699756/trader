@@ -2,45 +2,56 @@
 
 from __future__ import annotations
 
-from trader.download.domain.company_field_results import CompanyFieldConclusion
-from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TypedDict
 
 from tests.helpers.download.configuration import CompanyEventPolicyFixture, CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_evidence import (
-    CompanyDocumentLimits, CompanyDocumentPolicies, CompanyListing, CompanySyncConfiguration,
+    CompanyDocument,
+    CompanyDocumentLimits,
+    CompanyDocumentPolicies,
+    CompanyEvidenceInput,
+    CompanyFinancial,
+    CompanyListing,
+    CompanyRatio,
+    CompanySyncConfiguration,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
 )
+from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts
+from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
 from trader.download.infra.company_document_files import CompanyDocumentFiles
+from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
 from trader.download.infra.company_document_ocr import CompanyOcrEngine
 from trader.download.infra.company_document_parser import CompanyTextCapability
-from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES, EncodeCompanyTime
-from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
-from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
-from trader.download.infra.company_sync_preparation import PrepareCompanyIssuerInputs
-from trader.download.infra.company_field_recovery import RegisterCompanyMaterialDependencies, RestoreCompanyMaterialDependencies
-from trader.infra.sqlite_connection import SQLiteTransaction
-from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts
-from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput, CompanyFinancial, CompanyRatio, StructuredCompanyQuery, StructuredCompanyPage
-from trader.infra.sqlite_connection import SQLiteSession
-from datetime import timedelta
-from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
+from trader.download.infra.company_facts_index import (
+    CompanyInputReceipt,
+    ReadCompanyPublicationIdentity,
+    SQLiteCompanyFactsIndex,
+)
+from trader.download.infra.company_facts_protocol import EVIDENCE_SOURCES, DecodeCompanyLabel, EncodeCompanyTime
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_field_recovery import (
+    RegisterCompanyMaterialDependencies,
+    RestoreCompanyMaterialDependencies,
+)
 from trader.download.infra.company_http import CompanyRequestPacer
+from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_structured_source import EastmoneyCompanySource
+from trader.download.infra.company_sync_preparation import PrepareCompanyIssuerInputs
 from trader.infra.http_contracts import HttpTransport
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 

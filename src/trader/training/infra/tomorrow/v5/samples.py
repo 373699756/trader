@@ -4,7 +4,11 @@ from collections import deque
 from datetime import date
 
 from trader.download.domain.history_revision import HistoryTrainingRow
-from trader.recommendation.domain.market.v5.features import CalculatePriceVolumeSequence, ModelPriceVolumeSequence, PriceVolumePoint
+from trader.recommendation.domain.market.v5.features import (
+    CalculatePriceVolumeSequence,
+    ModelPriceVolumeSequence,
+    PriceVolumePoint,
+)
 from trader.training.infra.price_volume import ProjectSequencePoint
 
 

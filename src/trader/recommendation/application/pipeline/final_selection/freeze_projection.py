@@ -6,8 +6,8 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import time as wall_time
 from datetime import datetime
+from datetime import time as wall_time
 from types import MappingProxyType
 
 from trader.recommendation.application.pipeline.downside_action.downside_protection import (
@@ -26,12 +26,11 @@ from trader.recommendation.application.pipeline.final_selection.scored_stage_cha
     CompleteReviewStages,
     FixScoredSeats,
     ReasonAggregates,
+    ScoredReviewStages,
     ScoredStageChain,
     ScoredStageContext,
-    ScoredReviewStages,
 )
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
-from trader.recommendation.application.pipeline.quality_check.snapshot_counts import SnapshotQualityCounts
 from trader.recommendation.application.pipeline.quality_check.input_quality_service import (
     AssessScoredInputQuality,
     PrepareNativeQualityBatch,
@@ -39,6 +38,7 @@ from trader.recommendation.application.pipeline.quality_check.input_quality_serv
     ScoredInputQuality,
     ScoredInputQualityOptions,
 )
+from trader.recommendation.application.pipeline.quality_check.snapshot_counts import SnapshotQualityCounts
 from trader.recommendation.application.pipeline.risk_review.deepseek_evidence_gate import (
     BuildScoredFreezePolicy,
     NormalizeScoredReviewTimes,
@@ -47,9 +47,9 @@ from trader.recommendation.application.pipeline.stage_output import MeasuredOutp
 from trader.recommendation.application.ports.loaded_profile import (
     ModelDiagnostics,
     ModelScoreBatch,
-    TomorrowProbability,
     ModelScoringContext,
     ModelScoringPort,
+    TomorrowProbability,
 )
 from trader.recommendation.application.ports.scoring import ScoredNativeInput
 from trader.recommendation.domain.candidate.filters import ApplyFilters, DefaultFilterRules
@@ -90,20 +90,20 @@ from trader.recommendation.domain.risk.scored_fusion import (
     ValidateScoredFreezeReviews,
 )
 from trader.recommendation.domain.scoring.profile_identity import (
-    D25ScoreScale,
     MODEL_SELECTION_SCORE_SCALES,
-    TomorrowScoreScale,
     WEIGHTED_EVIDENCE_SCORE_SCALE,
+    D25ScoreScale,
+    TomorrowScoreScale,
 )
 from trader.recommendation.domain.selection.scored_selection import (
     ApplySelectionRisks,
     DirectedCandidateQualifications,
     FilteredCandidateInputs,
+    LocalRiskPolicy,
     PreselectionReplayFeature,
     QualifiedPopulationFeatures,
-    ValidatePopulationQualifications,
-    LocalRiskPolicy,
     ScoredCandidateStageCounts,
+    ValidatePopulationQualifications,
 )
 
 

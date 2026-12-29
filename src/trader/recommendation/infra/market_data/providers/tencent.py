@@ -16,7 +16,6 @@ from typing_extensions import NotRequired, Unpack
 
 from trader.download.infra.tencent_daily import FetchTencentDailyRows, TencentDailyQuery, TencentDailyRow
 from trader.infra.http_contracts import HttpConnectionError, HttpError, HttpStatusError, HttpTimeout, HttpTransport
-from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
 from trader.infra.workers import (
     BoundedExecutor,
     InjectedExecutor,
@@ -24,7 +23,9 @@ from trader.infra.workers import (
     WorkerResourceRejectedError,
 )
 from trader.recommendation.domain.market.eligibility import HasStOrDelistingName
+from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.outcomes.models import OutcomeBar
 from trader.recommendation.infra.market_data.outcome_history import PairOutcomeHistory
 from trader.recommendation.infra.normalization.quote import (
     BuildMarketQuote,
@@ -33,7 +34,6 @@ from trader.recommendation.infra.normalization.quote import (
     ParseVolume,
     ToFloat,
 )
-from trader.recommendation.domain.outcomes.models import OutcomeBar
 
 SessionFactory = Callable[[], HttpTransport]
 _SHANGHAI = ZoneInfo("Asia/Shanghai")

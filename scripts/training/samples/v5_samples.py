@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import json
 import time
@@ -18,18 +14,20 @@ from pathlib import Path
 
 import numpy as np
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from trader.infra.disk_probe import DiskProbe
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.sqlite_codec import DecodeDate
 from trader.infra.sqlite_connection import HasSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
-from trader.infra.disk_probe import DiskProbe
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.training.application.resources import TrainingSampleSettings
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
-from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 from trader.training.infra.sample_schema import D25_HIT_COLUMN, TrainingSampleSchema
 from trader.training.infra.sample_sequences import SampleSequenceLayout
-from trader.training.application.resources import TrainingSampleSettings
+from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
 
 V5_SAMPLE_LAYOUT = SampleSequenceLayout(len(V5_D25_HEAD.feature_manifest.names) - len(SEQUENCE_FEATURE_IDS), 60, 6)
 

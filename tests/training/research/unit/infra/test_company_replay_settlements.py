@@ -25,7 +25,11 @@ from trader.infra.sqlite_codec import EncodeTime
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.application.ports.outcomes import OutcomeCalendarConflictError
 from trader.recommendation.domain.outcomes.models import (
-    D25CloseEvidence, D25RecommendationOutcome, OutcomeTarget, TomorrowCloseEvidence, TomorrowRecommendationOutcome,
+    D25CloseEvidence,
+    D25RecommendationOutcome,
+    OutcomeTarget,
+    TomorrowCloseEvidence,
+    TomorrowRecommendationOutcome,
 )
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy

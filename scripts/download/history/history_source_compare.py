@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import platform
 import tempfile
@@ -18,21 +14,22 @@ from datetime import time as daytime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.bootstrap import OpenExternalHttp
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
+from trader.bootstrap import ExecuteHistorySync, OpenExternalHttp
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockSourceVersions,
 )
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier, BaoStockRequestPolicy
 from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_reference_index import ReadBoundHistoryReference
 from trader.download.infra.history_supplier_router import FetchTencentHistoryWindow
-from trader.bootstrap import ExecuteHistorySync
 from trader.download.infra.history_sync_io import HistorySyncResources
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.tencent_qfq_supplier import (
@@ -41,10 +38,9 @@ from trader.download.infra.tencent_qfq_supplier import (
     TencentQfqSupplier,
     TencentSessionPool,
 )
-from trader.infra.settings.data_paths import DataPaths
 from trader.infra.disk_probe import DiskProbe
-
-from scripts.core.reporting import EmitReport
+from trader.infra.settings.data_paths import DataPaths
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 @dataclass

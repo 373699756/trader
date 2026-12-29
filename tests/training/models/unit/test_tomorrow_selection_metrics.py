@@ -1,8 +1,8 @@
 """In-memory checks for local, calibrated and downside-adjusted Tomorrow rankings."""
 
+import json
 from dataclasses import replace
 from datetime import date
-import json
 
 import pytest
 
@@ -15,7 +15,11 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.domain.evaluation.study_selection import (
-    EvaluateStudyDay, RankStudySignals, StudyForecast, StudyRealization, StudySignal,
+    EvaluateStudyDay,
+    RankStudySignals,
+    StudyForecast,
+    StudyRealization,
+    StudySignal,
 )
 
 _DAY = date(2025, 3, 27)

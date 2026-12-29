@@ -7,8 +7,8 @@ from datetime import date, timedelta
 import pytest
 
 from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqSupplier
 from trader.infra.http_contracts import HttpTimeout
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import sqlite3
 import stat
 from collections.abc import Iterator
@@ -24,6 +22,7 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.domain.training_due import TrainingDueReason, TrainingDueState
 from trader.training.domain.training_reminder import (
     TrainingMaintenanceState,

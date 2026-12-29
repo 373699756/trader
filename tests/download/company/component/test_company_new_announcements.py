@@ -7,29 +7,29 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers.download.company.announcement_material import (
-    CommitAnnouncement,
     DISCLOSURE_DETAIL,
     ISSUER_INVESTIGATION,
     OPTION_UNLOCK_NOTICE,
     OPTION_UNLOCK_TITLE,
     REPURCHASE_PLAN,
     REPURCHASE_PROGRESS,
+    CommitAnnouncement,
     RunAnnouncementRound,
 )
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
-from trader.download.domain.company_evidence import CompanyRatio, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_events import CompanyDataState, CompanyEventStatus, CompanyRiskType
+from trader.download.domain.company_evidence import CompanyRatio, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_sync import CompanySyncBudget
 from trader.download.infra.company_announcement_preparation import ReadCompanyAnnouncementCoverage
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_evidence_adoption import ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_facts_index import CompanyInputReceipt
-from trader.download.infra.company_normalized_index import ReadCompanyNormalizationBaseline
-from trader.download.infra.company_evidence_adoption import ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_facts_protocol import RequireCompanyTime
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_normalized_index import ReadCompanyNormalizationBaseline
 from trader.infra.sqlite_connection import SQLiteSession
 from trader.recommendation.domain.scoring.company import IsCompanyRiskEffective
 

@@ -9,7 +9,6 @@ import pytest
 from trader.download.domain.company_annual_report import ExtractCompanyAnnualReportRevenue
 from trader.download.domain.company_evidence import CompanyDocument, Disclosure
 
-
 _AT = datetime(2026, 4, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 _BODY = (
     "证券代码：003008\n许昌开普检测研究院股份有限公司2025年年度报告摘要\n"

@@ -10,16 +10,20 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.update_qfq import UpdateQfqWindows
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_repair import PriceIssue
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration, PriceReviewRequestBudgetPort
+from trader.download.domain.price_review import (
+    PriceReviewBudgetExhausted,
+    PriceReviewConfiguration,
+    PriceReviewRequestBudgetPort,
+)
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.domain.qfq_planning import QfqNonTradingFact
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.infra.sqlite_codec import EncodeDate

@@ -11,8 +11,11 @@ from statistics import fmean
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
 from trader.training.domain.evaluation.paired_statistics import (
-    FixedFamilyHolm, PairedMovingBlockStatistics, PreregisteredBootstrapPlan,
-    PreregisteredBootstrapResult, PreregisteredHolmFreeze,
+    FixedFamilyHolm,
+    PairedMovingBlockStatistics,
+    PreregisteredBootstrapPlan,
+    PreregisteredBootstrapResult,
+    PreregisteredHolmFreeze,
 )
 from trader.training.domain.evaluation.study_selection import SelectionDay
 

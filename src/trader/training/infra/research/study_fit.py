@@ -14,16 +14,31 @@ from numpy.typing import NDArray
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.research_commands import KronosEvidence
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
-from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.history_qualification import HistoryDayQualification
-from trader.training.domain.evaluation.study_local import ConstrainedLocalWeights, LocalStudyRanks, LocalWeights, MeasureLocalSpread
+from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses
-from trader.training.domain.evaluation.study_run import (
-    CalibrationReceipt, StudyIndustryFit, StudyInputCoverage, StudyRun, StudyTimings,
+from trader.training.domain.evaluation.study_local import (
+    ConstrainedLocalWeights,
+    LocalStudyRanks,
+    LocalWeights,
+    MeasureLocalSpread,
 )
-from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySequenceOffsets, StudySplit, StudyWorkspaceBytes
+from trader.training.domain.evaluation.study_run import (
+    CalibrationReceipt,
+    StudyIndustryFit,
+    StudyInputCoverage,
+    StudyRun,
+    StudyTimings,
+)
+from trader.training.domain.evaluation.study_schedule import (
+    StudyCandidate,
+    StudySequenceOffsets,
+    StudySplit,
+    StudyWorkspaceBytes,
+)
 from trader.training.domain.evaluation.study_selection import (
     CompanyExclusions,
     MeasureCompanyExclusions,
@@ -33,18 +48,30 @@ from trader.training.domain.evaluation.study_selection import (
 )
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import (
-    DAILY_LOGISTIC_ALGORITHMS, MARKET_RECENCY_ALGORITHMS, SEQUENCE_WIDTH, FrozenKronosMini, IndustryFitCollector,
-    StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix, StudySequenceWindows, UsesStudyIndustryModels,
+    DAILY_LOGISTIC_ALGORITHMS,
+    MARKET_RECENCY_ALGORITHMS,
+    SEQUENCE_WIDTH,
+    FrozenKronosMini,
+    IndustryFitCollector,
+    StudyAlgorithms,
+    StudyAlgorithmUnavailableError,
+    StudyMatrix,
+    StudySequenceWindows,
+    UsesStudyIndustryModels,
 )
-from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import (
-    BuildStudyPopulation, BuildV5RankingRows, CompareD25HistoryWindows, StudyFitLookback, StudyPopulation,
-    StudyRankCache, StudySequenceCache,
+    BuildStudyPopulation,
+    BuildV5RankingRows,
+    CompareD25HistoryWindows,
+    StudyFitLookback,
+    StudyPopulation,
+    StudyRankCache,
+    StudySequenceCache,
 )
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_kronos import LocalKronosMini
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.infra.research.study_scoring import FitStudyScores
 
 
 class StudyFitterPort(Protocol):

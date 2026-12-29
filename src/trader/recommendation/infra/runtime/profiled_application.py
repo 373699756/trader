@@ -7,7 +7,11 @@ from typing import Generic, Protocol, TypeVar
 
 from trader.infra.settings import RuntimeSettings
 from trader.infra.shutdown import (
-    CollectShutdownFailures, ShutdownDeadline, ShutdownIncompleteError, ShutdownReport, ShutdownStep,
+    CollectShutdownFailures,
+    ShutdownDeadline,
+    ShutdownIncompleteError,
+    ShutdownReport,
+    ShutdownStep,
 )
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 

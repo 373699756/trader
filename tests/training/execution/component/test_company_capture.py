@@ -15,7 +15,12 @@ import pytest
 
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.company_replay import (
-    REPLAY_CLOSE, REPLAY_CODES, REPLAY_DATES, REPLAY_LISTED, CompanyReplayPublications, CompanyReplayReferences,
+    REPLAY_CLOSE,
+    REPLAY_CODES,
+    REPLAY_DATES,
+    REPLAY_LISTED,
+    CompanyReplayPublications,
+    CompanyReplayReferences,
 )
 from tests.helpers.training.company_replay_models import PublishReplayModels
 from trader import bootstrap

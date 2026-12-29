@@ -23,10 +23,10 @@ from scripts.core.paths import PROJECT_ROOT
     ),
 )
 def test_native_help_uses_tool_output_without_json_parsing_or_business_dispatch(identity, arguments, monkeypatch, capsys) -> None:
+    from scripts.core import execution
     from scripts.core.catalog import SelectionArguments
     from scripts.core.cli import Main
     from scripts.core.contracts import DiagnosticResult
-    from scripts.core import execution
 
     execute = Mock(return_value=DiagnosticResult(identity, 0, 0.0, {"summary": {"tool_output": "usage: fixture\n"}}, None))
     dispatch = Mock(side_effect=AssertionError("business dispatch started"))

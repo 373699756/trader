@@ -14,7 +14,12 @@ from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_sync import RunCompanySyncRound
 from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, Disclosure
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncPhaseState, CompanySyncStepResult
+from trader.download.domain.company_sync import (
+    CompanySyncBudget,
+    CompanySyncFamily,
+    CompanySyncPhaseState,
+    CompanySyncStepResult,
+)
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer

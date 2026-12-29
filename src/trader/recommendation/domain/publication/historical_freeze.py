@@ -5,8 +5,8 @@ from datetime import date, datetime
 
 from trader.recommendation.domain.publication.freeze_identity import FreezeItem, FreezeStage, SelectionDiagnostics
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.model_use import ModelUse
+from trader.recommendation.domain.publication.models import Strategy
 
 
 @dataclass(frozen=True)

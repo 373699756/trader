@@ -6,12 +6,12 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers.download.company.field_material import (
-    MATERIAL_TIME,
     MATERIAL_TEXT,
+    MATERIAL_TIME,
     BuildMaterialIndex,
     PublishFieldMaterial,
-    RegisterFieldMaterial,
     ReadFieldDependencies,
+    RegisterFieldMaterial,
 )
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
 from tests.helpers.download.configuration import CompanyEventPolicyFixture

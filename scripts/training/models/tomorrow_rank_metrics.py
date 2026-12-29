@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass, replace
 from datetime import date
 from itertools import groupby
-import json
 from math import fsum, isfinite
 from statistics import fmean
 
@@ -18,7 +18,7 @@ from trader.training.domain.evaluation.baseline import ReturnNdcgAtSix
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
-from trader.training.domain.evaluation.study_inference import EvaluateStudyFamily, MINIMUM_REGIME_DAYS
+from trader.training.domain.evaluation.study_inference import MINIMUM_REGIME_DAYS, EvaluateStudyFamily
 from trader.training.domain.evaluation.study_metrics import MeasureCandidate
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit

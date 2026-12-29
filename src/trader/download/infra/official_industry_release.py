@@ -9,7 +9,6 @@ from datetime import date, timedelta
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-
 _ROOT_URL = "https://www.capco.org.cn"
 _RELEASE_PATH = "zsxfb/hyfl/hyfljg"
 _MAX_HTML_BYTES = 2 * 1024 * 1024

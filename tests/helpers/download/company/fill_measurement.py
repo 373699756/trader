@@ -9,12 +9,12 @@ pending counts separately from the scope-dependent publication identities.
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import timedelta
 import hashlib
-from pathlib import Path
 import shutil
 import time
+from dataclasses import replace
+from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -24,7 +24,12 @@ from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
 from trader.download.domain.company_events import CompanyDataState
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, DisclosurePage, DisclosurePartition, EvidenceMarket
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies,
+    DisclosurePage,
+    DisclosurePartition,
+    EvidenceMarket,
+)
 from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhaseState, CompanySyncStepResult
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
@@ -35,7 +40,6 @@ from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
-
 
 _READ_ONLY = SQLiteConnectionOptions(read_only=True, timeout_seconds=2)
 

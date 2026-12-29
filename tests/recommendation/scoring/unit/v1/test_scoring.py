@@ -1,16 +1,29 @@
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Sequence
+from concurrent.futures import CancelledError
 from dataclasses import replace
 from datetime import timedelta, timezone
 
 import pytest
 
 from tests.helpers.recommendation.configuration import SyntheticBoardCodes
+from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input, _verified_feature
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
-from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input, _verified_feature
 from trader.infra.serialization.canonical import ContentHash
+from trader.recommendation.application.d25.v1.scoring import V1ScoringService
+from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import (
+    BuildCandidatePlans,
+    CandidatePlanningContext,
+)
+from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
+    FilterFeatureCandidates,
+    ScoredSelectionIdentity,
+    ScoredSelectionOptions,
+)
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredHybrid,
     BuildScoredLocal,
@@ -18,7 +31,6 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     ScoredProjectionInputs,
 )
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
-from trader.recommendation.application.d25.v1.scoring import V1ScoringService
 from trader.recommendation.application.ports.loaded_profile import (
     HeadRuntime,
     LoadedScoringProfile,
@@ -29,21 +41,14 @@ from trader.recommendation.application.ports.loaded_profile import (
     ProfileEvidence,
 )
 from trader.recommendation.application.ports.scoring import D25NativeInput
+from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
+from trader.recommendation.domain.evidence.review import RiskFact
 from trader.recommendation.domain.market.models import Board, ModelIndustryReference
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import IsShadowFreeze, VisibleScoredSeats
-from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
+from trader.recommendation.domain.publication.models import RecommendationAction, ScoredDisposition, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
-
-import threading
-import time
-from concurrent.futures import CancelledError
-from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import BuildCandidatePlans, CandidatePlanningContext
-from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import FilterFeatureCandidates, ScoredSelectionIdentity, ScoredSelectionOptions
-from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
-from trader.recommendation.domain.evidence.review import RiskFact
-from trader.recommendation.domain.publication.models import ScoredDisposition
 
 
 class _Predictor:

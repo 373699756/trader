@@ -7,12 +7,11 @@ mocked durability, but does not repeat per-stock network/checkpoint orchestratio
 
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
 from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.domain.history_control import (

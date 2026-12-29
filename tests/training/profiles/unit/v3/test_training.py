@@ -1,10 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
@@ -13,29 +8,34 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.synthetic_history import BuildTrainingHistory
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.download.infra.history_control_index import HistoryMaintenanceAlreadyRunningError
 from trader.download.infra.history_partition_repack import HistoryPartitionRepackFenceError
+from trader.download.infra.price_columns import PublishedTrainingFields
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT, ResidualizeExposure
-from trader.training.application.training_progress import TrainingProgress
-from trader.download.infra.price_columns import PublishedTrainingFields
-from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
+from trader.training.application.training_progress import TrainingProgress
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment
+from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from trader.training.domain.d25_assessment import D25ProbabilityAssessment
-from trader.training.infra.engine import InspectSelectedProfile, ProfileTrainingRequest, RunProfileTraining
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
-from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.engine import InspectSelectedProfile, ProfileTrainingRequest, RunProfileTraining
+from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
+from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.sample_builder import (
-    _PendingSample, _finalize_sample_day, ResidualizeSampleDay,
+    ResidualizeSampleDay,
+    _finalize_sample_day,
+    _PendingSample,
 )
 from trader.training.infra.training_settings import LoadD25TrainingSettings
-from tests.helpers.training.synthetic_history import BuildTrainingHistory
 
 PROJECT_ROOT = Path(__file__).resolve().parents[5]
 _INPUT_INDUSTRY = CurrentIndustrySnapshotFixture(tuple(f"60000{number}" for number in range(6)))

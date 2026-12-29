@@ -6,9 +6,8 @@ from typing import Literal
 
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.domain.training_due import TrainingDueState
 from trader.training.domain.model_quality import ModelQuality
-
+from trader.training.domain.training_due import TrainingDueState
 
 D25_PROBABILITY_TARGET_MISMATCH = "d25_probability_target_mismatch"
 

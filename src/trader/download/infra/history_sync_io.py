@@ -6,7 +6,7 @@ import logging
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from functools import partial
@@ -15,29 +15,50 @@ from pathlib import Path
 from uuid import uuid4
 
 from trader.download.application.history_ports import (
-    HistoryCurrentReviewPort, HistoryPriceBatchPort, HistoryRepairTiming, HistoryReviewBusyError, HistoryReviewPreparation,
-    HistorySyncAlreadyRunningError, HistorySyncFailureReport, HistorySyncIoError,
+    HistoryCurrentReviewPort,
+    HistoryPriceBatchPort,
+    HistoryRepairTiming,
+    HistoryReviewBusyError,
+    HistoryReviewPreparation,
+    HistorySyncAlreadyRunningError,
+    HistorySyncFailureReport,
+    HistorySyncIoError,
 )
 from trader.download.application.history_progress import PublishHistoryProgress
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistoryDiskRequirement, HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_download import HistoryBatchInput, HistoryDownloadBatch, HistoryPublication
-from trader.download.domain.history_maintenance import HistoryMaintenanceStatus, HistoryPriceGapReason, HistoryPriceGapSummary
+from trader.download.domain.history_maintenance import (
+    HistoryMaintenanceStatus,
+    HistoryPriceGapReason,
+    HistoryPriceGapSummary,
+)
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
-from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncConfiguration, HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplierPort
-from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted
+from trader.download.domain.history_sync import (
+    HistorySupplierContext,
+    HistorySyncConfiguration,
+    HistorySyncProgress,
+    HistorySyncProgressPort,
+    HistoryTwoStageSupplierPort,
+)
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewBudgetPort
 from trader.download.domain.published_history import PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_control_index import (
-    HistoryControlError, HistoryControlIndex, HistoryMaintenanceAlreadyRunningError,
-    HistoryMaintenanceLock, InspectHistoryDisk,
+    HistoryControlError,
+    HistoryControlIndex,
+    HistoryMaintenanceAlreadyRunningError,
+    HistoryMaintenanceLock,
+    InspectHistoryDisk,
 )
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_download_flow import (
-    DownloadFailure, HistoryDownloadFlow, HistoryDownloadResources, HistoryInferredReviewResult, HistoryWriterDrainError,
+    DownloadFailure,
+    HistoryDownloadFlow,
+    HistoryDownloadResources,
+    HistoryInferredReviewResult,
+    HistoryWriterDrainError,
 )
-from trader.infra.shutdown import ShutdownBudget
-from trader.infra.future_cleanup import CloseAfterFutures
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_inferred_review import HistoryInferredReviewIndex, IsHistoryReviewBusy
 from trader.download.infra.history_partition_repack import FinalizedHistoryRepackEvidence
@@ -50,6 +71,8 @@ from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.download.infra.history_sync_failure import HistoryFailureCode, HistoryFailureDetail, HistorySyncFailureError
 from trader.download.infra.history_write_tuning import ChooseHistoryWriteTuning, HistoryWriteTuning
 from trader.infra.disk_types import DiskKind
+from trader.infra.future_cleanup import CloseAfterFutures
+from trader.infra.shutdown import ShutdownBudget
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError, VerifySQLiteFile
 from trader.infra.sqlite_verification_cache import SQLiteVerificationCache

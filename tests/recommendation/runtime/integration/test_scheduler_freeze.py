@@ -26,7 +26,7 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
 from trader.recommendation.application.ports.runtime import CycleRequest, FreezeUnavailableError
 from trader.recommendation.application.runtime.cadence import PipelineTask, ScheduledPipelineTask
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
-from trader.recommendation.application.runtime.schedule import MarketPhase, SHANGHAI, SchedulePoint
+from trader.recommendation.application.runtime.schedule import SHANGHAI, MarketPhase, SchedulePoint
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, ScoredFreeze
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy

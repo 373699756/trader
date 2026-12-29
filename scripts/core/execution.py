@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from scripts.core.contracts import CommandPreparationError, DiagnosticCommand, DiagnosticResult, Runner
 from scripts.core.process import DiagnosticOutputLimitError, RunBoundedCommand
-from scripts.core.projections import NormalizeActionResult, ProjectNormalizedResults, ResultStatus
 from scripts.core.projection_values import ProjectMapping
+from scripts.core.projections import NormalizeActionResult, ProjectNormalizedResults, ResultStatus
 
 
 def ExecuteCommand(command: DiagnosticCommand) -> DiagnosticResult:

@@ -2,25 +2,11 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import re
-import sqlite3
 import signal
+import sqlite3
 from pathlib import Path
-
-from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
-from trader.download.infra.download_failure_diagnostics import ReadDownloadFailures
-from trader.download.infra.download_settings import LoadDownloadFailureConfiguration
-from trader.infra.sqlite_codec import DecodeDate
-from trader.infra.sqlite_publication import SqlitePublicationError
-from trader.infra.sqlite_connection import (
-    CheckSQLiteIntegrity,
-    SQLiteConnectionOptions,
-    SQLiteSession,
-    SQLiteTransaction,
-)
 
 from scripts.core.reporting import EmitReport
 from scripts.download.history.history_publication_audit import (
@@ -29,8 +15,24 @@ from scripts.download.history.history_publication_audit import (
     PriceAuditPlan,
     PriceAuditUnit,
 )
-from scripts.download.history.price_audit_sources import CapturePriceAuditSources, PriceAuditBudget, PriceAuditInterruptedError
+from scripts.download.history.price_audit_sources import (
+    CapturePriceAuditSources,
+    PriceAuditBudget,
+    PriceAuditInterruptedError,
+)
+from trader.download.infra.download_failure_diagnostics import ReadDownloadFailures
+from trader.download.infra.download_settings import LoadDownloadFailureConfiguration
+from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_codec import DecodeDate
+from trader.infra.sqlite_connection import (
+    CheckSQLiteIntegrity,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
+)
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import SqlitePublicationError
 
 
 def AuditQfqDatabase(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:

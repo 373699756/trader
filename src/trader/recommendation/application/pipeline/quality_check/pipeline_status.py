@@ -6,7 +6,10 @@ import math
 from collections import Counter
 from dataclasses import replace
 
-from trader.recommendation.application.pipeline.final_selection.freeze_projection import ScoredLocalProjection, ScoredReviewDraft
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
+    ScoredLocalProjection,
+    ScoredReviewDraft,
+)
 from trader.recommendation.application.pipeline.final_selection.scored_stage_chain import ScoredStageChain
 from trader.recommendation.application.pipeline.quality_check.input_quality_service import ScoredInputQuality
 from trader.recommendation.application.pipeline.stage_output import StageOutput

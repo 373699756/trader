@@ -8,9 +8,9 @@ from math import isfinite
 from pathlib import Path
 
 from trader.infra.cache_contracts import CachePolicy
+from trader.infra.disk_types import DiskKind, DiskMedium
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.disk_types import DiskKind, DiskMedium
 
 
 @dataclass(frozen=True)

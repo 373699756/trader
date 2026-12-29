@@ -7,8 +7,8 @@ from datetime import datetime
 
 import pytest
 
-from tests.helpers.download.history.qfq_windows import DatabaseFingerprints, QfqUpdater, SHANGHAI, Supplier
-from tests.helpers.download.qfq import DAYS, PublishWindows, QFQ_CONFIGURATION, QfqWindowFixture
+from tests.helpers.download.history.qfq_windows import SHANGHAI, DatabaseFingerprints, QfqUpdater, Supplier
+from tests.helpers.download.qfq import DAYS, QFQ_CONFIGURATION, PublishWindows, QfqWindowFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.update_qfq import QfqPairPublicationError, QfqWriterDrainError, UpdateQfqWindows
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache

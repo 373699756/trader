@@ -1,31 +1,35 @@
-from datetime import date, timedelta
 import json
-
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers.download.history.baostock_gateway import (
+    BaoStockLoginSdk,
+    BaoStockResult,
+    BaoStockSdk,
+    SparseRangeSdk,
+)
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockDailySpec
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryCell, PublishedHistoryWindow
-
-from trader.download.infra.baostock_gateway import BaoStockRowGateway, ParseBaoStockDailySide, QfqSourceWindows, ReadBaoStockResultRows
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.infra.baostock_gateway import (
+    BaoStockRowGateway,
+    ParseBaoStockDailySide,
+    QfqSourceWindows,
+    ReadBaoStockResultRows,
+)
+from trader.download.infra.baostock_session import LoginBaostock, RateLimitedBaoStockSdk
 from trader.download.infra.tencent_daily import DecodeTencentDailyRows, TencentDailyQuery
 from trader.download.infra.tencent_qfq_supplier import _parse_side
 from trader.recommendation.domain.market.history_metrics import BuildHistoryContext
 from trader.recommendation.domain.outcomes.models import OutcomeTradingStatus
-from trader.recommendation.domain.scoring.scoring_calculations import BuildScoringDistributions, NormalizeScoringFeatures
+from trader.recommendation.domain.scoring.scoring_calculations import (
+    BuildScoringDistributions,
+    NormalizeScoringFeatures,
+)
 from trader.recommendation.infra.market_data.aligned_history_bars import BuildAlignedHistoryBars
 from trader.recommendation.infra.market_data.published_history_bars import OutcomeBars
-
-from trader.download.infra.baostock_session import LoginBaostock, RateLimitedBaoStockSdk
-
-from tests.helpers.download.history.baostock_gateway import (
-    SparseRangeSdk,
-    BaoStockLoginSdk,
-    BaoStockResult,
-    BaoStockSdk,
-)
 
 
 def test_sparse_sdk_range_projects_prices_and_facts_to_the_same_dates():

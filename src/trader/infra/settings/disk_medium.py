@@ -3,9 +3,9 @@
 import json
 from pathlib import Path
 
+from trader.infra.disk_types import DiskMedium
 from trader.infra.serialization.sealing import ReplaceFile
 from trader.infra.settings.parser import ConfigurationError, ReadJsonObject
-from trader.infra.disk_types import DiskMedium
 
 
 def ParseDiskMedium(raw: object) -> DiskMedium | None:

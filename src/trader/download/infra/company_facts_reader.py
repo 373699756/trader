@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_publication import VerifiedSQLitePublication, VerifySQLiteFile
-
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -12,37 +9,54 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import cast
 
-from trader.download.application.company_round_progress import CompanyEventFieldCoverage, CompanyFieldOutcomeCounts, CompanyFormalCoverage
+from trader.download.application.company_round_progress import (
+    CompanyEventFieldCoverage,
+    CompanyFieldOutcomeCounts,
+    CompanyFormalCoverage,
+)
 from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot, CompanyRiskReceipt
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, RepurchasePurpose
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_field_results import CompanyFieldName, CompanyFieldSnapshot
 from trader.download.domain.company_source_records import CompanyFinancialField, CompanyFinancialScoringObservation
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
+from trader.download.infra.company_evidence_adoption import (
+    COMPANY_FINANCIAL_ADOPTION,
+    COMPANY_RISK_ADOPTION,
+    ProjectCompanyEvidenceAdoptions,
+)
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
+from trader.download.infra.company_facts_protocol import (
+    DATA_STATES,
+    EVIDENCE_SOURCES,
+    REPURCHASE_PURPOSES,
+    REVIEW_REASONS,
+    REVIEW_SCOPES,
+    CompanyExtractionHash,
+    CompanyIdentifier,
+    CompanyInteger,
+    EncodeCompanyDate,
+    EncodeCompanyTime,
+    RequireCompanyTime,
+)
+from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
 from trader.download.infra.company_financial_observations import (
     CountCompanyFinancialScoringObservations,
     ReadCompanyFinancialScoringSelection,
 )
-from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_evidence_adoption import (
-    COMPANY_FINANCIAL_ADOPTION, COMPANY_RISK_ADOPTION, ProjectCompanyEvidenceAdoptions,
-)
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_protocol import (
-    DATA_STATES, EVIDENCE_SOURCES, REPURCHASE_PURPOSES, REVIEW_REASONS, REVIEW_SCOPES,
-    CompanyExtractionHash, CompanyIdentifier, CompanyInteger, EncodeCompanyDate, EncodeCompanyTime, RequireCompanyTime,
-)
-from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
-from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.sqlite_connection import (
-    SQLiteConnection,
     EnsureSQLiteSchema,
+    SQLiteConnection,
     SQLiteConnectionOptions,
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import VerifiedSQLitePublication, VerifySQLiteFile
 
 _FINANCIAL_FIELDS: tuple[CompanyFinancialField, ...] = (
     "basic_eps", "book_value_per_share", "revenue_growth_pct", "net_profit_growth_pct",

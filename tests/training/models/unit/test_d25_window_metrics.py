@@ -7,7 +7,10 @@ from datetime import date
 import pytest
 
 from scripts.training.models.d25_window_metrics import (
-    WindowComparison, WindowIndustryChanges, WindowIndustrySeats, WindowSeatSummary,
+    WindowComparison,
+    WindowIndustryChanges,
+    WindowIndustrySeats,
+    WindowSeatSummary,
 )
 from scripts.training.models.d25_window_seats import WindowSeats
 from trader.recommendation.domain.market.models import Board

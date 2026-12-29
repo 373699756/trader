@@ -17,21 +17,14 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts.download.history.history_fallback import FallbackHistoryClient
+from tests.helpers.download.market_client import TushareClientFixture as TushareClient
+from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import tushare_records as tushare_records_module
-from tests.helpers.download.market_client import TushareClientFixture as TushareClient
 from trader.infra.cache import BoundedLruCache
-from trader.recommendation.domain.market.history_metrics import (
-    BuildHistoryContext,
-    DailyBar,
-    HistoryAdjustmentError,
-    HistoryContext,
-    PriceAdjustment,
-)
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.settings import ConfigurationError, LoadRuntimeSettings
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.workers import BoundedExecutor, InjectedExecutor
 from trader.recommendation.application.pipeline.static_market.static_market_cache import StaticMarketCache
 from trader.recommendation.application.pipeline.static_market.static_pipeline import StaticMarketPipeline
@@ -50,6 +43,13 @@ from trader.recommendation.application.runtime.source_lanes import (
 )
 from trader.recommendation.domain.market.eligibility import IssuerEligibilitySnapshot, IssuerEligibilityView
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.history_metrics import (
+    BuildHistoryContext,
+    DailyBar,
+    HistoryAdjustmentError,
+    HistoryContext,
+    PriceAdjustment,
+)
 from trader.recommendation.domain.market.models import Board, MarketQuote
 from trader.recommendation.domain.market.news import NewsSignalPolicy
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor, HistoryPriceBasis
@@ -68,12 +68,12 @@ from trader.recommendation.infra.market_data.market_task_runner import MarketTas
 from trader.recommendation.infra.market_data.providers.eastmoney import EastmoneyClient
 from trader.recommendation.infra.market_data.providers.sina import SinaClient
 from trader.recommendation.infra.market_data.providers.tencent import TencentClient
-from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
 from trader.recommendation.infra.market_data.published_history_cache import CompletedModelInput
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.market_data.vendor_routing import Route, VendorRoute, VendorSeverity
 from trader.recommendation.infra.normalization.columnar import NormalizedMarketChangeSet
 from trader.recommendation.infra.normalization.features import FeatureBuilder
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 NOW = datetime(2026, 7, 16, 2, 0, tzinfo=timezone.utc)
 _SHANGHAI = ZoneInfo("Asia/Shanghai")

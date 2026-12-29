@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from math import isfinite
 from pathlib import Path
-import re
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from trader.recommendation.domain.publication.models import Strategy
@@ -14,11 +14,11 @@ from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFIL
 
 if TYPE_CHECKING:
     from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-    from trader.training.application.daily_study import DailyStudyReport
-    from trader.training.application.daily_predictions import DailyPredictionReport
     from trader.training.application.capability_completion import CapabilityExecution
     from trader.training.application.company_replay import CompanyCaptureReport, CompanyReplayReport, SettlementAudit
     from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
+    from trader.training.application.daily_predictions import DailyPredictionReport
+    from trader.training.application.daily_study import DailyStudyReport
     from trader.training.application.research_baseline import ResearchBaseline
     from trader.training.application.selection_execution import SelectionResearchExecution
     from trader.training.application.terminal_holdout_execution import TerminalPreflightReport

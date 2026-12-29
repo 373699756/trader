@@ -1,13 +1,18 @@
+import gc
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import combinations
-import gc
-import weakref
 
 import pytest
 
-from trader.recommendation.application.runtime.cadence import CadencePlanner, CadencePolicy, PipelineTask, ScheduledPipelineTask
+from trader.recommendation.application.runtime.cadence import (
+    CadencePlanner,
+    CadencePolicy,
+    PipelineTask,
+    ScheduledPipelineTask,
+)
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
 from trader.recommendation.application.runtime.schedule import SHANGHAI, MarketPhase
 from trader.recommendation.application.runtime.trading_session import TradingSession
@@ -366,6 +371,7 @@ def test_status_keeps_timeout_and_cleanup_separate_and_read_does_not_expire_work
 
 def test_cancelled_round_waits_for_descendant_worker_and_counts_its_late_sql():
     from threading import Event
+
     from trader.infra.sqlite_connection import SQLiteSession
     from trader.infra.workers import BoundedExecutor, SubmitOrReject
 

@@ -6,8 +6,8 @@ import logging
 import sys
 from typing import TYPE_CHECKING
 
-from trader.infra.settings.data_paths import DataPaths
 from trader.infra.serialization.canonical import ContentHash
+from trader.infra.settings.data_paths import DataPaths
 from trader.recommendation.domain.publication.model_use import LoadedForecastModel
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.model_publication import ModelPublicationIdentity

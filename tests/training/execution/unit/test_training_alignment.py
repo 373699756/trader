@@ -1,31 +1,33 @@
 """Isolation and explicit invocation of the all-profile alignment probe."""
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from tests.helpers.training.scripts.benchmark_history import PrepareBenchmarkHistory, PublishBenchmarkIndustry
-
-from pathlib import Path
-from datetime import date, datetime, timezone
-from contextlib import nullcontext
-from threading import enumerate as enumerate_threads
-import sys
-import subprocess
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import time
-from types import SimpleNamespace
+from contextlib import nullcontext
 from dataclasses import replace
+from datetime import date, datetime, timezone
+from pathlib import Path
+from threading import enumerate as enumerate_threads
+from types import SimpleNamespace
 
 import pytest
 
+from scripts.core.catalog import SelectionArguments
 from scripts.training.jobs.history_inputs import PublishedInputSignature
 from scripts.training.jobs.training_alignment import _probe
-from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.scripts.benchmark_history import PrepareBenchmarkHistory, PublishBenchmarkIndustry
+from trader.infra.sqlite_connection import (
+    OpenSQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
+)
 
 
 @pytest.mark.parametrize(("reported_profile", "report_matches"), (("v1", True), ("v2", True), ("v1", False)))
@@ -115,9 +117,9 @@ def test_probe_rejects_unavailable_current_industry_before_creating_output(tmp_p
 def test_entry_selects_checkout_before_loading_its_sqlite_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inputs_only: bool, explicit_config: bool, benchmark_mode: str | None,
 ):
-    from scripts.training.jobs import training_alignment as module
     import trader.bootstrap as bootstrap
     import trader.infra.settings as settings
+    from scripts.training.jobs import training_alignment as module
 
     product = tmp_path / "product"
     policy_module = product / "src/trader/infra/sqlite_policy.py"
@@ -243,9 +245,9 @@ def test_history_copy_includes_committed_wal_and_references_without_source_write
     tmp_path, monkeypatch, source_changed
 ):
     from scripts.training.jobs.history_inputs import PrepareTrainingHistoryCopy
+    from trader import bootstrap
     from trader.infra.sqlite_publication import PublishSQLiteFile
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
-    from trader import bootstrap
 
     source = tmp_path / "source"
     history = source / "history"
@@ -311,10 +313,10 @@ def test_history_copy_includes_committed_wal_and_references_without_source_write
 @pytest.mark.parametrize("invalid", ("absolute", "escape", "copy_escape"))
 def test_history_copy_rejects_reference_binding_outside_the_copied_layout(tmp_path, monkeypatch, invalid):
     from scripts.training.jobs.history_inputs import PrepareTrainingHistoryCopy
+    from trader import bootstrap
     from trader.infra.sqlite_connection import SQLiteConnection
     from trader.infra.sqlite_publication import PublishSQLiteFile
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
-    from trader import bootstrap
 
     source = tmp_path / "source"
     history = source / "history"
@@ -367,13 +369,13 @@ def test_history_copy_rejects_reference_binding_outside_the_copied_layout(tmp_pa
 
 @pytest.mark.parametrize("receipt_state", ("valid", "missing", "corrupt"))
 def test_real_history_copy_preserves_readable_publication_and_rejects_invalid_source_receipts(tmp_path, monkeypatch, receipt_state):
+    from zoneinfo import ZoneInfo
+
     from scripts.training.jobs.history_inputs import PrepareTrainingHistoryCopy
-    from scripts.training.samples.training_read_comparison import PrepareTrainingHistory
-    from scripts.training.samples.training_read_comparison import TrainingRowsHash
+    from scripts.training.samples.training_read_comparison import PrepareTrainingHistory, TrainingRowsHash
+    from trader.bootstrap import ReadIndustrySnapshot
     from trader.infra.sqlite_publication import SqlitePublicationError
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
-    from trader.bootstrap import ReadIndustrySnapshot
-    from zoneinfo import ZoneInfo
 
     policy = SQLitePolicyFixture()
     history = PrepareTrainingHistory(tmp_path / "source", size=2, sessions=40, sqlite_policy=policy)
@@ -440,8 +442,8 @@ def test_training_resource_observer_keeps_unavailable_measurements_unknown(tmp_p
 @pytest.mark.parametrize("failure", (False, True))
 def test_published_training_source_rejects_writes_and_restores_all_hooks(tmp_path, monkeypatch, failure):
     from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
-    from trader.training.infra.history import history_training_due
     from trader.training.infra.d25.contracts import StandardD25Profile
+    from trader.training.infra.history import history_training_due
 
     source = tmp_path / "source/history"
     source.mkdir(parents=True)
@@ -645,9 +647,9 @@ def test_real_published_history_training_never_persists_due_observations(tmp_pat
 @pytest.mark.parametrize("interrupt_at", ("all_artifacts_reuse", "sample_reuse"))
 def test_alignment_keeps_completed_workload_checkpoints_after_later_interruption(tmp_path, monkeypatch, interrupt_at):
     from scripts.training.jobs import training_alignment
+    from trader import bootstrap
     from trader.infra import settings
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
-    from trader import bootstrap
 
     project = Path(__file__).resolve().parents[4]
     source = SimpleNamespace(snapshot=SimpleNamespace(snapshot_hash="a" * 64, training_input_hash="b" * 64,

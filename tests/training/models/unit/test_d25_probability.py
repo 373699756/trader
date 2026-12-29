@@ -24,33 +24,36 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
-from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
 from trader.training.infra.d25.calibration import (
-    AssessD25Probabilities, CalibrateD25Probability, CalibratedD25Probabilities, D25ProbabilityCalibrationError,
+    AssessD25Probabilities,
+    CalibrateD25Probability,
+    CalibratedD25Probabilities,
+    D25ProbabilityCalibrationError,
 )
+from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
 from trader.training.infra.d25.probability_model import (
     D25ProbabilityBinding,
     D25ProbabilityModelInvalidError,
     D25ProbabilityModelMissingError,
     LoadD25ScoringProfile,
-    ReadD25ProbabilityReceipt,
-    ReadD25Metadata,
     PublishD25Probability,
+    ReadD25Metadata,
+    ReadD25ProbabilityReceipt,
     RecoverD25ProbabilityModel,
 )
 from trader.training.infra.d25.training import (
     D25EventFitRequest,
     FitD25Probability,
 )
-from trader.training.infra.d25.v1.probability import FitV1D25Probability
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.d25.v1.model import D25LogisticModel
-from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.fitting_settings import LightGBMFittingParameters
+from trader.training.infra.d25.v1.probability import FitV1D25Probability
 from trader.training.infra.d25.v1.samples import LearnedRankCandidate, LearnedRankPendingDay, LearnedRankSampleIndex
 from trader.training.infra.d25.v1.training import RunV1Training
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 

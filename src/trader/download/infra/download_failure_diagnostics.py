@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.progress_format import CleanProgressText, ProgressDuration, ShortProgressText
-
 import logging
 import re
 import sqlite3
@@ -11,16 +9,24 @@ from collections.abc import Callable
 from datetime import datetime
 from uuid import uuid4
 
-from trader.download.domain.download_failure import (
-    DownloadFailureConfiguration, DownloadFailureContext, DownloadFailureObservation,
-    DownloadFailureRecord, DownloadValidationFailure,
-)
-from trader.download.domain.company_evidence import CompanyDocumentFailure
-from trader.download.infra.company_raw_files import CompanyRawCapacityError
-from trader.download.infra.history_sync_failure import HistoryFailureCauses, HistoryFailureDetail, HistoryRemoteFailureError
-from trader.infra.http_contracts import HttpCancelled, HttpStatusError
-from trader.infra.sqlite_connection import SQLiteConnection
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask
+from trader.download.domain.company_evidence import CompanyDocumentFailure
+from trader.download.domain.download_failure import (
+    DownloadFailureConfiguration,
+    DownloadFailureContext,
+    DownloadFailureObservation,
+    DownloadFailureRecord,
+    DownloadValidationFailure,
+)
+from trader.download.infra.company_raw_files import CompanyRawCapacityError
+from trader.download.infra.history_sync_failure import (
+    HistoryFailureCauses,
+    HistoryFailureDetail,
+    HistoryRemoteFailureError,
+)
+from trader.infra.http_contracts import HttpCancelled, HttpStatusError
+from trader.infra.progress_format import CleanProgressText, ProgressDuration, ShortProgressText
+from trader.infra.sqlite_connection import SQLiteConnection
 
 _LOGGER = logging.getLogger(__name__)
 _SAFE_CODE = re.compile(r"(?:tencent|qfq|supplier|history|http|company|disclosure|cninfo)_[a-z0-9_]{1,56}")

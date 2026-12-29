@@ -20,7 +20,9 @@ from trader.training.domain.evaluation.company_replay import (
     ReplaySignal,
 )
 from trader.training.infra.research.company_replay_outcomes import (
-    CompanyReplayPriceLedger, FallbackPredictions, RealCompanyReplayDay,
+    CompanyReplayPriceLedger,
+    FallbackPredictions,
+    RealCompanyReplayDay,
 )
 
 _TRADE = date(2026, 12, 18)

@@ -1,10 +1,12 @@
 """Execution benchmark admission uses frozen four-profile, three-workload evidence."""
 
 from __future__ import annotations
+
 import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
+
 from scripts.core.contracts import DiagnosticResult
 from scripts.training.jobs.training_performance import SAMPLE_PREPARATION_CONTROLLED_CAUSE
 from scripts.training.options import TrainingOptions

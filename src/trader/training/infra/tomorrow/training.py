@@ -22,28 +22,37 @@ from numpy.typing import NDArray
 
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.infra.history_snapshot_inspection import (
-    HistorySnapshotInspectionError, LoadPublishedHistorySnapshot, PublishedHistoryLoaderPort, PublishedHistorySnapshot,
+    HistorySnapshotInspectionError,
+    LoadPublishedHistorySnapshot,
+    PublishedHistoryLoaderPort,
+    PublishedHistorySnapshot,
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, HistorySnapshotReadError
-from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.serialization.canonical import ContentHash
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.tomorrow_probability import (
+    TOMORROW_FEATURE_NAMES,
     BuildTomorrowFeatures,
     BuildTomorrowSequenceFeatures,
-    TOMORROW_FEATURE_NAMES,
 )
 from trader.recommendation.domain.market.v5.features import (
-    CalculatePriceVolumeStep,
-    PriceVolumePoint,
     SEQUENCE_CHANNELS,
     SEQUENCE_STEPS,
+    CalculatePriceVolumeStep,
+    PriceVolumePoint,
 )
-from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, PredictionTarget, PredictionTargets
+from trader.recommendation.domain.outcomes.prediction_target import (
+    EvaluatePredictionTarget,
+    PredictionTarget,
+    PredictionTargets,
+)
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    TOMORROW_PROBABILITY_SCORE_SCALE, ScoringProfileId, TomorrowScoreScale,
+    TOMORROW_PROBABILITY_SCORE_SCALE,
+    ScoringProfileId,
+    TomorrowScoreScale,
 )
 from trader.training.application.resources import TrainingMemoryAdmissionPort
 from trader.training.application.training_progress import (
@@ -51,33 +60,39 @@ from trader.training.application.training_progress import (
     TrainingFitDetail,
     TrainingProgress,
     TrainingProgressState,
-    TrainingStage,
     TrainingSampleProgress,
+    TrainingStage,
     TrainingValidationProgress,
 )
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.tomorrow_probability import (
-    TomorrowDiagnosticAssessment, TomorrowProbabilityProfileResult, TomorrowProbabilityTrainingResult,
-    TomorrowWindow, TomorrowWindowShortfall,
+    TomorrowDiagnosticAssessment,
+    TomorrowProbabilityProfileResult,
+    TomorrowProbabilityTrainingResult,
+    TomorrowWindow,
+    TomorrowWindowShortfall,
 )
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
-from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.cpu_admission import TrainingCpuBudget
-from trader.training.infra.history.aligned_training_rows import AlignTrainingFacts, AlignmentReadDates
-from trader.training.infra.probability_calibration import FitProbabilityCalibration
-from trader.training.infra.memory_admission import TrainingMemoryRequestExceedsBudget
-from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError, RequireStrategyPublicationReady
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
+from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingFacts
+from trader.training.infra.memory_admission import TrainingMemoryRequestExceedsBudget
+from trader.training.infra.model_bundles.profile_publication import (
+    ProfilePublicationBusyError,
+    RequireStrategyPublicationReady,
+)
+from trader.training.infra.probability_calibration import FitProbabilityCalibration
 from trader.training.infra.ranking import DailyBinaryRankRows
 from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowDateWindows, TomorrowWindows
 from trader.training.infra.tomorrow.probability_model import (
     LoadTomorrowProbabilityModel,
     PublishTomorrowProbabilityModel,
     RecoverTomorrowProbabilityModel,
-    TomorrowProbabilityModel,
     TomorrowFeatureNames,
+    TomorrowProbabilityModel,
 )
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowFitSettings
-from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowDateWindows, TomorrowWindows
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
 from trader.training.infra.tomorrow.v1.model import FitTomorrowLogistic, LogisticTomorrowModel, TomorrowLogisticScores
 from trader.training.infra.tomorrow.v2.model import FitTomorrowClassifier

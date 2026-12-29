@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal, cast
 
+from trader.infra.serialization.canonical_codec import CanonicalText
 from trader.infra.serialization.fields import IsBoolean, IsInteger, IsTextSequence
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.training.domain.evaluation.h1_point_in_time import ResearchStrategy
@@ -20,7 +21,6 @@ from trader.training.domain.evaluation.historical_label import (
     HistoricalTemporalSplit,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText
 
 
 class HistoricalLabelEvidenceConflictError(RuntimeError):

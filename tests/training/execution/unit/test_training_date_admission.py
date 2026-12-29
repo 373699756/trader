@@ -7,23 +7,23 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.download.qfq import DailyPriceCell
 from tests.helpers.download.published_history import PublishHistoryFixture
+from tests.helpers.download.qfq import DailyPriceCell
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
+from trader.download.domain.security_master import ListedSecurity
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.application.selected_training import TrainSelectedProfiles, TrainingLocations
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.application.selected_training import TrainingLocations, TrainSelectedProfiles
 from trader.training.domain.training_date_coverage import PossibleTrainingSignalDates, TrainingDateCoverage
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
 
 

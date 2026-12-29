@@ -6,18 +6,18 @@ from datetime import date
 import pytest
 
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
-from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
+from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.history_control import HistorySyncCheckpoint
+from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.infra import history_control_index, published_history_snapshot
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.published_history_snapshot import HddHistoryReadAhead, SQLitePublishedHistorySnapshot
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.infra.sqlite_publication import VerifySQLiteFile
 from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
-from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 
 
 def test_history_download_publication_seeds_startup_cache_for_each_year(tmp_path, monkeypatch):
@@ -147,10 +147,10 @@ def test_market_update_seeds_restart_cache_without_rehashing_rows_or_database(tm
 
 
 def test_normal_history_sync_automatically_injects_cache(tmp_path, monkeypatch):
-    from trader import bootstrap
-    from trader.infra.settings.data_paths import DataPaths
     from tests.helpers.shared.configuration import RuntimeSettingsFixture
     from tests.helpers.shared.reference_fixtures import PreparedFixture
+    from trader import bootstrap
+    from trader.infra.settings.data_paths import DataPaths
 
     settings = replace(RuntimeSettingsFixture(), runtime_dir=tmp_path / "runtime", data_paths=DataPaths(tmp_path / "data"))
     monkeypatch.setattr(bootstrap, "LoadRuntimeSettings", lambda _: settings)

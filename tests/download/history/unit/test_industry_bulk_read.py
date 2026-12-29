@@ -12,7 +12,7 @@ from tests.helpers.download.history.industry_evidence import (
     INDUSTRY_SECURITY,
     IndustryEvidence,
 )
-from tests.helpers.download.history.industry_query import IndustryProgress, IndustryDocument
+from tests.helpers.download.history.industry_query import IndustryDocument, IndustryProgress
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex

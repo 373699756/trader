@@ -17,18 +17,30 @@ from tempfile import TemporaryDirectory
 from scripts.core.projection_values import ProjectMapping, SafeNonnegativeInt, SafeStringList, SafeText
 from scripts.download.company.company_stock_fields import BuildStockFieldReport, StockFieldReport
 from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
-from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, CompanyLatestFinancialQuery, StructuredCompanyQuery
 from trader.download.domain.company_events import CompanyDataState
+from trader.download.domain.company_evidence import (
+    CompanyDocument,
+    CompanyFinancial,
+    CompanyLatestFinancialQuery,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_financial_admission import ReadCompanyOriginalFinancialValues
-from trader.download.domain.company_source_records import CompanyFinancialMarketPrefix, CompanyFinancialSourceObservation, CompanyFinancialSourceValues
+from trader.download.domain.company_source_records import (
+    CompanyFinancialMarketPrefix,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceValues,
+)
 from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhasePlan, CompanySyncRoundScope
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_facts_protocol import DATA_STATES
+from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_financial_observations import ReadRoundCompanyFinancialObservations
-from trader.download.infra.company_financial_publication import IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialOriginal
+from trader.download.infra.company_financial_publication import (
+    IsCompanyFinancialCorrectionForPeriod,
+    IsCompanyFinancialOriginal,
+)
 from trader.download.infra.company_financial_series import CompanyLatestFinancialScope, ReadCompanyLatestFinancialSeries
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.serialization.sealing import PublishImmutable

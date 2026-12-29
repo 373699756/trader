@@ -6,6 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
+from tests.helpers.download.configuration import CompanyEventPolicyFixture as CompanyEventPolicy
+from tests.helpers.download.history.history_supplier_router import BuildCurrentUniverse
+from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
+from tests.helpers.recommendation.market.candidate_history_tail import HistoryInput
 from tests.helpers.recommendation.market_data import (
     FEATURE_WEIGHT_POLICY,
     LONG_POLICY,
@@ -13,24 +18,20 @@ from tests.helpers.recommendation.market_data import (
     NEWS_POLICY,
     NOW,
     TAIL_POLICY,
+    BuildHistoryBars,
+    BuildHistoryPriceBasis,
+    BuildMarketQuote,
+    BuildMarketService,
     CountingHistoryClient,
     FeatureBuilder,
     MarketDataGateway,
     StaticGateway,
     StaticMarketClient,
     StaticTencentClient,
-    BuildHistoryBars,
-    BuildHistoryPriceBasis,
-    BuildMarketQuote,
-    BuildMarketService,
 )
-from tests.helpers.recommendation.market.candidate_history_tail import HistoryInput
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from tests.helpers.download.history.history_supplier_router import BuildCurrentUniverse
-from tests.helpers.download.configuration import CompanyEventPolicyFixture as CompanyEventPolicy
-from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
-from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
+from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.application.pipeline.static_market import static_pipeline
 from trader.recommendation.application.pipeline.static_market.static_market_cache import StaticMarketCache
 from trader.recommendation.application.pipeline.static_market.static_pipeline import StaticMarketPipeline
@@ -39,11 +40,10 @@ from trader.recommendation.application.ports.static_reference import StaticRefer
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, StageState
 from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
 from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
-from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
+from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 
 
 def test_startup_binds_published_security_facts_before_preview_quotes_are_merged():

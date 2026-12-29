@@ -15,6 +15,11 @@ MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
 
 
+def SourceLineLimit(relative: str) -> int:
+    """Keep the composition root readable when imports and arguments span lines."""
+    return 1550 if relative == "src/trader/bootstrap.py" else 1500
+
+
 @dataclass(frozen=True)
 class SourceFile:
     path: str

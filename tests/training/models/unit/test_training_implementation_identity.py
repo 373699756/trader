@@ -8,7 +8,10 @@ import pytest
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
-from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity, TrainingImplementationIdentity
+from trader.training.infra.implementation_identity import (
+    LaneTrainingImplementationIdentity,
+    TrainingImplementationIdentity,
+)
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
 

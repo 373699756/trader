@@ -8,7 +8,11 @@ import pytest
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.training.domain.evaluation.frozen_baseline import BaselineDay, BaselineSeat
-from trader.training.domain.evaluation.seat_performance import BoardPerformance, MeasureSeatPerformance, MeasureSeatReturnOrder
+from trader.training.domain.evaluation.seat_performance import (
+    BoardPerformance,
+    MeasureSeatPerformance,
+    MeasureSeatReturnOrder,
+)
 
 _DATES = tuple(date(2026, 1, day) for day in (9, 12, 13, 14, 15, 16))
 

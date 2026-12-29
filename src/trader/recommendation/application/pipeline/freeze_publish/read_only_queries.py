@@ -27,12 +27,11 @@ from trader.recommendation.application.runtime.cadence import PipelineTask
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
 from trader.recommendation.domain.evidence.pipeline import RecommendationPipelineStatus
-from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.market.frozen_performance import FrozenClose, FrozenPerformance
+from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
-from trader.recommendation.domain.publication.long_groups import LongGroupDefinition
 from trader.recommendation.domain.publication.freeze_identity import (
     CommittedFreezeRecord,
     FreezeItem,
@@ -45,10 +44,11 @@ from trader.recommendation.domain.publication.freeze_identity import (
     SelectionDiagnostics,
     VisibleScoredSeats,
 )
-from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord, HistoricalFreezeSnapshot
-from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
+from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
+from trader.recommendation.domain.publication.long_groups import LongGroupDefinition
 from trader.recommendation.domain.publication.model_use import ModelUse
+from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger
 

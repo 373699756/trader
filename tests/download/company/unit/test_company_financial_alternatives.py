@@ -7,10 +7,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts.download.company import company_financial_alternatives as audit
-from scripts.download.company.financial_reporting import ProjectCompanyFinancialAlternatives
-from scripts.download.company.source_queries import ValidateCompanyFinancialAlternativeCodes
 from scripts.download.company.cli import BuildParser, ParseOptions
 from scripts.download.company.commands import BuildCommands
+from scripts.download.company.financial_reporting import ProjectCompanyFinancialAlternatives
+from scripts.download.company.source_queries import ValidateCompanyFinancialAlternativeCodes
 from trader.infra.http_contracts import HttpResponse
 
 _NOW = datetime(2026, 11, 18, 12, tzinfo=ZoneInfo("Asia/Shanghai"))

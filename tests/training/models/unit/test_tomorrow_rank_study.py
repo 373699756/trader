@@ -1,14 +1,14 @@
 """Synthetic pre-heat ranking, supervised labels, and same-window research receipts."""
 
+import json
+import sys
 from collections.abc import Generator
 from dataclasses import replace
 from datetime import date, timedelta
 from hashlib import sha256
 from io import BytesIO
-import json
 from math import inf, nextafter
 from pathlib import Path
-import sys
 from unittest.mock import Mock
 
 import numpy as np

@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from trader.infra.serialization.canonical_codec import CanonicalText
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText
 from trader.training.infra.research.terminal_holdout_reports import (
     DecodeTerminalHoldoutReport,
     EncodeTerminalHoldoutReport,

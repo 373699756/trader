@@ -1,12 +1,11 @@
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
 from pathlib import Path
 
+from scripts.core.catalog import SelectionArguments
+from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.infra.disk import disk_profile
-from scripts.core.contracts import DiagnosticResult
 from scripts.infra.disk.disk_policy_audit import AuditSQLitePolicyConsumers
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 
 
 def test_policy_audit_reports_missing_and_unpacked_injection_without_touching_source(tmp_path):

@@ -10,11 +10,11 @@ from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.pipeline_helpers import ObservedMarketBatch
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
 from tests.helpers.recommendation.runtime.input_runtime import (
+    TEST_NOW,
     CycleRequestFixture,
     FreezeDependencies,
     MarketFixture,
     PrimeScoringCache,
-    TEST_NOW,
 )
 from trader.recommendation.application.pipeline.data_source.input_assembly import FreezeObservedAt, MergeOverlayQuote
 from trader.recommendation.application.ports.runtime import (

@@ -13,14 +13,19 @@ from trader.infra.serialization.fields import IsFiniteNumber, IsInteger, IsNonEm
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    SCORING_PROFILE_IDS, D25ScoreScale, RankingSource,
-    ParseScoringProfile, ScoringProfileId, TomorrowScoreScale, WEIGHTED_EVIDENCE_SCORE_SCALE,
+    SCORING_PROFILE_IDS,
+    WEIGHTED_EVIDENCE_SCORE_SCALE,
+    D25ScoreScale,
+    ParseScoringProfile,
+    RankingSource,
+    ScoringProfileId,
+    TomorrowScoreScale,
 )
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineTraining
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
-from trader.training.domain.training_input_identity import BuildTrainingInputHash, TRAINING_INDUSTRY_POLICY
+from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY, BuildTrainingInputHash
 from trader.training.infra.probability_calibration import DecodeProbabilityCalibration
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowEarlyStoppingDays
 from trader.training.infra.tomorrow.settings import TomorrowAlgorithm

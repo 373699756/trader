@@ -20,16 +20,25 @@ from trader.recommendation.application.ports.freeze_records import FreezeRecordU
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.models import (
-    D25CloseEvidence, D25RecommendationOutcome, OutcomeTarget, TomorrowCloseEvidence, TomorrowRecommendationOutcome,
+    D25CloseEvidence,
+    D25RecommendationOutcome,
+    OutcomeTarget,
+    TomorrowCloseEvidence,
+    TomorrowRecommendationOutcome,
 )
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import (
-    CommittedFreezeRecord, FreezeDownside, FreezeModelDiagnostics, FreezeRiskDisclosure,
+    CommittedFreezeRecord,
+    FreezeDownside,
+    FreezeModelDiagnostics,
+    FreezeRiskDisclosure,
 )
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    SCORING_PROFILE_IDS, TOMORROW_PROBABILITY_SCORE_SCALE, ScoringProfileId,
+    SCORING_PROFILE_IDS,
+    TOMORROW_PROBABILITY_SCORE_SCALE,
+    ScoringProfileId,
 )
 from trader.recommendation.infra.persistence import freeze_records, outcome_evidence_index
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords

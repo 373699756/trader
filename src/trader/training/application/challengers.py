@@ -27,10 +27,10 @@ from trader.training.domain.evaluation.challengers import (
     AssessContinuousEntry,
     AssessHeatWeakStructure,
     BuildChallengerParameterManifest,
-    ListChallengers,
     ChallengerSpecification,
     ContinuousEntryInputs,
     HeatWeakStructureInputs,
+    ListChallengers,
 )
 from trader.training.domain.evaluation.historical import CoverageShrunkScore
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash

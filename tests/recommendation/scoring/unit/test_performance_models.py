@@ -1,25 +1,16 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-
 from dataclasses import replace
 
 import pytest
 
-
-
-
-
-
-from trader.recommendation.infra.performance.model_workload import MeasureModelWorkload, MeasureSteadyState
-
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
-
-
 from tests.helpers.recommendation.scoring.performance_models import (
     _workload,
 )
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.performance.model_workload import MeasureModelWorkload, MeasureSteadyState
+from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
 
 
 @pytest.mark.parametrize("profile_id", ("v1", "v2", "v3", "v5"))

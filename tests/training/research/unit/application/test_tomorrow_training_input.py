@@ -1,10 +1,10 @@
 from dataclasses import dataclass
 from datetime import date
 
+from trader.download.infra.price_columns import PublishedTrainingFields
 from trader.training.application.tomorrow_training_input import (
     VerifyTomorrowTrainingInputPort,
 )
-from trader.download.infra.price_columns import PublishedTrainingFields
 from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 
 

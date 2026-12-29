@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal, cast
 
+from trader.infra.regular_file import OpenRegularFileLines, ReadRegularFile
 from trader.infra.settings.parser import Boolean, Integer, Number, RequireExactKeys, RequireMapping, Text
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.selection_experiment import (
@@ -29,7 +30,6 @@ from trader.training.domain.evaluation.selection_experiment import (
     TomorrowAblationPredictions,
 )
 from trader.training.infra.research.registration_codec import DecodeCandidateRegistration
-from trader.infra.regular_file import OpenRegularFileLines, ReadRegularFile
 
 _SPLIT_KEYS = (
     "training_dates",

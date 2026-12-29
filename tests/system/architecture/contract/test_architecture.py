@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.engineering.quality.files import SourceLineLimit
 from tests.helpers.shared.module_boundaries import (
     BusinessSourceFiles,
     CoreIoViolations,
@@ -20,13 +21,12 @@ from tests.helpers.shared.module_boundaries import (
     SourceBoundaryViolations,
     SourceImportGraph,
     SourceImports,
-    SourceModuleName,
     SourceImportTargets,
+    SourceModuleName,
 )
-from tests.helpers.shared.python_source import ReadSourceText, ParseSourceTree
+from tests.helpers.shared.python_source import ParseSourceTree, ReadSourceText
 from trader.recommendation.application.ports.runtime import FreezeBuilderPort
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
-
 
 SOURCE_ROOT = Path(__file__).resolve().parents[4] / "src" / "trader"
 PROJECT_ROOT = SOURCE_ROOT.parents[1]
@@ -112,14 +112,14 @@ def test_business_domains_delegate_json_representation_to_codecs() -> None:
     assert violations == []
 
 
-def test_source_files_do_not_exceed_1500_lines() -> None:
+def test_source_files_respect_line_limits() -> None:
     source_suffixes = {".py", ".js", ".css", ".html"}
     violations = {
         str(path.relative_to(SOURCE_ROOT)): line_count
         for path in SOURCE_ROOT.rglob("*")
         if path.is_file()
         and path.suffix in source_suffixes
-        and (line_count := len(ReadSourceText(path).splitlines())) > 1500
+        and (line_count := len(ReadSourceText(path).splitlines())) > SourceLineLimit(path.relative_to(PROJECT_ROOT).as_posix())
     }
 
     assert violations == {}

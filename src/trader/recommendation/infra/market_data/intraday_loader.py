@@ -24,13 +24,18 @@ from trader.infra.workers import (
 from trader.recommendation.application.runtime.source_lanes import SourceRequestSupersededError
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot
 from trader.recommendation.domain.market.refresh import IntradayInputIdentity, IntradayRefreshResult
-from trader.recommendation.domain.market.tail import TAIL_SIGNAL_VALUE_FIELDS, DeriveTailSignals, MinuteBar, TailSignalPolicy
+from trader.recommendation.domain.market.tail import (
+    TAIL_SIGNAL_VALUE_FIELDS,
+    DeriveTailSignals,
+    MinuteBar,
+    TailSignalPolicy,
+)
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.market_cache_identity import (
-    MinuteContentVersion,
     AddActionRestriction,
     BuildMinuteVersion,
     BuildSourceBatchIdentity,
+    MinuteContentVersion,
 )
 from trader.recommendation.infra.market_data.market_feature_cache_entries import IntradayCacheEntry
 from trader.recommendation.infra.market_data.market_task_runner import MarketTaskRunner

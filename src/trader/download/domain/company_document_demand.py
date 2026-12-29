@@ -4,7 +4,6 @@ import re
 
 from trader.download.domain.company_event_extraction import CompanyDocumentRiskRelevant
 
-
 _RESEARCH_NOTICE = re.compile(
     r"(?:关于)?(?:以集中竞价交易方式)?(?:"
     r"(?:首次)?回购(?:公司)?股份(?:方案|进展|的进展)?的公告"

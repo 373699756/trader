@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from datetime import datetime, timedelta, timezone
+
 from trader.recommendation.domain.candidate.composition import LocalScoreResult
 from trader.recommendation.domain.evidence.review import DeepSeekReview, DimensionAssessment, ReviewOutcome, RiskFact
 from trader.recommendation.domain.market.models import Evidence

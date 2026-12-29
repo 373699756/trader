@@ -4,9 +4,16 @@ from collections.abc import Callable
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
-from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation, HistoricalFreezeObservation
+from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
+    FreezeObservation,
+    HistoricalFreezeObservation,
+)
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.application.research_audit import CommittedResearchAudit, HasCompleteResearchEvidence, HistoricalResearchAudit
+from trader.training.application.research_audit import (
+    CommittedResearchAudit,
+    HasCompleteResearchEvidence,
+    HistoricalResearchAudit,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 

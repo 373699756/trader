@@ -6,16 +6,27 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 
-from trader.infra import progress_format
-from trader.infra.progress_format import CleanProgressText, DisplayWidth, ProgressDuration
-from trader.download.application.progress_message import (
-    ProgressField, ProgressLevel, ProgressMessage, ProgressRow, ProgressState, ProgressTask,
-)
 from trader.download.application.progress_events import (
-    DownloadProgressEvent, ProgressCount, ProgressDate, ProgressDetail, ProgressMeasure,
-    ProgressRatio, QfqNotice, QfqPendingSummary,
+    DownloadProgressEvent,
+    ProgressCount,
+    ProgressDate,
+    ProgressDetail,
+    ProgressMeasure,
+    ProgressRatio,
+    QfqNotice,
+    QfqPendingSummary,
+)
+from trader.download.application.progress_message import (
+    ProgressField,
+    ProgressLevel,
+    ProgressMessage,
+    ProgressRow,
+    ProgressState,
+    ProgressTask,
 )
 from trader.download.application.stock_download_progress import StockDownloadProgress
+from trader.infra import progress_format
+from trader.infra.progress_format import CleanProgressText, DisplayWidth, ProgressDuration
 
 _STOCK_NAME_WIDTH = 8
 

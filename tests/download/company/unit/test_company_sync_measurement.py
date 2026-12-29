@@ -8,14 +8,13 @@ from threading import Event, Thread
 
 import pytest
 
-from scripts.download.company import company_pipeline_audit
-from scripts.download.company import company_resume
+from scripts.download.company import company_pipeline_audit, company_resume
 from trader.download.domain.company_evidence import (
     CompanyDocumentFailure,
     CompanySourceFailure,
 )
-from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.domain.company_sync import CompanySourceCancelled
+from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.infra.http_contracts import HttpTimeout
 
 

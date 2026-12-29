@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import time as monotonic_time
 from collections.abc import Callable, Collection, Mapping
 from datetime import datetime, time, timedelta
-import time as monotonic_time
 from typing import TYPE_CHECKING
 
 from trader.recommendation.application.ports.loaded_profile import ModelScoringContext

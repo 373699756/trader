@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 from datetime import date
 from pathlib import Path
-from typing import cast
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-from trader.download.domain.security_master import ListedSecurity, ListingBoard
 from trader.download.application.history_ports import HistoryRepairTiming
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyReplacementWindow
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity, ListingBoard
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+
 if TYPE_CHECKING:
     from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_inferred_review import RecordHistoryInferredSuspensions
-from trader.download.infra.price_repair_attempts import PriceRepairAttempts, RepairSource, TencentRecheckDue, RecordTencentCheck
+from trader.download.infra.price_repair_attempts import (
+    PriceRepairAttempts,
+    RecordTencentCheck,
+    RepairSource,
+    TencentRecheckDue,
+)
 from trader.download.infra.published_history_codec import DecodePublishedHistoryCellPayload, EncodePublishedHistoryCell
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction

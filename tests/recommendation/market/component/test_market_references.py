@@ -1,21 +1,21 @@
 from __future__ import annotations
 
+import pytest
+
 from tests.helpers.recommendation.market_data import (
     NOW,
     Board,
+    BuildMarketQuote,
     MarketDataGateway,
     SequenceMarketClient,
     SourceObservation,
     StaticMarketClient,
     StaticTencentClient,
-    BuildMarketQuote,
     date,
     datetime,
     replace,
     timedelta,
 )
-
-import pytest
 
 
 def test_newer_reference_refresh_can_correct_an_older_effective_listing_date() -> None:

@@ -1,22 +1,43 @@
 """The real current-schema resources run all families without a global source guard."""
 
-from dataclasses import replace
-from datetime import timedelta
 import multiprocessing
 import os
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 
-from tests.helpers.download.company.announcement_material import CommitAnnouncement, DISCLOSURE_DETAIL
+from tests.helpers.download.company.announcement_material import DISCLOSURE_DETAIL, CommitAnnouncement
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyInputValidationFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery, StructuredCompanyPage, StructuredCompanyQuery
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies,
+    CompanyDatabaseIncompatibleError,
+    CompanyDatabaseRole,
+    CompanyInputValidationFailure,
+    CompanyRatio,
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+    DisclosureQuery,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundRebuildBlocked, CompanySyncStepResult
+from trader.download.domain.company_sync import (
+    CompanySyncBudget,
+    CompanySyncFamily,
+    CompanySyncInterrupted,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncRoundRebuildBlocked,
+    CompanySyncStepResult,
+)
+from trader.download.infra import company_sync_producers, company_sync_runtime
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
@@ -24,9 +45,8 @@ from trader.download.infra.company_field_publication import CompanyFieldProofRul
 from trader.download.infra.company_financial_observations import ReadCompanyFinancialObservations
 from trader.download.infra.company_sync_inputs import CompanyRecoveredInput, SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
-from trader.download.infra import company_sync_producers, company_sync_runtime
-from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
+from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.infra.http_contracts import HttpRequest
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession
@@ -771,8 +791,12 @@ def test_old_formal_schema_rejected_before_other_databases_or_requests_are_creat
 
 def test_normal_financial_download_collects_multiple_issuers_in_one_page_without_pdf_fanout(tmp_path):
     from datetime import date
+
     from trader.download.domain.company_evidence import CompanyFinancial
-    from trader.download.domain.company_source_records import CompanyFinancialSourceObservation, CompanyFinancialSourceRecordHash
+    from trader.download.domain.company_source_records import (
+        CompanyFinancialSourceObservation,
+        CompanyFinancialSourceRecordHash,
+    )
     runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
     codes = ("600001", "600002")
     runtime.initialize(codes, SYNC_SCOPE.cutoff)

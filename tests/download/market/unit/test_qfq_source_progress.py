@@ -4,16 +4,16 @@ from datetime import date
 
 import pytest
 
-from tests.helpers.download.qfq import DAYS
 from tests.helpers.download.history.qfq_windows import QfqUpdater, Supplier
-from trader.download.application.qfq_download_progress import QfqDownloadProgress, QfqStockFeedback
+from tests.helpers.download.qfq import DAYS
 from trader.download.application.progress_events import QfqNotice, QfqSummary
+from trader.download.application.qfq_download_progress import QfqDownloadProgress, QfqStockFeedback
 from trader.download.application.stock_download_progress import StockDownloadProgress
-from trader.download.infra.progress_projection import FormatStockDownloadProgress, ProjectingDownloadProgress
-from trader.download.entrypoints.sync_progress import SyncProgress
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.qfq_planning import QfqPlanningSnapshot, QfqPlanningState
 from trader.download.domain.qfq_window import QfqWindowSnapshot, QfqWindowState
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.infra.progress_projection import FormatStockDownloadProgress, ProjectingDownloadProgress
 
 
 def test_qfq_application_emits_unformatted_facts_for_the_output_adapter():

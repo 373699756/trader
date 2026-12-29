@@ -5,20 +5,29 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.announcement_material import CommitAnnouncement, RunAnnouncementRound
 from tests.helpers.download.company.company_annual_income import AnnualFinancial, AnnualIncome
-from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest, PlanCompanyAnnualIncome, SelectCompanyAnnualIncome
+from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
+from trader.download.domain.company_annual_income import (
+    CompanyAnnualIncomeRequest,
+    PlanCompanyAnnualIncome,
+    SelectCompanyAnnualIncome,
+)
 from trader.download.domain.company_events import CompanyDataState, CompanyPositiveStatus, CompanySubject
 from trader.download.domain.company_evidence import CompanyInputValidationFailure
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySourceCancelled, CompanySyncPhasePlan, CompanySyncRoundIdentity
+from trader.download.domain.company_sync import (
+    CompanySourceCancelled,
+    CompanySyncBudget,
+    CompanySyncFamily,
+    CompanySyncPhasePlan,
+    CompanySyncRoundIdentity,
+)
 from trader.download.infra.company_facts_index import CompanyPublicationIdentity
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline
 from trader.infra.sqlite_connection import SQLiteSession
-
 
 _REVENUE = 200_000_000.0
 _DETAIL = "本公司将严格按照有关法律法规及时履行信息披露义务，以上内容均以本次正式公告为准。"

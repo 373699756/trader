@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
@@ -15,10 +13,15 @@ from pathlib import Path
 from trader.download.domain.baostock_daily import BaoStockIndustryInterval
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
 from trader.download.domain.history_revision import HistoryRevision
-from trader.download.domain.prepared_reference import HistoryReferenceBinding, PreparedReference, RecordedHistoryPopulations
+from trader.download.domain.prepared_reference import (
+    HistoryReferenceBinding,
+    PreparedReference,
+    RecordedHistoryPopulations,
+)
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class HistoryReferenceIndex:

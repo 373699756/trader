@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import cast
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
-from scripts.recommendation.pipeline.options import PipelineOptions
-from scripts.recommendation.pipeline.options import ScoringProfileSelection
+from scripts.recommendation.pipeline.options import PipelineOptions, ScoringProfileSelection
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 from trader.recommendation.infra.performance.candidate_selection import SCORING_CANDIDATES

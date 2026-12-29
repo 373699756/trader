@@ -17,9 +17,8 @@ from urllib.parse import urlencode, urlsplit
 import requests
 from urllib3.connection import HTTPSConnection
 from urllib3.connectionpool import HTTPSConnectionPool
-from urllib3.exceptions import ConnectTimeoutError, NameResolutionError, NewConnectionError
+from urllib3.exceptions import ConnectTimeoutError, NameResolutionError, NewConnectionError, ReadTimeoutError
 from urllib3.exceptions import HTTPError as UrllibHttpError
-from urllib3.exceptions import ReadTimeoutError
 from urllib3.util.connection import allowed_gai_family, create_connection
 
 from trader.infra.http_contracts import (

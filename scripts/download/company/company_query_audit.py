@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
-import json
 import hashlib
+import json
 import sqlite3
 import time
 from collections.abc import Callable, Mapping
@@ -18,15 +14,17 @@ from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import parse_qs
 
-from scripts.download.company.company_publication_audit import AuditCompanyPublication, ConsumerAuditBudgetError
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.download.company.company_failure_audit import (
     AuditCompanyFailureObjects,
     AuditCompanyRequestHistory,
     CompanyFailureAuditTimeoutError,
     InvalidateCompanyFailureObjects,
 )
+from scripts.download.company.company_publication_audit import AuditCompanyPublication, ConsumerAuditBudgetError
 from scripts.download.company.company_risk_comparison import CompareCompanyRisks, ProjectCompanyRiskComparison
 from trader.bootstrap import OpenExternalHttp
+from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_evidence import (
     CompanyDocumentRouteForFailure,
     DisclosurePartition,
@@ -35,20 +33,26 @@ from trader.download.domain.company_evidence import (
     IsTransientCompanyDocumentFailure,
     Market,
 )
+from trader.download.domain.company_sync import CompanySyncInterrupted
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
-from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_facts_protocol import CompanyExtractionHash
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
+from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
+from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.download.infra.company_sync_journal import COMPANY_SYNC_JOURNAL_SCHEMA
-from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.download_failure_diagnostics import ReadDownloadFailures
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration, LoadDownloadFailureConfiguration
-from trader.download.domain.company_events import CompanyEventPolicy
-from trader.download.domain.company_sync import CompanySyncInterrupted
 from trader.infra.http_contracts import HttpRequest, HttpResponse
-from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSchema, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_connection import (
+    EnsureSQLiteSchema,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
+)
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class _DatabaseAuditBudgetError(TimeoutError):

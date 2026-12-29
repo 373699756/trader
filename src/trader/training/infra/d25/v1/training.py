@@ -16,38 +16,53 @@ import numpy as np
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
-from trader.infra.serialization.canonical import ContentHash
 from trader.infra.clock.utc import UtcNow
+from trader.infra.serialization.canonical import ContentHash
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application import learned_rank_training
 from trader.training.application.resources import (
-    TrainingCpuAdmissionPort, TrainingExecutionObserverPort, TrainingMemoryAdmissionPort, TrainingSampleSettings,
+    TrainingCpuAdmissionPort,
+    TrainingExecutionObserverPort,
+    TrainingMemoryAdmissionPort,
+    TrainingSampleSettings,
 )
 from trader.training.application.tomorrow_training import TOMORROW_TRAINING_COMPUTE_THREADS
 from trader.training.application.training_progress import TrainingProgressPort
+from trader.training.domain.d25_assessment import D25ProbabilityReceipt
+from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.domain.v1.learned_rank import (
-    LEARNED_RANK_CONTRACT, LearnedRankDateSplit, V1TrainingSettings,
+    LEARNED_RANK_CONTRACT,
+    LearnedRankDateSplit,
+    V1TrainingSettings,
 )
 from trader.training.domain.v1.training_plan import (
-    BuildLearnedRankTrainingPlan, LearnedRankTrainingDateRequirements, LearnedRankTrainingPlan, LearnedRankTrainingSource,
+    BuildLearnedRankTrainingPlan,
+    LearnedRankTrainingDateRequirements,
+    LearnedRankTrainingPlan,
+    LearnedRankTrainingSource,
 )
-from trader.training.domain.training_date_coverage import TrainingDateCoverage
-from trader.training.infra.execution_options import BASELINE_EXECUTION_OPTIONS, TrainingExecutionOptions
 from trader.training.infra.d25.probability_model import (
-    D25ProbabilityModel, D25ProbabilityBinding, ReadD25ProbabilityReceipt, PublishD25Probability, RecoverD25ProbabilityModel,
+    D25ProbabilityBinding,
+    D25ProbabilityModel,
+    PublishD25Probability,
+    ReadD25ProbabilityReceipt,
+    RecoverD25ProbabilityModel,
 )
 from trader.training.infra.d25.v1.probability import FitV1D25Probability
-from trader.training.domain.d25_assessment import D25ProbabilityReceipt
+from trader.training.infra.d25.v1.samples import (
+    BuildLearnedRankSamples,
+    CheckV1Cancellation,
+    LearnedRankInputPort,
+    LearnedRankSampleIndex,
+    LearnedRankSampleStream,
+)
+from trader.training.infra.execution_options import BASELINE_EXECUTION_OPTIONS, TrainingExecutionOptions
 from trader.training.infra.fitting_resources import ReserveTrainingFittingResources
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.model_bundles.profile_publication import RequireStrategyPublicationReady
-from trader.training.infra.d25.v1.samples import (
-    BuildLearnedRankSamples, CheckV1Cancellation, LearnedRankInputPort,
-    LearnedRankSampleIndex, LearnedRankSampleStream,
-)
 from trader.training.infra.sample_cache import TemporaryTrainingSamples
 
 

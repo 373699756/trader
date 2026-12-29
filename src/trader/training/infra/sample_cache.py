@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.training.application.resources import TrainingSampleSettings
-
 import errno
 import hashlib
 import logging
@@ -19,9 +16,11 @@ from uuid import uuid4
 
 from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
 from trader.infra.serialization.fields import IsSha256Text
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.training.application.resources import TrainingSampleSettings
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
-from trader.training.infra.sample_sequences import SampleSequenceLayout
 from trader.training.infra.sample_schema import SampleFormatId
+from trader.training.infra.sample_sequences import SampleSequenceLayout
 
 _LOGGER = logging.getLogger(__name__)
 _TEMPORARY_SAMPLE_NAMESPACE = ".temporary-training"

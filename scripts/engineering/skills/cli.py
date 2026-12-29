@@ -12,19 +12,12 @@ from pathlib import Path
 
 from scripts.core.paths import PROJECT_ROOT
 from scripts.engineering.skills.cases import Cases
-from scripts.engineering.skills.contracts import CaseResult
-from scripts.engineering.skills.contracts import ProcessResult
-from scripts.engineering.skills.contracts import TraceEvidence
+from scripts.engineering.skills.contracts import CaseResult, ProcessResult, TraceEvidence
 from scripts.engineering.skills.process import RunBounded
-from scripts.engineering.skills.reports import CompareReports
-from scripts.engineering.skills.reports import ExitCode
-from scripts.engineering.skills.reports import WriteReport
+from scripts.engineering.skills.reports import CompareReports, ExitCode, WriteReport
 from scripts.engineering.skills.scoring import ScoreCase
 from scripts.engineering.skills.trace import ParseTrace
-from scripts.engineering.skills.workspace import ChildEnvironment
-from scripts.engineering.skills.workspace import ExternalPath
-from scripts.engineering.skills.workspace import PrepareWorkspace
-from scripts.engineering.skills.workspace import SkillDigest
+from scripts.engineering.skills.workspace import ChildEnvironment, ExternalPath, PrepareWorkspace, SkillDigest
 
 
 def _schema(path: Path) -> None:

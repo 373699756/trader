@@ -13,25 +13,26 @@ import pytest
 
 from scripts.training.samples.training_read_comparison import PrepareTrainingHistory
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.execution.selected_profiles import ROOT, _Progress
 from tests.helpers.training.profiles.v1.learned_rank_training import _settings
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
 from trader.infra.settings import LoadRuntimeSettings
-from trader.training.application.selected_training import TrainingLocations
+from trader.recommendation.domain.outcomes.prediction_target import (
+    PredictionTarget,
+    PredictionTargets,
+    ProfilePredictionTargets,
+)
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.profile_training import TrainingRunResult
+from trader.training.application.selected_training import TrainingLocations, TrainSelectedProfiles
 from trader.training.infra import selected_training
 from trader.training.infra.cpu_admission import TrainingCpuBudget
-from trader.training.application.profile_training import TrainingRunResult
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.outcomes.prediction_target import (
-    PredictionTarget, PredictionTargets, ProfilePredictionTargets,
-)
-from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
-from trader.training.application.selected_training import TrainSelectedProfiles
+from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 

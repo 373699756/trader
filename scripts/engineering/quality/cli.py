@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import json
 import re
@@ -13,13 +11,17 @@ import tempfile
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from scripts.engineering.quality.files import ROOTS
-from scripts.engineering.quality.files import Change
-from scripts.engineering.quality.files import Diff
-from scripts.engineering.quality.files import ReadSources
-from scripts.engineering.quality.files import SafePath
-from scripts.engineering.quality.files import SourceFile
-from scripts.engineering.quality.files import WriteChanges
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.engineering.quality.files import (
+    ROOTS,
+    Change,
+    Diff,
+    ReadSources,
+    SafePath,
+    SourceFile,
+    SourceLineLimit,
+    WriteChanges,
+)
 from scripts.engineering.quality.formatting import FormatSource
 from scripts.engineering.quality.manifest import ParseManifest
 from scripts.engineering.quality.naming import Audit
@@ -95,8 +97,9 @@ def _renames(root: Path, sources: tuple[SourceFile, ...], manifest_text: str) ->
                     raise ValueError(f"mixed line endings require separate formatting: {source.path}")
                 text = text.replace("\r\n", "\n").replace("\n", "\r\n")
             if text != source.text:
-                if source.path.startswith("src/trader/") and len(text.splitlines()) > 1500:
-                    raise ValueError(f"renamed source exceeds 1500 lines: {source.path}")
+                limit = SourceLineLimit(source.path)
+                if source.path.startswith("src/trader/") and len(text.splitlines()) > limit:
+                    raise ValueError(f"renamed source exceeds {limit} lines: {source.path}")
                 changes.append(Change(source, text))
         return tuple(changes)
 

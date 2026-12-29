@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from trader.recommendation.domain.scoring.profile_identity import (
-    D25ScoreScale,
     MODEL_RANK_SCORE_SCALES,
     TOMORROW_PROBABILITY_SCORE_SCALE,
+    D25ScoreScale,
     TomorrowScoreScale,
 )
 from trader.training.application.selection_execution import SelectionResearchExecution

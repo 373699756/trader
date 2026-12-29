@@ -5,11 +5,18 @@ from __future__ import annotations
 from collections import Counter
 
 from trader.training.application.company_replay import (
-    BlindReplayDay, CompanyReplayReport, FallbackPredictionReview, FallbackVerification, SettlementAudit,
+    BlindReplayDay,
+    CompanyReplayReport,
+    FallbackPredictionReview,
+    FallbackVerification,
+    SettlementAudit,
 )
 from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview, QuoteTiming
 from trader.training.domain.evaluation.company_replay import (
-    CompanyReplaySeatMetrics, ReplayRankBand, ReplayStageCase, ReplayStageMetrics,
+    CompanyReplaySeatMetrics,
+    ReplayRankBand,
+    ReplayStageCase,
+    ReplayStageMetrics,
 )
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
 

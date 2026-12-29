@@ -6,9 +6,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.download.history.infra.history_sync import FakeSupplier
 from tests.helpers.download.history_fixtures import RunHistoryFixture
-from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
@@ -19,7 +19,6 @@ from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.history_write_tuning import HistoryWriteTuning
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-
 
 _DAYS = (date(2025, 12, 29), date(2025, 12, 30), date(2025, 12, 31), date(2026, 1, 2), date(2026, 1, 5))
 

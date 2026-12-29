@@ -1,11 +1,10 @@
 """Only valid, recent formal lists authorize bounded company news collection."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import replace
 from datetime import timedelta
 
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.recommendation.application.pipeline.freeze_publish.recent_news_codes import RecentPublishedNewsCodes
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy

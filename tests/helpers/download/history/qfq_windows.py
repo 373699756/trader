@@ -1,29 +1,31 @@
 from __future__ import annotations
-from tests.helpers.shared.configuration import SQLitePolicyFixture
+
 import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from tests.helpers.download.qfq import DAYS, DailyPriceCell, QFQ_CONFIGURATION
+
+from tests.helpers.download.qfq import DAYS, QFQ_CONFIGURATION, DailyPriceCell
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.progress_events import DownloadProgressEvent
-from trader.download.infra.progress_projection import ProjectDownloadProgress
 from trader.download.application.update_qfq import UpdateQfqWindows
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockSourceVersions,
 )
-from trader.download.domain.prepared_reference import PreparedReference
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
+from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import (
     ProjectHistoryCell,
     PublishedHistoryWindow,
 )
 from trader.download.domain.qfq_window import QfqWindowIncompleteError
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.infra.progress_projection import ProjectDownloadProgress
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.terminal_progress import RenderProgress
 

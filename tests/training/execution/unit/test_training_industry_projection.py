@@ -1,8 +1,8 @@
 """Latest-industry coverage counts securities separately from discarded sample rows."""
 
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from trader.training.entrypoints.profile_training import ProjectTrainingIndustryCoverage
 from trader.training.application.training_progress import TrainingProgress, TrainingSampleDiagnostics
+from trader.training.entrypoints.profile_training import ProjectTrainingIndustryCoverage
 from trader.training.entrypoints.training_progress import TrainingProgressPrinter
 
 

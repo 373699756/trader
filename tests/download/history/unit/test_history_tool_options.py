@@ -2,7 +2,8 @@
 
 import pytest
 
-from scripts.download.history import cli as history_cli, commands as history_commands
+from scripts.download.history import cli as history_cli
+from scripts.download.history import commands as history_commands
 from tests.helpers.shared.tool_cli import CommandValue
 
 

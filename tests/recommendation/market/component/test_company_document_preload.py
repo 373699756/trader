@@ -15,15 +15,22 @@ from tests.helpers.recommendation.publication.freeze_queries import FreezeQueryC
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEvidenceLink
 from trader.download.domain.company_facts import CompileCompanyFacts
-from trader.download.domain.company_source_records import CompanyFinancialSourceObservation, CompanyFinancialSourceRecordHash
+from trader.download.domain.company_source_records import (
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceRecordHash,
+)
 from trader.download.infra.company_facts_index import CompanyInputReceipt
 from trader.download.infra.company_financial_observations import (
-    COMPANY_FINANCIAL_SCORING_POLICY_PREFIX, CompanyFinancialScoringSourceKey,
+    COMPANY_FINANCIAL_SCORING_POLICY_PREFIX,
+    CompanyFinancialScoringSourceKey,
 )
 from trader.http_api.route_services import UnifiedWebServices
-from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeQuerySources, UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
+from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
+    FreezeQuerySources,
+    UnifiedFreezeQueries,
+)
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.domain.market.research import DeriveCorporateRiskFeatures
 from trader.web import CreateApp

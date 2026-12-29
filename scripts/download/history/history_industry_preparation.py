@@ -30,7 +30,10 @@ def Main() -> int:
 
     try:
         if args.cninfo_cache_evidence is not None:
-            from scripts.download.history.industry_cache_measurement import IndustryCacheMeasurementRequest, MeasureIndustryCache
+            from scripts.download.history.industry_cache_measurement import (
+                IndustryCacheMeasurementRequest,
+                MeasureIndustryCache,
+            )
             from trader.infra.settings import LoadRuntimeSettings
 
             if args.runtime_config is None:

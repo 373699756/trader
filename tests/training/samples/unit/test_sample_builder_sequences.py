@@ -1,7 +1,5 @@
 """Cached V5 points preserve the shared sequence formula and invalid-window rules."""
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
@@ -10,16 +8,17 @@ import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.recommendation.domain.market.v5.features import CalculatePriceVolumeSequence, PriceVolumePoint
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra import price_volume, sample_builder
-from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.sample_sequences import SampleSequenceLayout

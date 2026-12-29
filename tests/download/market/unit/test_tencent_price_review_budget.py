@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import asyncio
+import json
 from collections.abc import Callable
 from concurrent.futures import CancelledError
 from dataclasses import replace
@@ -12,9 +12,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqOptions, TencentQfqSupplier
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.infra.http_contracts import HttpCancelled, HttpRequest, HttpResponse, HttpTimeout

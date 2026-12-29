@@ -5,7 +5,9 @@ import pytest
 
 from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
 from trader.download.domain.history_price_qualification import (
-    HistoryQfqBasisError, QualifyPriceOverlap, QualifyReplacementWindow,
+    HistoryQfqBasisError,
+    QualifyPriceOverlap,
+    QualifyReplacementWindow,
 )
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 

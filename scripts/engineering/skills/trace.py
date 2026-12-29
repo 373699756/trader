@@ -5,9 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.engineering.skills.contracts import CommandEvidence
-from scripts.engineering.skills.contracts import FinalClaim
-from scripts.engineering.skills.contracts import TraceEvidence
+from scripts.engineering.skills.contracts import CommandEvidence, FinalClaim, TraceEvidence
 
 _KNOWN_EVENTS = {
     "thread.started",

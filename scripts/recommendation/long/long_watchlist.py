@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import json
 import math
@@ -17,17 +13,17 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
-
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 PROJECT_ROOT = TOOL_ROOT
 
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader  # noqa: E402
 from trader.download.infra.reference_index import SQLiteReferenceIndex  # noqa: E402
-from trader.recommendation.infra.settings.loading import LoadLongWatchlist, LoadStrategySettings  # noqa: E402
-from trader.infra.settings.runtime_loader import LoadRuntimeSettings  # noqa: E402
 from trader.infra.settings.models import CompanyPreloadSettings  # noqa: E402
+from trader.infra.settings.runtime_loader import LoadRuntimeSettings  # noqa: E402
 from trader.infra.sqlite_connection import SQLiteConnectionOptions  # noqa: E402
 from trader.recommendation.domain.market.eligibility import (  # noqa: E402
     IsPermanentExclusionReason,
@@ -36,6 +32,7 @@ from trader.recommendation.domain.market.eligibility import (  # noqa: E402
 from trader.recommendation.domain.market.research import FinancialReport  # noqa: E402
 from trader.recommendation.domain.scoring.company import CompanyScoringPolicy  # noqa: E402
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch  # noqa: E402
+from trader.recommendation.infra.settings.loading import LoadLongWatchlist, LoadStrategySettings  # noqa: E402
 
 
 @dataclass(frozen=True)

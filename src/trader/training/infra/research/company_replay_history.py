@@ -12,7 +12,10 @@ from zoneinfo import ZoneInfo
 from trader.download.domain.published_history import PublishedHistoryCell, ValidatePublishedHistoryCodes
 from trader.download.infra.history_control_index import HistoryControlError, HistoryControlIndex
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPricePartitionError
-from trader.download.infra.history_snapshot_inspection import HistorySnapshotInspectionError, LoadPublishedHistorySnapshot
+from trader.download.infra.history_snapshot_inspection import (
+    HistorySnapshotInspectionError,
+    LoadPublishedHistorySnapshot,
+)
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, HistorySnapshotReadError
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.infra.settings.data_paths import DataPaths

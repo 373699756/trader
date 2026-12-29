@@ -6,7 +6,12 @@ import math
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
-from trader.download.domain.company_events import CompanyPositiveEvent, CompanyPositiveStatus, CompanySubject, ContractMeasurements
+from trader.download.domain.company_events import (
+    CompanyPositiveEvent,
+    CompanyPositiveStatus,
+    CompanySubject,
+    ContractMeasurements,
+)
 from trader.download.domain.company_evidence import CompanyFinancial, EvidenceMarket
 
 

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from argparse import Namespace
 
-from scripts.download.history.history_daily_capability import BaoStockProbe
-from scripts.download.history.history_daily_capability import BuildDailyCapabilityReport
-from scripts.download.history.history_daily_capability import MinimumBaoStockDuration
+from scripts.download.history.history_daily_capability import (
+    BaoStockProbe,
+    BuildDailyCapabilityReport,
+    MinimumBaoStockDuration,
+)
 
 
 def test_baostock_lower_bound_counts_both_raw_and_qfq_per_security_queries() -> None:

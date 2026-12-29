@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
-import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from threading import Condition

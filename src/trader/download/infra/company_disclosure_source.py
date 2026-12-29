@@ -10,28 +10,24 @@ import os
 import re
 import sys
 import tempfile
-from pathlib import Path
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
+from pathlib import Path
 from typing import BinaryIO, Literal, cast
 from urllib.parse import parse_qsl, urlencode
 from zoneinfo import ZoneInfo
 
 from trader.download.application.company_failures import IsTransientCompanyFailure
-from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
-from trader.download.infra.company_financial_publication import (
-    IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialDirectoryEvidence, IsCompanyFinancialOriginal,
-)
 from trader.download.domain.company_evidence import (
     COMPANY_DOCUMENT_OCR_REQUIRED,
     CompanyDocumentExtraction,
-    CompanyInputValidationFailure,
     CompanyDocumentFailure,
     CompanyDocumentLimits,
     CompanyDocumentPolicies,
+    CompanyInputValidationFailure,
     CompanySourceFailure,
     Disclosure,
     DisclosurePage,
@@ -42,25 +38,31 @@ from trader.download.domain.company_evidence import (
     EvidenceMarket,
     Market,
 )
-from trader.download.infra.company_document_ocr import CompanyOcrEngine
+from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
 from trader.download.domain.download_failure import DownloadValidationFailure
+from trader.download.infra.company_document_ocr import CompanyOcrEngine
 from trader.download.infra.company_document_parser import CompanyTextCapability
 from trader.download.infra.company_document_process import CaptureDocumentTool
+from trader.download.infra.company_financial_publication import (
+    IsCompanyFinancialCorrectionForPeriod,
+    IsCompanyFinancialDirectoryEvidence,
+    IsCompanyFinancialOriginal,
+)
+from trader.download.infra.company_http import CheckCompanyResponse, CompanyRequestPacer, CompanySourceOperation
 from trader.download.infra.company_raw_files import CompanyLocalDocument, CompanyRawCapacityError, CompanyRawFiles
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
 from trader.infra.atomic_files.json import SyncDirectory
-from trader.infra.regular_file import OpenRegularFile
-from trader.download.infra.company_http import CompanySourceOperation, CheckCompanyResponse, CompanyRequestPacer
 from trader.infra.http_contracts import (
     HttpCancelled,
     HttpConnectionError,
     HttpError,
+    HttpRequest,
     HttpResponse,
     HttpResponseTooLarge,
-    HttpRequest,
     HttpTimeout,
     HttpTransport,
 )
+from trader.infra.regular_file import OpenRegularFile
 
 CNINFO_DIRECTORY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
 _SHANGHAI = ZoneInfo("Asia/Shanghai")

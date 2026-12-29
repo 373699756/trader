@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import json
 from datetime import date
 from pathlib import Path
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.research.industry_evidence import EmptyIndustryReport
 from trader.download.infra.history_snapshot_inspection import InspectHistorySnapshot
 from trader.download.infra.history_source_capability import FreeHistorySourceCapability
 from trader.entrypoints.cli import Main as cli_main
 from trader.infra.http_contracts import HttpResponse
 from trader.training.application.point_in_time_data_qualification import QualifyPointInTimeData
-from tests.helpers.training.research.industry_evidence import EmptyIndustryReport
 from trader.training.entrypoints.research_evidence_projection import ProjectPointInTimeDataQualification
 from trader.training.infra.research import command_evidence
 from trader.training.infra.research.command_evidence import HistoricalIndustryEvidenceReader

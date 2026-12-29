@@ -11,7 +11,11 @@ from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.models import Board
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses, StudySecurity
-from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyMatrix, StudySequenceWindows
+from trader.training.infra.research.study_algorithms import (
+    StudyAlgorithmUnavailableError,
+    StudyMatrix,
+    StudySequenceWindows,
+)
 
 _DAY = date(2025, 3, 27)
 

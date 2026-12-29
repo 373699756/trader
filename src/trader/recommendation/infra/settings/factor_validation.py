@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, TypedDict
 if TYPE_CHECKING:
     from typing_extensions import Unpack
 
-from trader.recommendation.infra.settings.models import FactorDefinition, StrategySettings
 from trader.infra.settings.parser import (
     Boolean as _boolean,
 )
@@ -32,6 +31,7 @@ from trader.infra.settings.parser import (
     Text as _text,
 )
 from trader.recommendation.domain.market.feature_schema import FEATURE_SCHEMA_NAMES
+from trader.recommendation.infra.settings.models import FactorDefinition, StrategySettings
 
 
 def ValidateFeatureSchemaContract(settings: StrategySettings) -> None:

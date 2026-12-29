@@ -1,6 +1,7 @@
 """Verify real scoring paths with fixture predictors, without claiming native-model timing."""
 
 from __future__ import annotations
+
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -8,7 +9,6 @@ from pathlib import Path
 from pytest import MonkeyPatch
 
 from tests.helpers.recommendation.runtime.performance_fixtures import _budgets, _history_sessions, _profile
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.application.ports.loaded_profile import (
     LoadedScoringProfile,
     ModelInput,
@@ -21,6 +21,7 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.recommendation.infra.performance.fixtures import BuildPerformanceFixtures
 from trader.recommendation.infra.performance.model_workload import PerformanceProfileWorkload
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 
 class _Predictor:

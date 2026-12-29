@@ -17,8 +17,8 @@ from trader.recommendation.application.ports.loaded_profile import (
     ModelScoringPort,
     ScoringProfileRuntimeStatus,
 )
-from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.application.ports.runtime import TradingCalendarUnavailableError
+from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.model_overview import BuildModelOverview, ModelOverviewRow
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.model_publication import HeadTrainingStatus

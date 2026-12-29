@@ -9,19 +9,31 @@ from datetime import date
 from typing import Protocol
 
 from trader.download.domain.baostock_daily import BaoStockDailyCell
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import (
-    HistoryCalendarIdentity, HistoryControlState, HistoryPublishedControlState,
-    HistorySnapshot, HistorySnapshotPartition, HistorySourceIdentity, HistoryUniverseIdentity,
+    HistoryCalendarIdentity,
+    HistoryControlState,
+    HistoryPublishedControlState,
+    HistorySnapshot,
+    HistorySnapshotPartition,
+    HistorySourceIdentity,
+    HistoryUniverseIdentity,
 )
 from trader.download.domain.history_download import (
-    HistoryBatchInput, HistoryDownloadBatch, HistoryDownloadTask, HistoryPublication,
+    HistoryBatchInput,
+    HistoryDownloadBatch,
+    HistoryDownloadTask,
+    HistoryPublication,
 )
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus, HistoryPriceGapSummary
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
-from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncProgressPort, HistorySyncProgressStage
+from trader.download.domain.history_sync import (
+    HistorySupplierContext,
+    HistorySyncProgressPort,
+    HistorySyncProgressStage,
+)
 from trader.download.domain.price_review import PriceReviewBudgetPort
 from trader.download.domain.published_history import PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity
 
 
 @dataclass(frozen=True)

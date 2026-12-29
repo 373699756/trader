@@ -3,7 +3,11 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.current_industry import CurrentIndustryMember, CurrentIndustryReference, CurrentIndustrySnapshot
+from trader.download.domain.current_industry import (
+    CurrentIndustryMember,
+    CurrentIndustryReference,
+    CurrentIndustrySnapshot,
+)
 
 
 def CurrentIndustrySnapshotFixture(

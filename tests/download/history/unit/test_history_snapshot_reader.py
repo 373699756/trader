@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import os
 import sqlite3
 from collections import defaultdict
@@ -13,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import trader.download.infra.history_prices as partition_module
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide, BaoStockIndustryInterval

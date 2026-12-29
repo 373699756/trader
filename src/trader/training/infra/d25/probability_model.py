@@ -15,13 +15,17 @@ from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.serialization.fields import IsSha256Text
 from trader.recommendation.application.ports.loaded_profile import (
-    HeadRuntime, LoadedScoringProfile, ModelInput, ModelPrediction, ProfileEvidence,
+    HeadRuntime,
+    LoadedScoringProfile,
+    ModelInput,
+    ModelPrediction,
+    ProfileEvidence,
 )
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ParseScoringProfile, ScoringProfileId
-from trader.recommendation.domain.scoring.residualization import ExposureContract, TRAINED_HEAD_EXPOSURE_CONTRACT
+from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT, ExposureContract
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
 from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISMATCH, ModelPublicationIdentity
 from trader.training.domain.model_quality import ModelQuality
@@ -29,10 +33,10 @@ from trader.training.domain.probability_calibration import ProbabilityCalibratio
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
-from trader.training.infra.d25.model_fields import ParseD25ModelNumber, ParseD25ModelFields
 from trader.training.infra.d25.calibration import CalibratedD25Probabilities
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.model_document import D25ModelDocuments, EncodeD25ModelDocuments, ReadD25ModelDocuments
+from trader.training.infra.d25.model_fields import ParseD25ModelFields, ParseD25ModelNumber
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.d25.v1.model import ALGORITHM as V1_ALGORITHM
 from trader.training.infra.d25.v1.model import D25LogisticModel, DecodeD25Logistic, LoadD25LogisticScorer
@@ -45,11 +49,16 @@ from trader.training.infra.d25.v5.probability import D25TcnModel, DecodeD25Tcn, 
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.learned_rank_settings import ParseV1TrainingSettings
 from trader.training.infra.model_bundles.profile_publication import (
-    ProfilePublicationLock, PublishStrategyModelFiles, RecoverStrategyPublication,
+    ProfilePublicationLock,
+    PublishStrategyModelFiles,
+    RecoverStrategyPublication,
 )
 from trader.training.infra.probability_calibration import DecodeProbabilityCalibration, EncodeProbabilityCalibration
 from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
-from trader.training.infra.training_industry_metadata import ParseTrainingIndustrySnapshot, ProjectTrainingIndustrySnapshot
+from trader.training.infra.training_industry_metadata import (
+    ParseTrainingIndustrySnapshot,
+    ProjectTrainingIndustrySnapshot,
+)
 
 _ALGORITHMS = {"v1": V1_ALGORITHM, "v2": V2_ALGORITHM, "v3": V3_ALGORITHM, "v5": V5_ALGORITHM}
 _KEYS = {

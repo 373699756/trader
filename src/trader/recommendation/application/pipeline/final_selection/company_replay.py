@@ -22,7 +22,6 @@ from trader.recommendation.domain.scoring.company import CompanyScoringContext
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.selection.scored_selection import FilterCandidateInputs, PlanQuoteRefresh
 
-
 CompanyReplayArmName = Literal["baseline", "risk", "financial", "combined"]
 
 _RISK_FIELDS = frozenset((

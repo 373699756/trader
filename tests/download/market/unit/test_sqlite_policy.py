@@ -1,23 +1,27 @@
 """Nondefault policy_config configuration affects real SQLite without weakening publication atomicity."""
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from dataclasses import replace
-from pathlib import Path
-import sqlite3
 import json
 import shutil
+import sqlite3
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
 
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.bootstrap import BuildSQLitePolicy
+from trader.infra.disk_types import DiskProfile
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.models import SQLiteSettings
-from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_connection import (
+    OpenSQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
+)
 from trader.infra.sqlite_observation import SQLiteObservation
-from trader.infra.disk_types import DiskProfile
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 @pytest.mark.parametrize("medium,timeout_ms", (("hdd", 41), ("ssd", 73)))

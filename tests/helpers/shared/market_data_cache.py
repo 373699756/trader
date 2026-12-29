@@ -1,10 +1,18 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 from zoneinfo import ZoneInfo
-from trader.infra.cache_contracts import BuildCacheIdentity, CacheDatasetPolicy, CacheGroupPolicy, CacheIdentitySpec, CachePolicy
+
+from trader.infra.cache_contracts import (
+    BuildCacheIdentity,
+    CacheDatasetPolicy,
+    CacheGroupPolicy,
+    CacheIdentitySpec,
+    CachePolicy,
+)
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 

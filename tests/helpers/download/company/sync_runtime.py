@@ -11,7 +11,13 @@ from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
 from trader.download.domain.company_evidence import (
-    Disclosure, DisclosurePage, DisclosurePartition, DisclosureSecurity, DocumentRoute, StructuredCompanyPage, StructuredCompanyQuery,
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+    DisclosureSecurity,
+    DocumentRoute,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
 )
 from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
@@ -25,11 +31,11 @@ from trader.download.infra.company_normalized_index import SQLiteCompanyNormaliz
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_runtime import (
+    CompanySyncDatabases,
     CompanySyncObservers,
     CompanySyncPolicies,
     CompanySyncRuntime,
     CompanySyncSources,
-    CompanySyncDatabases,
 )
 from trader.infra.http_contracts import HttpRequest, HttpResponse
 from trader.infra.http_transport import RequestsHttpTransport

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import logging
 import re
 import sqlite3
@@ -18,10 +16,12 @@ from threading import Event, Lock
 from typing import cast
 
 from trader.download.domain.baostock_daily import BaoStockDailyCell
-from trader.download.domain.security_master import ListedSecurity
+from trader.download.domain.history_download import HistoryDownloadCompletion, HistoryDownloadTask
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_price_qualification import (
-    HistoryQfqBasisError, QualifyReplacementWindow, RetainTencentRawFacts,
+    HistoryQfqBasisError,
+    QualifyReplacementWindow,
+    RetainTencentRawFacts,
 )
 from trader.download.domain.history_supplier_failure import (
     HISTORY_SUPPLIER_PENDING_REASONS,
@@ -37,22 +37,28 @@ from trader.download.domain.history_sync import (
     HistoryTencentSummary,
     HistoryTwoStageSupplierPort,
 )
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewBudgetPort
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
-from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_direct_prices import HistoryDirectPrices, HistoryPriceContext, HistoryPriceResult
-from trader.download.domain.history_download import HistoryDownloadCompletion, HistoryDownloadTask
 from trader.download.infra.history_download_index import HistoryDownloadIndex
-from trader.download.infra.history_prices import HistoryPricePartitionError
-from trader.download.infra.history_price_repair import HistoryPriceRepair
 from trader.download.infra.history_inferred_review import (
     HistoryInferredReviewIndex,
     HistoryInferredReviewTask,
     IsHistoryReviewBusy,
 )
+from trader.download.infra.history_price_repair import HistoryPriceRepair
+from trader.download.infra.history_prices import HistoryPricePartitionError
 from trader.download.infra.history_sync_failure import HistoryFailureDetail, HistorySyncFailureError
 from trader.download.infra.history_write_tuning import HistoryWriteTuning
-from trader.infra.workers import SubmitBeforeDeadline, SubmitWithBackpressure, WorkerExecutor, WorkerResourceRejectedError
 from trader.infra.shutdown import ShutdownBudget, ShutdownDeadline
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.workers import (
+    SubmitBeforeDeadline,
+    SubmitWithBackpressure,
+    WorkerExecutor,
+    WorkerResourceRejectedError,
+)
 
 _FATAL = frozenset({"history_st_reference_conflict", "history_supplier_identity_conflict"})
 _LOGGER = logging.getLogger(__name__)

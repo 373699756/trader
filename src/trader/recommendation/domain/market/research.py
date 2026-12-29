@@ -11,12 +11,16 @@ from types import MappingProxyType
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.company_evidence import CompanyFinancial
 from trader.download.domain.company_events import CompanyRiskType
+from trader.download.domain.company_evidence import CompanyFinancial
 from trader.download.domain.company_source_records import CompanyFinancialScoringObservation
 from trader.recommendation.domain.market.factors import Clamp, WeightedScore
 from trader.recommendation.domain.market.models import Evidence
-from trader.recommendation.domain.scoring.company import CompanyScoringContext, D25FinancialScores, IsCompanyRiskEffective
+from trader.recommendation.domain.scoring.company import (
+    CompanyScoringContext,
+    D25FinancialScores,
+    IsCompanyRiskEffective,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 

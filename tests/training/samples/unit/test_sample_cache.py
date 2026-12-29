@@ -1,7 +1,4 @@
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 import os
 import sqlite3
 from datetime import date, timedelta
@@ -10,14 +7,16 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
 from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteSession
 from trader.training.domain.training_dates import BuildTrainingDateSplit, TrainingDateSplit
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.sample_cache import PruneEmptySampleDirectories, TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 from trader.training.infra.sample_schema import TrainingFeatureNames
-from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 
 
 def test_read_only_samples_check_structure_and_split_without_a_format_number(tmp_path):

@@ -9,10 +9,12 @@ from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
-from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.fitting_settings import (
-    LightGBMFittingParameters, LoadIndustryFittingSettings, ModelFittingParameters,
+    LightGBMFittingParameters,
+    LoadIndustryFittingSettings,
+    ModelFittingParameters,
 )
+from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
 from trader.training.infra.tomorrow.v1.model import ALGORITHM as V1_ALGORITHM
 from trader.training.infra.tomorrow.v2.model import ALGORITHM as V2_ALGORITHM

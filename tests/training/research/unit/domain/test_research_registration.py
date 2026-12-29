@@ -9,12 +9,21 @@ from typing import Literal
 import pytest
 
 from tests.helpers.training.research.registrations import (
-    CandidateRegistrationFixture, RegistrationPayloadFixture, StateRegistrationFixture,
+    CandidateRegistrationFixture,
+    RegistrationPayloadFixture,
+    StateRegistrationFixture,
 )
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.domain.evaluation.research_registration import ResearchModelFamily, ResearchParameter, ResearchStateRule, ResearchStrategy
+from trader.training.domain.evaluation.research_registration import (
+    ResearchModelFamily,
+    ResearchParameter,
+    ResearchStateRule,
+    ResearchStrategy,
+)
 from trader.training.domain.evaluation.terminal_holdout import (
-    EvaluateTerminalHoldout, TerminalHoldoutEvaluation, TerminalHoldoutRow,
+    EvaluateTerminalHoldout,
+    TerminalHoldoutEvaluation,
+    TerminalHoldoutRow,
 )
 from trader.training.infra.research.registration_codec import DecodeCandidateRegistration, DecodeStateRegistration
 

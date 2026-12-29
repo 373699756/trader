@@ -10,7 +10,10 @@ import pytest
 from tests.helpers.training.research.registrations import CandidateRegistrationFixture
 from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusionService
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.training.domain.evaluation.selection_experiment import SELECTION_RESEARCH_IDENTITY, ProductionSelectionEvidence
+from trader.training.domain.evaluation.selection_experiment import (
+    SELECTION_RESEARCH_IDENTITY,
+    ProductionSelectionEvidence,
+)
 from trader.training.domain.evaluation.terminal_holdout import (
     EvaluateTerminalHoldout,
     TerminalDecision,

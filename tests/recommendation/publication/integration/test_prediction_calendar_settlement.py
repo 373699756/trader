@@ -27,7 +27,11 @@ from trader.recommendation.application.d25_outcome_settlement import D25OutcomeS
 from trader.recommendation.application.ports.outcomes import OutcomeCalendarConflictError, OutcomeScanConflictError
 from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
 from trader.recommendation.domain.outcomes.models import (
-    D25CloseEvidence, D25RecommendationOutcome, OutcomeTarget, TomorrowCloseEvidence, TomorrowRecommendationOutcome,
+    D25CloseEvidence,
+    D25RecommendationOutcome,
+    OutcomeTarget,
+    TomorrowCloseEvidence,
+    TomorrowRecommendationOutcome,
 )
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome

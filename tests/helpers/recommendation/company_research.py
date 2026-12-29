@@ -9,7 +9,9 @@ from tests.helpers.shared.configuration import RuntimeSettingsFixture
 from trader.infra.settings.models import CompanyPreloadSettings
 from trader.recommendation.domain.scoring.company import CompanyScoringPolicy
 from trader.recommendation.infra.market_data.published_company_research import (
-    CompanyEvidenceReadPort, CompanyFinancialScoringReadPort, PublishedCompanyResearch,
+    CompanyEvidenceReadPort,
+    CompanyFinancialScoringReadPort,
+    PublishedCompanyResearch,
 )
 
 

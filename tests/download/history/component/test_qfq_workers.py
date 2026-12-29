@@ -4,7 +4,7 @@ import time
 from dataclasses import replace
 from datetime import datetime
 
-from tests.helpers.download.history.qfq_windows import PlainFeedback, QfqUpdater, SHANGHAI, Supplier
+from tests.helpers.download.history.qfq_windows import SHANGHAI, PlainFeedback, QfqUpdater, Supplier
 from tests.helpers.download.qfq import DAYS, PublishWindows, QfqWindowFixture
 
 

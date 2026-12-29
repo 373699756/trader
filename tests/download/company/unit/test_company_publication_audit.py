@@ -1,27 +1,23 @@
 """Publication coverage and receipt diagnostics must not turn missing evidence into success."""
 
-from datetime import timedelta
 import json
 import sqlite3
-
-from scripts.core.contracts import DiagnosticResult
-from scripts.core.projections import BuildReport
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import time
+from datetime import timedelta
 
 import pytest
 
+from scripts.core.contracts import DiagnosticResult
+from scripts.core.projections import BuildReport
 from scripts.download.company.company_publication_audit import AuditCompanyPublication
 from scripts.download.company.company_query_audit import AuditCompanyDatabase
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_evidence import DisclosurePage
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_sync_journal import COMPANY_SYNC_JOURNAL_SCHEMA
 from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteSession, SQLiteTransaction
-
-
 
 
 def _audit(index, now=fixtures.NOW):

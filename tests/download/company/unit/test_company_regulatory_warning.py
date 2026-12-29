@@ -5,12 +5,11 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from trader.download.domain.company_event_extraction import ExtractCompanyEvents
 from trader.download.domain.company_events import CompanyRiskType, CompanySubject
 from trader.download.domain.company_evidence import CompanyDocument
-
 
 _TITLE = "关于公司及相关人员收到广东证监局警示函的公告"
 _ISSUER = "广州示例股份有限公司"

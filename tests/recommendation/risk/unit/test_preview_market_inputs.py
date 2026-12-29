@@ -7,6 +7,10 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
+from tests.helpers.recommendation.market.candidate_history_tail import CALENDAR, NOW, BuildHistoryCell, HistoryInput
+from tests.helpers.recommendation.market.market_data_merge import BuildMarketObservation
+from tests.helpers.recommendation.market.tail import POLICY
 from tests.helpers.recommendation.market_data import (
     AFTERNOON,
     FEATURE_WEIGHT_POLICY,
@@ -15,23 +19,19 @@ from tests.helpers.recommendation.market_data import (
     NEWS_POLICY,
     TAIL_POLICY,
     BoundedExecutor,
+    BuildMarketService,
+    BuildTailMinuteBars,
     FakeSession,
     FeatureBuilder,
     MutableMonotonic,
     SourceLaneScheduler,
     StaticMarketClient,
     StaticTencentClient,
-    BuildMarketService,
-    BuildTailMinuteBars,
 )
-from tests.helpers.recommendation.market.candidate_history_tail import CALENDAR, NOW, HistoryInput, BuildHistoryCell
-from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
-from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
-from tests.helpers.recommendation.scoring.tomorrow_production_model import BuildModelFeature
-from tests.helpers.recommendation.selection.v5_model_filtering import SequencePredictor
-from tests.helpers.recommendation.market.tail import POLICY
 from tests.helpers.recommendation.publication.shared_history_projection import BuildHistoryProjectionCache
-from tests.helpers.recommendation.market.market_data_merge import BuildMarketObservation
+from tests.helpers.recommendation.scoring.tomorrow_production_model import BuildModelFeature
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
+from tests.helpers.recommendation.selection.v5_model_filtering import SequencePredictor
 from trader.recommendation.application.pipeline.dynamic_market.market_snapshot_service import DynamicSourceHealth
 from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
 from trader.recommendation.application.runtime.source_lanes import SourceRequestSupersededError

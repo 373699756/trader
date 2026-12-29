@@ -1,43 +1,48 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import multiprocessing
 import os
 import shutil
-import errno
+import time
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
-import time
 from pathlib import Path
 from threading import Barrier
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.training.research.registrations import (
+    CandidateRegistrationFixture,
+    RegistrationPayloadFixture,
+    StateRegistrationFixture,
+)
+from trader.infra.regular_file import RegularFileStream
 from trader.training.application.terminal_holdout_execution import (
     ExecuteTerminalHoldout,
     InspectTerminalHoldout,
     ResearchCancelledError,
     TerminalHoldoutAlreadyOpenedError,
 )
-from trader.training.domain.evaluation.selection_experiment import ProductionSelectionEvidence
-from trader.training.domain.evaluation.terminal_holdout import TerminalDecision, TerminalHoldoutParentState, TerminalHoldoutRow
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
-from trader.training.infra.research.command_evidence import TerminalConclusionPublisher
-from trader.training.infra.research.command_evidence import TerminalHoldoutParentsReader
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash, ResearchRowsHash
+from trader.training.domain.evaluation.selection_experiment import ProductionSelectionEvidence
+from trader.training.domain.evaluation.terminal_holdout import (
+    TerminalDecision,
+    TerminalHoldoutParentState,
+    TerminalHoldoutRow,
+)
+from trader.training.infra.memory_admission import TrainingMemoryBudget
+from trader.training.infra.research.command_evidence import TerminalConclusionPublisher, TerminalHoldoutParentsReader
+from trader.training.infra.research.point_in_time_dataset_evidence import EncodePointInTimeDateSplit
 from trader.training.infra.research.terminal_holdout_inputs import TerminalHoldoutInputFiles
 from trader.training.infra.research_settings import LoadResearchPlan
-from trader.training.infra.research.point_in_time_dataset_evidence import EncodePointInTimeDateSplit
-from trader.training.domain.evaluation.research_identity import CanonicalResearchHash, ResearchRowsHash
-from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.infra.regular_file import RegularFileStream
-from tests.helpers.training.research.registrations import (
-    CandidateRegistrationFixture, RegistrationPayloadFixture, StateRegistrationFixture,
-)
 
 _CONFIG = Path(__file__).resolve().parents[4] / "config"
 _OPENINGS = Path("data/research/terminal_holdout")

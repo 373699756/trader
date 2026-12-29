@@ -1,35 +1,44 @@
 """Coverage evidence and durable asynchronous writes share one completion boundary."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, timedelta
+from functools import partial
 from itertools import count
 from threading import Event, Lock, get_ident
-from functools import partial
 
 import pytest
 
-from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download import history_fixtures
 from tests.helpers.download.history.history_sync_progress import CompactProgressLog
-from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, ProgressRecorder, BuildHistoryConfiguration, BuildCodeDownload
+from tests.helpers.download.history.infra.history_sync import (
+    NOW,
+    BuildCodeDownload,
+    BuildHistoryConfiguration,
+    FakeSupplier,
+    ProgressRecorder,
+)
+from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_revision import HistoryRevision, HistoryTrainingPoint, HistoryTrainingRow
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
 from trader.download.infra import history_download_flow as module
-from trader.download.infra.history_control_index import HistoryControlIndex, HistoryMaintenanceAlreadyRunningError, HistoryMaintenanceLock
-from trader.download.infra.history_sync_io import HistorySyncResources
-from trader.infra.shutdown import ShutdownBudget
+from trader.download.infra.history_control_index import (
+    HistoryControlIndex,
+    HistoryMaintenanceAlreadyRunningError,
+    HistoryMaintenanceLock,
+)
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPriceWriteSession
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
+from trader.download.infra.history_sync_io import HistorySyncResources
+from trader.infra.shutdown import ShutdownBudget
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE

@@ -12,24 +12,17 @@ from math import isfinite
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
-from typing import Literal, cast
 from threading import RLock
-from trader.infra.process_lock import ProcessLock
-from trader.download.application.download_failure import DownloadFailurePort
-from trader.download.domain.download_failure import DownloadFailureContext
-from trader.download.infra.history_sync_failure import (
-    BuildHistoryFailureEvidence,
-    HistoryFailureEvidence,
-    HistoryRemoteFailureError,
-)
+from typing import Literal, cast
 
+from trader.download.application.download_failure import DownloadFailurePort
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockCodeDownload,
     BaoStockDailySpec,
 )
+from trader.download.domain.download_failure import DownloadFailureContext
 from trader.download.domain.history_supplier_failure import BAOSTOCK_BLACKLIST_REASONS
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import (
     BAOSTOCK_PREPARATION_INTERVAL_SECONDS,
     HistorySupplierContext,
@@ -38,6 +31,7 @@ from trader.download.domain.history_sync import (
     HistorySyncProgressPort,
     HistorySyncProgressStage,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.baostock_gateway import BaoStockRowGateway, BaoStockRowResult
 from trader.download.infra.baostock_session import (
     BaostockDependencyVersions,
@@ -47,6 +41,12 @@ from trader.download.infra.baostock_session import (
     LoginBaostock,
     LogoutBaostock,
 )
+from trader.download.infra.history_sync_failure import (
+    BuildHistoryFailureEvidence,
+    HistoryFailureEvidence,
+    HistoryRemoteFailureError,
+)
+from trader.infra.process_lock import ProcessLock
 
 
 @dataclass(frozen=True)

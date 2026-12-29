@@ -17,7 +17,9 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.training.application.research_commands import KronosEvidence
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_schedule import (
-    INTERACTION_PAIRS, LOGISTIC_BATCH_ROWS, TCN_BATCH_ROWS,
+    INTERACTION_PAIRS,
+    LOGISTIC_BATCH_ROWS,
+    TCN_BATCH_ROWS,
 )
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 

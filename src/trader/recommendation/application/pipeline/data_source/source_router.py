@@ -51,7 +51,6 @@ from trader.recommendation.application.pipeline.data_source.source_quality impor
     UsesFallback as _uses_fallback,
 )
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
-from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputCancelled
 from trader.recommendation.application.pipeline.quality_check.input_quality_service import (
     AssessCandidateInputStage,
     HasTransientCandidateGap,
@@ -86,6 +85,7 @@ from trader.recommendation.application.ports.scoring_inputs import (
     TopKQuoteBatch,
 )
 from trader.recommendation.application.runtime.cadence import PipelineTask
+from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputCancelled
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.trading_session import SessionGuard, SessionLease
 from trader.recommendation.domain.evidence.pipeline import PipelineStageSnapshot

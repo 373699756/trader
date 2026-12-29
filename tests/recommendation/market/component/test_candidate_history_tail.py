@@ -1,47 +1,36 @@
 from __future__ import annotations
 
 import time
-
 from dataclasses import replace
-
 from datetime import date, datetime, timedelta
-
 
 import pytest
 
+from tests.helpers.recommendation.market.candidate_history_tail import (
+    CALENDAR,
+    NOW,
+    BuildCandidateHistoryCache,
+    BuildHistoryCell,
+    HistoryInput,
+)
 from tests.helpers.recommendation.market_data import (
     FEATURE_WEIGHT_POLICY,
     LONG_POLICY,
     MARKET_REGIME_POLICY,
     NEWS_POLICY,
     TAIL_POLICY,
+    BuildMarketQuote,
+    BuildMarketService,
     FeatureBuilder,
     StaticGateway,
     StaticHistoryClient,
-    BuildMarketQuote,
-    BuildMarketService,
 )
-
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
-
-
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
-
-from trader.recommendation.infra.market_data.published_history_bars import QfqBars
-
 from trader.infra.settings.models import HistoryPreloadSettings
-
+from trader.recommendation.infra.market_data.published_history_bars import QfqBars
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
-
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
-
-from tests.helpers.recommendation.market.candidate_history_tail import (
-    CALENDAR,
-    HistoryInput,
-    NOW,
-    BuildCandidateHistoryCache,
-    BuildHistoryCell,
-)
 
 
 def test_qfq_projection_uses_actual_raw_volume_with_adjusted_prices() -> None:

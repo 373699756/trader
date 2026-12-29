@@ -11,7 +11,10 @@ from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_pledge import IsCompanyPledgePublicationVisible, IsCompanyPledgeSummaryNotice
 from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.domain.company_unlock_notice import (
-    ConfirmCompanyUnlockWindow, IsCompanyCapitalChangeNotice, IsCompanyUnlockListingNotice, IsCompanyUnlockScheduleNotice,
+    ConfirmCompanyUnlockWindow,
+    IsCompanyCapitalChangeNotice,
+    IsCompanyUnlockListingNotice,
+    IsCompanyUnlockScheduleNotice,
 )
 from trader.download.infra.company_fact_inputs import ReadCompanyRevisionWindow, ReadRetainedCompanyDocument
 from trader.download.infra.company_facts_index import CompanyInputReceipt

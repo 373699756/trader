@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import hashlib
 import json
@@ -18,21 +14,22 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.download.history.history_parquet import ParquetHistoryProjection
+from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier, SyntheticIndustrySnapshot
+from trader.bootstrap import ExecuteHistorySync
+from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_revision import HistoryRevision, HistoryTrainingRow
 from trader.download.domain.history_sync import HistorySyncConfiguration
-from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-from trader.bootstrap import ExecuteHistorySync
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import PublishSQLiteFile
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
-
-from scripts.download.history.history_parquet import ParquetHistoryProjection
-from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier, SyntheticIndustrySnapshot
 
 
 def PrepareTrainingHistory(root: Path, *, size: int, sessions: int, sqlite_policy: SQLiteIoPolicy) -> Path:

@@ -4,7 +4,10 @@ import json
 
 import pytest
 
-from tests.helpers.training.research.application.historical_extraction import HistoricalEvaluator, HistoricalExtractionPort
+from tests.helpers.training.research.application.historical_extraction import (
+    HistoricalEvaluator,
+    HistoricalExtractionPort,
+)
 from tests.helpers.training.research.application.historical_replay import ReplayEvaluator
 from trader.training.application.extraction import HistoricalExtractor
 from trader.training.application.replay import HistoricalBaselineReplayer

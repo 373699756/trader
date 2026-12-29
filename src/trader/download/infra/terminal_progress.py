@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from trader.infra.progress_format import CleanProgressText
-
 import os
 import sys
 from threading import Lock
 from typing import TextIO
 
-from trader.download.application.progress_message import ProgressField, ProgressLevel
 from trader.download.application.progress_events import DownloadProgressEvent
+from trader.download.application.progress_message import ProgressField, ProgressLevel
 from trader.download.infra.progress_projection import ProjectDownloadProgress
+from trader.infra.progress_format import CleanProgressText
 
 _COLORS = {ProgressLevel.SUCCESS: "32", ProgressLevel.WARNING: "33", ProgressLevel.ERROR: "31"}
 

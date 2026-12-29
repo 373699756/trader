@@ -38,8 +38,8 @@ from trader.recommendation.domain.publication.historical_pipeline import (
     HistoricalStageState,
     HistoricalStageStatus,
 )
-from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.publication.model_use import ModelUse
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.infra.persistence.score_ledger_codec import DecodeScoreLedger
 from trader.training.infra.model_quality import DecodeModelQuality
 

@@ -18,8 +18,11 @@ from scripts.training.samples import shared_scan
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.application.selected_training import SelectedTrainingOutcome, SelectedTrainingRun
-from trader.training.application.selected_training import SelectedTrainingTask
+from trader.training.application.selected_training import (
+    SelectedTrainingOutcome,
+    SelectedTrainingRun,
+    SelectedTrainingTask,
+)
 from trader.training.infra.d25.v1 import samples as rank
 
 

@@ -24,8 +24,8 @@ from trader.recommendation.domain.publication.freeze_identity import (
     VisibleScoredSeats,
 )
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
-from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.model_use import ModelUse
+from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 
 ResyncReason = Literal[

@@ -1,59 +1,28 @@
 from dataclasses import replace
-
 from datetime import timedelta
 
 import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
-
-from tests.helpers.download.company_resources import (
-    CompanyDocumentFilesFixture, SQLiteCompanyFactsIndexFixture,
-)
-
-
-
-from trader.download.domain.company_events import CompanyPositiveStatus, CompanyReviewReason
-
-from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
-
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
-from trader.download.infra.company_field_recovery import ReadCompanyFieldRecovery
-
-from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
-
 from tests.helpers.download.company.company_field_recovery import (
-    NOW,
     _DETAIL,
     _PLAN,
+    NOW,
+    CommitCompanyDocument,
     ReadCompanyFacts,
     SeedReductionReceipt,
     SeedRepurchaseReceipt,
-    CommitCompanyDocument,
 )
-
+from tests.helpers.download.company_resources import (
+    CompanyDocumentFilesFixture,
+    SQLiteCompanyFactsIndexFixture,
+)
+from trader.download.domain.company_events import CompanyPositiveStatus, CompanyReviewReason
+from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_field_recovery import ReadCompanyFieldRecovery
 from trader.download.infra.company_link_codec import DecodeCompanyLink, EncodeCompanyLink
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 @pytest.mark.parametrize(

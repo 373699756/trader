@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,6 +19,7 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.application.h1_point_in_time import H1PointInTimeSnapshotPort
 from trader.training.application.historical_screening import HistoricalSecurity, ResearchBoard
 from trader.training.domain.evaluation.h1_point_in_time import (

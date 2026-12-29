@@ -1,7 +1,5 @@
 """Exact values, bounded validation reuse and restoration of diagnostic-only hooks."""
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
 import struct
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -9,6 +7,7 @@ from contextlib import nullcontext
 import pytest
 
 from scripts.training.samples.computation_candidates import UseComputationCandidate
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.recommendation.domain.market.feature_contracts import CalculateProfileQfqAlpha, QfqPriceAnchors
 from trader.training.infra import sample_builder, sample_index, sample_schema
 from trader.training.infra.sample_sequences import SampleSequenceLayout
@@ -123,18 +122,19 @@ def test_nonmatching_populations_are_never_shared_and_raw_formula_owns_the_calcu
 
 @pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
 def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_path, profile_id):
+    from pathlib import Path
+
     from tests.helpers.shared.configuration import SQLitePolicyFixture
     from tests.helpers.training.synthetic_history import BuildTrainingHistory
-    from trader.recommendation.domain.publication.models import Strategy
-    from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
     from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+    from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+    from trader.recommendation.domain.publication.models import Strategy
     from trader.training.application.tomorrow_training import TomorrowTrainingWindow
     from trader.training.domain.training_dates import BuildTrainingDateSplit
     from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
     from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
     from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
     from trader.training.infra.training_settings import LoadD25TrainingSettings
-    from pathlib import Path
 
     history = BuildTrainingHistory(tmp_path / "history")
     profile = {"v2": V2_D25_PROFILE, "v3": V3_D25_PROFILE, "v5": V5_D25_PROFILE}[profile_id]

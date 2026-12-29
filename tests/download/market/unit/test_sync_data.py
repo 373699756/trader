@@ -1,22 +1,27 @@
+import json
+import sqlite3
 from concurrent.futures import CancelledError
 from dataclasses import replace
 from datetime import datetime, timedelta
-import json
-import sqlite3
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.download.company_round import CompanySyncFamilyFixture, CompanySyncRoundFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.prepare_reference import ReferenceDatabaseIncompatibleError
 from trader.download.application.sync_data import SyncData, SyncDatabaseError, SyncResult, SyncTaskResult
-from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole
-from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanyDocumentGaps, CompanyLatestSnapshot, CompanySyncFamily
-from trader.download.entrypoints.company_result_feedback import FormatCompanySyncSummary
-from tests.helpers.download.company_round import CompanySyncFamilyFixture, CompanySyncRoundFixture
+from trader.download.domain.company_sync import (
+    COMPANY_SYNC_FAMILIES,
+    CompanyDocumentGaps,
+    CompanyLatestSnapshot,
+    CompanySyncFamily,
+)
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
+from trader.download.entrypoints.company_result_feedback import FormatCompanySyncSummary
+from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.entrypoints.sync_projection import ProjectSyncResult
 from trader.download.infra.history_sync_failure import HistoryFailureCode
 from trader.download.infra.sync_database_failure import AdaptSyncDatabaseFailures

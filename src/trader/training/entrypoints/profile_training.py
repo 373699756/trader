@@ -2,22 +2,21 @@
 
 from __future__ import annotations
 
-
+from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.infra.serialization.canonical import CanonicalValue, ContentHash
 from trader.recommendation.domain.scoring.profile_identity import (
     D25ScoreScale,
     RankingSource,
     ScoringProfileId,
 )
-from trader.training.application.profile_training import TrainingRunResult
 from trader.training.application.learned_rank_training import V1TrainingResult
+from trader.training.application.profile_training import TrainingRunResult
 from trader.training.application.training_diagnostics import TrainingOperationIssue
-from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
-from trader.training.infra.probability_calibration import EncodeProbabilityCalibration
-from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY
 from trader.training.entrypoints.report_output import ProjectTrainingError
+from trader.training.infra.probability_calibration import EncodeProbabilityCalibration
 
 
 def _probability_assessment(assessment: D25ProbabilityAssessment | None) -> dict[str, object] | None:

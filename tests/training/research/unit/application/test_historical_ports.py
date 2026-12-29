@@ -1,27 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import fields, replace
-
 from datetime import timedelta
 
-
 import pytest
-
-
-from trader.training.application.historical_extraction_models import BoardPointInTimeCoverage, HardFilterAggregate
-
-from trader.training.application.research_ports import HistoricalDataPlaneReadPort
-
 
 from tests.helpers.training.research.application.historical_ports import (
     OBSERVED_AT,
     TRADE_DATE,
-    HistoricalPortDouble,
     BuildHistoricalBundle,
-    ConsumeHistoricalPort,
-    BuildResearchLineage,
     BuildHistoricalSummary,
+    BuildResearchLineage,
+    ConsumeHistoricalPort,
+    HistoricalPortDouble,
 )
+from trader.training.application.historical_extraction_models import BoardPointInTimeCoverage, HardFilterAggregate
+from trader.training.application.research_ports import HistoricalDataPlaneReadPort
 
 
 def test_day_summary_is_sorted_point_in_time_and_hard_rejects_have_no_identity_field() -> None:

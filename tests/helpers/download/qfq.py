@@ -1,11 +1,10 @@
 """Immutable price windows for isolated qfq persistence tests."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.infra.download_settings import LoadQfqWindowConfiguration

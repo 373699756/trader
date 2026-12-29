@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from tests.helpers.training.research.application.shadow_model_evaluation import BuildShadowLabeledDay, RecordingTrainer
 from trader.training.application.shadow_model_evaluation import TomorrowShadowModelEvaluator
 

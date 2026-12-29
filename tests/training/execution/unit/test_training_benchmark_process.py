@@ -15,8 +15,7 @@ from typing import cast
 import pytest
 
 from scripts.training.jobs import benchmark_process
-from scripts.training.jobs.benchmark_process import StopTrainingBenchmarkProcessTree
-from scripts.training.jobs.benchmark_process import RunTrainingBenchmarkProcess
+from scripts.training.jobs.benchmark_process import RunTrainingBenchmarkProcess, StopTrainingBenchmarkProcessTree
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux proc is required")
 

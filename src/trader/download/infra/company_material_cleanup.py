@@ -8,16 +8,15 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from trader.download.domain.company_evidence import IsTransientCompanyDocumentFailure
+from trader.download.domain.company_unlock_notice import IsCompanyCapitalChangeNotice
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
-from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
-from trader.download.infra.company_field_recovery import RestoreCompanyMaterialDependencies
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
+from trader.download.infra.company_facts_protocol import EVIDENCE_SOURCES, DecodeCompanyLabel
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES
+from trader.download.infra.company_field_recovery import RestoreCompanyMaterialDependencies
 from trader.download.infra.company_financial_publication import IsCompanyFinancialDirectoryEvidence
 from trader.download.infra.company_pipeline_queries import ReleaseUnusedCompanyDisclosures
-from trader.download.domain.company_unlock_notice import IsCompanyCapitalChangeNotice
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy

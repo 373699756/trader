@@ -1,7 +1,5 @@
 """Exercise terminal Ctrl+C through run.sh against disposable local work only."""
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import os
 import select
 import shlex
@@ -14,13 +12,14 @@ from threading import Event
 import pytest
 
 from trader.download.infra.company_document_files import CompanyDocumentFiles
-from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
+from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.process_lock import ProcessLock
 from trader.infra.signal_cancellation import ManualCancellation
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 _ROOT = Path(__file__).resolve().parents[4]
 

@@ -1,66 +1,47 @@
 from __future__ import annotations
 
 import json
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from concurrent.futures import ThreadPoolExecutor
-
 from dataclasses import replace
-
 from datetime import date, datetime, timedelta
-
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze, BuildFreezePipeline, BuildStageSnapshots
-
+from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture as CompanyScoringPolicy
+from tests.helpers.recommendation.publication.freeze_identity import (
+    NOW,
+    BuildFreezePipeline,
+    BuildScoredFreeze,
+    BuildStageSnapshots,
+)
+from tests.helpers.recommendation.publication.freeze_records import (
+    BuildCommittedRecord,
+    BuildFreezeReadCache,
+)
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.http_api.response.freeze_projection import SerializeEvent, SerializeFreezeView
-
-
-
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
-
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
-
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
-
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import BuildFreezeCommitted
-
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
-
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-
 from trader.recommendation.application.ports.freeze_records import (
     FreezeRecordConflictError,
     FreezeRecordUnavailableError,
 )
-
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
-
 from trader.recommendation.domain.publication.models import Strategy
-
 from trader.recommendation.domain.publication.score_ledger import ScoreAdjustmentItem, ScoreLedgerPayload
-
 from trader.recommendation.domain.scoring.company import (
     BuildScoreLedger,
     CompanyAdjustments,
     ScoreLedgerInput,
 )
-
-from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture as CompanyScoringPolicy
-
 from trader.recommendation.infra.persistence import freeze_records as freeze_records_module
-
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
-
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
-
-from tests.helpers.recommendation.publication.freeze_records import (
-    BuildFreezeReadCache,
-    BuildCommittedRecord,
-)
 
 
 def test_corrupt_trade_date_marks_history_directory_unavailable(tmp_path: Path) -> None:

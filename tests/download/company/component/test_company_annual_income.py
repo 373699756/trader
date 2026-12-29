@@ -1,37 +1,31 @@
 
 
 from datetime import date, timedelta
-
 from threading import Event
-
 
 import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
-
-from tests.helpers.download.company_resources import EastmoneyCompanySourceFixture
-
-
-from trader.download.domain.company_annual_income import ApplyCompanyAnnualIncome, CompanyAnnualIncomeRequest, SelectCompanyAnnualIncome
-
-
-
-from trader.download.domain.company_sync import CompanySourceCancelled
-
-
 from tests.helpers.download.company.company_annual_income import (
-    OPERATING_REVENUE,
     ANNUAL_PERIOD,
     ANNUAL_REPORTED_AT,
     CONTRACT_SIGNED_AT,
-    AnnualReportSession,
+    OPERATING_REVENUE,
     TOTAL_OPERATING_INCOME,
-    PublishAnnualContract,
     AnnualFinancial,
     AnnualIncome,
-    ReadAnnualFacts,
     AnnualReportRow,
+    AnnualReportSession,
+    PublishAnnualContract,
+    ReadAnnualFacts,
 )
+from tests.helpers.download.company_resources import EastmoneyCompanySourceFixture
+from trader.download.domain.company_annual_income import (
+    ApplyCompanyAnnualIncome,
+    CompanyAnnualIncomeRequest,
+    SelectCompanyAnnualIncome,
+)
+from trader.download.domain.company_sync import CompanySourceCancelled
 
 
 def test_source_reads_independent_operating_revenue_and_preserves_provenance():

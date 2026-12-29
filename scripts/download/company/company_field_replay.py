@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.download.domain.company_field_results import CompanyFieldConclusion
-
 import gzip
 import hashlib
 import math
@@ -16,34 +14,43 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from scripts.download.company.company_research_baseline import ReadCompanyResearchBaseline, ReadCompanyResearchIdentity
 from scripts.core.paths import PROJECT_ROOT
-from scripts.download.company.output_paths import RequireIsolatedReplay
+from scripts.download.company.company_research_baseline import ReadCompanyResearchBaseline, ReadCompanyResearchIdentity
 from scripts.download.company.company_risk_comparison import (
-    CompareCompanyRisks, ProjectCompanyRiskComparison, WriteCompanyRiskBaseline,
+    CompareCompanyRisks,
+    ProjectCompanyRiskComparison,
+    WriteCompanyRiskBaseline,
 )
+from scripts.download.company.output_paths import RequireIsolatedReplay
 from trader.download.domain.company_events import CompanyEventPolicy, CompanyPositiveEvent, CompanyRiskEvent
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_field_results import CompanyFieldSnapshot
+from trader.download.domain.company_field_results import CompanyFieldConclusion, CompanyFieldSnapshot
 from trader.download.infra.company_document_files import CompanyDocumentFiles
-from trader.download.infra.company_evidence_sql import COMPANY_MATERIAL_STATEMENTS
-from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
-from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex, CompanyInputReceipt
-from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex, ReadCompanyNormalizationBaseline, ReadCompanyNormalizationReceipts
 from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
-from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
+from trader.download.infra.company_evidence_sql import COMPANY_MATERIAL_STATEMENTS
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import (
+    CompanyInputReceipt,
+    CompanyPublicationIdentity,
+    ReadCompanyPublicationIdentity,
+    SQLiteCompanyFactsIndex,
+)
+from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.download.infra.company_field_recovery import RegisterCompanyMaterialDependencies
-from trader.infra.sqlite_connection import SQLiteTransaction
-from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
+from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
+from trader.download.infra.company_normalized_index import (
+    ReadCompanyNormalizationBaseline,
+    ReadCompanyNormalizationReceipts,
+    SQLiteCompanyNormalizedIndex,
+)
+from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 from trader.infra.atomic_files import AtomicWriteJson
-from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
-from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.settings.data_paths import DataPaths
-from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import PublishSQLiteFile, VerifySQLiteFile
-
 
 _MAX_TEXT_BYTES = 256 * 1024 * 1024
 _MAX_STOCKS = 10_000

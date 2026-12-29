@@ -20,7 +20,6 @@ from trader.download.infra.company_facts_protocol import EncodeCompanyTime, Requ
 from trader.download.infra.company_financial_series import CompanyFinancialSeriesState
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSchema
 
-
 COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA = SQLiteSchema((
     """CREATE TABLE company_financial_observation (
       code TEXT NOT NULL,report_date TEXT NOT NULL,disclosed_at TEXT NOT NULL,

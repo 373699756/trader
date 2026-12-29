@@ -17,8 +17,8 @@ from trader.recommendation.application.pipeline.local_score.model_scoring import
     ProductionModelScoringService,
     SharedModelFeatureCache,
 )
-from trader.recommendation.application.pipeline.local_score.unavailable_model import UnavailableModelCapability
 from trader.recommendation.application.pipeline.local_score.tomorrow_probability import TomorrowProbabilityCapability
+from trader.recommendation.application.pipeline.local_score.unavailable_model import UnavailableModelCapability
 from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile, ScoringCapabilityPort
 from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN

@@ -10,13 +10,13 @@ from enum import Enum
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import (
     ComparableCloseReturn,
     EvaluatePredictionTarget,
     ParsePredictionTargetIdentity,
 )
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
+from trader.recommendation.domain.publication.models import Strategy
 
 
 def OutcomeHorizons(strategy: Strategy) -> tuple[int, ...]:

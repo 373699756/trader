@@ -16,8 +16,8 @@ from trader.download.infra.company_contract_link_rules import (
     ReadCompanyContractLinkRules,
     WriteCompanyContractLinkRules,
 )
-from trader.download.infra.company_link_codec import EncodeCompanyLink
 from trader.download.infra.company_evidence_sql import CONTRACT_LINK_SCHEMA
+from trader.download.infra.company_link_codec import EncodeCompanyLink
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _NOW = datetime(2026, 11, 5, 10, tzinfo=ZoneInfo("Asia/Shanghai"))

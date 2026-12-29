@@ -1,29 +1,30 @@
-from dataclasses import replace
-from datetime import datetime
-from io import StringIO
-from pathlib import Path
 import os
 import subprocess
 import sys
 import time
-from threading import Event, Thread, enumerate as enumerate_threads
+from dataclasses import replace
+from datetime import datetime
+from io import StringIO
+from pathlib import Path
+from threading import Event, Thread
+from threading import enumerate as enumerate_threads
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.progress_message import ProgressField, ProgressMessage, ProgressTask
-from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.domain.download_failure import DownloadFailureContext
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_sync import HistorySyncProgress
-from trader.download.infra.terminal_progress import TerminalDownloadProgress
-from trader.infra.settings import LoadRuntimeSettings
-from trader.infra.progress_format import DisplayWidth
-from trader.infra.http_contracts import HttpStatusError
-from trader.infra.signal_cancellation import ManualCancellation
-from trader.infra.settings.data_paths import DataPaths
+from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.download_failure_diagnostics import DownloadFailureDiagnostics
+from trader.download.infra.terminal_progress import TerminalDownloadProgress
+from trader.infra.http_contracts import HttpStatusError
+from trader.infra.progress_format import DisplayWidth
+from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.settings.data_paths import DataPaths
+from trader.infra.signal_cancellation import ManualCancellation
 
 
 def test_commands_share_compact_prefixes_elapsed_time_and_cleaning(monkeypatch):

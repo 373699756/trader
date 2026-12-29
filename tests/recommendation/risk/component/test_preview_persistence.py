@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import replace
 
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
 from tests.helpers.recommendation.publication.preview_identity import STARTED_AT, BuildPreviewFreeze
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import (
     FreezeRuntimeIdentity,
     ScoredFreezeCoordinator,

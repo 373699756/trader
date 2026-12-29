@@ -5,10 +5,21 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
-from trader.download.domain.company_evidence import CompanyInputValidationFailure, Disclosure, DisclosurePage, DisclosurePartition
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncStepResult
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
+from trader.download.domain.company_evidence import (
+    CompanyInputValidationFailure,
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+)
+from trader.download.domain.company_sync import (
+    CompanySyncBudget,
+    CompanySyncFamily,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncStepResult,
+)
 from trader.download.infra import company_field_publication
 from trader.infra.http_contracts import HttpRequest
 from trader.infra.serialization.canonical_codec import CanonicalDigest

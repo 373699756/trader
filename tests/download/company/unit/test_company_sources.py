@@ -1,10 +1,14 @@
 import json
-
 from datetime import date, timedelta
-
 
 import pytest
 
+from tests.helpers.download.company.company_sources import (
+    NOW,
+    Session,
+)
+from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture as CninfoMarketDisclosureSource
+from tests.helpers.download.company_resources import EastmoneyCompanySourceFixture as EastmoneyCompanySource
 from trader.download.domain.company_evidence import (
     CompanySourceFailure,
     Disclosure,
@@ -14,18 +18,10 @@ from trader.download.domain.company_evidence import (
     StructuredCompanyQuery,
 )
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
-from trader.download.infra.company_structured_source import DecodeCompanyFinancialPage
-
-from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture as CninfoMarketDisclosureSource, EastmoneyCompanySourceFixture as EastmoneyCompanySource
-
-from trader.infra.http_contracts import HttpResponse, HttpResponseTooLarge
 from trader.download.domain.download_failure import DownloadFailureContext, DownloadValidationFailure
+from trader.download.infra.company_structured_source import DecodeCompanyFinancialPage
 from trader.download.infra.download_failure_diagnostics import DownloadFailureDiagnostics
-
-from tests.helpers.download.company.company_sources import (
-    NOW,
-    Session,
-)
+from trader.infra.http_contracts import HttpResponse, HttpResponseTooLarge
 
 
 @pytest.mark.parametrize("kind,category", (("connection", "http_transport_error"), ("timeout", "timeout")))

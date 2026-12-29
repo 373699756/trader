@@ -8,12 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from trader.download.domain.company_event_extraction import CompanyLinkCandidate
 from trader.download.domain.company_contract_fields import COMPANY_CONTRACT_BINDING_DIGEST
+from trader.download.domain.company_event_extraction import CompanyLinkCandidate
 from trader.download.domain.company_events import CompanyPositiveType
 from trader.download.domain.company_evidence import Disclosure
 from trader.download.infra.company_link_codec import EncodeCompanyLink
 from trader.infra.sqlite_connection import SQLiteConnection
+
 
 def _rule() -> str:
     parser = Path(__file__).resolve().parents[1] / "domain/company_contract_fields.py"

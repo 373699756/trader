@@ -17,10 +17,13 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.domain.model_publication import TrainingAttempt
 from trader.training.infra.d25 import model_document
-from trader.training.infra.d25.probability_model import (
-    D25ProbabilityModelInvalidError, LoadD25ScoringProfile, PublishD25Probability, ReadD25Metadata,
-)
 from trader.training.infra.d25.contracts import StandardD25Profile
+from trader.training.infra.d25.probability_model import (
+    D25ProbabilityModelInvalidError,
+    LoadD25ScoringProfile,
+    PublishD25Probability,
+    ReadD25Metadata,
+)
 from trader.training.infra.history.history_training_due import PublishedTrainingState
 from trader.training.infra.history.profile_inspection import StartupProfileInspections
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError, ProfilePublicationLock
@@ -193,11 +196,13 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
 
 
 def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp_path, monkeypatch):
-    from trader.training.infra.tomorrow.probability_model import (
-        LoadTomorrowProbabilityModel, PublishTomorrowProbabilityModel,
-    )
-    from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
     from pathlib import Path
+
+    from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
+    from trader.training.infra.tomorrow.probability_model import (
+        LoadTomorrowProbabilityModel,
+        PublishTomorrowProbabilityModel,
+    )
 
     target = PredictionTarget(Strategy.TOMORROW, 500)
     project = Path(__file__).resolve().parents[4]

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import sys
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
 from scripts.training.resources import training_process_measurement
-from scripts.training.resources.training_process_measurement import TrainingProcessMeasurement
 from scripts.training.resources.training_process_measurement import (
     ProjectTrainingProcessSnapshot,
     ReadTrainingProcessSnapshot,
+    TrainingProcessMeasurement,
 )
 
 

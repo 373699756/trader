@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import math
 from collections import Counter
@@ -11,15 +9,15 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.infra.settings import LoadRuntimeSettings
+from scripts.core.reporting import EmitReport
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.infra.d25.labels import VerifiedD25Close
-from trader.training.infra.sample_schema import D25_HIT_COLUMN
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
-
-from scripts.core.reporting import EmitReport
+from trader.training.infra.sample_schema import D25_HIT_COLUMN
 
 
 def _audit(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:

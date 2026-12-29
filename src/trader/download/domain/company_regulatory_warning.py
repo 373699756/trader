@@ -4,7 +4,6 @@ import re
 
 from trader.download.domain.company_evidence import CompanyDocument
 
-
 _TITLE = re.compile(r"关于(?:公司(?:及相关人员)?)?收到(?P<region>[\u4e00-\u9fff]{2,4})证监局警示函的公告")
 _HEADER = re.compile(r"证券代码[：:](\d{6})证券简称[：:]([^：:]{2,12}?)公告编号[：:]")
 _SIGNATURE = re.compile(

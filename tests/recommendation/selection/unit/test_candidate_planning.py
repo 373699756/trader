@@ -1,9 +1,25 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import timedelta, timezone
+
+import pytest
+
+from tests.helpers.recommendation.configuration import StrategySettingsFixture
 from tests.helpers.recommendation.publication.freeze_identity import NOW
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import CandidatePlanSet
+from trader.recommendation.application.pipeline.candidate_pool.candidate_pool_service import CandidateFilteringService
+from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
+    FilterFeatureCandidates,
+    ScoredSelectionIdentity,
+    ScoredSelectionOptions,
+)
+from trader.recommendation.application.pipeline.stage_output import StageOutput
+from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
+from trader.recommendation.domain.evidence.pipeline import PipelineStage, SourceHealth, SourceHealthState
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.selection.scored_selection import (
     BuildScoredCandidateReferences,
     PlanQuoteRefresh,
@@ -11,17 +27,6 @@ from trader.recommendation.domain.selection.scored_selection import (
     ScoredCandidatePlan,
     ScoredCandidateStageCounts,
 )
-
-from dataclasses import replace
-from datetime import timedelta, timezone
-import pytest
-from tests.helpers.recommendation.configuration import StrategySettingsFixture
-from trader.recommendation.application.pipeline.candidate_pool.candidate_pool_service import CandidateFilteringService
-from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import FilterFeatureCandidates, ScoredSelectionIdentity, ScoredSelectionOptions
-from trader.recommendation.application.pipeline.stage_output import StageOutput
-from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
-from trader.recommendation.domain.evidence.pipeline import PipelineStage, SourceHealth, SourceHealthState
-from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 
 

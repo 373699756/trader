@@ -16,9 +16,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from scripts.recommendation.web.complete_round_observation import ObservationFetchError, ObserveCompleteRounds
-from scripts.core.process import RunBoundedCommand
 from scripts.core.catalog import WorkerArguments
+from scripts.core.process import RunBoundedCommand
+from scripts.recommendation.web.complete_round_observation import ObservationFetchError, ObserveCompleteRounds
 from trader.infra.http_contracts import HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES
@@ -659,8 +659,8 @@ def test_real_http_stream_deadline_returns_partial_round_evidence_through_native
 def test_real_requests_batch_poll_and_exit_keep_bound_evidence(outcome, record_property):
     # Import startup is measured separately above; here the Requests read, poll,
     # decode and response close paths all use actual loopback HTTP connections.
-    from trader.bootstrap import OpenExternalHttp
     from scripts.recommendation.web.web_health import FetchError, FetchMapping
+    from trader.bootstrap import OpenExternalHttp
 
     at = _START + timedelta(minutes=5)
     event, atomic = _batch(1, elapsed=(at - _START).total_seconds(), source_age=31 if outcome == "age_unqualified" else 2)

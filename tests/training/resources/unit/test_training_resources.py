@@ -1,14 +1,12 @@
 """Resource diagnostics exercise the real admission lifecycle without training."""
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
 import pytest
 
+from scripts.core.catalog import SelectionArguments
+from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.training.resources import training_resources
-from scripts.core.contracts import DiagnosticResult
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 
 
 @pytest.mark.parametrize("profiles", (("v5",), ("v1", "v5"), ("v1", "v2", "v3", "v5")))

@@ -1,19 +1,18 @@
 """Second-source publication, restart and cross-basis regression boundaries."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
 
-from tests.helpers.download.qfq import DAYS, QfqWindowFixture
-from tests.helpers.download.history.qfq_windows import QfqUpdater, SHANGHAI, Supplier
-from tests.helpers.download.history_fixtures import RunHistoryFixture
-from tests.helpers.download.history.infra.history_sync import FakeSupplier, BuildCodeDownload
-from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
-from trader.download.domain.history_price_qualification import HISTORY_UNIVERSE_CONTRACT
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
+from tests.helpers.download.history.infra.history_sync import BuildCodeDownload, FakeSupplier
+from tests.helpers.download.history.qfq_windows import SHANGHAI, QfqUpdater, Supplier
+from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.download.qfq import DAYS, QfqWindowFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.domain.history_price_qualification import HISTORY_UNIVERSE_CONTRACT
+from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_download_index import HistoryDownloadIndex

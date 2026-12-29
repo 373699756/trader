@@ -2,12 +2,26 @@
 
 from dataclasses import replace
 from datetime import date
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
+
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, SQLiteCompanyEvidenceReaderFixture, SQLiteCompanyFactsIndexFixture
+from tests.helpers.download.company_resources import (
+    CompanyDocumentFilesFixture,
+    SQLiteCompanyEvidenceReaderFixture,
+    SQLiteCompanyFactsIndexFixture,
+)
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from trader.download.domain.company_event_extraction import ExtractCompanyEvents
+from trader.download.domain.company_events import (
+    CompanyEventStatus,
+    CompanyReviewReason,
+    CompanyRiskEvent,
+    CompanyRiskType,
+    CompanySeverityBasis,
+    CompanySubject,
+    ReductionPlan,
+    RepurchasePurpose,
+)
 from trader.download.domain.company_evidence import CompanyDocument, DisclosurePage, DisclosurePartition
-from trader.download.domain.company_events import CompanyEventStatus, CompanyReviewReason, CompanyRiskEvent, CompanyRiskType, CompanySeverityBasis, CompanySubject, ReductionPlan, RepurchasePurpose
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 

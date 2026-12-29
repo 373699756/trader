@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from trader.infra.serialization.canonical_codec import CanonicalText
 from trader.infra.serialization.fields import IsBoolean, IsSha256Text
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.training.application.historical_candidate_confirmation import (
@@ -14,7 +15,6 @@ from trader.training.application.historical_candidate_confirmation import (
 )
 from trader.training.domain.evaluation.h1_point_in_time import ResearchStrategy
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText
 
 _STRATEGIES: tuple[ResearchStrategy, ...] = ("tomorrow", "d25")
 

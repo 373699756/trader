@@ -8,12 +8,11 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from trader.infra.settings import LoadRuntimeSettings
+from scripts.core.contracts import CommandPreparation, CommandPreparationError
+from scripts.core.paths import PROJECT_ROOT
 from trader.infra.disk_probe import DiskProbe
 from trader.infra.disk_types import DiskKind
-
-from scripts.core.paths import PROJECT_ROOT
-from scripts.core.contracts import CommandPreparation, CommandPreparationError
+from trader.infra.settings import LoadRuntimeSettings
 
 
 @dataclass(frozen=True)

@@ -2,20 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.download.domain.current_industry import CurrentIndustrySnapshot
-from trader.training.application.resources import TrainingSampleSettings
-from trader.training.application.error_diagnostics import CaptureTrainingError
-from trader.training.application.profile_training import (
-    HeadTrainingResult, InspectProfileDateAdmission, InspectProfileReuse, PreparedTrainingHead, PreparedTrainingSamples, ProfileFittingPort,
-    ProfileTrainingOperationError, PublishedTrainingHead, TrainProfile, TrainingRunResult, TrainingStatus,
-)
-from trader.training.domain.profile_training import (
-    BuildProfileDiagnosticPlan, BuildProfileTrainingPlan, PlannedTrainingHead, ProfileTrainingHead, ProfileTrainingPlan, ProfileTrainingSource,
-    ProfileTrainingDateRequirements,
-)
-from trader.training.domain.training_date_coverage import TrainingDateCoverage
-
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -26,6 +12,7 @@ from typing import Protocol
 
 from lightgbm.basic import LightGBMError
 
+from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_control import HistorySnapshot
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.infra.history_control_index import (
@@ -36,38 +23,71 @@ from trader.download.infra.history_partition_repack import (
     HistoryPartitionRepackFenceError,
     RequireHistoryRepackIdle,
 )
-from trader.infra.serialization.canonical import ContentHash
 from trader.infra.clock.utc import UtcNow
+from trader.infra.serialization.canonical import ContentHash
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.market.history_alignment import HISTORY_ALIGNMENT_CONTRACT
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-from trader.training.application.resources import TrainingCpuAdmissionPort, TrainingExecutionObserverPort, TrainingMemoryAdmissionPort
+from trader.training.application.error_diagnostics import CaptureTrainingError
+from trader.training.application.profile_training import (
+    HeadTrainingResult,
+    InspectProfileDateAdmission,
+    InspectProfileReuse,
+    PreparedTrainingHead,
+    PreparedTrainingSamples,
+    ProfileFittingPort,
+    ProfileTrainingOperationError,
+    PublishedTrainingHead,
+    TrainingRunResult,
+    TrainingStatus,
+    TrainProfile,
+)
+from trader.training.application.resources import (
+    TrainingCpuAdmissionPort,
+    TrainingExecutionObserverPort,
+    TrainingMemoryAdmissionPort,
+    TrainingSampleSettings,
+)
 from trader.training.application.tomorrow_training import TOMORROW_TRAINING_COMPUTE_THREADS, ProductionTrainingWindow
 from trader.training.application.training_progress import TrainingProgress, TrainingProgressPort
+from trader.training.domain.d25_assessment import D25ProbabilityReceipt
 from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.domain.production_diagnostic_dates import (
     PRODUCTION_DIAGNOSTIC_CONTRACT,
     ProductionDiagnosticDatePlan,
 )
+from trader.training.domain.profile_training import (
+    BuildProfileDiagnosticPlan,
+    BuildProfileTrainingPlan,
+    PlannedTrainingHead,
+    ProfileTrainingDateRequirements,
+    ProfileTrainingHead,
+    ProfileTrainingPlan,
+    ProfileTrainingSource,
+)
+from trader.training.domain.training_date_coverage import TrainingDateCoverage
+from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
+from trader.training.infra.d25.probability_model import (
+    D25ProbabilityBinding,
+    D25ProbabilityModel,
+    PublishD25Probability,
+    ReadD25ProbabilityReceipt,
+    RecoverD25ProbabilityModel,
+)
+from trader.training.infra.d25.training import D25EventFitRequest, FitD25Probability
+from trader.training.infra.execution_options import TrainingExecutionOptions
+from trader.training.infra.fitting_resources import ReserveTrainingFittingResources, TrainingFittingReservation
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.history.history_training_input import (
     HistoryTrainingInputError,
     HistoryTrainingInputSnapshot,
     SQLiteHistoryTrainingInputSnapshot,
 )
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
-from trader.training.infra.execution_options import TrainingExecutionOptions
-from trader.training.infra.d25.probability_model import (
-    D25ProbabilityModel, D25ProbabilityBinding, ReadD25ProbabilityReceipt, PublishD25Probability, RecoverD25ProbabilityModel,
-)
-from trader.training.domain.d25_assessment import D25ProbabilityReceipt
-from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
-from trader.training.infra.d25.training import D25EventFitRequest, FitD25Probability
-from trader.training.infra.fitting_resources import ReserveTrainingFittingResources, TrainingFittingReservation
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract, TrainedProfileContract
 from trader.training.infra.model_bundles.profile_publication import RequireStrategyPublicationReady
-from trader.training.infra.fitting_settings import LightGBMFittingParameters
-from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.sample_builder import (
     BuildTrainingSamples,
     TrainingHistorySourcePort,
@@ -77,8 +97,10 @@ from trader.training.infra.sample_cache import PruneEmptySampleDirectories, Samp
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.sample_schema import TrainingFeatureNames
 from trader.training.infra.sample_sequences import SEQUENCE_FORMAT, SampleSequenceLayout
-from trader.training.infra.training_settings import ProfileTrainingSettings
+from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
+from trader.training.infra.training_settings import ProfileTrainingSettings
+
 
 class _TrainingInputSnapshotPort(TrainingHistorySourcePort, Protocol):
     snapshot: HistoryTrainingInputSnapshot

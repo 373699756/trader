@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.training.application.tomorrow_historical_report import TomorrowHistoricalReport
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
@@ -12,7 +13,6 @@ from trader.training.domain.evaluation.tomorrow_historical import (
     TOMORROW_HISTORICAL_SPEC,
     TomorrowHistoricalModelSnapshot,
 )
-from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 
 
 class TomorrowHistoricalEvidenceConflictError(RuntimeError):

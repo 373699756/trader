@@ -11,69 +11,123 @@ from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 
-from trader.download.application.company_financial_producer import CompanyFinancialProducer, ResolveCompanyFinancialScoringQuery
+from trader.download.application.company_financial_producer import (
+    CompanyFinancialProducer,
+    ResolveCompanyFinancialScoringQuery,
+)
 from trader.download.application.company_source_ports import (
-    CompanyAnnualIncomeSourcePort, CompanyFinancialObservationSourcePort, CompanyOfficialDocumentSourcePort, CompanyRatioSourcePort,
+    CompanyAnnualIncomeSourcePort,
+    CompanyFinancialObservationSourcePort,
+    CompanyOfficialDocumentSourcePort,
+    CompanyRatioSourcePort,
 )
 from trader.download.application.company_sync import (
-    CompanySyncProducerPort, InterruptedCompanySyncRound, ResumeCompanySyncPendingStep, RunCompanySyncRound,
+    CompanySyncProducerPort,
+    InterruptedCompanySyncRound,
+    ResumeCompanySyncPendingStep,
+    RunCompanySyncRound,
 )
+from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
-from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy
+from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyPositiveType
 from trader.download.domain.company_evidence import (
-    CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyDocumentPolicies, CompanyRatio, CompanySyncConfiguration,
-    DisclosurePartition, EvidenceMarket, Market, StructuredCompanyQuery,
+    CompanyDatabaseIncompatibleError,
+    CompanyDatabaseRole,
+    CompanyDocumentPolicies,
+    CompanyRatio,
+    CompanySyncConfiguration,
+    DisclosurePartition,
+    EvidenceMarket,
+    Market,
+    StructuredCompanyQuery,
 )
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_financial_admission import CompanyFinancialAdmission, CompanyFinancialRevisionProof
-from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_field_results import CompanyFieldConclusion
+from trader.download.domain.company_financial_admission import CompanyFinancialAdmission, CompanyFinancialRevisionProof
 from trader.download.domain.company_normalization import ApplyCompanyFinancialAdmission, WithdrawCompanyFinancialValues
-from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
-from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
-from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs, ReadUnusedCompanyFinancialTargets
-from trader.download.infra.company_financial_observations import (
-    HasVisibleCompanyFinancialScoringReceipt, ReadCompanyFinancialScoringSelection,
-)
-from trader.download.domain.company_sync import (
-    CompanyFinancialCursorIdentity, CompanyLatestSnapshot, CompanySourceDownloadProgress, CompanySyncBudget,
-    CompanySyncFamily, CompanySyncFamilyResult,
-    CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
-    CompanySyncRoundRebuildBlocked, CompanySyncRoundIdentity, CompanySyncRoundResult, CompanySyncRoundScope, CompanySyncStepResult, CompanySourceCancelled,
-)
 from trader.download.domain.company_pledge import IsCompanyPledgeSummaryNotice
-from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockScheduleNotice
-from trader.download.infra.company_ratio_publication import (
-    ApplyCompanyRatioProofs, CompanyRatioProof, CompanyRatioQueryDigest, PrepareCompanyRatioProofs, ReadCompanyRatioInputGaps,
+from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
+from trader.download.domain.company_sync import (
+    CompanyFinancialCursorIdentity,
+    CompanyLatestSnapshot,
+    CompanySourceCancelled,
+    CompanySourceDownloadProgress,
+    CompanySyncBudget,
+    CompanySyncFamily,
+    CompanySyncFamilyResult,
+    CompanySyncInterrupted,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncRoundIdentity,
+    CompanySyncRoundRebuildBlocked,
+    CompanySyncRoundResult,
+    CompanySyncRoundScope,
+    CompanySyncStepResult,
 )
-from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
-from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete, ReadCompanyAnnouncementCoverage
+from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockScheduleNotice
+from trader.download.infra.company_announcement_preparation import (
+    IsCompanyAnnouncementDirectoryComplete,
+    ReadCompanyAnnouncementCoverage,
+)
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
-from trader.download.infra.company_facts_index import CompanyInputReceipt, CompanyPublicationIdentity, ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
+from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
+from trader.download.infra.company_facts_index import (
+    CompanyInputReceipt,
+    CompanyPublicationIdentity,
+    ReadCompanyPublicationIdentity,
+    SQLiteCompanyFactsIndex,
+)
+from trader.download.infra.company_facts_protocol import (
+    DATA_STATES,
+    POSITIVE_TYPES,
+    CompanyIdentifier,
+    DecodeCompanyEnum,
+)
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PublishedCompanyFieldResults
-from trader.download.infra.company_field_result_rows import ReadCompanyFactsWithFieldResults
 from trader.download.infra.company_field_recovery import RegisterCompanyMaterialDependencies
+from trader.download.infra.company_field_result_rows import ReadCompanyFactsWithFieldResults
+from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
+from trader.download.infra.company_financial_input_use import (
+    ReadUnusedCompanyFinancialInputs,
+    ReadUnusedCompanyFinancialTargets,
+)
+from trader.download.infra.company_financial_observations import (
+    HasVisibleCompanyFinancialScoringReceipt,
+    ReadCompanyFinancialScoringSelection,
+)
 from trader.download.infra.company_financial_publication import (
-    CompanyAdmittedFinancialMaterials, CompanyFinancialAdmissionMatches, CompanyFinancialAdmissionNeedsReceipts,
+    CompanyAdmittedFinancialMaterials,
+    CompanyFinancialAdmissionMatches,
+    CompanyFinancialAdmissionNeedsReceipts,
+    CompanyFinancialAdmissionReceipts,
+    CompanyFinancialConfirmationCodes,
     FindCompanyFinancialRevisionConflict,
-    CompanyFinancialAdmissionReceipts, CompanyFinancialConfirmationCodes, IsCompanyFinancialDirectoryEvidence,
+    IsCompanyFinancialDirectoryEvidence,
     PrepareCompanyFinancialAdmissions,
 )
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_normalized_index import (
-    CompanyNormalizationBaseline, CompanyPreparedRulesChanged, SQLiteCompanyNormalizedIndex,
+    CompanyNormalizationBaseline,
+    CompanyPreparedRulesChanged,
+    SQLiteCompanyNormalizedIndex,
 )
 from trader.download.infra.company_pipeline_queries import MarkCompanyDirty
+from trader.download.infra.company_ratio_publication import (
+    ApplyCompanyRatioProofs,
+    CompanyRatioProof,
+    CompanyRatioQueryDigest,
+    PrepareCompanyRatioProofs,
+    ReadCompanyRatioInputGaps,
+)
+from trader.download.infra.company_sync_annual_income import CompanyAnnualIncomeProducer
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_preparation import PrepareCompanyIssuerInputs
 from trader.download.infra.company_sync_producers import (
-    CompanyAnnouncementProducer, CompanyRatioProducer,
+    CompanyAnnouncementProducer,
+    CompanyRatioProducer,
 )
-from trader.download.infra.company_sync_annual_income import CompanyAnnualIncomeProducer
-from trader.download.infra.company_facts_protocol import DATA_STATES, POSITIVE_TYPES, CompanyIdentifier, DecodeCompanyEnum
-from trader.download.domain.company_events import CompanyPositiveType
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy

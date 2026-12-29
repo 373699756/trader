@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 from trader.infra.sqlite_observation import IndependentSQLiteWork
-
 from trader.recommendation.application.pipeline.freeze_publish.current_publisher import (
     PreparedCurrentPair,
     PublishCurrentSnapshot,
@@ -41,7 +40,6 @@ from trader.recommendation.domain.publication.freeze_identity import (
     ScoredFreeze,
 )
 from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
-
 
 PublicationMode = Literal["live", "batch", "close_fallback"]
 

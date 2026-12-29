@@ -1,9 +1,9 @@
 import pytest
 
 from trader.download.application.progress_message import ProgressMessage
-from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.domain.history_sync import HistorySyncProgress
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
+from trader.download.entrypoints.sync_progress import SyncProgress
 
 
 def test_repair_prints_one_result_per_stock_without_daily_call_heartbeats() -> None:

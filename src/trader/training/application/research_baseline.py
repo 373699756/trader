@@ -13,7 +13,9 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.baseline_downside import (
-    DownsideComparison, DownsideDates, MeasureDownsideComparison,
+    DownsideComparison,
+    DownsideDates,
+    MeasureDownsideComparison,
 )
 from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineTraining
 from trader.training.domain.evaluation.frozen_baseline import (
@@ -26,7 +28,10 @@ from trader.training.domain.evaluation.frozen_baseline import (
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.seat_performance import (
-    MeasureSeatPerformance, MeasureSeatReturnOrder, SeatPerformance, SeatReturnOrder,
+    MeasureSeatPerformance,
+    MeasureSeatReturnOrder,
+    SeatPerformance,
+    SeatReturnOrder,
 )
 
 _KEYS = tuple((profile, strategy) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS)

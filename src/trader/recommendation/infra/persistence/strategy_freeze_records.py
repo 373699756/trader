@@ -16,7 +16,10 @@ from trader.recommendation.domain.publication.historical_freeze import Historica
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.infra.persistence.freeze_records import (
-    LoadSettlementRecord, OwnedFreeze, RequireFreezeOwner, SQLiteFreezeRecords,
+    LoadSettlementRecord,
+    OwnedFreeze,
+    RequireFreezeOwner,
+    SQLiteFreezeRecords,
 )
 
 

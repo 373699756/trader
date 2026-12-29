@@ -5,8 +5,8 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.shared.bootstrap import BuildBootstrapConfig
 from tests.helpers.recommendation.publication.preview_identity import MARKET_DATE, STARTED_AT
+from tests.helpers.shared.bootstrap import BuildBootstrapConfig
 from trader.bootstrap import BuildProfiledSystem
 from trader.infra.shutdown import ShutdownDeadline
 from trader.recommendation.application.ports.market_data import TargetedQuotes

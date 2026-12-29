@@ -8,23 +8,21 @@ import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _History, _settings
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
+from tests.helpers.training.training_resources import TrainingResourceSettingsFixture, TrainingSampleSettingsFixture
 from trader.infra.settings import RuntimeSettings
-from trader.training.application.learned_rank_training import V1TrainingResult
-from trader.training.application.selected_training import TrainingLocations
-from trader.training.infra import engine
-from trader.training.infra import selected_training
-from trader.training.infra.cpu_admission import TrainingCpuBudget
-from trader.training.infra.execution_timing import TrainingExecutionMeasurements
-from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.d25.v1 import training as v1_training
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.application.learned_rank_training import V1TrainingResult
+from trader.training.application.selected_training import TrainingLocations
+from trader.training.infra import engine, selected_training
+from trader.training.infra.cpu_admission import TrainingCpuBudget
+from trader.training.infra.d25.v1 import training as v1_training
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+from trader.training.infra.execution_timing import TrainingExecutionMeasurements
+from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.sample_builder import TrainingSampleBuildRequest
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex

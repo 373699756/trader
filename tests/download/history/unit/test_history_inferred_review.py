@@ -6,15 +6,21 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.download.history.infra.history_sync import (
+    NOW,
+    BuildCodeDownload,
+    BuildHistoryConfiguration,
+    FakeSupplier,
+)
 from tests.helpers.download.history_fixtures import PublishedHistorySupplier
-from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, BuildHistoryConfiguration, BuildCodeDownload
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.bootstrap import ExecuteHistorySync
+from trader.download.domain.history_download import HistoryDownloadBatch, HistoryDownloadCompletion, HistoryDownloadTask
 from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
 from trader.download.infra import history_sqlite_read_connection, history_sync_io
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
-from trader.download.domain.history_download import HistoryDownloadBatch, HistoryDownloadCompletion, HistoryDownloadTask
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_inferred_review import HistoryInferredReviewIndex
 from trader.download.infra.history_price_repair import HistoryPriceRepair
@@ -25,7 +31,6 @@ from trader.download.infra.history_snapshot_inspection import (
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
-from trader.bootstrap import ExecuteHistorySync
 from trader.download.infra.history_sync_io import HistorySyncResources
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate

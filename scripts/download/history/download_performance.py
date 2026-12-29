@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import json
 import os
@@ -19,18 +15,19 @@ from statistics import median
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
+from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_download_index import HistoryDownloadIndex
-from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
-from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.settings.models import CompanyPreloadSettings
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
-
-from scripts.core.reporting import EmitReport
-from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 _PROJECT_ROOT = TOOL_ROOT
 

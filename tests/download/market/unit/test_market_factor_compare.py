@@ -1,11 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
-from scripts.core.catalog import SelectionArguments
-
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from argparse import Namespace
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -15,32 +9,34 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from scripts.core.catalog import SelectionArguments
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.download.market import market_factor_auxiliary as auxiliary
 from scripts.download.market import market_factor_compare as comparison
 from scripts.download.market import market_factor_eastmoney as eastmoney_probe
-from scripts.download.market.market_factor_audit import FactorAudit
-from scripts.download.market.market_factor_audit import MissingQuoteCodes
-from scripts.download.market.market_factor_audit import QuoteAudit
-from scripts.download.market.market_factor_industry import IndustryCapability
-from scripts.download.market.market_factor_industry import IndustrySourceResults
+from scripts.download.market.market_factor_audit import FactorAudit, MissingQuoteCodes, QuoteAudit
 from scripts.download.market.market_factor_budget import DiagnosticBudget
-from scripts.download.market.market_factor_inputs import FixedReferences
-from scripts.download.market.market_factor_inputs import HistoryAtCut
-from scripts.download.market.market_factor_inputs import ModelFeatureRequirements
-from scripts.download.market.market_factor_inputs import ReadReferences
+from scripts.download.market.market_factor_industry import IndustryCapability, IndustrySourceResults
+from scripts.download.market.market_factor_inputs import (
+    FixedReferences,
+    HistoryAtCut,
+    ModelFeatureRequirements,
+    ReadReferences,
+)
 from scripts.download.market.market_factor_text import RenderMarketFactorText
-from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.workers import BoundedExecutor
+from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.market_data.providers.eastmoney_spot import ParseEastmoneySpotQuote
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 AT = datetime.fromisoformat("2026-10-15T14:30:00+08:00")
 

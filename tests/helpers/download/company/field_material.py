@@ -26,7 +26,6 @@ from trader.download.infra.company_field_recovery import (
 from trader.download.infra.company_raw_files import CompanyLocalDocument, CompanyRawFiles
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
-
 MATERIAL_TIME = fixtures.NOW
 MATERIAL_TEXT = (
     "证券代码：600001\n本公司首次回购股份100万股，占公司总股本的比例为0.3%。\n"

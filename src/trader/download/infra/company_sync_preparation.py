@@ -5,19 +5,38 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from trader.download.domain.company_annual_income import (
+    ApplyCompanyAnnualIncome,
+    CompanyAnnualIncome,
+    SelectCompanyAnnualIncome,
+)
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.domain.company_annual_income import CompanyAnnualIncome, ApplyCompanyAnnualIncome, SelectCompanyAnnualIncome
-from trader.download.domain.company_events import CompanyEventPolicy, CompanyEvidenceLink, CompanyPositiveType, RepurchaseMeasurements
 from trader.download.domain.company_event_extraction import IsCompanyRepurchaseCancellationOnly
+from trader.download.domain.company_events import (
+    CompanyEventPolicy,
+    CompanyEvidenceLink,
+    CompanyPositiveType,
+    RepurchaseMeasurements,
+)
 from trader.download.domain.company_evidence import CompanyDocument, CompanyRatio
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_field_results import CompanyFieldConclusion
-from trader.download.domain.company_measurement_corrections import CorrectCompanyRepurchaseDisposalMeasurements, RefineCompanyIsolatedPositiveMeasurements
-from trader.download.infra.company_sync_inputs import CompanyRecoveredInput
-from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults, PublishedCompanyFieldResults
-from trader.download.infra.company_announcement_preparation import CompanyAnnouncementCoverage, PrepareCompanyAnnouncements
-from trader.download.infra.company_facts_index import CompanyInputReceipt
+from trader.download.domain.company_measurement_corrections import (
+    CorrectCompanyRepurchaseDisposalMeasurements,
+    RefineCompanyIsolatedPositiveMeasurements,
+)
+from trader.download.infra.company_announcement_preparation import (
+    CompanyAnnouncementCoverage,
+    PrepareCompanyAnnouncements,
+)
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
+from trader.download.infra.company_facts_index import CompanyInputReceipt
+from trader.download.infra.company_field_publication import (
+    CompanyFieldProofRulesHash,
+    PrepareCompanyFieldResults,
+    PublishedCompanyFieldResults,
+)
+from trader.download.infra.company_sync_inputs import CompanyRecoveredInput
 from trader.infra.sqlite_connection import SQLiteConnection
 
 

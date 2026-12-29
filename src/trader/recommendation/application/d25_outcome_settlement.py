@@ -13,7 +13,10 @@ from trader.recommendation.application.ports.outcomes import (
     OutcomeScanConflictError,
 )
 from trader.recommendation.domain.outcomes.models import D25RecommendationOutcome, OutcomeTarget
-from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, ParsePredictionTargetIdentity
+from trader.recommendation.domain.outcomes.prediction_target import (
+    EvaluatePredictionTarget,
+    ParsePredictionTargetIdentity,
+)
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 

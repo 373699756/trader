@@ -10,10 +10,10 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
 )
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
+    ProjectResearchPopulationRow,
     ResearchCandidateAudit,
     ResearchFreezeCandidateAudit,
     ResearchFreezeSetAudit,
-    ProjectResearchPopulationRow,
 )
 
 

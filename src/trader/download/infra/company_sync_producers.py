@@ -2,52 +2,95 @@
 
 import hashlib
 import re
-from collections.abc import Callable
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
-from trader.download.application.company_sync import (
-    COMPANY_MAX_IDLE_RETRY_SECONDS, CompanyDirectoryResponseReceipt, CompanyDocumentRequestIntent,
-)
 from trader.download.application.company_failures import COMPANY_DIRECTORY_TIMEOUTS, CompanyFailureCode
 from trader.download.application.company_source_ports import (
-    CompanyOfficialDocumentSourcePort, CompanyRatioSourcePort,
+    CompanyOfficialDocumentSourcePort,
+    CompanyRatioSourcePort,
 )
-from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
+from trader.download.application.company_sync import (
+    COMPANY_MAX_IDLE_RETRY_SECONDS,
+    CompanyDirectoryResponseReceipt,
+    CompanyDocumentRequestIntent,
+)
 from trader.download.domain.company_document_demand import IsCompanyResearchNotice
+from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
 from trader.download.domain.company_evidence import (
-    COMPANY_DOCUMENT_OCR_REQUIRED, CompanyDocumentExtraction, DocumentRetry, DocumentRoute,
-    CompanyInputValidationFailure, CompanyDocumentFailure, CompanyDocumentPolicies, CompanySourceFailure, IsTransientCompanyDocumentFailure,
-    CompanySyncConfiguration, CompanyDocumentRouteForFailure, Disclosure, DisclosureCoverageMismatchError,
-    DisclosurePartition, EvidenceMarket, StructuredCompanyQuery,
+    COMPANY_DOCUMENT_OCR_REQUIRED,
+    CompanyDocumentExtraction,
+    CompanyDocumentFailure,
+    CompanyDocumentPolicies,
+    CompanyDocumentRouteForFailure,
+    CompanyInputValidationFailure,
+    CompanySourceFailure,
+    CompanySyncConfiguration,
+    Disclosure,
+    DisclosureCoverageMismatchError,
+    DisclosurePartition,
+    DocumentRetry,
+    DocumentRoute,
+    EvidenceMarket,
+    IsTransientCompanyDocumentFailure,
+    StructuredCompanyQuery,
 )
-from datetime import datetime
-from trader.download.domain.company_sync import (
-    CompanyDisclosureDownloadProgress, CompanyDocumentDownloadProgress, CompanyDocumentDownloadTarget, CompanyDocumentGaps,
-    CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress, CompanyUnusedReportProgress,
-    CompanySourceDownloadProgress, CompanyStructuredDownloadProgress,
-    CompanySourceCancelled, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
-    CompanySyncRoundScope, CompanySyncStepResult, UnconfirmedDirectoryRequestError,
+from trader.download.domain.company_pledge import (
+    IsCompanyPledgePublicationVisible,
+    IsCompanyPledgeRevision,
+    IsCompanyPledgeSummaryNotice,
 )
-from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice
-from trader.download.domain.company_pledge import IsCompanyPledgePublicationVisible, IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
-from trader.download.domain.download_failure import DownloadValidationFailure
-from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
-from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
-from trader.download.domain.company_sync import CompanySyncRequestHash
 from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
+from trader.download.domain.company_sync import (
+    CompanyDisclosureDownloadProgress,
+    CompanyDocumentDownloadProgress,
+    CompanyDocumentDownloadTarget,
+    CompanyDocumentGaps,
+    CompanyDownloadIssue,
+    CompanyDownloadOperation,
+    CompanyPledgeSnapshotProgress,
+    CompanySourceCancelled,
+    CompanySourceDownloadProgress,
+    CompanyStructuredDownloadProgress,
+    CompanySyncFamily,
+    CompanySyncInterrupted,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncRequestHash,
+    CompanySyncRoundScope,
+    CompanySyncStepResult,
+    CompanyUnusedReportProgress,
+    UnconfirmedDirectoryRequestError,
+)
+from trader.download.domain.company_unlock_notice import (
+    IsCompanyUnlockListingNotice,
+    IsCompanyUnlockListingRevision,
+    IsCompanyUnlockScheduleNotice,
+)
+from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete
+from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
+from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime
-from trader.download.infra.company_financial_input_use import (
-    CompanyFinancialOnlyReportPeriod, ReadUnusedCompanyFinancialInputs, ReadUnusedCompanyFinancialTargets,
-)
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
-from trader.download.infra.company_field_recovery import ReadCompanyFieldRecovery, ReadRequiredCompanyMaterialDependencies
-from trader.download.infra.company_financial_document_work import CompanyFinancialDirectoryLookup, CompanyFinancialDocumentWork
+from trader.download.infra.company_field_recovery import (
+    ReadCompanyFieldRecovery,
+    ReadRequiredCompanyMaterialDependencies,
+)
+from trader.download.infra.company_financial_document_work import (
+    CompanyFinancialDirectoryLookup,
+    CompanyFinancialDocumentWork,
+)
+from trader.download.infra.company_financial_input_use import (
+    CompanyFinancialOnlyReportPeriod,
+    ReadUnusedCompanyFinancialInputs,
+    ReadUnusedCompanyFinancialTargets,
+)
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_raw_files import CompanyRawCapacityError
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
@@ -55,7 +98,6 @@ from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.http_contracts import HttpResponse
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from pathlib import Path
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _REQUIRED_MATERIAL_LIMIT = 120_000

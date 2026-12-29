@@ -7,14 +7,19 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts.core.contracts import DiagnosticResult
+from scripts.download.company import company_structured_window_audit as window
 from scripts.download.company.cli import BuildParser, ParseOptions
 from scripts.download.company.commands import BuildCommands
 from scripts.download.company.company_structured_window_audit import AuditCompanyStructuredWindow
-from scripts.download.company.source_queries import BuildCompanyStructuredWindowQuery
-from scripts.download.company import company_structured_window_audit as window
 from scripts.download.company.reporting import NormalizeResult, ProjectDetails
+from scripts.download.company.source_queries import BuildCompanyStructuredWindowQuery
 from trader.download.domain.company_evidence import CompanyFinancial, StructuredCompanyQuery
-from trader.download.domain.company_source_records import CompanyFinancialMissingField, CompanyFinancialSourceObservation, CompanyFinancialSourcePage, CompanyFinancialSourceRecordHash
+from trader.download.domain.company_source_records import (
+    CompanyFinancialMissingField,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourcePage,
+    CompanyFinancialSourceRecordHash,
+)
 from trader.infra.http_contracts import HttpConnectionError, HttpResponse
 
 _NOW = datetime(2026, 11, 18, 12, tzinfo=ZoneInfo("Asia/Shanghai"))

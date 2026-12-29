@@ -12,7 +12,8 @@ from trader.training.domain.model_publication import ModelPublicationIdentity
 from trader.training.infra.d25.probability_model import D25ProbabilityBinding, ReadD25Metadata
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.model_bundles.profile_publication import (
-    ProfilePublicationBusyError, ProfilePublicationLock,
+    ProfilePublicationBusyError,
+    ProfilePublicationLock,
 )
 
 

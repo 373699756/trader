@@ -10,17 +10,25 @@ from threading import Event
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture, CompanySyncConfigurationFixture
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture
 from tests.helpers.download.company.company_document_parser import CreateCompanyPdf
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
+from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture
+from tests.helpers.download.configuration import CompanyEventPolicyFixture, CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentFailure, CompanySyncConfiguration
-from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies,
+    CompanyDocumentFailure,
+    CompanySyncConfiguration,
+)
+from trader.download.domain.company_sync import (
+    CompanySourceCancelled,
+    CompanySyncFamily,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+)
 from trader.download.infra.company_raw_files import CompanyRawCapacityError, CompanyRawFiles
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
-from trader.download.domain.company_sync import CompanySourceCancelled
 from trader.infra.http_contracts import HttpResponse, HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
 
@@ -413,9 +421,9 @@ def test_missing_formal_database_is_not_silently_recreated(tmp_path):
 
 
 def test_partial_new_financial_report_keeps_complete_dated_report_without_mixing_fields():
+    from trader.download.domain.company_events import CompanyDataState
     from trader.download.domain.company_evidence import CompanyEvidenceInput, CompanyFinancial
     from trader.download.domain.company_facts import CompileCompanyFacts
-    from trader.download.domain.company_events import CompanyDataState
 
     now = fixtures.NOW
     old = CompanyFinancial("600001", now.date() - timedelta(days=180), now - timedelta(days=150), *([1.0] * 8))

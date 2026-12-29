@@ -4,7 +4,7 @@ from pathlib import Path
 
 from trader.infra.process_lock import ProcessLock
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.recommendation.infra.runtime import composition_inputs
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
 from trader.recommendation.infra.deepseek.budget_file import BudgetStateFile
 from trader.recommendation.infra.deepseek.health_gate import DeepSeekHealthPolicy
@@ -12,7 +12,7 @@ from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeR
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.publication_sequence import PublicationSequence
 from trader.recommendation.infra.persistence.strategy_freeze_records import StrategyFreezeRecords
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.infra.runtime import composition_inputs
 
 
 def BuildPublicationPersistence(

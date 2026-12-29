@@ -12,7 +12,12 @@ from typing import cast
 from trader.infra.regular_file import OpenRegularFile, ReadRegularFile
 from trader.training.application.research_commands import KronosEvidence, KronosRequest
 from trader.training.domain.evaluation.study_schedule import KRONOS_FEATURE_LIMIT, TCN_BATCH_ROWS
-from trader.training.infra.research.study_algorithms import Check, Features, FrozenKronosMini, StudyAlgorithmUnavailableError
+from trader.training.infra.research.study_algorithms import (
+    Check,
+    Features,
+    FrozenKronosMini,
+    StudyAlgorithmUnavailableError,
+)
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:

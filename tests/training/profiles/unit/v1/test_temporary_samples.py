@@ -1,7 +1,5 @@
 """Hard exits recover owned V1 scratch files without deleting unknown objects."""
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
 import os
 from contextlib import ExitStack, closing
 from datetime import date
@@ -11,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteTransaction

@@ -2,28 +2,43 @@
 
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Literal, Protocol
 
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
-from trader.training.application.training_progress import (
-    TrainingProgress, TrainingProgressPort, TrainingProgressState, TrainingStage,
-    TrainingFitCounts,
-)
 from trader.training.application.training_diagnostics import (
-    BuildTrainingOperationIssue, NotifyTrainingCommit, TrainingIssueStage, TrainingOperationIssue,
+    BuildTrainingOperationIssue,
+    NotifyTrainingCommit,
+    TrainingIssueStage,
+    TrainingOperationIssue,
+)
+from trader.training.application.training_progress import (
+    TrainingFitCounts,
+    TrainingProgress,
+    TrainingProgressPort,
+    TrainingProgressState,
+    TrainingStage,
 )
 from trader.training.domain.d25_assessment import D25ProbabilityReceipt
-from datetime import date
-from trader.training.domain.training_date_coverage import TrainingDateBasis, TrainingDateCoverage, TrainingDateCoverageMatches
+from trader.training.domain.training_date_coverage import (
+    TrainingDateBasis,
+    TrainingDateCoverage,
+    TrainingDateCoverageMatches,
+)
 from trader.training.domain.v1.learned_rank import (
-    LearnedRankDateSplit, V1TrainingSettings,
+    LearnedRankDateSplit,
+    V1TrainingSettings,
 )
 from trader.training.domain.v1.training_plan import (
-    BuildLearnedRankTrainingPlan, EstimateLearnedRankFittingBytes,
-    LearnedRankCoverageFailures, LearnedRankPartitionCoverage, LearnedRankSampleCounts,
-    LearnedRankTrainingPlan, LearnedRankTrainingSource,
+    BuildLearnedRankTrainingPlan,
+    EstimateLearnedRankFittingBytes,
+    LearnedRankCoverageFailures,
+    LearnedRankPartitionCoverage,
+    LearnedRankSampleCounts,
     LearnedRankTrainingDateRequirements,
+    LearnedRankTrainingPlan,
+    LearnedRankTrainingSource,
 )
 
 

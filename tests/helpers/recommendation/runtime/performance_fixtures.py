@@ -1,9 +1,11 @@
 """Profile-complete synthetic workload checks without fitting or external I/O."""
 
 from __future__ import annotations
+
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
 from trader.infra.settings.models import (
     DatabaseMediumPerformanceSettings,
     DatabasePerformanceSettings,

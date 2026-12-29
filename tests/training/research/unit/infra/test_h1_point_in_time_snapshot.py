@@ -1,11 +1,11 @@
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.training.application.historical_screening import HistoricalSecurity
 from trader.training.domain.evaluation.h1_point_in_time import H1PointInTimeRecord, H1PointInTimeSpec

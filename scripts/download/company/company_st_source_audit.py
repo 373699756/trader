@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import math
-import json
 import hashlib
+import json
+import math
 import re
 import time
 import unicodedata
@@ -21,7 +21,13 @@ from trader.download.domain.security_eligibility import IsMissingNameHistory, Is
 from trader.download.infra.history_st_source import ParseNameHistorySt
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
 from trader.infra.http_contracts import (
-    HttpCancelled, HttpConnectionError, HttpError, HttpResponse, HttpResponseTooLarge, HttpStatusError, HttpTimeout,
+    HttpCancelled,
+    HttpConnectionError,
+    HttpError,
+    HttpResponse,
+    HttpResponseTooLarge,
+    HttpStatusError,
+    HttpTimeout,
     HttpTransport,
 )
 

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, time
 from hashlib import sha256
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -18,7 +18,10 @@ from trader.infra.serialization.fields import AsSequence, IsFiniteNumber, IsSha2
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.parser import RequireMapping, Text
 from trader.recommendation.domain.outcomes.prediction_target import (
-    ParsePredictionTargetIdentity, PredictionTarget, PredictionTargets, ProfilePredictionTargets,
+    ParsePredictionTargetIdentity,
+    PredictionTarget,
+    PredictionTargets,
+    ProfilePredictionTargets,
 )
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS

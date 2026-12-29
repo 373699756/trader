@@ -12,21 +12,15 @@ from unittest.mock import patch
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport
-from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyReplacementWindow
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import PublishedHistoryWindow
+from trader.download.domain.security_master import ListingBoard
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.published_history_codec import DecodePublishedHistoryCellPayload
 from trader.infra.sqlite_codec import DecodeDate
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-
-
-
-
-
-
 
 
 def _source_stats(paths: tuple[Path, ...]) -> tuple[tuple[int, int, int, int] | None, ...]:

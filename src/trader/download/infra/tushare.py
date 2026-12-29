@@ -16,18 +16,18 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
 from trader.download.infra.tushare_records import (
-    TushareSdk,
+    BuildFailedTushareObservation,
     BuildTushareCalendarObservation,
     BuildTushareCalendarRanges,
     BuildTushareDataVersion,
-    ClassifyTushareError,
-    BuildFailedTushareObservation,
     BuildTushareObservation,
+    BuildTushareSecurityMasterObservation,
     CalculateTushareLatencyPercentile,
+    ClassifyTushareError,
+    FormatTushareCode,
     ReadTushareRecords,
     RequireTushareAwareTime,
-    BuildTushareSecurityMasterObservation,
-    FormatTushareCode,
+    TushareSdk,
 )
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.market_data.source_health import ReferenceSourceHealth

@@ -1,8 +1,8 @@
 """Dated CAPCO source rows and their explicitly bounded public-use intervals."""
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-import re
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 

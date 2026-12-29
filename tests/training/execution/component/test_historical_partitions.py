@@ -4,7 +4,10 @@ import json
 
 import pytest
 
-from tests.helpers.training.research.application.historical_extraction import HistoricalEvaluator, HistoricalExtractionPort
+from tests.helpers.training.research.application.historical_extraction import (
+    HistoricalEvaluator,
+    HistoricalExtractionPort,
+)
 from tests.helpers.training.research.application.historical_ports import TRADE_DATE
 from trader.training.application.extraction import HistoricalExtractor
 from trader.training.infra.research.historical_partitions import (

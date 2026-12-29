@@ -1,24 +1,20 @@
 from __future__ import annotations
 
 import json
-
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers.recommendation.runtime.performance_fixtures import _budgets, MemoryWithGrowth
-from tests.helpers.recommendation.scoring.performance_models import _install_performance_models
-
-from trader.entrypoints import performance
-
-from trader.recommendation.infra.scoring.profile_factory import ScoringModelsMissingError
-from trader.recommendation.domain.publication.models import Strategy
-
 from tests.helpers.recommendation.runtime.performance import (
     BuildBaselineIdentity,
 )
+from tests.helpers.recommendation.runtime.performance_fixtures import MemoryWithGrowth, _budgets
+from tests.helpers.recommendation.scoring.performance_models import _install_performance_models
+from trader.entrypoints import performance
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.scoring.profile_factory import ScoringModelsMissingError
 
 
 @pytest.fixture

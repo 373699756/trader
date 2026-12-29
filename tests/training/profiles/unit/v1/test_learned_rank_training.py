@@ -1,10 +1,10 @@
 """Completed-session input, admission, reuse and publication of the V1 D25 Logistic model."""
 
+import shutil
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-import shutil
 from unittest.mock import Mock
 
 import pytest
@@ -12,7 +12,12 @@ import pytest
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import (
-    D25_TARGET, _History, _settings, reusable_model as reusable_model,
+    D25_TARGET,
+    _History,
+    _settings,
+)
+from tests.helpers.training.profiles.v1.learned_rank_training import (
+    reusable_model as reusable_model,
 )
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.infra.process_lock import ProcessLock
@@ -20,9 +25,17 @@ from trader.recommendation.domain.market.v1.features import CalculateLearnedRank
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
 from trader.training.entrypoints.profile_training import ProjectLearnedRankTrainingResult
-from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, PublishD25Probability, ReadD25ProbabilityModel
+from trader.training.infra.d25.probability_model import (
+    LoadD25ScoringProfile,
+    PublishD25Probability,
+    ReadD25ProbabilityModel,
+)
 from trader.training.infra.d25.v1 import training as v1_training
-from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankMatrixRequest, LearnedRankSampleIndex
+from trader.training.infra.d25.v1.samples import (
+    BuildLearnedRankSamples,
+    LearnedRankMatrixRequest,
+    LearnedRankSampleIndex,
+)
 from trader.training.infra.d25.v1.training import InspectV1Training, RunV1Training
 
 

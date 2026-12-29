@@ -5,11 +5,11 @@ from datetime import date, timedelta
 import pytest
 
 from tests.helpers.download.history.industry_query import (
-    QUERY_RECEIVED_AT,
     QUERY_FIRST_DATE,
     QUERY_LAST_DATE,
-    IndustryProgress,
+    QUERY_RECEIVED_AT,
     IndustryDocument,
+    IndustryProgress,
 )
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.security_master import ListedSecurity

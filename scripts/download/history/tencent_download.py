@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import math
 import sqlite3
@@ -20,20 +16,23 @@ from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
 from trader.bootstrap import OpenExternalHttp
-from trader.infra.http_transport import HttpRequestScope
 from trader.download.application.progress_message import ProgressMessage
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.update_qfq import UpdateQfqWindows
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import PublishedHistorySide, PublishedHistoryWindow
 from trader.download.domain.qfq_window import CompletedDailyCutoff
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.infra.download_settings import LoadQfqWindowConfiguration
 from trader.download.infra.exchange_security_master import FetchSseListings, FetchSzseListings
 from trader.download.infra.exchange_security_universe import LoadCurrentAShareUniverse
-from trader.download.infra.download_settings import LoadQfqWindowConfiguration
+from trader.download.infra.progress_projection import ProjectingDownloadProgress
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.tencent_daily import DecodeTencentDailyPayload
@@ -44,12 +43,10 @@ from trader.download.infra.tencent_qfq_supplier import (
     TencentSessionPool,
 )
 from trader.infra.http_contracts import HttpError, HttpRequest, HttpResponse, HttpTransport
+from trader.infra.http_transport import HttpRequestScope
 from trader.infra.shutdown import ShutdownDeadline
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import BoundedExecutor
-from trader.download.infra.progress_projection import ProjectingDownloadProgress
-
-from scripts.core.paths import PROJECT_ROOT
-from scripts.core.reporting import EmitReport
 
 
 @dataclass(frozen=True)

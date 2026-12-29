@@ -1,8 +1,8 @@
 """Reference composition selects the user-authorized HDD original-response batch."""
 
 import json
-from datetime import date, datetime
 from dataclasses import replace
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -11,11 +11,11 @@ import pytest
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
-from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
+from trader.download.application.sync_data import SyncTarget
 from trader.download.domain.security_master import ListedSecurity
+from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
 from trader.download.infra.current_industry_publication import CurrentIndustryPublication
 from trader.download.infra.download_settings import LoadIndustryRefreshSchedule
-from trader.download.application.sync_data import SyncTarget
 from trader.infra.disk_types import DiskKind, DiskMedium, DiskProfile
 from trader.infra.http_contracts import HttpRequest, HttpResponse
 from trader.infra.http_transport import RequestsHttpTransport

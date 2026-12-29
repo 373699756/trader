@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Repository tools: select exactly one business/module/action."""
 from __future__ import annotations
+
 import sys
 from pathlib import Path
 

@@ -5,14 +5,11 @@ import re
 from functools import cache
 from pathlib import Path
 
-from scripts.engineering.quality.naming import Symbols
-from scripts.engineering.quality.naming import Words
-from scripts.engineering.quality.naming import BANNED_WORDS
-from scripts.engineering.quality.naming import IsFixedContentField
-from scripts.engineering.quality.files import SourceFile
-from tests.helpers.shared.python_source import ReadSourceText, ParseSourceTree
-
 import pytest
+
+from scripts.engineering.quality.files import SourceFile
+from scripts.engineering.quality.naming import BANNED_WORDS, IsFixedContentField, Symbols, Words
+from tests.helpers.shared.python_source import ParseSourceTree, ReadSourceText
 
 ROOT = Path(__file__).resolve().parents[4]
 SOURCE = ROOT / "src" / "trader"

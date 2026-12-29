@@ -2,22 +2,26 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-
 from datetime import datetime, timedelta, timezone
 from typing import Literal
-
-
 
 import pytest
 
 from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.pipeline_helpers import ObservedInputStages, ObservedQualityInput
-
+from tests.helpers.recommendation.publication.tomorrow_projection import (
+    EVALUATED_AT,
+    PROJECT_ROOT,
+    TRADE_DATE,
+    BuildModelRouter,
+    IndustryProductionPredictor,
+    RecordingProductionPredictor,
+    _native_input,
+    _ProductionPredictor,
+    _verified_feature,
+    _with_model_features,
+)
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
-
-
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
-
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredHybrid,
     BuildScoredLocal,
@@ -25,62 +29,32 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     ScoredProjectionInputs,
     _model_eligible_features,
 )
-
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coverage import ScoredFreezeCoverage
-
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-
-
-
 from trader.recommendation.application.pipeline.quality_check.input_quality_service import QualityScoringBatch
-
 from trader.recommendation.application.pipeline.quality_check.pipeline_status import (
     BuildSupplyStatus,
     UpdateSupplyStatusFreeze,
 )
-
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
-
 from trader.recommendation.application.ports.scoring import D25NativeInput, ScoredNativeInput, TomorrowNativeInput
-
 from trader.recommendation.domain.evidence.pipeline import PipelineStage, StageState, ValidateStageBatchContinuity
-
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, ModelIndustryReference
-
 from trader.recommendation.domain.publication.freeze_identity import (
     CommittedFreezeRecord,
     FormalScoredFreeze,
     VisibleScoredSeats,
 )
-
 from trader.recommendation.domain.publication.models import Strategy
-
-
-
 from trader.recommendation.domain.selection.scored_selection import ScoredCandidateStageCounts
-
 from trader.recommendation.infra.persistence.freeze_record_codec import (
     CommittedRecordBytes,
     CommittedRecordFromBytes,
 )
-
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
-
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.training.application.research_audit import BuildCommittedResearchAudit, PrepareResearchAuditInput
-
-from tests.helpers.recommendation.publication.tomorrow_projection import (
-    EVALUATED_AT,
-    PROJECT_ROOT,
-    TRADE_DATE,
-    IndustryProductionPredictor,
-    _ProductionPredictor,
-    RecordingProductionPredictor,
-    _native_input,
-    BuildModelRouter,
-    _verified_feature,
-    _with_model_features,
-)
 
 _FeatureFactory = Callable[[str, datetime], FeatureSnapshot]
 

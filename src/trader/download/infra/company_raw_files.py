@@ -14,7 +14,12 @@ from pathlib import Path
 from threading import RLock
 from typing import Literal
 
-from trader.download.domain.company_evidence import CompanyDocumentExtraction, CompanyDocumentOutputIdentity, CompanyOcrDiagnostic, Disclosure
+from trader.download.domain.company_evidence import (
+    CompanyDocumentExtraction,
+    CompanyDocumentOutputIdentity,
+    CompanyOcrDiagnostic,
+    Disclosure,
+)
 from trader.download.domain.company_sync import CompanyRawCapacityProgress, CompanyRawCapacitySnapshot
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
 from trader.infra.atomic_files.json import SyncDirectory

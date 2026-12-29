@@ -4,21 +4,20 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.training.research.application.historical_extraction import HistoricalEvaluator, HistoricalExtractionPort, HistoricalWindowPort
-
+from tests.helpers.training.research.application.historical_extraction import (
+    HistoricalEvaluator,
+    HistoricalExtractionPort,
+    HistoricalWindowPort,
+)
 from tests.helpers.training.research.application.historical_ports import BuildHistoricalSummary
-
-
-from trader.training.application.extraction import HistoricalExtractor
-
-from trader.training.application.replay import HistoricalBaselineReplayer
-
 from tests.helpers.training.research.application.historical_replay import (
     InvalidReplayEvaluator,
     NoFreezeEvaluator,
     RecallEvaluator,
     ReplayEvaluator,
 )
+from trader.training.application.extraction import HistoricalExtractor
+from trader.training.application.replay import HistoricalBaselineReplayer
 
 
 def test_r3_refuses_to_claim_a_baseline_report_without_40_valid_days() -> None:

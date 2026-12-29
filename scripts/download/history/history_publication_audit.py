@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from calendar import monthrange
-from collections import Counter, defaultdict
 import hashlib
 import json
 import math
@@ -12,6 +10,8 @@ import os
 import signal
 import sqlite3
 import tempfile
+from calendar import monthrange
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from itertools import groupby
@@ -19,11 +19,28 @@ from pathlib import Path
 from typing import cast
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT, ExternalPath
+from scripts.core.reporting import EmitReport
+from scripts.download.history.price_audit_sources import (
+    CapturePriceAuditSources,
+    CheckPriceAuditSources,
+    PriceAuditBudget,
+    PriceAuditInterruptedError,
+    PriceAuditSource,
+    RequirePriceAuditFile,
+)
+from trader.download.domain.history_control import (
+    HistoryCalendarIdentity,
+    HistorySnapshot,
+    HistorySnapshotPartition,
+    HistoryUniverseIdentity,
+)
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_control_rows import ReadControlRecord
 from trader.download.infra.history_prices import HistoryPricePartition
-from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
+from trader.download.infra.price_columns import PRICE_COLUMNS, DecodePriceValues, PriceValues
+from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate
 from trader.infra.sqlite_connection import (
@@ -34,15 +51,6 @@ from trader.infra.sqlite_connection import (
 )
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import SqlitePublicationError, VerifySQLiteFile
-from trader.download.infra.price_columns import PRICE_COLUMNS, DecodePriceValues, PriceValues
-from trader.download.domain.history_control import HistoryCalendarIdentity, HistorySnapshot, HistorySnapshotPartition, HistoryUniverseIdentity
-from scripts.core.paths import PROJECT_ROOT, ExternalPath
-
-from scripts.core.reporting import EmitReport
-from scripts.download.history.price_audit_sources import (
-    CapturePriceAuditSources, CheckPriceAuditSources, PriceAuditBudget, PriceAuditInterruptedError,
-    PriceAuditSource, RequirePriceAuditFile,
-)
 
 _MAX_AUDIT_STOCKS = 12000
 _MAX_AUDIT_DATES = 20000

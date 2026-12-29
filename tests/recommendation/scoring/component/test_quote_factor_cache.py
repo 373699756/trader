@@ -20,13 +20,16 @@ from tests.helpers.recommendation.market_data import (
     BuildMarketQuote,
 )
 from trader.infra.cache import BoundedLruCache
+from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.application.runtime.round_inputs import RoundInputs
 from trader.recommendation.domain.market.history_metrics import BuildHistoryContext
 from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.normalization import factor_history
-from trader.recommendation.infra.normalization.feature_cross_section import BuildCrossSectionFeatures, CrossSectionReferences
+from trader.recommendation.infra.normalization.feature_cross_section import (
+    BuildCrossSectionFeatures,
+    CrossSectionReferences,
+)
+from trader.recommendation.infra.normalization.features import FeatureBuilder
 
 
 def _builder(cache=None):

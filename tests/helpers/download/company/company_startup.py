@@ -1,12 +1,15 @@
 """Company facts keep disclosure time separate from risk coverage and load time."""
 
-import time
 import hashlib
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
+
 from tests.helpers.download.configuration import CompanyEventPolicyFixture as CompanyEventPolicy
+from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
+from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.domain.company_evidence import (
     CompanyDocument,
     CompanyEvidenceInput,
@@ -15,9 +18,7 @@ from trader.download.domain.company_evidence import (
     Disclosure,
 )
 from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts
-from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.recommendation.infra.market_data.published_company_research import CompanyEvidenceReadPort
-from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
 
 _AT = datetime(2026, 9, 30, 20, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
 

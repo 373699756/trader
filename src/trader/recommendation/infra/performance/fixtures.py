@@ -9,7 +9,6 @@ from datetime import date, datetime, timedelta
 from typing import cast
 
 from trader.infra.cache_contracts import CanonicalJsonBytes
-from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, HistoryContext, PriceAdjustment
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.settings.models import PerformanceBudgetSettings
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import (
@@ -20,6 +19,12 @@ from trader.recommendation.application.ports.loaded_profile import LoadedScoring
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.market.feature_contracts import CalculateProfileQfqAlpha, QfqPriceAnchors
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.history_metrics import (
+    BuildHistoryContext,
+    DailyBar,
+    HistoryContext,
+    PriceAdjustment,
+)
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor, HistoryPriceBasis
 from trader.recommendation.domain.market.v1.features import (

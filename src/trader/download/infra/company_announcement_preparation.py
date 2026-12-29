@@ -7,23 +7,41 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from trader.download.domain.company_announcement_normalization import (
-    IsCompanyContractLink, NormalizeCompanyAnnouncementFacts, RecheckCompanyEventLink,
+    IsCompanyContractLink,
+    NormalizeCompanyAnnouncementFacts,
+    RecheckCompanyEventLink,
 )
 from trader.download.domain.company_descriptions import CompanyReviewDescription
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant, CompanyRiskNeedsRecheck
-from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyEvidenceLink, CompanyReviewReason
+from trader.download.domain.company_event_extraction import (
+    CompanyDocumentNeedsReview,
+    CompanyDocumentRiskRelevant,
+    CompanyRiskNeedsRecheck,
+)
+from trader.download.domain.company_events import (
+    CompanyDataState,
+    CompanyEventPolicy,
+    CompanyEvidenceLink,
+    CompanyReviewReason,
+)
 from trader.download.domain.company_evidence import CompanyDocument, CompanyRatio, DisclosurePartition, EvidenceMarket
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_pledge import IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
 from trader.download.domain.company_reduction_scope import IsCompanyJudicialReductionNotice
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice
 from trader.download.domain.company_unlock_notice import (
-    ConfirmCompanyUnlockListing, IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice,
+    ConfirmCompanyUnlockListing,
+    IsCompanyUnlockListingNotice,
+    IsCompanyUnlockListingRevision,
+    IsCompanyUnlockScheduleNotice,
 )
 from trader.download.infra.company_announcement_links import LinkCompanyAnnouncementNumbers
 from trader.download.infra.company_announcement_window import ReadCompanyAnnouncementWindow
-from trader.download.infra.company_fact_inputs import CompanyCoverageComplete, DecodeCompanyDisclosure, ReadCompanyRevisionWindow
+from trader.download.infra.company_fact_inputs import (
+    CompanyCoverageComplete,
+    DecodeCompanyDisclosure,
+    ReadCompanyRevisionWindow,
+)
 from trader.download.infra.company_facts_index import CompanyInputReceipt
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime
 from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs

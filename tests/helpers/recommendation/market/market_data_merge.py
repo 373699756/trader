@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
 from trader.infra.market_data.observations import SourceObservation
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")

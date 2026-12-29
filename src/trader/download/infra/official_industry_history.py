@@ -12,13 +12,17 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.historical_industry import HistoricalIndustryPreparation
 from trader.download.domain.history_sync import HistoryIndustryReadiness, HistorySyncProgress, HistorySyncProgressPort
 from trader.download.domain.industry_evidence import OfficialIndustryEvidence
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
-from trader.download.infra.official_industry_pdf import OfficialIndustryRow, OfficialIndustrySnapshot, ParseOfficialIndustryPdf
+from trader.download.infra.official_industry_pdf import (
+    OfficialIndustryRow,
+    OfficialIndustrySnapshot,
+    ParseOfficialIndustryPdf,
+)
 from trader.download.infra.official_industry_release import (
     OfficialIndustryReleaseLink,
     ParseOfficialIndustryBundleUrl,

@@ -1,38 +1,23 @@
 
 import hashlib
-
 import os
-
 import select
-
 import subprocess
-
 import sys
-
 import time
-
 from threading import Event, Timer
-
-
 
 import pytest
 
-
-
-from tests.helpers.download.company.company_sources import NOW, Session
-
-from trader.download.domain.company_evidence import CompanyDocumentFailure, CompanyDocumentLimits, Disclosure
-
-from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture as CninfoMarketDisclosureSource
-
-from trader.download.infra.company_document_parser import DetectCompanyText
-
-from trader.infra.http_contracts import HttpCancelled, HttpResponse
-
 from tests.helpers.download.company.company_document_parser import (
-    ParseCompanyDocument,
     CreateCompanyPdf,
+    ParseCompanyDocument,
 )
+from tests.helpers.download.company.company_sources import NOW, Session
+from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture as CninfoMarketDisclosureSource
+from trader.download.domain.company_evidence import CompanyDocumentFailure, CompanyDocumentLimits, Disclosure
+from trader.download.infra.company_document_parser import DetectCompanyText
+from trader.infra.http_contracts import HttpCancelled, HttpResponse
 
 
 def test_long_text_pdf_requires_full_extraction_and_respects_configured_page_limit():

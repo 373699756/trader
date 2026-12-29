@@ -5,11 +5,25 @@ from datetime import datetime, timedelta
 
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
 from trader.download.domain.company_event_extraction import (
-    CompanyDocumentRiskRelevant, CompanyLinkCandidate, ExtractCompanyEvents, ExtractCompanyLinkCandidate, ResolveCompanyLinks,
+    CompanyDocumentRiskRelevant,
+    CompanyLinkCandidate,
+    ExtractCompanyEvents,
+    ExtractCompanyLinkCandidate,
+    ResolveCompanyLinks,
 )
-from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyPositiveType, CompanyReviewReason
+from trader.download.domain.company_events import (
+    CompanyDataState,
+    CompanyEventPolicy,
+    CompanyPositiveType,
+    CompanyReviewReason,
+)
 from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput
-from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts, FinalizeCompanyFacts, NormalizeCompanyReviewReasons
+from trader.download.domain.company_facts import (
+    CompanyFacts,
+    CompileCompanyFacts,
+    FinalizeCompanyFacts,
+    NormalizeCompanyReviewReasons,
+)
 from trader.download.domain.company_risk_closure import IsCompanyInvestigationRevision
 
 

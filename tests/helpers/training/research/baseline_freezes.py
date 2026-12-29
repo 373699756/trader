@@ -6,7 +6,10 @@ from decimal import Decimal
 from pathlib import Path
 
 from tests.helpers.recommendation.publication.freeze_identity import (
-    SHANGHAI, BuildFreezePipeline, BuildScoredFreeze, BuildStageSnapshots,
+    SHANGHAI,
+    BuildFreezePipeline,
+    BuildScoredFreeze,
+    BuildStageSnapshots,
 )
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.research.baseline_training import BaselineModelIdentity
@@ -14,7 +17,11 @@ from trader.infra.settings.data_paths import DataPaths
 from trader.recommendation.domain.evidence.pipeline import PipelineStage
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.models import (
-    D25CloseEvidence, D25RecommendationOutcome, OutcomeTarget, TomorrowCloseEvidence, TomorrowRecommendationOutcome,
+    D25CloseEvidence,
+    D25RecommendationOutcome,
+    OutcomeTarget,
+    TomorrowCloseEvidence,
+    TomorrowRecommendationOutcome,
 )
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
@@ -22,7 +29,10 @@ from trader.recommendation.domain.publication.freeze_identity import CommittedFr
 from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    D25_MODEL_IDS, D25ScoreScale, ScoringProfileId, TomorrowScoreScale,
+    D25_MODEL_IDS,
+    D25ScoreScale,
+    ScoringProfileId,
+    TomorrowScoreScale,
 )
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-import json
 import argparse
+import json
 import os
 import re
 import shutil
@@ -17,6 +15,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
+from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.evidence.review import RiskFact
 from trader.recommendation.domain.publication.score_ledger import ScoreAdjustmentItem, ScoreLedgerPayload
 from trader.recommendation.domain.scoring.company import (
@@ -30,10 +31,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
     D25ScoreScale,
     TomorrowScoreScale,
 )
-from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
-
-from scripts.core.reporting import EmitReport
 
 
 def Main(arguments: list[str] | None = None) -> int:

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.training.application.resources import TrainingSampleSettings
-
 import math
 import mmap
 from collections import deque
@@ -28,6 +25,7 @@ from trader.infra.sqlite_connection import (
     SQLiteSchema,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.market.v1.features import (
     LEARNED_RANK_FEATURE_IDS,
     LEARNED_RANK_HISTORY_SESSIONS,
@@ -35,16 +33,17 @@ from trader.recommendation.domain.market.v1.features import (
     LearnedRankDailyPoint,
     LearnedRankWindow,
 )
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.resources import TrainingSampleSettings
 from trader.training.application.training_progress import TrainingProgressPort, TrainingSampleDiagnostics
 from trader.training.domain.v1.learned_rank import IsLearnedRankIndustryIdentity, LearnedRankDateSplit
 from trader.training.domain.v1.training_plan import LearnedRankPartitionCoverage, LearnedRankSampleCounts
-from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
+from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
-from trader.training.infra.sample_schema import SampleFeatureHash
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
+from trader.training.infra.sample_schema import SampleFeatureHash
 
 LEARNED_RANK_SAMPLE_COLUMNS = (
     "return_1d", "return_3d", "return_5d", "return_20d", "return_60d",

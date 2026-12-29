@@ -16,7 +16,10 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import FreezeItem, VisibleScoredSeats
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
-from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineStage, HistoricalStageSnapshot
+from trader.recommendation.domain.publication.historical_pipeline import (
+    HistoricalPipelineStage,
+    HistoricalStageSnapshot,
+)
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     D25_MODEL_IDS,
@@ -26,7 +29,12 @@ from trader.recommendation.domain.scoring.profile_identity import (
 )
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
-from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineDay, BaselineObservation, BaselineSeat
+from trader.training.domain.evaluation.frozen_baseline import (
+    BASELINE_SEATS,
+    BaselineDay,
+    BaselineObservation,
+    BaselineSeat,
+)
 from trader.training.domain.evaluation.research_registration import ValidateDailyModelRanks, ValidateResearchBoard
 
 

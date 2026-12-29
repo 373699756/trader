@@ -1,7 +1,5 @@
 """Independent real fit/reload and cancellation without relative quality claims."""
 
-from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-
 import hashlib
 import json
 import mmap
@@ -14,10 +12,11 @@ import numpy as np
 import pytest
 
 from scripts.training.models import v5_lite
+from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 from trader.training.infra.d25.v5.probability import FitD25Tcn
 from trader.training.infra.sample_cache import TrainingSampleCache

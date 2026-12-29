@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import json
 import os
@@ -13,6 +11,8 @@ import sysconfig
 import tempfile
 import venv
 from pathlib import Path
+
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
 PROJECT_ROOT = TOOL_ROOT
 

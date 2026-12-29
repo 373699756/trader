@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from tests.helpers.training.research.registrations import CandidateRegistrationFixture
 
+from tests.helpers.training.research.registrations import CandidateRegistrationFixture
 from trader.training.application.selection_experiment import (
     PairedSelectionExperimentBuilder,
     SelectionExperimentParentRowIdentity,

@@ -8,7 +8,10 @@ from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.serialization.canonical import CanonicalJsonBytes
 from trader.training.infra.research import selection_reports
 from trader.training.infra.research.selection_reports import (
-    PublishSelectionReport, PublishStudyReport, SelectionReportConflictError, StudyReportBudgetExceededError,
+    PublishSelectionReport,
+    PublishStudyReport,
+    SelectionReportConflictError,
+    StudyReportBudgetExceededError,
 )
 
 

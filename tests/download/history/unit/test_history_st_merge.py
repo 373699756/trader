@@ -1,10 +1,10 @@
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 from threading import Barrier
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 

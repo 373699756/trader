@@ -1,17 +1,17 @@
 """The four D25 V5 arms must share only the declared inputs and preserve blind prediction."""
 
+import json
+import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, timedelta
 from functools import partial
-import json
 from pathlib import Path
-import sys
 from unittest.mock import Mock
 
 import numpy as np
-from numpy.typing import NDArray
 import pytest
+from numpy.typing import NDArray
 
 from scripts.core.cli import ParseArguments
 from scripts.training.models import d25_window_study as study
@@ -26,7 +26,11 @@ from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.infra.memory_admission import TrainingMemoryBudget, TrainingMemoryRequestExceedsBudget
 from trader.training.infra.research import study_fit
-from trader.training.infra.research.study_algorithms import IndustryFitCollector, StudyAlgorithmUnavailableError, StudyMatrix
+from trader.training.infra.research.study_algorithms import (
+    IndustryFitCollector,
+    StudyAlgorithmUnavailableError,
+    StudyMatrix,
+)
 from trader.training.infra.research.study_features import StudyFeatureRow, StudyPopulation
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory

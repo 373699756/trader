@@ -9,8 +9,8 @@ from datetime import datetime
 from pathlib import Path
 
 from scripts.core.paths import PROJECT_ROOT
-from scripts.recommendation.web.options import DEFAULT_SIMULATED_START, WebOptions
 from scripts.recommendation.pipeline.cli import ParseScoringProfile
+from scripts.recommendation.web.options import DEFAULT_SIMULATED_START, WebOptions
 
 
 def BuildParser(

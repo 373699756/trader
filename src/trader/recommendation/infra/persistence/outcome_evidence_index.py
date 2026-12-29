@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import hashlib
 import json
 import math
@@ -25,17 +23,21 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
-    OutcomeTierSummary, RequireOutcomeTarget, TargetOutcomeAudit, TargetOutcomeView,
+    OutcomeTierSummary,
+    RequireOutcomeTarget,
+    TargetOutcomeAudit,
+    TargetOutcomeView,
 )
 from trader.recommendation.application.ports.freeze_records import FreezeRecordPort
-from trader.recommendation.infra.persistence.freeze_records import LoadSettlementRecord
 from trader.recommendation.application.ports.outcomes import (
-    OutcomeCalendarConflictError, OutcomeEvidenceConflictError, OutcomeScanConflictError,
+    OutcomeCalendarConflictError,
+    OutcomeEvidenceConflictError,
+    OutcomeScanConflictError,
 )
 from trader.recommendation.application.ports.runtime import SettlementUnavailableError
 from trader.recommendation.application.runtime.schedule import SHANGHAI
-from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.outcomes.models import (
     BenchmarkReturn,
     D25CloseEvidence,
@@ -54,6 +56,8 @@ from trader.recommendation.domain.outcomes.prediction_target import (
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
+from trader.recommendation.infra.persistence.freeze_records import LoadSettlementRecord
 
 
 @dataclass(frozen=True)

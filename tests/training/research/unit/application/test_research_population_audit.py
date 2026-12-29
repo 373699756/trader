@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import base64
 import json
-from pathlib import Path
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
-    HistoricalResearchAudit,
     HasCompleteResearchEvidence,
+    HistoricalResearchAudit,
     PointInTimePopulationHash,
     ResearchFreezeSetAudit,
     ResearchPopulationAudit,

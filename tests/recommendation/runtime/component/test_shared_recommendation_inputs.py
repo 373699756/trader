@@ -7,6 +7,9 @@ from datetime import date, timedelta
 
 import pytest
 
+from tests.helpers.download.company.company_startup import _AT, _DATES, CompanySnapshotReader, _snapshot
+from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
+from tests.helpers.recommendation.market.candidate_history_tail import NOW, HistoryInput
 from tests.helpers.recommendation.market_data import (
     AFTERNOON,
     FEATURE_WEIGHT_POLICY,
@@ -14,27 +17,24 @@ from tests.helpers.recommendation.market_data import (
     MARKET_REGIME_POLICY,
     NEWS_POLICY,
     TAIL_POLICY,
-    StaticGateway,
-    StaticHistoryClient,
-    StaticIntradayClient,
     BuildMarketQuote,
     BuildMarketService,
     BuildTailMinuteBars,
+    StaticGateway,
+    StaticHistoryClient,
+    StaticIntradayClient,
 )
-from tests.helpers.recommendation.market.candidate_history_tail import NOW, HistoryInput
-from tests.helpers.download.company.company_startup import _AT, _DATES, CompanySnapshotReader, _snapshot
 from tests.helpers.recommendation.runtime.published_input_preloader import BuildPublishedInputCache
 from tests.helpers.shared.cold_start import BuildColdStartConfig
 from trader.bootstrap import BuildProfiledSystem, BuildSystem
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
-from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
+from trader.infra.settings.models import HistoryPreloadSettings
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.ports.market_data import MarketDataPendingError
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler
+from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
-from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
-from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.recommendation.infra.normalization.features import FeatureBuilder

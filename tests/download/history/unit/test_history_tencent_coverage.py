@@ -1,7 +1,5 @@
 """Published history and short-window feedback must reflect actual supplier coverage."""
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -9,17 +7,24 @@ from datetime import date, datetime
 
 import pytest
 
-from tests.helpers.download.qfq import DAYS, PublishWindows, QfqWindowFixture
-from tests.helpers.download.history.qfq_windows import PlainFeedback, QfqUpdater, SHANGHAI, Supplier
-from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from tests.helpers.download.history.baostock_gateway import BaoStockResult
+from tests.helpers.download.history.history_supplier_router import (
+    Baseline,
+    BuildCurrentUniverse,
+    BuildHistoryRouter,
+    HistorySyncAfter,
+    Prices,
+)
 from tests.helpers.download.history.history_sync_progress import CompactProgressLog
-from tests.helpers.download.history.infra.history_sync import ProgressRecorder, BuildCodeDownload
-from tests.helpers.download.history.history_supplier_router import Baseline, Prices, BuildCurrentUniverse, BuildHistoryRouter, HistorySyncAfter
+from tests.helpers.download.history.infra.history_sync import BuildCodeDownload, ProgressRecorder
+from tests.helpers.download.history.qfq_windows import SHANGHAI, PlainFeedback, QfqUpdater, Supplier
 from tests.helpers.download.history.tencent_history_supplier import ROW, TencentHttp
+from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.download.qfq import DAYS, PublishWindows, QfqWindowFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailySpec
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
-from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
 from trader.download.infra import history_sync_io

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import hashlib
 import importlib.util
 import os
@@ -14,6 +12,7 @@ import venv
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.engineering.skills.contracts import EvaluationCase
 
 SKILL_NAMES = ("python-engineering-guide",)

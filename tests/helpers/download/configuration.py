@@ -18,7 +18,9 @@ from trader.download.domain.download_failure import DownloadFailureConfiguration
 from trader.download.domain.history_sync import HistorySyncConfiguration, HistoryWriteBatchPolicy
 from trader.download.domain.price_review import PriceReviewConfiguration
 from trader.download.infra.download_settings import (
-    LoadCompanySyncConfiguration, LoadDownloadFailureConfiguration, LoadHistorySyncConfiguration,
+    LoadCompanySyncConfiguration,
+    LoadDownloadFailureConfiguration,
+    LoadHistorySyncConfiguration,
 )
 from trader.infra.settings.data_paths import DataPaths
 

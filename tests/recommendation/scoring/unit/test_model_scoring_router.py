@@ -6,8 +6,8 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from tests.helpers.recommendation.scoring.tomorrow_production_model import NOW
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.model_scoring import SharedModelFeatureCache
 from trader.recommendation.application.ports.loaded_profile import (
@@ -16,8 +16,8 @@ from trader.recommendation.application.ports.loaded_profile import (
     ModelScoringContext,
     ScoringHeadRuntimeStatus,
 )
-from trader.recommendation.domain.market.models import ModelIndustryReference
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.models import ModelIndustryReference
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
@@ -27,7 +27,6 @@ from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.sample_builder import _finalize_sample_day, _PendingSample
-
 
 _D25_TARGET = PredictionTarget(Strategy.D25, 100)
 

@@ -5,11 +5,17 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Literal, Protocol
 
-from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask, ProgressState
-from trader.download.domain.security_master import ListedSecurity
+from trader.download.application.progress_message import (
+    ProgressField,
+    ProgressLevel,
+    ProgressMessage,
+    ProgressState,
+    ProgressTask,
+)
 from trader.download.domain.exchange_calendar import PREDICTION_CALENDAR_SESSIONS, FutureSessionCount
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.prepared_reference import PreparedReference, SelectEligibleSecurities
+from trader.download.domain.security_master import ListedSecurity
 
 
 class ReferenceCalendarSourceError(ValueError):

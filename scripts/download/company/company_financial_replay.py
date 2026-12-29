@@ -12,39 +12,57 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import cast
 
-from scripts.download.company.company_research_baseline import ReadCompanyResearchBaseline, ReadCompanyResearchIdentity
 from scripts.core.paths import PROJECT_ROOT
+from scripts.download.company.company_research_baseline import ReadCompanyResearchBaseline, ReadCompanyResearchIdentity
 from scripts.download.company.output_paths import RequireIsolatedReplay
-from trader.download.domain.company_events import CompanyEventPolicy
-from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_evidence import StructuredCompanyQuery
-from trader.download.domain.company_financial_report import (
-    COMPANY_FINANCIAL_REPORT_DIGEST, ExtractCompanyFinancialReport,
-    CompanyFinancialReportField, CompanyFinancialReportRequest, CompanyFinancialReportState,
-)
-from trader.download.domain.company_evidence import CompanyDocument
-from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
-from trader.download.infra.company_document_files import CompanyDocumentFiles
-from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
-from trader.download.infra.company_financial_publication import (
-    CompanyFinancialReportValue, ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialSourceProofs,
-)
 from trader.download.application.company_financial_producer import CompanyFinancialProducer
 from trader.download.application.company_sync import RunCompanySyncRound
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncRoundScope
-from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
+from trader.download.domain.company_events import CompanyEventPolicy
+from trader.download.domain.company_evidence import CompanyDocument, StructuredCompanyQuery
+from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.company_financial_report import (
+    COMPANY_FINANCIAL_REPORT_DIGEST,
+    CompanyFinancialReportField,
+    CompanyFinancialReportRequest,
+    CompanyFinancialReportState,
+    ExtractCompanyFinancialReport,
+)
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage
-from trader.download.infra.company_facts_index import CompanyInputReceipt, SQLiteCompanyFactsIndex
-from trader.download.infra.company_facts_protocol import RequireCompanyTime, DecodeCompanyLabel, EVIDENCE_SOURCES
-from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, CompanyNormalizationBaselineDigest, SQLiteCompanyNormalizedIndex, ReadCompanyNormalizationReceipts
-from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses
+from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncRoundScope
+from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
+from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
+from trader.download.infra.company_evidence_adoption import (
+    ProjectCompanyEvidenceAdoptions,
+    ReadCompanyEvidenceAdoptionWitnesses,
+)
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import (
+    CompanyInputReceipt,
+    ReadCompanyPublicationIdentity,
+    SQLiteCompanyFactsIndex,
+)
+from trader.download.infra.company_facts_protocol import EVIDENCE_SOURCES, DecodeCompanyLabel, RequireCompanyTime
+from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
-from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports, ReadCompanyFinancialObservations
+from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
+from trader.download.infra.company_financial_observations import (
+    ReadCommittedCompanyFinancialReports,
+    ReadCompanyFinancialObservations,
+)
+from trader.download.infra.company_financial_publication import (
+    CompanyFinancialReportValue,
+    ReadCompanyFinancialIssuerEvidence,
+    ReadCompanyFinancialSourceProofs,
+)
+from trader.download.infra.company_normalized_index import (
+    CompanyNormalizationBaseline,
+    CompanyNormalizationBaselineDigest,
+    ReadCompanyNormalizationReceipts,
+    SQLiteCompanyNormalizedIndex,
+)
 from trader.download.infra.company_structured_source import DecodeCompanyFinancialSourcePage
+from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy

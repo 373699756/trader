@@ -1,8 +1,8 @@
 """Relational company publication, separate from collection and retry state."""
 
-from trader.infra.sqlite_connection import SQLiteSchema
 from trader.download.infra.company_document_link_rows import COMPANY_DOCUMENT_LINK_SCHEMA
 from trader.download.infra.company_financial_observations import COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA
+from trader.infra.sqlite_connection import SQLiteSchema
 
 COMPANY_FACTS_SCHEMA = SQLiteSchema(
     (

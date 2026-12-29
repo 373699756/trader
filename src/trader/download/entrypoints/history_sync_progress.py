@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.progress_format import ProgressDuration
-
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -15,18 +13,19 @@ from trader.download.application.progress_message import (
     ProgressState,
     ProgressTask,
 )
-from trader.download.infra.progress_projection import (
-    FormatProgressField,
-    ProgressNumber,
-)
-from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.application.stock_download_progress import StockDownloadProgress
-from trader.download.infra.progress_projection import FormatStockDownloadProgress
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_supplier_failure import BAOSTOCK_BLACKLIST_REASONS, HISTORY_SUPPLIER_PENDING_REASONS
 from trader.download.domain.history_sync import HistorySyncProgress, HistorySyncProgressStage, HistorySyncProgressState
 from trader.download.entrypoints.history_download_display import HistoryDownloadDisplay
+from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.infra.progress_projection import (
+    FormatProgressField,
+    FormatStockDownloadProgress,
+    ProgressNumber,
+)
 from trader.download.infra.terminal_progress import TerminalDownloadProgress
+from trader.infra.progress_format import ProgressDuration
 
 _STAGE_LABELS: dict[HistorySyncProgressStage, str] = {
     "initializing": "初始化",

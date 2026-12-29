@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -20,9 +18,9 @@ from trader.download.application.prepare_reference import (
     ReferenceStEvidenceChangedError,
 )
 from trader.download.domain.exchange_calendar import PREDICTION_CALENDAR_SESSIONS, FutureSessionCount, PreservesCalendar
-from trader.download.domain.security_master import ListedSecurity, ListingBoard
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.prepared_reference import PreparedReference, PreparedReferenceObservation
+from trader.download.domain.security_master import ListedSecurity, ListingBoard
 from trader.download.infra.reference_schema import REFERENCE_SCHEMA
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, DecodeTime, EncodeDate, EncodeHash, EncodeTime
@@ -33,7 +31,7 @@ from trader.infra.sqlite_connection import (
     SQLiteConnectionOptions,
     SQLiteTransaction,
 )
-
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 

@@ -9,9 +9,9 @@ from trader.training.domain.evaluation.challengers import (
     AssessContinuousEntry,
     AssessHeatWeakStructure,
     BuildChallengerParameterManifest,
-    ListChallengers,
     ContinuousEntryInputs,
     HeatWeakStructureInputs,
+    ListChallengers,
 )
 
 

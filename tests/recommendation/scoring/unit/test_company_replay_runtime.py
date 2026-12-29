@@ -27,7 +27,10 @@ from trader.recommendation.infra.market_data.published_company_research import P
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 from trader.recommendation.infra.scoring.company_replay_publications import BuildCompanyReplayPublications
-from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime, LoadCompanyReplaySettings
+from trader.recommendation.infra.scoring.company_replay_runtime import (
+    BuildCompanyReplayRuntime,
+    LoadCompanyReplaySettings,
+)
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import PublishD25Probability, ReadD25Metadata

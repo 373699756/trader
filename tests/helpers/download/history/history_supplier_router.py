@@ -1,16 +1,18 @@
 from __future__ import annotations
+
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+
+from tests.helpers.download.history.infra.history_sync import NOW, BuildCodeDownload, FakeSupplier
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, BuildCodeDownload
 from trader.download.domain.baostock_daily import (
     BaoStockCodeBatch,
     BaoStockCodeDownload,
     BaoStockDailyFact,
 )
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryCell, PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_supplier_router import HistorySupplierRouter
 
 

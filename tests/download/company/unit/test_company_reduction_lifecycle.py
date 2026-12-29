@@ -6,7 +6,7 @@ from typing import Literal
 
 import pytest
 
-from tests.helpers.download.company.company_score_ledger import AT, CompanyEventPolicy, BuildCompanyDocument
+from tests.helpers.download.company.company_score_ledger import AT, BuildCompanyDocument, CompanyEventPolicy
 from trader.download.domain.company_event_extraction import (
     CompanyExtractedEvents,
     ExtractCompanyEvents,

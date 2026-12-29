@@ -1,6 +1,12 @@
 from __future__ import annotations
+
 from dataclasses import replace
-from tests.helpers.training.research.application.historical_ports import TRADE_DATE, BuildHistoricalBundle, BuildHistoricalSummary
+
+from tests.helpers.training.research.application.historical_ports import (
+    TRADE_DATE,
+    BuildHistoricalBundle,
+    BuildHistoricalSummary,
+)
 from trader.training.application.baseline_replay_report import BaselineReplaySelection
 from trader.training.application.extraction import HistoricalExtractor
 from trader.training.application.factor_diagnostic_report import (

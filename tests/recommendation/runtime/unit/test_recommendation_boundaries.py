@@ -2,71 +2,50 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-
 from datetime import datetime, timedelta
-
 
 import pytest
 
-from tests.helpers.shared.module_boundaries import LayerImportViolations, SourceImports, SourceModuleName
-
-from tests.helpers.recommendation.cycle_fixture import CycleFixtureDependencies, BuildCycleFixture
-
-from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
-
-from tests.helpers.recommendation.runtime.input_runtime import FreezeDependencies, MarketFixture, PrimeScoringCache, CycleRequestFixture
-
+from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture, CycleFixtureDependencies
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input
-
-from tests.helpers.recommendation.selection.application.tomorrow_selection import (
-    SelectionSnapshotReader,
-    BuildSelectionSnapshot,
-    BuildSelectionPolicy,
+from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
+from tests.helpers.recommendation.runtime.input_runtime import (
+    CycleRequestFixture,
+    FreezeDependencies,
+    MarketFixture,
+    PrimeScoringCache,
 )
-
-from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
-
-from trader.infra.clock.shanghai import ShanghaiClock
-
-
-from trader.recommendation.application.pipeline.candidate_pool.candidate_pool_service import CandidateFilteringService
-
-from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import ScoredSelectionUseCase
-
-
-from trader.recommendation.application.pipeline.final_selection.grouped_ranking import RankingSelectionService
-
-from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
-
-from trader.recommendation.application.pipeline.local_score.base_scoring import LocalScoringService
-
-from trader.recommendation.application.pipeline.local_score.model_capability import PublishedModelScoringService
-
-
-from trader.recommendation.application.pipeline.score_merge.score_fusion import ScoreFusionService
-from trader.recommendation.application.pipeline.final_selection.freeze_projection import PrepareScoredReviewDraft
-
-
-from trader.recommendation.application.ports.runtime import FreezeUnavailableError
-
-
-
-from trader.recommendation.domain.market.models import FeatureSnapshot
-from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
-
-
 from tests.helpers.recommendation.runtime.recommendation_boundaries import (
     SHANGHAI,
     SOURCE_ROOT,
+    BuildRecommendationFeatures,
+    BuildRuntimePolicy,
     RecordingCandidateFiltering,
     RecordingFeatureCalculation,
     RecordingLocalScoring,
     RecordingModelCapability,
     RecordingRankingSelection,
     RecordingRiskControl,
-    BuildRecommendationFeatures,
-    BuildRuntimePolicy,
 )
+from tests.helpers.recommendation.selection.application.tomorrow_selection import (
+    BuildSelectionPolicy,
+    BuildSelectionSnapshot,
+    SelectionSnapshotReader,
+)
+from tests.helpers.shared.module_boundaries import LayerImportViolations, SourceImports, SourceModuleName
+from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
+from trader.infra.clock.shanghai import ShanghaiClock
+from trader.recommendation.application.pipeline.candidate_pool.candidate_pool_service import CandidateFilteringService
+from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import ScoredSelectionUseCase
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import PrepareScoredReviewDraft
+from trader.recommendation.application.pipeline.final_selection.grouped_ranking import RankingSelectionService
+from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
+from trader.recommendation.application.pipeline.local_score.base_scoring import LocalScoringService
+from trader.recommendation.application.pipeline.local_score.model_capability import PublishedModelScoringService
+from trader.recommendation.application.pipeline.score_merge.score_fusion import ScoreFusionService
+from trader.recommendation.application.ports.runtime import FreezeUnavailableError
+from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 
 
 def test_market_adapter_uses_candidate_and_local_boundaries(application_feature_factory) -> None:

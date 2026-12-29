@@ -13,7 +13,8 @@ from tests.helpers.recommendation.company_replay_fixture import BuildCompanyRepl
 from trader import bootstrap
 from trader.entrypoints.cli import Main
 from trader.recommendation.application.pipeline.final_selection.company_replay import (
-    CompanyReplayResult, ReplayCompanyDecisions,
+    CompanyReplayResult,
+    ReplayCompanyDecisions,
 )
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import RecommendationAction

@@ -1,26 +1,23 @@
 """Read and publish the existing immutable research evidence formats."""
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import json
 import os
 import re
 import stat
 from pathlib import Path
+
 from trader.infra.regular_file import ReadRegularFile
-
 from trader.infra.settings.parser import RequireExactKeys, RequireMapping, Text
-from trader.training.application.terminal_holdout_execution import TerminalHoldoutAlreadyOpenedError
-from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.application.capability_completion import CapabilityPublication
 from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
 from trader.training.application.h1_point_in_time_completion import H1ResearchCompletion
+from trader.training.application.terminal_holdout_execution import TerminalHoldoutAlreadyOpenedError
 from trader.training.domain.evaluation.h1_point_in_time import H1CapabilityAuditReport
 from trader.training.domain.evaluation.historical_industry_facts import HistoricalIndustryDatasetReport
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutParentState
-from trader.training.infra.research.registration_codec import DecodeCandidateRegistration
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.infra.research.cross_strategy_conclusion_reports import CrossStrategyConclusionReportIndex
 from trader.training.infra.research.d25_terminal_holdout_reports import D25TerminalHoldoutReportIndex
 from trader.training.infra.research.h1_point_in_time_capability import H1CapabilityEvidenceIndex
@@ -28,6 +25,7 @@ from trader.training.infra.research.h1_point_in_time_completion import H1Researc
 from trader.training.infra.research.historical_industry_evidence import AuditPublishedHistoricalIndustryFacts
 from trader.training.infra.research.historical_label_evidence import HistoricalLabelEvidenceIndex
 from trader.training.infra.research.point_in_time_dataset_evidence import DecodePointInTimeDateSplit
+from trader.training.infra.research.registration_codec import DecodeCandidateRegistration
 from trader.training.infra.research.tomorrow_holdout_reports import (
     TomorrowHoldoutReportIndex,
 )

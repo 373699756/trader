@@ -1,10 +1,10 @@
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
 import json
 from datetime import date
 
 import pytest
 
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.training.application.h1_point_in_time_completion import CompleteH1Research
 from trader.training.application.historical_candidate_confirmation import (
     SealHistoricalConfirmationTerminalBatch,

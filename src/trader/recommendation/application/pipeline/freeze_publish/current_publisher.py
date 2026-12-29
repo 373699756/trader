@@ -15,8 +15,8 @@ from trader.recommendation.application.pipeline.freeze_publish.publication_io im
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import (
     UnifiedFreezeIndex,
     UnifiedFreezePublishResult,
-    UnifiedProfilePair,
     UnifiedProfiledPublishResult,
+    UnifiedProfilePair,
 )
 from trader.recommendation.application.ports.clock import ClockPort
 from trader.recommendation.application.ports.runtime import FreezeBuilderPort

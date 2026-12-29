@@ -1,10 +1,10 @@
 """Content identity for training and its pure feature/label dependencies."""
 
+from collections.abc import Iterable
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
-from collections.abc import Iterable
 
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId

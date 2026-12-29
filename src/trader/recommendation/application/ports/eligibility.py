@@ -7,7 +7,6 @@ from datetime import datetime
 from typing import Protocol
 
 from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
-
 from trader.recommendation.domain.market.eligibility import (
     IssuerEligibilityFact,
     IssuerEligibilityFreeze,

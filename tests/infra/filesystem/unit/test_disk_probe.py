@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 
 from trader.infra import disk_platform, disk_probe
-from trader.infra.settings import LoadRuntimeSettings
-from trader.infra.settings.parser import ConfigurationError
-from trader.infra.settings.disk_medium import ParseDiskMedium
 from trader.infra.disk_runtime import InspectDataDisk, ReportDiskProfiles
+from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.settings.disk_medium import ParseDiskMedium
+from trader.infra.settings.parser import ConfigurationError
 
 ROOT = Path(__file__).resolve().parents[4]
 

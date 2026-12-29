@@ -18,7 +18,9 @@ from trader.recommendation.domain.market.models import (
     MarketQuote,
 )
 from trader.recommendation.domain.market.quote_freshness import (
-    DEFAULT_QUOTE_SESSION_TIMES, QuoteFreshnessAgeSeconds, QuoteSessionTimes,
+    DEFAULT_QUOTE_SESSION_TIMES,
+    QuoteFreshnessAgeSeconds,
+    QuoteSessionTimes,
 )
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.normalization.columnar_merge import (

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import json
 import sqlite3
 import threading
@@ -12,8 +10,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Literal, cast
 
-from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.process_lock import ProcessLock
+from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.serialization.research_trace_validation import (
     Boolean as _boolean,
 )
@@ -67,12 +65,13 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
     CommittedFreezeItem,
-    HistoricalFreezeCommitted,
-    HistoricalFreezeObservation,
     FreezeCommitted,
     FreezeObservation,
+    HistoricalFreezeCommitted,
+    HistoricalFreezeObservation,
 )
 from trader.recommendation.domain.publication.freeze_identity import FreezeStage, IsPreviewFreeze
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
@@ -94,8 +93,8 @@ from trader.recommendation.infra.persistence.trace_schema import (
 )
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
-    HistoricalResearchAudit,
     HasValidResearchAuditFields,
+    HistoricalResearchAudit,
     MatchesResearchAuditParent,
     ResearchCandidateAudit,
     ResearchDecisionAudit,
@@ -105,7 +104,6 @@ from trader.training.application.research_audit import (
     ResearchRiskFactAudit,
     ShadowMode,
 )
-
 
 
 class ResearchTraceConflictError(RuntimeError):

@@ -10,23 +10,27 @@ from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from trader.download.domain.company_annual_income import CompanyAnnualIncome, CompanyAnnualIncomeRequest
 from trader.download.domain.company_evidence import (
     CompanyFinancial,
     CompanyInputValidationFailure,
     CompanyLatestFinancialQuery,
     CompanyRatio,
+    EvidenceMarket,
     StructuredCompanyPage,
     StructuredCompanyQuery,
-    EvidenceMarket,
 )
-from trader.download.domain.company_annual_income import CompanyAnnualIncome, CompanyAnnualIncomeRequest
 from trader.download.domain.company_source_records import (
-    CompanyFinancialMissingField, CompanyFinancialSourceObservation, CompanyFinancialSourcePage, CompanyFinancialSourceValues,
-    CompanyFinancialRowFailure, CompanyFinancialSourceRecordHash,
+    CompanyFinancialMissingField,
     CompanyFinancialOrderIncreases,
+    CompanyFinancialRowFailure,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourcePage,
+    CompanyFinancialSourceRecordHash,
+    CompanyFinancialSourceValues,
 )
 from trader.download.domain.download_failure import DownloadValidationFailure
-from trader.download.infra.company_http import CompanySourceOperation, CheckCompanyResponse
+from trader.download.infra.company_http import CheckCompanyResponse, CompanySourceOperation
 from trader.infra.http_contracts import EncodeHttpParameters, HttpCancelled, HttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 

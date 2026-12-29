@@ -22,7 +22,10 @@ from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.download.domain.baostock_daily import (
-    BaoStockCalendar, BaoStockDailyCell, BaoStockDailySide, BaoStockSourceVersions,
+    BaoStockCalendar,
+    BaoStockDailyCell,
+    BaoStockDailySide,
+    BaoStockSourceVersions,
 )
 from trader.download.domain.company_events import (
     CompanyEventStatus,
@@ -40,6 +43,8 @@ from trader.download.infra.current_industry_publication import CurrentIndustryCa
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_snapshot_inspection import HistorySnapshotInspectionError
 from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.infra.sqlite_connection import SQLiteSession
+from trader.infra.sqlite_publication import SqlitePublicationError
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.daily_study import DailyStudyReport, StudyExecution
@@ -51,8 +56,6 @@ from trader.training.domain.evaluation.study_schedule import StudyCandidate, Stu
 from trader.training.domain.evaluation.study_selection import ObserveHeat
 from trader.training.entrypoints.daily_study_projection import ProjectDailyStudy
 from trader.training.entrypoints.history_qualification_projection import ProjectHistoryQualification
-from trader.infra.sqlite_publication import SqlitePublicationError
-from trader.infra.sqlite_connection import SQLiteSession
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory, _company

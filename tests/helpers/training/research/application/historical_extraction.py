@@ -1,7 +1,13 @@
 from __future__ import annotations
+
 from dataclasses import replace
 from datetime import date, timedelta
-from tests.helpers.training.research.application.historical_ports import TRADE_DATE, BuildHistoricalBundle, BuildHistoricalSummary
+
+from tests.helpers.training.research.application.historical_ports import (
+    TRADE_DATE,
+    BuildHistoricalBundle,
+    BuildHistoricalSummary,
+)
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot
 from trader.training.application.historical_extraction_models import (
     HistoricalDaySummary,

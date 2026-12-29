@@ -8,10 +8,10 @@ import numpy as np
 
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.infra.tomorrow.probability_model import TomorrowProbabilityModel, TomorrowFeatureNames
+from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowWindows
+from trader.training.infra.tomorrow.probability_model import TomorrowFeatureNames, TomorrowProbabilityModel
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
 

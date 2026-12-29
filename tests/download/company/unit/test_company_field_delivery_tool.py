@@ -5,11 +5,11 @@ from datetime import datetime
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.download.company.cli import BuildParser, ParseOptions
 from scripts.download.company.commands import BuildCommands
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 
 
 def test_field_schema_migration_flag_is_not_supported():

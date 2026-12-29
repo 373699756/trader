@@ -12,14 +12,14 @@ from tests.helpers.download.company.company_startup import _AT, _DATES, _snapsho
 from tests.helpers.download.company_resources import SQLiteCompanyEvidenceReaderFixture, SQLiteCompanyFactsIndexFixture
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture
-from tests.helpers.recommendation.market.candidate_history_tail import HistoryInput, NOW
+from tests.helpers.recommendation.market.candidate_history_tail import NOW, HistoryInput
 from tests.helpers.recommendation.runtime.official_static_population import BuildStaticPopulationFixture
 from tests.helpers.recommendation.runtime.published_input_preloader import BuildPublishedInputCache
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.company_facts import CompileCompanyFacts
-from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
+from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.application.pipeline.static_market.static_market_cache import StaticMarketCache

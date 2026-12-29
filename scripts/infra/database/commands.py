@@ -8,8 +8,8 @@ from functools import partial
 
 from scripts.core.catalog import WorkerArguments
 from scripts.core.contracts import DiagnosticCommand
-from scripts.infra.database.options import DatabaseOptions
 from scripts.infra.database.database_workspace import PrepareDatabaseCommand
+from scripts.infra.database.options import DatabaseOptions
 
 
 def BuildCommands(

@@ -6,10 +6,12 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles
+from tests.helpers.download.company_resources import CompanyResearchFixture
+from tests.helpers.download.company_resources import SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_evidence import CompanyListing, Disclosure, DisclosurePage, DisclosurePartition
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
-from tests.helpers.download.company_resources import CompanyResearchFixture, CompanyDocumentFilesFixture as CompanyDocumentFiles, SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
 
 _AT = datetime(2026, 10, 27, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 

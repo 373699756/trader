@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
-import math
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from statistics import median
 from typing import TypedDict
 
 from scripts.core.contracts import DiagnosticCommand, DiagnosticResult
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.training.options import TrainingOptions
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES
-
 
 SAMPLE_PREPARATION_CONTROLLED_CAUSE = "training_sample_probe_controlled_fit_failure"
 

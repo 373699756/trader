@@ -14,7 +14,8 @@ from trader.download.domain.company_source_records import CompanyFinancialSource
 from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure, ReadCompanyRevisionWindow
 from trader.download.infra.company_financial_publication import (
-    IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialOriginal,
+    IsCompanyFinancialCorrectionForPeriod,
+    IsCompanyFinancialOriginal,
 )
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection

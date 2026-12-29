@@ -1,11 +1,11 @@
 from __future__ import annotations
+
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _verified_feature
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import (
     CandidatePlanSet,
     CandidateRefreshPlan,
@@ -51,6 +51,7 @@ from trader.recommendation.domain.risk.downside import DownsideAssessment
 from trader.recommendation.domain.scoring.profile_identity import TomorrowScoreScale
 from trader.recommendation.domain.selection.scored_selection import FilteredCandidateInputs
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 
 def BuildRecommendationFeatures(

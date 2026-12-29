@@ -4,32 +4,40 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from io import BytesIO
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 from openpyxl import Workbook, load_workbook
 
 from scripts.download.company import company_source_qualification
+from scripts.download.company.company_field_audit import AuditCompanyFields
 from scripts.download.company.company_field_coverage import ReadCompanyFieldReport
 from scripts.download.company.company_field_workbook import WriteCompanyFieldWorkbook
-from scripts.download.company.company_field_audit import AuditCompanyFields
 from scripts.download.company.company_pledge_register_audit import PledgeRegisterFiles
-from scripts.download.company.company_source_qualification import AuditCompanySourceQualification, ProjectCompanySourceQualification
+from scripts.download.company.company_source_qualification import (
+    AuditCompanySourceQualification,
+    ProjectCompanySourceQualification,
+)
 from scripts.download.company.company_stock_fields import StockFieldReport
-from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture
+from tests.helpers.download.company.company_evidence import DisclosureFixture, DocumentExtraction
+from tests.helpers.download.company.company_financial_report import BODY
 from tests.helpers.download.company.normalized_round import (
     FINANCIAL_CUTOFF,
     NOTICE_TIME,
     FinancialObservation,
     FinancialPage,
 )
-from tests.helpers.download.company.company_evidence import DisclosureFixture, DocumentExtraction
-from tests.helpers.download.company.company_financial_report import BODY
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
+from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.download.domain.company_evidence import CompanyLatestFinancialQuery, CompanyRatio, StructuredCompanyPage, StructuredCompanyQuery
+from trader.download.domain.company_evidence import (
+    CompanyLatestFinancialQuery,
+    CompanyRatio,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_source_records import CompanyFinancialSourceRecordHash
 from trader.download.domain.company_sync import (
     CompanyFinancialRequestIdentity,
@@ -45,7 +53,10 @@ from trader.download.infra.company_normalized_index import SQLiteCompanyNormaliz
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_runtime import (
-    CompanySyncPolicies, CompanySyncRuntime, CompanySyncSources, CompanySyncDatabases,
+    CompanySyncDatabases,
+    CompanySyncPolicies,
+    CompanySyncRuntime,
+    CompanySyncSources,
 )
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings.data_paths import DataPaths

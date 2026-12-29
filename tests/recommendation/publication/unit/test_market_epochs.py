@@ -8,8 +8,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.recommendation.epoch_helpers import (
-    CandidateFieldValues,
     BuildFieldCoverage,
+    CandidateFieldValues,
     DailyFieldValues,
     MarketFieldValues,
     ResearchFieldValues,

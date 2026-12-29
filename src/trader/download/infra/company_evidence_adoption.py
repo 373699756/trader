@@ -12,7 +12,6 @@ from trader.download.infra.company_facts_protocol import EncodeCompanyTime, Requ
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection
 
-
 COMPANY_RISK_ADOPTION = "formal_risk_adoption:"
 COMPANY_FINANCIAL_ADOPTION = "formal_financial_adoption:"
 

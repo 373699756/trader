@@ -9,8 +9,12 @@ import pytest
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_sync import (
-    CompanySourceBudgetError, CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState,
-    CompanySyncRoundResult, CompanySyncStepResult,
+    CompanySourceBudgetError,
+    CompanySyncFamily,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncRoundResult,
+    CompanySyncStepResult,
 )
 from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
 from trader.download.entrypoints.sync_progress import SyncProgress

@@ -1,50 +1,38 @@
 from __future__ import annotations
 
 from dataclasses import replace
-
 from datetime import date, timedelta
-
 
 import pytest
 
 from tests.helpers.download.company.company_score_ledger import BuildCompanyDocument, BuildCompanyFacts
-
+from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture as CompanyScoringPolicy
 from tests.helpers.recommendation.epoch_helpers import CandidateFieldValues, DailyFieldValues, ResearchFieldValues
-
+from tests.helpers.recommendation.selection.application.tomorrow_selection import (
+    NOW,
+    BuildSelectionPolicy,
+    BuildSelectionSnapshot,
+    SelectionSnapshotReader,
+)
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
     AssembleScoredFeatures,
     ScoredSelectionNotReadyError,
     ScoredSelectionUseCase,
 )
-
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot
-
 from trader.recommendation.domain.market.epochs import ResearchEpoch
-
 from trader.recommendation.domain.market.models import Evidence
-
 from trader.recommendation.domain.market.research import (
     CorporateRiskCategory,
     CorporateRiskFact,
     FinancialReport,
     ResearchObservation,
 )
-
-
 from trader.recommendation.domain.scoring.company import (
     AssessCompanyAdjustments,
     BuildCompanyScoringContext,
-    CompanyScoringCalendar,
     CompanyFinancialScores,
-)
-
-from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture as CompanyScoringPolicy
-
-from tests.helpers.recommendation.selection.application.tomorrow_selection import (
-    NOW,
-    SelectionSnapshotReader,
-    BuildSelectionSnapshot,
-    BuildSelectionPolicy,
+    CompanyScoringCalendar,
 )
 
 

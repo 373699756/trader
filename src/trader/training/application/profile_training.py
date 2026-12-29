@@ -6,24 +6,30 @@ from datetime import date
 from typing import Literal, Protocol
 
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
 from trader.training.application.tomorrow_training import ProductionTrainingWindow
-from trader.training.application.training_progress import TrainingProgress, TrainingProgressPort
 from trader.training.application.training_diagnostics import (
-    BuildTrainingOperationIssue, NotifyTrainingCommit, TrainingIssueStage, TrainingOperationIssue,
+    BuildTrainingOperationIssue,
+    NotifyTrainingCommit,
+    TrainingIssueStage,
+    TrainingOperationIssue,
 )
+from trader.training.application.training_progress import TrainingProgress, TrainingProgressPort
 from trader.training.domain.d25_assessment import D25ProbabilityReceipt
+from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.domain.profile_training import (
     BuildProfileTrainingPlan,
     PlannedTrainingHead,
+    ProfileTrainingDateRequirements,
     ProfileTrainingPlan,
     ProfileTrainingSource,
-    ProfileTrainingDateRequirements,
 )
-from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.domain.sample_coverage import SampleCoverage
-from trader.training.domain.training_date_coverage import TrainingDateBasis, TrainingDateCoverage, TrainingDateCoverageMatches
-
-from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
+from trader.training.domain.training_date_coverage import (
+    TrainingDateBasis,
+    TrainingDateCoverage,
+    TrainingDateCoverageMatches,
+)
 
 TrainingStatus = Literal["blocked", "rejected", "engineering_ready"]
 

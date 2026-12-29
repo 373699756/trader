@@ -9,15 +9,18 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, Disclosure
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
+from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, Disclosure
 from trader.download.domain.company_financial_report import (
     CompanyFinancialOriginalPeriod,
     CompanyFinancialReportCell,
     CompanyFinancialReportField,
     ExtractCompanyFinancialReport,
 )
-from trader.download.domain.company_source_records import CompanyFinancialSourceObservation, CompanyFinancialSourceValues
+from trader.download.domain.company_source_records import (
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceValues,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _METRICS = re.compile(r"主要\s*会计\s*数据\s*和\s*财务\s*指标")

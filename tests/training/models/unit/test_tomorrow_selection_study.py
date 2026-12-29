@@ -1,17 +1,17 @@
 """Run the daily selection comparisons on a synthetic calendar with injected model scores."""
 
+import json
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-import json
 from pathlib import Path
 from typing import Literal
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import numpy as np
-from numpy.typing import NDArray
 import pytest
+from numpy.typing import NDArray
 
 from scripts.training.models import tomorrow_downside, tomorrow_loss_weight
 from scripts.training.models import tomorrow_selection_study as study

@@ -1,29 +1,33 @@
 """Latest disclosed profit evidence is published separately from retained complete financials."""
 
+import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-import sqlite3
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.download.company.company_startup import CompanySnapshotReader
 from tests.helpers.download.company_resources import (
     SQLiteCompanyEvidenceReaderFixture,
     SQLiteCompanyFactsIndexFixture,
 )
-from tests.helpers.download.company.company_startup import CompanySnapshotReader
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture
 from tests.helpers.recommendation.configuration import StrategySettingsFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_evidence import (
-    CompanyEvidenceInput, CompanyFinancial,
+    CompanyEvidenceInput,
+    CompanyFinancial,
 )
 from trader.download.domain.company_facts import CompileCompanyFacts
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
-from trader.recommendation.domain.market.research import DeriveLatestDisclosedReportLoss, ResearchComponentsFromObservation
+from trader.recommendation.domain.market.research import (
+    DeriveLatestDisclosedReportLoss,
+    ResearchComponentsFromObservation,
+)
 from trader.recommendation.domain.scoring.company import CompanyScoringCalendar
 from trader.recommendation.infra.market_data.published_company_research import _observation
 

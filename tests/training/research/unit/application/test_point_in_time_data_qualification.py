@@ -1,11 +1,11 @@
 from datetime import date
 
+from tests.helpers.training.research.industry_evidence import EmptyIndustryReport
 from trader.download.domain.history_snapshot_status import HistorySnapshotStatus
 from trader.training.application.point_in_time_data_qualification import (
     AssemblePointInTimeDataQualification,
 )
 from trader.training.domain.evaluation.h1_point_in_time import BuildH1CapabilityAudit, H1CapabilityProbe
-from tests.helpers.training.research.industry_evidence import EmptyIndustryReport
 from trader.training.entrypoints.research_evidence_projection import ProjectPointInTimeDataQualification
 
 

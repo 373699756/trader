@@ -2,16 +2,24 @@
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 from typing import Literal, Protocol
+from zoneinfo import ZoneInfo
 
 from trader.download.application.company_source_ports import CompanyFinancialObservationSourcePort
 from trader.download.domain.company_evidence import CompanyLatestFinancialQuery, StructuredCompanyQuery
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage
 from trader.download.domain.company_sync import (
-    CompanyDownloadOperation, CompanySourceDownloadProgress, CompanyStructuredDownloadProgress,
-    CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundScope, CompanySyncStepResult,
-    CompanyFinancialRequestIdentity, CompanyFinancialCursorIdentity,
+    CompanyDownloadOperation,
+    CompanyFinancialCursorIdentity,
+    CompanyFinancialRequestIdentity,
+    CompanySourceDownloadProgress,
+    CompanyStructuredDownloadProgress,
+    CompanySyncFamily,
+    CompanySyncInterrupted,
+    CompanySyncPhasePlan,
+    CompanySyncPhaseState,
+    CompanySyncRoundScope,
+    CompanySyncStepResult,
 )
 
 

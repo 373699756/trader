@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date
-import math
 
 from trader.download.domain.published_history import PublishedHistoryWindow
-from trader.recommendation.domain.market.history_metrics import DailyBar, HistorySessionKind, PriceAdjustment
 from trader.recommendation.domain.market.history_alignment import (
     AlignedMarketSession,
     AlignMarketSession,
     MarketDailyObservation,
     SessionKind,
 )
+from trader.recommendation.domain.market.history_metrics import DailyBar, HistorySessionKind, PriceAdjustment
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 
 

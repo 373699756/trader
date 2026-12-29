@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import os
 import sqlite3
 import time
@@ -13,6 +11,7 @@ from pathlib import Path
 
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnection, SQLiteConnectionOptions
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 # SQLite primary result codes are stable across supported Python versions.
 _RETRYABLE_PRIMARY_CODES = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED

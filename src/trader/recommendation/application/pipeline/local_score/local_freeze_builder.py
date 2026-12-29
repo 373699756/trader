@@ -70,9 +70,8 @@ from trader.recommendation.domain.publication.freeze_identity import (
     IdentityCodes,
     ScoredFreeze,
 )
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.model_use import LoadedForecastModel, ModelUse, PredictionDates
-
+from trader.recommendation.domain.publication.models import Strategy
 
 _BuildResearchAudit = Callable[[ScoredFreeze], ResearchAuditIdentity | None]
 

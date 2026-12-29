@@ -5,17 +5,16 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.download.company.company_field_recovery import ReadCompanyFacts, CommitCompanyDocument
+from tests.helpers.download.company.company_field_recovery import CommitCompanyDocument, ReadCompanyFacts
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, SQLiteCompanyEvidenceReaderFixture
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
+from trader.download.infra import company_annual_field_publication
 from trader.download.infra.company_annual_field_publication import CanReuseCompanyAnnualFieldResults
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.infra.sqlite_connection import SQLiteSession
-from trader.download.infra import company_annual_field_publication
-
 
 _ANNUAL_AT = datetime(2026, 4, 10, tzinfo=fixtures.NOW.tzinfo)
 _ANNUAL = (

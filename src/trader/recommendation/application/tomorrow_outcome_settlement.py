@@ -13,7 +13,10 @@ from trader.recommendation.application.ports.outcomes import (
     TomorrowSettlementMarketDataPort,
 )
 from trader.recommendation.domain.outcomes.models import OutcomeTarget, TomorrowRecommendationOutcome
-from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, ParsePredictionTargetIdentity
+from trader.recommendation.domain.outcomes.prediction_target import (
+    EvaluatePredictionTarget,
+    ParsePredictionTargetIdentity,
+)
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
 

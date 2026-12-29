@@ -9,7 +9,10 @@ import numpy as np
 import pytest
 
 from scripts.training.models.d25_industry_metrics import (
-    IndustryDiagnostics, IndustryScores, PublishedRankings, PublishedSeatDiagnostics,
+    IndustryDiagnostics,
+    IndustryScores,
+    PublishedRankings,
+    PublishedSeatDiagnostics,
 )
 
 

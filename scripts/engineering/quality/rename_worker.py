@@ -15,11 +15,8 @@ from rope.base.exceptions import RopeError
 from rope.base.project import Project
 from rope.refactor.rename import Rename
 
-from scripts.engineering.quality.manifest import Manifest
-from scripts.engineering.quality.manifest import ParseManifest
-from scripts.engineering.quality.manifest import RenameItem
-from scripts.engineering.quality.naming import NameIssues
-from scripts.engineering.quality.naming import Symbols
+from scripts.engineering.quality.manifest import Manifest, ParseManifest, RenameItem
+from scripts.engineering.quality.naming import NameIssues, Symbols
 
 
 def _offset(text: str, item: RenameItem, scope: str) -> int:

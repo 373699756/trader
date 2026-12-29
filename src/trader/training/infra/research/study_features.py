@@ -20,8 +20,12 @@ from trader.recommendation.domain.market.v1.features import (
     LearnedRankWindow,
 )
 from trader.recommendation.domain.market.v5.features import (
-    SEQUENCE_CHANNELS, SEQUENCE_STEPS, CalculatePriceVolumeSequence, CalculatePriceVolumeStep,
-    ModelPriceVolumeSequence, PriceVolumePoint,
+    SEQUENCE_CHANNELS,
+    SEQUENCE_STEPS,
+    CalculatePriceVolumeSequence,
+    CalculatePriceVolumeStep,
+    ModelPriceVolumeSequence,
+    PriceVolumePoint,
 )
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash

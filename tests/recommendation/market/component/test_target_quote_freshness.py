@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime, timedelta
 import threading
 import time
+from dataclasses import replace
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.recommendation.market_data import FailingMarketClient, FakeSession, BuildMarketQuote
+from tests.helpers.recommendation.market_data import BuildMarketQuote, FailingMarketClient, FakeSession
 from tests.helpers.recommendation.publication.tomorrow_projection import (
     _ProductionPredictor,
     _with_model_features,
@@ -29,8 +29,8 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinato
 )
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
-from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.application.ports.market_data import MarketDataDeadlineExceededError
+from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.domain.candidate.filters import HardFilter
 from trader.recommendation.domain.publication.models import RecommendationAction
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway

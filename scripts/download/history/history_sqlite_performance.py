@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import argparse
 import calendar
 import cProfile
@@ -24,46 +22,46 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import partial
-from zoneinfo import ZoneInfo
 from itertools import islice
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+from scripts.core.paths import PROJECT_ROOT
+from scripts.core.reporting import EmitReport
+from scripts.infra.database.database_measurement import DatabaseMeasurement
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_revision import HistoryRevision
+from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
+from trader.download.infra.current_industry_publication import CurrentIndustryCache
 from trader.download.infra.history_control_index import HistoryControlError, HistoryControlIndex
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
-from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
-from trader.download.infra.current_industry_publication import CurrentIndustryCache
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.cache import BoundedLruCache
-from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.infra.settings.loading import LoadPredictionTargets, LoadStrategySettings
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.sqlite_codec import DecodeDate
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
-from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
-from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
-from trader.recommendation.infra.market_data.published_references import PublishedReferences
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
-from trader.training.infra.training_settings import LoadRuntimeTrainingSettings
-from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
-from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
-from trader.recommendation.infra.runtime.initialization import FixedCacheTtl
-from trader.recommendation.infra.normalization.features import FeatureBuilder
-from trader.recommendation.infra.performance.history_context_reuse import ReusableHistoryContexts
-from trader.recommendation.infra.performance.candidate_selection import PRELOAD_CONTEXT_CANDIDATES
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.market.models import MarketQuote
-
-from scripts.core.reporting import EmitReport
-from scripts.infra.database.database_measurement import DatabaseMeasurement
-from scripts.core.paths import PROJECT_ROOT
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
+from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
+from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
+from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
+from trader.recommendation.infra.normalization.features import FeatureBuilder
+from trader.recommendation.infra.performance.candidate_selection import PRELOAD_CONTEXT_CANDIDATES
+from trader.recommendation.infra.performance.history_context_reuse import ReusableHistoryContexts
+from trader.recommendation.infra.runtime.initialization import FixedCacheTtl
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets, LoadStrategySettings
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
+from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
+from trader.training.infra.training_settings import LoadRuntimeTrainingSettings
 
 
 @dataclass(frozen=True)

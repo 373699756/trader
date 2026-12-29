@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 import calendar as month_calendar
 import threading
 from collections.abc import Callable
@@ -12,8 +10,8 @@ from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 
-from trader.download.domain.history_control import HistoryPublishedControlState, HistorySnapshot
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.download.domain.history_control import HistoryPublishedControlState, HistorySnapshot
 from trader.download.infra.history_control_index import (
     HistoryControlError,
     HistoryControlIndex,
@@ -24,28 +22,41 @@ from trader.download.infra.history_snapshot_reader import (
     HistorySnapshotReadError,
     RouteHistoryMonths,
 )
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.training.domain.training_input_identity import BuildTrainingInputHash
-from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
-from trader.training.infra.history.profile_inspection import D25Publication, InspectD25Publication, StartupProfileInspections
-from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISMATCH, HeadTrainingStatus, ModelPublicationIdentity
-from trader.training.infra.training_attempts import ReadTrainingAttempt
+from trader.training.domain.model_publication import (
+    D25_PROBABILITY_TARGET_MISMATCH,
+    HeadTrainingStatus,
+    ModelPublicationIdentity,
+)
 from trader.training.domain.training_due import (
     CalculateTrainingCacheInvalidationDates,
     CalculateTrainingDue,
     TrainingDueRequest,
     TrainingDueState,
 )
+from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import ReadD25Metadata
+from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
+from trader.training.infra.history.profile_inspection import (
+    D25Publication,
+    InspectD25Publication,
+    StartupProfileInspections,
+)
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceError, TrainingMaintenanceIndex
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
-from trader.training.infra.tomorrow.probability_model import ReadTomorrowPublicationIdentity, TomorrowTrainingContract, TomorrowTrainingContractMismatch
+from trader.training.infra.tomorrow.probability_model import (
+    ReadTomorrowPublicationIdentity,
+    TomorrowTrainingContract,
+    TomorrowTrainingContractMismatch,
+)
 from trader.training.infra.tomorrow.settings import TomorrowFitSettings
+from trader.training.infra.training_attempts import ReadTrainingAttempt
 
 
 @dataclass(frozen=True)

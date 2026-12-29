@@ -11,10 +11,13 @@ from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
 from trader.download.domain.company_evidence import CompanyDatabaseRole, CompanyFinancial
 from trader.download.domain.company_source_records import (
-    CompanyFinancialMissingField, CompanyFinancialSourceObservation, CompanyFinancialSourcePage,
+    CompanyFinancialMissingField,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourcePage,
     CompanyFinancialSourceRecordHash,
 )
 from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanySyncFamily, CompanySyncRoundScope
+from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.company_document_ocr import CompanyOcrCapability
 from trader.download.infra.company_document_parser import CompanyTextCapability
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
@@ -27,7 +30,6 @@ from trader.infra.http_contracts import HttpResponse
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import SQLiteSession
-from trader.download.entrypoints.sync_progress import SyncProgress
 
 
 def _settings(tmp_path, monkeypatch, *, allowance=0, timeout=None):

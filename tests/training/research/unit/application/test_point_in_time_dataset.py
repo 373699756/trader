@@ -7,8 +7,15 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture, HardFilterPolicyFixture
 from trader.recommendation.domain.market.feature_contracts import FeatureId, FeatureVectorManifest
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.outcomes.models import (
+    EntryDayPriceWindow,
+    OutcomeBar,
+    OutcomePrice,
+    OutcomeTradingStatus,
+)
 from trader.recommendation.domain.publication.models import BoardStrategyPolicy, Strategy
 from trader.recommendation.domain.selection.scored_selection import ScoredSelectionPolicy
 from trader.training.application.point_in_time_dataset import (
@@ -17,7 +24,6 @@ from trader.training.application.point_in_time_dataset import (
     PointInTimeDaySource,
     PointInTimeSourceRow,
 )
-from trader.recommendation.domain.outcomes.models import EntryDayPriceWindow, OutcomeBar, OutcomePrice, OutcomeTradingStatus
 from trader.training.domain.evaluation.point_in_time_data_qualification import (
     BuildPointInTimeDataQualification,
     DailyHistoryQualification,
@@ -35,7 +41,6 @@ from trader.training.infra.research.point_in_time_dataset_evidence import (
     PointInTimeDatasetEvidenceConflictError,
     PointInTimeDatasetEvidenceIndex,
 )
-from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture, HardFilterPolicyFixture
 
 HASHES = tuple(character * 64 for character in "abcdef0123456789")
 

@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import cast
 
+from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 from trader.infra.serialization.fields import AsSequence
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.training.application.factor_diagnostic_report import (
@@ -23,7 +24,6 @@ from trader.training.application.factor_diagnostic_report import (
     StratumDimension,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.infra.serialization.canonical_codec import CanonicalText, EncodeCanonicalValue
 
 _REPORT_NAME = "score-factor-diagnostic-report.json"
 

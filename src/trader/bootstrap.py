@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
-
 import logging
-import time
 import threading
+import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import replace
@@ -22,76 +19,89 @@ from flask import Flask
 from trader.download.application.company_exclusions import PublishCompanyExclusions
 from trader.download.application.download_history import DownloadHistoryUseCase
 from trader.download.application.history_ports import HistorySyncDependencies
-from trader.download.application.prepare_reference import IndustryVersionPort, PrepareReference, ReferencePreparationDependencies, ReferencePreparationSources
-from trader.download.domain.security_master import ListedSecurity
-from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.application.prepare_reference import (
+    IndustryVersionPort,
+    PrepareReference,
+    ReferencePreparationDependencies,
+    ReferencePreparationSources,
+)
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.sync_data import SyncData, SyncResult, SyncTarget
+from trader.download.domain import company_events, company_evidence
 from trader.download.domain.company_sync import CompanySyncRoundResult, CompanySyncRoundScope
-from trader.download.domain import company_evidence, company_events
 from trader.download.domain.current_industry import CurrentIndustrySnapshot, IndustryRefreshSchedule
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
-from trader.download.domain.history_sync import HistorySyncConfiguration, HistorySyncProgressPort, HistoryTwoStageSupplierPort
+from trader.download.domain.history_sync import (
+    HistorySyncConfiguration,
+    HistorySyncProgressPort,
+    HistoryTwoStageSupplierPort,
+)
 from trader.download.domain.prepared_reference import PreparedReference
+from trader.download.domain.price_review import PriceReviewBudgetPort
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.entrypoints import company_evidence_progress
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
 from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
+from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra import company_facts_reader, download_settings
 from trader.download.infra.akshare_calendar import FetchAkshareCalendar
-from trader.download.infra.cninfo_industry import CninfoIndustryClient
-from trader.download.infra.cninfo_headers import CninfoIndustryHeaders
 from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier, BaoStockRequestPolicy
+from trader.download.infra.cninfo_headers import CninfoIndustryHeaders
+from trader.download.infra.cninfo_industry import CninfoIndustryClient
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.download_settings import LoadDownloadFailureConfiguration, LoadHistorySyncConfiguration
 from trader.download.infra.exchange_security_master import FetchSseListings, FetchSzseListings
 from trader.download.infra.exchange_security_universe import LoadCurrentAShareUniverse
-from trader.download.infra.history_st_source import HistoryStNameSource
-from trader.download.infra.history_supplier_router import HistorySupplierRouter
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_download_index import HistoryDownloadIndex
+from trader.download.infra.history_st_source import HistoryStNameSource
+from trader.download.infra.history_supplier_router import HistorySupplierRouter
 from trader.download.infra.history_sync_io import HistorySyncIo, HistorySyncResources
-from trader.download.domain.price_review import PriceReviewBudgetPort
-from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.download.infra.published_history_snapshot import HddHistoryReadAhead, SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.sync_database_failure import AdaptSyncDatabaseFailures
-from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqOptions, TencentQfqSupplier, TencentSessionPool
+from trader.download.infra.tencent_qfq_supplier import (
+    TencentQfqDependencies,
+    TencentQfqOptions,
+    TencentQfqSupplier,
+    TencentSessionPool,
+)
+from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.download.infra.terminal_progress import TerminalDownloadProgress
+from trader.entrypoints.configuration_report import ValidatedConfiguration
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebApiConfig
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CanonicalJsonBytes
 from trader.infra.clock.shanghai import ShanghaiClock
 from trader.infra.clock.utc import UtcNow as _utc_now
+from trader.infra.disk_probe import DiskProbe
+from trader.infra.disk_runtime import ConfigureDisk
+from trader.infra.disk_types import DiskMedium
 from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse, HttpTransport
 from trader.infra.http_transport import HttpRequestScope, RequestsHttpTransport
 from trader.infra.isolated_call import RunIsolatedCall
 from trader.infra.isolated_http import IsolatedHttpExecutor
 from trader.infra.process_lock import ProcessLock
-from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
-from trader.recommendation.infra.settings.loading import (
-    LoadBlacklistCodes, LoadLongWatchlist, LoadPredictionTargets, LoadProfileStrategySettings, LoadStrategySettings,
-)
-from trader.entrypoints.configuration_report import ValidatedConfiguration
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.infra.settings.models import ExecutorSettings, PriorityExecutorSettings
-from trader.infra.disk_probe import DiskProbe
-from trader.infra.disk_runtime import ConfigureDisk
-from trader.infra.disk_types import DiskMedium
-from trader.infra.workers import BoundedExecutor, InjectedExecutor, WorkerScope
 from trader.infra.shutdown import ShutdownBudget
-from trader.recommendation.application.long_runtime import LongRuntime, LongRuntimeDependencies
-from trader.recommendation.application.history_quotes import HistoryQuotes
-from trader.recommendation.infra.persistence.freeze_records import ReportSettlementHistory
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
+from trader.infra.workers import BoundedExecutor, InjectedExecutor, WorkerScope
 from trader.recommendation.application.d25_outcome_settlement import D25OutcomeSettlementService
-from trader.recommendation.infra.settings.history_quotes import LoadHistoryQuoteSettings
+from trader.recommendation.application.history_quotes import HistoryQuotes
+from trader.recommendation.application.long_runtime import LongRuntime, LongRuntimeDependencies
 from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
-from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
 from trader.recommendation.application.pipeline.candidate_pool.candidate_pool_service import CandidateFilteringService
 from trader.recommendation.application.pipeline.data_source import source_router
 from trader.recommendation.application.pipeline.downside_action.downside_protection import RiskControlService
 from trader.recommendation.application.pipeline.final_selection.grouped_ranking import RankingSelectionService
-from trader.recommendation.application.pipeline.freeze_publish import freeze_coordinator, history_views, read_only_queries
+from trader.recommendation.application.pipeline.freeze_publish import (
+    freeze_coordinator,
+    history_views,
+    read_only_queries,
+)
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation
@@ -101,18 +111,20 @@ from trader.recommendation.application.pipeline.freeze_publish.runtime_adapters 
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.pipeline.local_score import local_freeze_builder
 from trader.recommendation.application.pipeline.local_score.base_scoring import LocalScoringService
+from trader.recommendation.application.pipeline.local_score.model_capability import ReadModelOverview
 from trader.recommendation.application.pipeline.score_merge.score_fusion import ScoreFusionService
 from trader.recommendation.application.pipeline.static_market.static_market_cache import StaticMarketCache
 from trader.recommendation.application.pipeline.static_market.static_pipeline import StaticMarketPipeline
+from trader.recommendation.application.quote_population import ReadQuotePopulation
 from trader.recommendation.application.runtime import supervisor as runtime_supervisor
 from trader.recommendation.application.runtime.cadence import CadencePlanner, PipelineTask
 from trader.recommendation.application.runtime.latency import LatencyWaterfall
-from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
+from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler
-from trader.recommendation.application.quote_population import ReadQuotePopulation
+from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
@@ -137,17 +149,31 @@ from trader.recommendation.infra.market_data.published_references import Publish
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.recommendation.infra.market_data.trading_calendar import ChinaTradingCalendar
 from trader.recommendation.infra.normalization.features import FeatureBuilder
+from trader.recommendation.infra.persistence.freeze_records import ReportSettlementHistory
 from trader.recommendation.infra.persistence.freeze_trace_index import ResearchTraceLimits, SQLiteFreezeTraceIndex
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.runtime import composition_inputs
-from trader.recommendation.infra.runtime.publication_persistence import BuildPublicationPersistence
 from trader.recommendation.infra.runtime.application_system import ApplicationSystem, RuntimeWorkerResources
-from trader.recommendation.infra.runtime.initialization import FixedCacheTtl as _fixed_cache_ttl, PreloadProfileInputs, StartupInitializers
+from trader.recommendation.infra.runtime.initialization import FixedCacheTtl as _fixed_cache_ttl
+from trader.recommendation.infra.runtime.initialization import PreloadProfileInputs, StartupInitializers
 from trader.recommendation.infra.runtime.profiled_application import ProfiledApplicationSystem
-from trader.recommendation.infra.runtime.startup_readiness import ProfileModelIdentity, ReportLoadedModels, WarnMissingLocalData
-from trader.recommendation.application.pipeline.local_score.model_capability import ReadModelOverview
+from trader.recommendation.infra.runtime.publication_persistence import BuildPublicationPersistence
+from trader.recommendation.infra.runtime.startup_readiness import (
+    ProfileModelIdentity,
+    ReportLoadedModels,
+    WarnMissingLocalData,
+)
 from trader.recommendation.infra.scoring import profile_factory
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
+from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
+from trader.recommendation.infra.settings.history_quotes import LoadHistoryQuoteSettings
+from trader.recommendation.infra.settings.loading import (
+    LoadBlacklistCodes,
+    LoadLongWatchlist,
+    LoadPredictionTargets,
+    LoadProfileStrategySettings,
+    LoadStrategySettings,
+)
 from trader.recommendation.infra.status_projection import RuntimeStatus as _runtime_status
 from trader.training.application.research_audit import PrepareResearchAuditFactory
 from trader.training.application.research_runtime import ResearchRuntime
@@ -157,14 +183,18 @@ from trader.training.infra.history.history_training_due import PublishedTraining
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectationReader
 from trader.training.infra.history.profile_inspection import StartupProfileInspections
 from trader.training.infra.history.training_reminder_status import ReadTrainingReminderStatus
-from trader.training.infra.training_settings import LoadD25TrainingSettings, LoadRuntimeTrainingSettings, ProfileTrainingSettings
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
+from trader.training.infra.training_settings import (
+    LoadD25TrainingSettings,
+    LoadRuntimeTrainingSettings,
+    ProfileTrainingSettings,
+)
 from trader.web import CreateApp
 
 if TYPE_CHECKING:
-    from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel
-    from trader.training.entrypoints.report_output import TrainingReportOutput
     from trader.training.application.research_commands import ResearchEvidenceCommand, ResearchEvidenceResult
+    from trader.training.entrypoints.report_output import TrainingReportOutput
+    from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel
 
 _QUOTE_HTTP_FACTORY = partial(RequestsHttpTransport, prefer_ipv4=True)
 
@@ -359,9 +389,9 @@ def ExecuteSelectedTraining(
 
     from trader.training.entrypoints.selected_training import RunSelectedTraining
     from trader.training.infra.history.read_ahead import PrefetchTrainingHistory
+    from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
     from trader.training.infra.selected_training import ResolveTrainingLocations, SelectedTrainingAdapter
     from trader.training.infra.tomorrow.training import TrainTomorrowProbability
-    from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
 
     if history_root is not None or training_root is not None:
         ConfigureDisk(runtime, additional_paths=tuple(path for path in (history_root, training_root) if path))
@@ -527,10 +557,15 @@ def ExecuteResearchEvidence(
 ) -> ResearchEvidenceResult:
     """Lazily assemble one offline research use case; never build the server runtime."""
     from trader.training.application import daily_predictions, research_commands
-    from trader.training.infra.research_settings import LoadResearchPlan
-    from trader.training.infra.research import command_evidence, company_capture, daily_company_evidence, prediction_journal
     from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
+    from trader.training.infra.research import (
+        command_evidence,
+        company_capture,
+        daily_company_evidence,
+        prediction_journal,
+    )
     from trader.training.infra.research.baseline_training import ReadBaselineTraining
+    from trader.training.infra.research_settings import LoadResearchPlan
 
     now = ShanghaiClock(_utc_now).now
     if isinstance(command, research_commands.DailyPredictionCommand):
@@ -586,7 +621,10 @@ def ExecuteResearchEvidence(
             required_sample_codes=command.required_sample_codes, tushare_access_points=command.tushare_access_points
         )
     if isinstance(command, research_commands.HoldoutCommand):
-        from trader.training.application.terminal_holdout_execution import ExecuteTerminalHoldout, InspectTerminalHoldout
+        from trader.training.application.terminal_holdout_execution import (
+            ExecuteTerminalHoldout,
+            InspectTerminalHoldout,
+        )
         from trader.training.infra.research.terminal_holdout_inputs import TerminalHoldoutInputFiles
         parents = command_evidence.TerminalHoldoutParentsReader(command.parent_dir, command.openings)
         source = TerminalHoldoutInputFiles(command.evidence_dir, command.openings, cancel_requested=cancel_requested)
@@ -1367,7 +1405,11 @@ def ExecuteCompanySync(
     from trader.download.infra.company_sync_io import CompanySyncIoBudget
     from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
     from trader.download.infra.company_sync_runtime import (
-        CompanySyncObservers, CompanySyncPolicies, CompanySyncRuntime, CompanySyncSources, CompanySyncDatabases,
+        CompanySyncDatabases,
+        CompanySyncObservers,
+        CompanySyncPolicies,
+        CompanySyncRuntime,
+        CompanySyncSources,
     )
 
     if scope.families != COMPANY_SYNC_FAMILIES:

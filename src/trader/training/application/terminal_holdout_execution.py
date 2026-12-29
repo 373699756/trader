@@ -16,7 +16,11 @@ from trader.training.application.d25_terminal_holdout import D25TerminalHoldoutS
 from trader.training.application.resources import TrainingMemoryAdmissionPort
 from trader.training.application.tomorrow_point_in_time_holdout import TomorrowPointInTimeHoldoutService
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
-from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy
+from trader.training.domain.evaluation.terminal_holdout import (
+    TerminalHoldoutParentState,
+    TerminalHoldoutRow,
+    TerminalStrategy,
+)
 from trader.training.domain.evaluation.terminal_inputs import TerminalHoldoutEvidence
 
 _STRATEGIES: tuple[TerminalStrategy, ...] = ("tomorrow", "d25")

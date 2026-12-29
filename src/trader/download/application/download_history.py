@@ -9,33 +9,50 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 from trader.download.application.history_ports import (
-    HistoryRepairTiming, HistoryReviewBusyError, HistoryReviewDeferredError, HistorySyncAlreadyRunningError,
-    HistorySyncDependencies, HistorySyncIoError,
+    HistoryRepairTiming,
+    HistoryReviewBusyError,
+    HistoryReviewDeferredError,
+    HistorySyncAlreadyRunningError,
+    HistorySyncDependencies,
+    HistorySyncIoError,
 )
 from trader.download.application.history_progress import PublishHistoryProgress
-from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistorySnapshot, HistorySourceIdentity, HistorySyncCheckpoint
 from trader.download.domain.history_download import (
-    BuildHistoryControlIdentities, HistoryBatchInput, HistoryDownloadBatch, HistoryDownloadTask,
-    HistoryPublication, PlanHistoryDownloadTasks,
+    BuildHistoryControlIdentities,
+    HistoryBatchInput,
+    HistoryDownloadBatch,
+    HistoryDownloadTask,
+    HistoryPublication,
+    PlanHistoryDownloadTasks,
 )
 from trader.download.domain.history_maintenance import (
-    HistoryMaintenanceState, HistoryMaintenanceStatus, HistoryPriceGapSummary, HistoryPriceReviewSummary,
+    HistoryMaintenanceState,
+    HistoryMaintenanceStatus,
+    HistoryPriceGapSummary,
+    HistoryPriceReviewSummary,
 )
 from trader.download.domain.history_price_qualification import (
+    HISTORY_UNIVERSE_CONTRACT,
     HistoryPriceQualificationError,
-    HISTORY_UNIVERSE_CONTRACT, QualifyReplacementWindow,
+    QualifyReplacementWindow,
 )
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
 from trader.download.domain.history_supplier_failure import BAOSTOCK_BLACKLIST_REASONS
 from trader.download.domain.history_sync import (
-    HistoryIndustryReadiness, HistorySupplierContext, HistoryRepairSummary, HistorySyncConfiguration,
-    HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplierPort,
+    HistoryIndustryReadiness,
+    HistoryRepairSummary,
+    HistorySupplierContext,
+    HistorySyncConfiguration,
+    HistorySyncProgress,
+    HistorySyncProgressPort,
+    HistoryTwoStageSupplierPort,
 )
-from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted
-from trader.download.domain.qfq_window import MergeDailyTail
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewBudgetPort
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
+from trader.download.domain.qfq_window import MergeDailyTail
 from trader.download.domain.security_eligibility import IsStSecurityName
+from trader.download.domain.security_master import ListedSecurity
 
 _LOGGER = logging.getLogger(__name__)
 

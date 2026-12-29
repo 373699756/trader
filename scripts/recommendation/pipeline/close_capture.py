@@ -21,7 +21,10 @@ from trader.infra.settings import RuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.shutdown import ShutdownDeadline
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import ScoredLocalProjection
-from trader.recommendation.application.pipeline.freeze_publish.freeze_events import BuildFreezeCommitted, FreezeObservation
+from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
+    BuildFreezeCommitted,
+    FreezeObservation,
+)
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.models import Strategy

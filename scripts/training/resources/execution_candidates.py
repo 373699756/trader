@@ -18,7 +18,11 @@ from trader import bootstrap
 from trader.infra.disk_types import DiskKind
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.resources import TrainingProfileThreads, TrainingResourceSettings
-from trader.training.application.selected_training import SelectedProfileResult, SelectedTrainingPort, SelectedTrainingRun
+from trader.training.application.selected_training import (
+    SelectedProfileResult,
+    SelectedTrainingPort,
+    SelectedTrainingRun,
+)
 from trader.training.entrypoints import selected_training as training_entrypoint
 from trader.training.infra.execution_options import TrainingExecutionOptions
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest

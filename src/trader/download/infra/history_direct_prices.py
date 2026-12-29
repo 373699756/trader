@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -14,19 +12,24 @@ from pathlib import Path
 from threading import get_ident
 from typing import Literal
 
-from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.application.history_ports import HistoryRepairTiming
-from trader.download.domain.security_master import ListedSecurity
+from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
+from trader.download.domain.history_download import HistoryDownloadTask
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyPriceOverlap
 from trader.download.domain.history_revision import HistoryRevision
-from trader.download.domain.published_history import PublishedHistoryWindow
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
 from trader.download.domain.history_sync import HistorySyncProgressStage
-from trader.download.domain.history_download import HistoryDownloadTask
-from trader.download.infra.history_prices import HistoryPricePartition, HistoryPricePartitionError, HistoryPriceWriteSession
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
+from trader.download.domain.published_history import PublishedHistoryWindow
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.infra.history_prices import (
+    HistoryPricePartition,
+    HistoryPricePartitionError,
+    HistoryPriceWriteSession,
+)
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 

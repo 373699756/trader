@@ -1,10 +1,10 @@
 """Job-local timings around the existing stream and resource reservation ports."""
 
+import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from threading import Lock, get_native_id
-import time
 from typing import Literal, TypeVar
 
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId

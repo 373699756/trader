@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.settings.models import CompanyPreloadSettings
-
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -15,6 +12,8 @@ from types import MappingProxyType
 from trader.bootstrap import OpenExternalHttp
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.infra.http_contracts import HttpError
+from trader.infra.settings.models import CompanyPreloadSettings
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.domain.market.research import LongResearchPolicy, ResearchObservation
 from trader.recommendation.domain.market.tail import MinuteBar

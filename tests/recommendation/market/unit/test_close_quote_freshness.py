@@ -4,14 +4,18 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.recommendation.runtime.long_runtime import LongQuotes, BuildLongRuntime
-from tests.helpers.recommendation.market.market_data_merge import BuildMarketObservation
 from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
+from tests.helpers.recommendation.market.market_data_merge import BuildMarketObservation
+from tests.helpers.recommendation.runtime.long_runtime import BuildLongRuntime, LongQuotes
 from trader.infra.shutdown import ShutdownDeadline
-from trader.recommendation.application.ports.long import LongRefreshRequest
 from trader.recommendation.application.pipeline.dynamic_market.market_snapshot_service import DynamicSourceHealth
+from trader.recommendation.application.ports.long import LongRefreshRequest
 from trader.recommendation.domain.candidate.filters import LevelOneFilterRules
-from trader.recommendation.domain.market.quote_freshness import QuoteFreshnessAgeSeconds, QuoteSessionTimes, QuoteSnapshotTime
+from trader.recommendation.domain.market.quote_freshness import (
+    QuoteFreshnessAgeSeconds,
+    QuoteSessionTimes,
+    QuoteSnapshotTime,
+)
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.normalization.merge import MergeMarketObservations, MergeObservationLimits
 

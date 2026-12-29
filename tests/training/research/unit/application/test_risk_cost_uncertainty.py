@@ -6,7 +6,11 @@ from typing import cast
 
 import pytest
 
-from tests.helpers.training.research.application.candidate_recall_ledger import BuildRecallDataset, BuildRecallDay, BuildInsufficientDataset
+from tests.helpers.training.research.application.candidate_recall_ledger import (
+    BuildInsufficientDataset,
+    BuildRecallDataset,
+    BuildRecallDay,
+)
 from trader.recommendation.domain.risk.freeze import RiskFreeze, UncertaintyAssessment
 from trader.recommendation.domain.scoring.alpha import AlphaScore
 from trader.recommendation.domain.selection.execution_cost import ExecutionCost, ExecutionCostScenario

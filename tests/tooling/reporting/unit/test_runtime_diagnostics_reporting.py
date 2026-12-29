@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
+
 import pytest
 
-from scripts.core.reporting import ReadJsonReports
-from scripts.core.reporting import WriteReport
-from scripts.core.reporting import EmitReport
-from scripts.core.reporting import SummarizeLatencyMs
+from scripts.core.reporting import EmitReport, ReadJsonReports, SummarizeLatencyMs, WriteReport
 
 
 def test_summarize_latency_ms_uses_nearest_rank_p95() -> None:

@@ -5,7 +5,12 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.helpers.training.research.application.historical_ports import OBSERVED_AT, TRADE_DATE, BuildHistoricalBundle, BuildHistoricalSummary
+from tests.helpers.training.research.application.historical_ports import (
+    OBSERVED_AT,
+    TRADE_DATE,
+    BuildHistoricalBundle,
+    BuildHistoricalSummary,
+)
 from trader.training.application.tomorrow_feature_contracts import (
     TomorrowFeatureContext,
     TomorrowFeatureContextBatch,

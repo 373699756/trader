@@ -11,12 +11,19 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.shared.bootstrap import (
+    PROJECT_ROOT,
+    BuildBootstrapConfig,
+    BuildStrategyProfileConfig,
+    LoadD25Fixture,
+    TomorrowPredictor,
+)
 from trader.bootstrap import BuildSystem
 from trader.infra.initialization import InitializeIfAvailable
 from trader.recommendation.application.pipeline.data_source.source_router import MarketInputCoordinator
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import FreezeObserverStatus
-from trader.recommendation.application.ports.market_data import MarketSnapshotMetadata
 from trader.recommendation.application.ports.loaded_profile import ScoringHeadRuntimeStatus, ScoringProfileRuntimeStatus
+from trader.recommendation.application.ports.market_data import MarketSnapshotMetadata
 from trader.recommendation.application.ports.read_only_queries import (
     InputQualityStatus,
     SupplySummary,
@@ -28,8 +35,7 @@ from trader.recommendation.application.runtime.cadence import (
     SchedulePointState,
     SchedulePointStatus,
 )
-from trader.recommendation.application.runtime.schedule import SchedulePoint
-from trader.recommendation.application.runtime.schedule import MarketPhase
+from trader.recommendation.application.runtime.schedule import MarketPhase, SchedulePoint
 from trader.recommendation.application.runtime.scheduler_runtime import TradingCalendarRuntimeStatus
 from trader.recommendation.application.runtime.status import SchedulerRuntimeStatus
 from trader.recommendation.domain.evidence.pipeline import (
@@ -49,13 +55,6 @@ from trader.recommendation.infra.market_data.reference_initialization import Ini
 from trader.recommendation.infra.status_projection import InputQualityPayload, RuntimeStatus
 from trader.training.application.research_runtime import ResearchRuntime
 from trader.training.domain.model_publication import HeadTrainingStatus, ModelPublicationIdentity
-from tests.helpers.shared.bootstrap import (
-    PROJECT_ROOT,
-    LoadD25Fixture,
-    TomorrowPredictor,
-    BuildBootstrapConfig,
-    BuildStrategyProfileConfig,
-)
 
 
 @pytest.fixture(autouse=True)
@@ -118,6 +117,7 @@ def test_pipeline_batch_continuity_requires_matching_counts() -> None:
 
 def test_history_get_reads_published_views_without_opening_sqlite_on_http_thread(tmp_path, monkeypatch) -> None:
     from flask import has_request_context
+
     from trader.infra import sqlite_connection
 
     system = BuildSystem(BuildBootstrapConfig(tmp_path))
@@ -377,8 +377,8 @@ def test_build_system_selects_an_explicit_scoring_profile_without_rewriting_conf
 
 
 def test_build_system_passes_project_training_root_for_v3(tmp_path, monkeypatch) -> None:
-    from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile
     from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+    from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile
 
     observed: list[Path] = []
     config_path = BuildStrategyProfileConfig(tmp_path, "v3")

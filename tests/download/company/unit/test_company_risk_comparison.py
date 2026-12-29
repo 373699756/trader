@@ -11,9 +11,12 @@ import pytest
 from scripts.core.catalog import SelectionArguments
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
-from scripts.download.company import company_query_audit
-from scripts.download.company import company_risk_comparison
-from scripts.download.company.company_risk_comparison import CompareCompanyRisks, ProjectCompanyRiskComparison, WriteCompanyRiskBaseline
+from scripts.download.company import company_query_audit, company_risk_comparison
+from scripts.download.company.company_risk_comparison import (
+    CompareCompanyRisks,
+    ProjectCompanyRiskComparison,
+    WriteCompanyRiskBaseline,
+)
 from tests.helpers.download.company import company_evidence as collection_fixtures
 from tests.helpers.download.company.company_startup import _AT, _snapshot
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture

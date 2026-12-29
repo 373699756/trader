@@ -13,8 +13,8 @@ from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, 
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import D25ProbabilityBinding
-from trader.training.infra.history.profile_inspection import D25Publication
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
+from trader.training.infra.history.profile_inspection import D25Publication
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 
 

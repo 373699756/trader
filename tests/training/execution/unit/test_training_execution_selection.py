@@ -20,13 +20,13 @@ from tests.helpers.training.training_resources import TrainingResourceSettingsFi
 from trader import bootstrap
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.resources import TrainingFanoutSettings, TrainingProfileThreads
 from trader.training.application.selected_training import SelectedTrainingRun, TrainingLocations
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_options import TrainingExecutionOptions
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
+from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
 
 ROOT = Path(__file__).resolve().parents[4]
 _ENVIRONMENT = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")

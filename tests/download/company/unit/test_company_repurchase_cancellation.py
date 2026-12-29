@@ -5,12 +5,11 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from trader.download.domain.company_event_extraction import ExtractCompanyEvents, ExtractCompanyFieldEvidence
-from trader.download.domain.company_evidence import CompanyDocument
 from trader.download.domain.company_events import CompanyPositiveStatus
-
+from trader.download.domain.company_evidence import CompanyDocument
 
 _BODY = (
     "证券代码：600001\n本公司于2022年审议回购方案。截至2023年8月17日，本公司累计回购股份9,522,792股，"

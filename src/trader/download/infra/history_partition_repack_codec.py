@@ -12,8 +12,8 @@ from trader.download.infra.history_partition_repack_state import (
     HistoryPartitionRepackActivationJournal,
     HistoryPartitionRepackActivationState,
     HistoryPartitionRepackBuildState,
-    HistoryRepackPartitionEvidence,
     HistoryPartitionRepackSourceFileIdentity,
+    HistoryRepackPartitionEvidence,
 )
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.serialization.fields import AsSequence

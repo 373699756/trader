@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-
 import cProfile
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -13,14 +11,16 @@ from threading import Barrier
 import pytest
 
 from scripts.core.paths import PROJECT_ROOT
-from scripts.download.history.history_publication_measurement import HistoryPublicationMeasurement
-from scripts.download.history.history_publication_measurement import ProfilePublishedHistory
-from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier
-from scripts.download.history.history_write_benchmark import MeasureHistoryWrites
+from scripts.download.history.history_publication_measurement import (
+    HistoryPublicationMeasurement,
+    ProfilePublishedHistory,
+)
+from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier, MeasureHistoryWrites
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
+from trader.bootstrap import ExecuteHistorySync
 from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.download.infra.history_prices import HistoryPricePartition
-from trader.bootstrap import ExecuteHistorySync
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_publication import SqlitePublicationError, VerifySQLiteFile
 from trader.infra.sqlite_verification_cache import SQLiteVerificationCache

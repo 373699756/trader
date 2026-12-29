@@ -1,13 +1,17 @@
 """Busy evidence must come from pending physical I/O or an unfinished publication."""
 
+import socket
 from dataclasses import replace
 from pathlib import Path
-import socket
 from types import SimpleNamespace
 
 import pytest
 
-from scripts.recommendation.web.shutdown_runtime import OwnedShutdownOptions, ObserveOwnedRuntimeShutdown, _busy_evidence
+from scripts.recommendation.web.shutdown_runtime import (
+    ObserveOwnedRuntimeShutdown,
+    OwnedShutdownOptions,
+    _busy_evidence,
+)
 from tests.helpers.shared.configuration import RuntimeSettingsFixture
 from trader.infra.settings.data_paths import DataPaths
 

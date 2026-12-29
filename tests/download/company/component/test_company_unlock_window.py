@@ -11,11 +11,14 @@ from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_evidence import (
-    CompanyRatio, DisclosurePage, DisclosurePartition, StructuredCompanyPage, StructuredCompanyQuery,
+    CompanyRatio,
+    DisclosurePage,
+    DisclosurePartition,
+    StructuredCompanyPage,
+    StructuredCompanyQuery,
 )
 from trader.download.infra.company_ratio_publication import ReadCompanyRatioInputGaps
 from trader.infra.sqlite_connection import SQLiteSession
-
 
 _AT = SYNC_SCOPE.cutoff
 _DAY = _AT.date()

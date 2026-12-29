@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from threading import Lock
 from functools import wraps
+from threading import Lock
 from typing import ParamSpec, TypeVar
 
-from trader.download.domain.company_sync import CompanySourceCancelled
-
 from trader.download.domain.company_evidence import CompanySourceFailure
-from trader.infra.http_contracts import HttpCancelled, HttpError, HttpResponse, HttpResponseTooLarge, HttpStatusError, HttpTimeout
-
+from trader.download.domain.company_sync import CompanySourceCancelled
+from trader.infra.http_contracts import (
+    HttpCancelled,
+    HttpError,
+    HttpResponse,
+    HttpResponseTooLarge,
+    HttpStatusError,
+    HttpTimeout,
+)
 
 _SourceParameters = ParamSpec("_SourceParameters")
 _SourceResult = TypeVar("_SourceResult")

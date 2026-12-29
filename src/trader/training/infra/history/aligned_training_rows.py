@@ -17,7 +17,6 @@ from trader.recommendation.domain.market.history_alignment import (
     ValidTradingValues,
 )
 
-
 _Projected = TypeVar("_Projected")
 
 

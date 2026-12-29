@@ -6,7 +6,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.evaluation import (
     CanonicalOutcomeEvaluator,
     EvaluateOutcome,
@@ -23,6 +22,7 @@ from trader.recommendation.domain.outcomes.models import (
     OutcomeTarget,
     OutcomeTradingStatus,
 )
+from trader.recommendation.domain.publication.models import Strategy
 
 
 def _evaluate_outcome(target: OutcomeTarget, bars: tuple[OutcomeBar, ...], **kwargs):

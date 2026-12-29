@@ -11,13 +11,12 @@ from collections.abc import Mapping
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from trader.infra.http_contracts import HttpConnectionError, HttpResponseTooLarge, HttpStatusError
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
-
 from scripts.core.reporting import EmitReport
 from scripts.recommendation.web.web_health_contract import FetchIssue, ParseWebSample, WebSample
 from scripts.recommendation.web.web_health_findings import SHORT_STRATEGIES, AnalyzeSamples
 from scripts.recommendation.web.web_health_report import BuildSampleReport
+from trader.infra.http_contracts import HttpConnectionError, HttpResponseTooLarge, HttpStatusError
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _MAX_RESPONSE_BYTES = 1_048_576
@@ -177,8 +176,11 @@ def Main() -> int:
     try:
         base_url, strategies = _validate_args(args)
         if args.complete_rounds:
+            from scripts.recommendation.web.complete_round_observation import (
+                ObservationFetchError,
+                ObserveCompleteRounds,
+            )
             from trader.bootstrap import OpenExternalHttp
-            from scripts.recommendation.web.complete_round_observation import ObservationFetchError, ObserveCompleteRounds
 
             def fetch_mapping(url: str, timeout_seconds: float) -> Mapping[str, object]:
                 try:

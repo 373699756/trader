@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.engineering.skills.contracts import EvaluationCase
-from scripts.engineering.skills.contracts import FixtureFile
+from scripts.engineering.skills.contracts import EvaluationCase, FixtureFile
 
 _PYTHON = ".agents/skills/python-engineering-guide/SKILL.md"
 _CODING = ".agents/skills/python-engineering-guide/references/coding-standard.md"

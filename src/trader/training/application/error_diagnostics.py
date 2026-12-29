@@ -1,7 +1,7 @@
 """Bounded exception evidence without payloads, absolute paths or frame locals."""
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 from types import TracebackType
 
 
