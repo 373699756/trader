@@ -196,6 +196,30 @@ flowchart TD
 
 同一线程池内的任务不能同步等待自己再次提交的任务，避免池满后互等。资源上限说明实际是软件预约/观察门，还是宿主进程/系统硬隔离，不把RSS采样写成保证不会被系统杀进程。
 
+### 研究榜运行步骤
+
+在原荐股列表下方展开研究榜，Tomorrow 与 D25 各显示一份 V6，共用当天 V8。Long 和历史视图隐藏该区域。交易日开盘前不展示前日榜，盘中 V6 由现有异步审计通知唤醒，每档每策略仅保留最近一批。三档暂未对齐或超过轮次时限时，同日旧结果标为过期。15:00 起盘中榜撤下，V6 等正式冻结，V8 等日频面板。休市日只取日历指向的最近交易日并标出原日期，日历不可用时停止展示。两条工作线程由主档统一启动和限时回收，空闲时每 30 秒检查一次，Web 只读内存。
+
+1. 保持原四档配置，V6 不增加训练命令。V8 需要 `pyproject.toml` 的 `v8` 可选依赖，已有同版本 V5 环境可以共用。将[上游 M-2-M 权重](https://github.com/Johnny-xuan/M2-Alpha/blob/main/ml/m2alpha-m2m.pt)下载到本地。模型和因子实现基于 Johnny-xuan/M2-Alpha 改编，已调整为本机 CPU 推理、严格输入和本地资格门，附 [Apache 2.0 许可证](M2-Alpha-LICENSE.txt)。
+2. 从仓库根目录执行下列命令。首次安装核验 4,061,827 字节及 SHA-256 `1588b22a7dbde0fda06f7db17c50d80c5d5250423bfd0cc326bab38e50432cd5`。按实际文件位置和交易日改变量。日常只需更新[日频面板](d_下载设计.md#v8-日频面板)。权重固定，不做夜间训练、在线学习或自动升级。换权重前需重新核验输入、网络和独立样本。
+
+```bash
+CONFIG="$PWD/config/runtime.json"
+DAY=2026-12-28
+.venv/bin/trader-cli --config "$CONFIG" v8-weights --source /path/to/m2alpha-m2m.pt
+.venv/bin/trader-cli --config "$CONFIG" v8-panel --date "$DAY" --source /path/to/bars.csv
+```
+
+3. 可用 `--securities /path/to/industry.csv` 替换面板命令中的 `--source`，仅该选项发起供应商请求。服务按当前交易日自动检查就绪条件。手动回放用下列命令，默认只读；加 `--save` 可按日期依次补齐独立研究留样。已存在的结果优先读回，损坏时报告错误。V8 回放也可用 `--weights /path/to/m2alpha-m2m.pt` 指定同摘要工件。
+
+```bash
+.venv/bin/trader-cli --config "$CONFIG" research-boards --date "$DAY" --lane v6 --strategy tomorrow
+.venv/bin/trader-cli --config "$CONFIG" research-boards --date "$DAY" --lane v6 --strategy d25
+.venv/bin/trader-cli --config "$CONFIG" research-boards --date "$DAY" --lane v8
+```
+
+4. 以上命令支持 `--root` 指向同一隔离目录。默认根为 data_dir 下的 `research/candidates/`，其中 `panels/` 存日频输入、`v6/<strategy>/` 存分策略结果、`v8/` 存固定权重及日组合。日期文件均先到先得，独立于原四档冻结。重启后核验结果摘要、目标或权重身份。盘中榜只驻内存。核验口径见[评分设计](c_评分设计.md#v6-融合榜与-v8-日频组合)。
+
 ## 4. 数据发布与读写隔离
 
 15:00 冻结调度只在已取得正式记录时记正式成功。已有同日记录可幂等恢复，Shadow 或预览按其身份跳过。无合格快照时记录 `no_eligible_freeze`，待当日合法收盘输入齐备后可补冻一次。索引提交、索引恢复或持久化失败分别保留原因。
@@ -748,6 +772,7 @@ Long 本轮请求失败或缺码时，即使旧价尚未超龄，也按股标记
 | `GET /api/freezes/<strategy>/outcomes?profile=v2` | 最近 31 个正式冻结日的荐股效果 | 仅 Tomorrow、D25。按原始目标分组，统计未备好或读取失败返回 503。禁止缓存 |
 | `/api/freezes/<strategy>/history?date=YYYY-MM-DD` | 精确日期正式历史 | HTTP 不直接读库。可选 `include_summary` 只接受一次 0 或 1。省略或为 1 时附跨日统计，为 0 时不查统计，`outcome_summaries` 为空数组，逐席结算照常读取 |
 | `/api/freezes/<strategy>/dates?year=YYYY&month=MM` | 指定年月的正式日期目录；不传年月时返回最近日期，读取失败返回服务暂不可用 | HTTP只读查询；年月必须同时提供；Long 无历史，日期为空 |
+| `/api/research/boards/<strategy>` | 当前策略 V6 和全局 V8 的状态、日期及可用席位 | 只接受 tomorrow、d25，无查询参数。只读内存，禁止缓存，未就绪返回原因 |
 | `GET /api/company/<code>/documents` | 查询股票已发布的公告凭据，可选 profile，用重复的 evidence_id 传入 1–32 个凭据 | 返回凭据标识、标题、链接、披露时间及正文核验状态。查询参数非法返回 400，资料通道不可用返回 503 |
 | `PUT /api/freezes/history/watches/<viewer>`、同路径 `DELETE` | 登记或释放本标签页要查看的历史月份 | PUT 的 months 至多两个去重月份，HTTP 只登记需求，后台负责行情采集。租期和状态码见第8.1节 |
 | `/api/status` | 内存状态和诊断摘要 | 所选档位的 Tomorrow 和 D25 一起捕获快照再投影，Long 仍独立读取。不读库、文件或网络 |

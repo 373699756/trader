@@ -1,0 +1,301 @@
+"""Read and publish immutable research boards, separate from production freezes."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from datetime import date, datetime, time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from trader.infra.atomic_files.json import SyncDirectory
+from trader.infra.regular_file import ReadRegularFile
+from trader.infra.serialization.canonical_codec import CanonicalDigest, CanonicalText, EncodeCanonicalValue
+from trader.infra.serialization.fields import IsFiniteNumber, IsInteger, IsSha256Text
+from trader.infra.serialization.research_trace_validation import (
+    Integer,
+    ListValue,
+    ObjectValue,
+    OptionalText,
+    Strings,
+    Text,
+)
+from trader.infra.serialization.sealing import PublishImmutable
+from trader.recommendation.application.research_boards import V8Result
+from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.freeze_identity import PredictionTargetSuffix
+from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
+from trader.recommendation.domain.v6_ranking import V6Ranking, V6Seat
+from trader.recommendation.domain.v8 import V8_UNIVERSE_SIZE, V8_WEIGHT_SHA256, V8Basket, V8Exit, V8Position
+
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+_MAX_BYTES = 64 * 1024
+_MAX_ENTRIES = 32_768
+
+
+class BoardRecordError(ValueError):
+    """Short diagnostics suitable for the research board's status."""
+
+
+def _encode(identity: str, result: V6Ranking | V8Result) -> bytes:
+    payload = {"identity": identity, "result": EncodeCanonicalValue(result)}
+    return CanonicalText({"payload": payload, "sha256": CanonicalDigest(payload)}).encode("utf-8")
+
+
+def _decode(content: bytes, identity: str) -> dict[str, object]:
+    if len(content) > _MAX_BYTES:
+        raise ValueError("record_too_large")
+    envelope = ObjectValue(json.loads(content), "record")
+    payload = ObjectValue(envelope.get("payload"), "payload")
+    if (
+        set(envelope) != {"payload", "sha256"}
+        or set(payload) != {"identity", "result"}
+        or payload["identity"] != identity
+        or Text(envelope, "sha256") != CanonicalDigest(payload)
+        or CanonicalText(envelope).encode("utf-8") != content
+    ):
+        raise ValueError("record_identity_mismatch")
+    return ObjectValue(payload["result"], "result")
+
+
+def _number(
+    raw: dict[str, object], key: str, *, low: float = -float("inf"), high: float = float("inf"),
+) -> float:
+    value = raw.get(key)
+    if not IsFiniteNumber(value) or not low <= value <= high:
+        raise ValueError("invalid_number")
+    return float(value)
+
+
+def _stamp(raw: dict[str, object], key: str) -> datetime:
+    at = datetime.fromisoformat(Text(raw, key))
+    if at.utcoffset() is None:
+        raise ValueError("missing_time_zone")
+    return at.astimezone(_SHANGHAI)
+
+
+def _code(raw: dict[str, object]) -> str:
+    code = Text(raw, "code")
+    if not (len(code) == 6 and code.isascii() and code.isdigit()):
+        raise ValueError("invalid_stock_code")
+    return code
+
+
+def _seat(raw: dict[str, object]) -> V6Seat:
+    board = Board(Text(raw, "board"))
+    disposition = ScoredDisposition(Text(raw, "disposition"))
+    price = _number(raw, "price")
+    if board is Board.UNSUPPORTED or disposition is ScoredDisposition.REJECT or price <= 0:
+        raise ValueError("invalid_seat")
+    return V6Seat(
+        code=_code(raw), board=board.value, industry=Text(raw, "industry"),
+        price=price, amount=_number(raw, "amount", low=0), quote_source_time=_stamp(raw, "quote_source_time"),
+        local_score=_number(raw, "local_score", low=0, high=100),
+        v1_probability=_number(raw, "v1_probability", low=0, high=1),
+        v2_probability=_number(raw, "v2_probability", low=0, high=1),
+        v3_probability=_number(raw, "v3_probability", low=0, high=1),
+        v3_ranking_score=_number(raw, "v3_ranking_score", low=0, high=100),
+        disposition=disposition.value, execution_gate=OptionalText(raw.get("execution_gate")),
+        rank=Integer(raw, "rank"), score=_number(raw, "score", low=0, high=100),
+        local_percentile=_number(raw, "local_percentile", low=0, high=100),
+        v1_percentile=_number(raw, "v1_percentile", low=0, high=100),
+        v2_percentile=_number(raw, "v2_percentile", low=0, high=100),
+        v3_percentile=_number(raw, "v3_percentile", low=0, high=100),
+    )
+
+
+def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
+    raw = _decode(content, target.identity)
+    observed_at = _stamp(raw, "observed_at")
+    population = Integer(raw, "population_count")
+    common = Integer(raw, "common_count")
+    versions = Strings(raw.get("source_versions"), "source_versions")
+    counts = ListValue(raw.get("source_counts"), "source_counts")
+    seats = tuple(_seat(ObjectValue(item, "seat")) for item in ListValue(raw.get("seats"), "seats"))
+    if (
+        len(counts) != 3 or len(versions) != 3
+        or observed_at < datetime.combine(day, time(15), tzinfo=_SHANGHAI)
+        or not 1 <= len(seats) <= min(6, common)
+        or len({seat.code for seat in seats}) != len(seats)
+        or max(Counter(seat.board for seat in seats).values()) > 4
+        or any(seat.rank != rank or seat.quote_source_time > observed_at or seat.quote_source_time.date() != day
+               for rank, seat in enumerate(seats, 1))
+        or tuple(sorted(seats, key=lambda seat: (-seat.score, seat.code))) != seats
+    ):
+        raise ValueError("invalid_v6_ranking")
+    prefix = f"freeze:{target.strategy.value}:{day.isoformat()}:local:"
+    for version, profile in zip(versions, ("v1", "v2", "v3"), strict=True):
+        suffix = PredictionTargetSuffix(
+            target.strategy, target.identity, profile if target.strategy is Strategy.TOMORROW else None,
+        )
+        sequence = version.removeprefix(prefix).removesuffix(suffix)
+        if not sequence.isascii() or not sequence.isdigit() or version != prefix + sequence + suffix:
+            raise ValueError("invalid_v6_source_identity")
+    first, second, third = counts
+    if (
+        not IsInteger(first) or not IsInteger(second) or not IsInteger(third)
+        or min(first, second, third) < common or max(first, second, third) > population
+    ):
+        raise ValueError("invalid_source_counts")
+    result = V6Ranking(
+        target.strategy, day, observed_at, population, common,
+        (first, second, third), (versions[0], versions[1], versions[2]), seats,
+    )
+    if raw != EncodeCanonicalValue(result):
+        raise ValueError("invalid_v6_fields")
+    return result
+
+
+def _position(raw: dict[str, object]) -> V8Position:
+    return V8Position(
+        code=_code(raw), industry=Text(raw, "industry"), rank=Integer(raw, "rank"),
+        score=_number(raw, "score"), weight=_number(raw, "weight"), reason=Text(raw, "reason"),
+        price=_number(raw, "price"),
+    )
+
+
+def _exit(raw: dict[str, object]) -> V8Exit:
+    return V8Exit(code=_code(raw), reason=Text(raw, "reason"))
+
+
+def _v8(content: bytes, day: date) -> V8Result:
+    raw = _decode(content, V8_WEIGHT_SHA256)
+    basket = ObjectValue(raw.get("basket"), "basket")
+    positions = tuple(_position(ObjectValue(x, "position")) for x in ListValue(basket.get("positions"), "positions"))
+    exits = tuple(_exit(ObjectValue(x, "exit")) for x in ListValue(basket.get("exits"), "exits"))
+    universe = Integer(basket, "universe_size")
+    observed_at = _stamp(raw, "observed_at")
+    generated_at = _stamp(raw, "generated_at")
+    source = Text(raw, "source_hash")
+    previous = OptionalText(raw.get("previous_date"))
+    prior = date.fromisoformat(previous) if previous else None
+    ranks = [item.rank for item in positions if item.rank]
+    if (
+        not IsSha256Text(source)
+        or not datetime.combine(day, time(15), tzinfo=_SHANGHAI) <= observed_at <= generated_at
+        or (prior is not None and prior >= day)
+        or not 1 <= universe <= V8_UNIVERSE_SIZE
+        or len(positions) > min(5, universe) or len(exits) > 5
+        or len({item.code for item in positions} | {item.code for item in exits}) != len(positions) + len(exits)
+        or len(ranks) != len(set(ranks))
+        or any(count > 3 for count in Counter(item.industry for item in positions).values())
+        or any(item.reason not in {"ineligible", "outside_universe", "industry_limit", "outside_top50"} for item in exits)
+    ):
+        raise ValueError("invalid_v8_basket")
+    for item in positions:
+        if (
+            item.price <= 0 or item.weight != 1.0 / len(positions)
+            or item.reason not in {"new_entry", "restricted_hold", "retained_top50"}
+            or not 0 <= item.rank <= universe
+            or (item.rank == 0) != (item.reason == "restricted_hold")
+            or (item.reason == "retained_top50" and item.rank > 50)
+        ):
+            raise ValueError("invalid_v8_position")
+    result = V8Result(day, observed_at, generated_at, source, prior, V8Basket(positions, exits, universe))
+    if raw != EncodeCanonicalValue(result):
+        raise ValueError("invalid_v8_fields")
+    return result
+
+
+def _read(path: Path) -> bytes | None:
+    try:
+        return ReadRegularFile(path, maximum_bytes=_MAX_BYTES)
+    except FileNotFoundError:
+        return None
+
+
+def _publish(path: Path, content: bytes) -> bytes:
+    if PublishImmutable(path, content):
+        SyncDirectory(path.parent)
+    # A concurrent process may have won. Only return the verified winning bytes.
+    winner = _read(path)
+    if winner is None:
+        raise OSError("missing_publication")
+    return winner
+
+
+_INVALID = (TypeError, ValueError, OverflowError, RecursionError)
+
+
+class BoardRecords:
+    """One immutable file per day and board. Reads do not create directories."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+
+    def _v6_path(self, target: PredictionTarget, day: date) -> Path:
+        return self._root / "v6" / target.strategy.value / f"{day.isoformat()}.json"
+
+    def _v8_path(self, day: date) -> Path:
+        return self._root / "v8" / f"{day.isoformat()}.json"
+
+    def read_v6(self, target: PredictionTarget, day: date) -> V6Ranking | None:
+        try:
+            content = _read(self._v6_path(target, day))
+            return _v6(content, target, day) if content is not None else None
+        except _INVALID as exc:
+            raise BoardRecordError("v6_record_invalid") from exc
+        except OSError as exc:
+            raise BoardRecordError("v6_record_unavailable") from exc
+
+    def publish_v6(self, target: PredictionTarget, result: V6Ranking) -> V6Ranking:
+        try:
+            content = _encode(target.identity, result)
+            _v6(content, target, result.trade_date)
+            winner = _publish(self._v6_path(target, result.trade_date), content)
+            return _v6(winner, target, result.trade_date)
+        except _INVALID as exc:
+            raise BoardRecordError("v6_record_invalid") from exc
+        except OSError as exc:
+            raise BoardRecordError("v6_record_unavailable") from exc
+
+    def read_v8(self, day: date) -> V8Result | None:
+        try:
+            content = _read(self._v8_path(day))
+            return _v8(content, day) if content is not None else None
+        except _INVALID as exc:
+            raise BoardRecordError("v8_record_invalid") from exc
+        except OSError as exc:
+            raise BoardRecordError("v8_record_unavailable") from exc
+
+    def publish_v8(self, result: V8Result) -> V8Result:
+        try:
+            content = _encode(V8_WEIGHT_SHA256, result)
+            _v8(content, result.trade_date)
+            return _v8(_publish(self._v8_path(result.trade_date), content), result.trade_date)
+        except _INVALID as exc:
+            raise BoardRecordError("v8_record_invalid") from exc
+        except OSError as exc:
+            raise BoardRecordError("v8_record_unavailable") from exc
+
+    def previous_v8(self, day: date) -> V8Result | None:
+        prior: date | None = None
+        try:
+            for index, path in enumerate((self._root / "v8").iterdir()):
+                if index >= _MAX_ENTRIES:
+                    raise BoardRecordError("v8_record_scan_limit")
+                if path.suffix != ".json":
+                    continue
+                stamp = date.fromisoformat(path.stem)
+                if stamp.isoformat() != path.stem:
+                    raise BoardRecordError("v8_record_invalid")
+                if stamp < day and (prior is None or stamp > prior):
+                    prior = stamp
+        except FileNotFoundError:
+            return None
+        except BoardRecordError:
+            raise
+        except ValueError as exc:
+            raise BoardRecordError("v8_record_invalid") from exc
+        except OSError as exc:
+            raise BoardRecordError("v8_record_unavailable") from exc
+        if prior is None:
+            return None
+        result = self.read_v8(prior)
+        if result is None:
+            raise BoardRecordError("v8_record_unavailable")
+        return result
+
+
+__all__ = ["BoardRecords", "BoardRecordError"]

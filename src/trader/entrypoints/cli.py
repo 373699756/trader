@@ -16,12 +16,14 @@ from trader.download.application.sync_data import SyncResult
 from trader.download.domain.company_evidence import CompanyDatabaseRole
 from trader.download.domain.company_sync import CompanySyncRoundRebuildBlocked
 from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.entrypoints.v8_panel import AddPanelParser
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.infra.signal_cancellation import ManualCancellation
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
+from trader.recommendation.entrypoints.research_boards import AddBoardParser, ExecuteBoards
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.training.entrypoints.research_evidence import COMMAND_SCHEMAS, AddResearchEvidenceParsers
 
@@ -50,6 +52,8 @@ def BuildParser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     AddResearchEvidenceParsers(subparsers)
+    AddBoardParser(subparsers)
+    AddPanelParser(subparsers)
     subparsers.add_parser("validate-config", help="Validate runtime and strategy configuration.")
     performance = subparsers.add_parser(
         "performance-check",
@@ -131,6 +135,11 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
     profile_override = cast(ScoringProfileId | None, args.profile)
     try:
         config_path = _absolute_config_path(args.config)
+        if args.command in ("research-boards", "v8-panel", "v8-weights"):
+            if args.profile is not None:
+                parser.error("research boards do not accept --profile")
+            offline = args.command != "v8-panel" or args.source is not None
+            return ExecuteBoards(args, LoadRuntimeSettings(config_path, offline=offline))
         runtime = LoadRuntimeSettings(config_path)
         from trader.bootstrap import PrepareRuntimeDisk, ValidateConfiguration
 

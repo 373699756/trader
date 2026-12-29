@@ -128,7 +128,7 @@ from trader.recommendation.application.tomorrow_outcome_settlement import Tomorr
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
-from trader.recommendation.infra import policy_settings
+from trader.recommendation.infra import derived_boards, policy_settings
 from trader.recommendation.infra.deepseek.cache import BuildSharedReviewCacheIdentity, ReviewCache
 from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
 from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
@@ -664,6 +664,14 @@ def ExecuteResearchEvidence(
     raise TypeError("unsupported research evidence command")
 
 
+def BuildBoardReplay(settings: RuntimeSettings, root: Path | None) -> tuple[derived_boards.BoardEngine, tuple[date, ...]]:
+    policy = BuildSQLitePolicy(settings)
+    reference = SQLiteReferenceIndex(settings.data_paths.reference_database, sqlite_policy=policy).read()
+    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
+    engine = derived_boards.BoardEngine(settings, targets, policy, ShanghaiClock(_utc_now).now, root=root)
+    return engine, reference.open_dates if reference else ()
+
+
 def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires runtime resource owners
     config_path: str | Path,
     *,
@@ -675,6 +683,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     publication_lock: threading.RLock | None = None,
     freeze_events: UnifiedFreezeEventStream | None = None,
     configuration: composition_inputs.RecommendationConfiguration | None = None,
+    boards: derived_boards.BoardEngine | None = None,
 ) -> ApplicationSystem[SQLiteFreezeTraceIndex, SQLiteOutcomeEvidenceIndex, UnifiedWebServices, Flask]:
     settings = configuration.runtime if configuration is not None else LoadRuntimeSettings(config_path)
     sqlite_policy = BuildSQLitePolicy(settings)
@@ -771,7 +780,8 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     publication = _build_publication(
         context,
         composition_inputs.RuntimePublicationDependencies(
-            partial(run_scope.next_sequence, persistence.sequence.allocate), persistence.records, market_data, persistence.outcomes
+            partial(run_scope.next_sequence, persistence.sequence.allocate), persistence.records, market_data, persistence.outcomes,
+            additional_observers=boards.observers(profile_id) if boards else (),
         ),
         publication_io=publication_io,
         authorized_strategies=authorized_strategies,
@@ -879,9 +889,12 @@ def BuildProfiledSystem(
         round_timeout_seconds=settings.pipeline.round_timeout_seconds,
         publish_batch_event=freeze_events.publish_batch,
     )
+    boards = derived_boards.BoardEngine(settings, default_strategy.prediction_targets, BuildSQLitePolicy(settings),
+                                        ShanghaiClock(_utc_now).now)
     build_profile = partial(
         BuildSystem,
         config_path,
+        boards=boards,
         recommendation_rounds=rounds,
         publication_lock=publication_lock,
         freeze_events=freeze_events,
@@ -911,27 +924,27 @@ def BuildProfiledSystem(
                                    worker_pool=None)
     readers = tuple(system.records for system in systems)
     primary.input_preloader.register_startup_observer(partial(ReportSettlementHistory, readers))
+    calendar = ChinaTradingCalendar(primary.market_data.references.reference, now=_utc_now)
     history_quotes = HistoryQuotes(readers,
         lambda codes, now, deadline, stop: history_client.fetch_quotes(codes, now, deadline=deadline, cancel_event=stop),
-        ShanghaiClock(_utc_now).now,
-        ChinaTradingCalendar(primary.market_data.references.reference, now=_utc_now).open_dates,
+        ShanghaiClock(_utc_now).now, calendar.open_dates,
         policy_settings.BuildCadencePolicy(settings.pipeline).sessions,
         history_settings, price_source=primary.market_data.history.frozen_price_source,
     )
     for system in systems:
         system.freeze_queries.bind_history_quotes(history_quotes, history_quotes.price_path)
-    systems[0] = replace(primary, history_runtimes=(*primary.history_runtimes, history_quotes))
-    app = CreateApp(
-        services=ProfiledWebServices(
-            profiles={profile: web_profiles[profile] for profile in profiles},
-            default_profile=default_profile,
-            long_profile=default_profile,
-            prediction_targets=default_strategy.prediction_targets,
-            config=primary.web_services.config,
-            history_quotes=history_quotes,
-        )
+    resources = (*primary.history_runtimes, history_quotes, *boards.workers(calendar.open_dates))
+    systems[0] = replace(primary, history_runtimes=resources)
+    web = ProfiledWebServices(
+        profiles={profile: web_profiles[profile] for profile in profiles},
+        default_profile=default_profile,
+        long_profile=default_profile,
+        prediction_targets=default_strategy.prediction_targets,
+        config=primary.web_services.config,
+        history_quotes=history_quotes,
+        boards=boards.queries.read,
     )
-    return ProfiledApplicationSystem(settings, app, tuple(systems))
+    return ProfiledApplicationSystem(settings, CreateApp(services=web), tuple(systems))
 
 
 def _build_market_inputs(

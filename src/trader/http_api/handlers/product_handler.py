@@ -10,6 +10,7 @@ from flask import Blueprint, Flask, Response, jsonify, render_template, request
 from trader.http_api.freeze_sse import FreezeEventResponse
 from trader.http_api.response.freeze_projection import SerializeError, SerializeFreezeView, SerializeOutcomeSummary
 from trader.http_api.response.model_quality import ProjectModelOverview
+from trader.http_api.response.research_boards import ProjectResearchBoards
 from trader.http_api.response.status_projection import SerializeRuntimeStatus
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebServices
 from trader.recommendation.application.history_quotes import HistoryQuoteMonth
@@ -33,7 +34,7 @@ def _create_product_blueprint(services: WebServices | None) -> Blueprint:
 
     @blueprint.after_request
     def prevent_outcome_caching(response: Response) -> Response:
-        if request.endpoint == "product.freeze_outcomes":
+        if request.endpoint in ("product.freeze_outcomes", "product.research_boards"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -62,9 +63,19 @@ def _create_product_blueprint(services: WebServices | None) -> Blueprint:
         partial(_dates, services),
     )
     blueprint.add_url_rule("/api/status", "status", partial(_status, services))
+    blueprint.add_url_rule("/api/research/boards/<strategy_name>", "research_boards", partial(_boards, services))
     blueprint.add_url_rule("/api/company/<code>/documents", "company_documents", partial(_company_documents, services))
     blueprint.add_url_rule("/api/events", "events", partial(_events, services))
     return blueprint
+
+
+def _boards(services: WebServices | None, strategy_name: str) -> RouteResponse:
+    strategy = _strategy(strategy_name)
+    if strategy is None or strategy is Strategy.LONG or request.args:
+        return _error("invalid_board", "expected tomorrow or d25 without query parameters", 400)
+    if not isinstance(services, ProfiledWebServices) or services.boards is None:
+        return _not_ready()
+    return jsonify(ProjectResearchBoards(strategy, services.boards(strategy)))
 
 
 def _root(services: WebServices | None) -> str:

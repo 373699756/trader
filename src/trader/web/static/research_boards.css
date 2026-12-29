@@ -1,0 +1,36 @@
+#research-scope { margin-left: 8px; color: var(--muted); font-size: 13px; }
+#research-results {
+  display: grid;
+  gap: 14px;
+  padding: 0 12px 12px;
+}
+#research-results section {
+  min-width: 0;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+#research-results h3 { padding: 10px 0 6px; }
+#research-results p { margin: 0 0 6px; }
+#research-results .research-exits { margin: 8px 0 0; }
+#research-results table {
+  min-width: 100%;
+  width: 100%;
+  table-layout: auto;
+  font-size: 13px;
+}
+#research-results tr { cursor: default; }
+#research-results th, #research-results td {
+  position: static;
+  width: auto;
+  height: 34px;
+  padding: 6px 10px;
+  text-align: right;
+  white-space: nowrap;
+  box-shadow: none;
+}
+#research-results th { font-size: 12px; background: var(--surface-raised); }
+#research-results :is(th, td):nth-child(-n+3), #research-results :is(th, td):last-child {
+  text-align: left;
+}
+#research-results td:nth-child(2) { font-weight: 600; }
+#research-results .research-restricted { color: var(--amber); }

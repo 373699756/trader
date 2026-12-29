@@ -842,6 +842,7 @@
   }
 
   function renderModelPanel() {
+    window.TraderResearchBoards?.sync(state, readOptions);
     window.TraderOutcomeAnalysis?.sync(state, readOptions);
     if (!dom.listModel || state.releaseMismatch) return;
     if (window.TraderModelQuality) {

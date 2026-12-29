@@ -24,10 +24,16 @@ _PROFILE_DIRECTORY_OWNERS = frozenset(
 
 
 def IsScoringProfilePath(relative: Path) -> bool:
+    if relative.parent.as_posix() in {"src/trader/download/entrypoints", "src/trader/download/infra"}:
+        return relative.name == "v8_panel.py"
+    if relative.parent.as_posix() in {"src/trader/recommendation/domain", "src/trader/recommendation/infra"}:
+        return relative.name == "v8.py" or relative.name.startswith(("v6_", "v8_"))
     for index, part in enumerate(relative.parts):
         if part in SCORING_PROFILE_IDS and Path(*relative.parts[:index]).as_posix() in _PROFILE_DIRECTORY_OWNERS:
             return True
     if relative.parts[0] == "tests":
+        if relative.parts[1] in ("download", "recommendation") and relative.name.startswith(("test_v6_", "test_v8_")):
+            return True
         if relative.parent.as_posix() == "tests/helpers/recommendation/selection":
             return any(relative.name.startswith(f"{profile}_") for profile in SCORING_PROFILE_IDS)
         return any(relative.name.startswith(f"test_{profile}_") for profile in SCORING_PROFILE_IDS)

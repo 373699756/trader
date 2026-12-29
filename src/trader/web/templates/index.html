@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="{{ web_asset('dashboard_components.css') }}" />
     <link rel="stylesheet" href="{{ web_asset('outcome_analysis.css') }}" />
     <link rel="stylesheet" href="{{ web_asset('dashboard_responsive.css') }}" />
+    <link rel="stylesheet" href="{{ web_asset('research_boards.css') }}" />
     <script defer src="{{ web_asset('render.js') }}"></script>
     <script defer src="{{ web_asset('selection.js') }}"></script>
     <script defer src="{{ web_asset('long_watchlist_data.js') }}"></script>
@@ -24,6 +25,7 @@
     <script defer src="{{ web_asset('detail_drawer.js') }}"></script>
     <script defer src="{{ web_asset('model_quality.js') }}"></script>
     <script defer src="{{ web_asset('outcome_analysis.js') }}"></script>
+    <script defer src="{{ web_asset('research_boards.js') }}"></script>
     <script defer src="{{ web_asset('status_view.js') }}"></script>
     <script defer src="{{ web_asset('release_contract.js') }}"></script>
     <script defer src="{{ web_asset('dashboard_stream.js') }}"></script>
@@ -153,6 +155,12 @@
           </div>
         </section>
       </section>
+
+      <details id="research-boards" class="outcome-analysis" hidden>
+        <summary><strong>研究榜单</strong> <span id="research-scope"></span></summary>
+        <div id="research-results" aria-live="polite"></div>
+        <p>研究榜单独立于正式荐股。V6 展示当前策略的排序，V8 为两种策略共用的日频模拟组合。模型分不代表达标概率。</p>
+      </details>
 
       <details id="outcome-analysis" class="outcome-analysis" hidden>
         <summary><strong>荐股效果分析</strong> <span id="outcome-scope"></span></summary>

@@ -9,6 +9,7 @@ from types import MappingProxyType
 from trader.recommendation.application.history_quotes import HistoryQuotes
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
+from trader.recommendation.application.research_boards import ResearchBoards
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.model_overview import ModelOverviewRow
 from trader.recommendation.domain.publication.models import Strategy
@@ -47,6 +48,7 @@ class ProfiledWebServices:
     long_profile: str = "v2"
     history_quotes: HistoryQuotes | None = None
     prediction_targets: PredictionTargets | None = None
+    boards: Callable[[Strategy], ResearchBoards] | None = None
 
     def __post_init__(self) -> None:
         profiles = dict(self.profiles)
