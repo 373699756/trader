@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from array import array
 from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
@@ -10,6 +9,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import date
 from math import isfinite
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -24,27 +24,58 @@ from trader.training.domain.evaluation.sequence_plan import SequenceReturnSettin
 from trader.training.domain.evaluation.study_factor_values import DAILY_FORMULAS, DailyFormula
 from trader.training.domain.evaluation.study_inputs import StudySecurity
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
+from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.infra.d25.calibration import CalibratedD25Probabilities
+from trader.training.infra.probability_calibration import FitProbabilityCalibration
 from trader.training.infra.research.return_inputs import ValidateReturnMaturity
 from trader.training.infra.research.study_algorithms import Check, StudyAlgorithmUnavailableError
 from trader.training.infra.research.study_features import StudyAdmission
 
 _Values = NDArray[np.float64]
+_Offsets = NDArray[np.uint32]
+
+
+def _step_capacity(universe: int, sessions: int, steps: int) -> int:
+    """Each partition owns its own zero-based vector store, including the leading window."""
+    if type(universe) is not int or universe < 1 or type(sessions) is not int or sessions < 1:
+        raise ValueError("sequence_study_input_invalid")
+    capacity = universe * (sessions + steps - 1)
+    if capacity - 1 > np.iinfo(np.uint32).max or capacity > np.iinfo(np.intp).max:
+        raise StudyAlgorithmUnavailableError("sequence_step_index_overflow")
+    return capacity
+
+
+def SequenceSampleBytes(universe: int, sessions: int, settings: SequenceReturnSettings) -> int:
+    """Exact dense allocation for one partition: vectors, offsets and two float64 labels."""
+    vectors = _step_capacity(universe, sessions, settings.steps)
+    samples = universe * sessions
+    values = vectors * len(settings.factors) + 2 * samples
+    return values * np.dtype(np.float64).itemsize + samples * settings.steps * np.dtype(np.uint32).itemsize
 
 
 @dataclass(frozen=True, slots=True)
 class SequenceReturnPrediction:
-    """Paired, unrounded percentage points. The reference owns all three probabilities."""
+    """Independent hit probability and unrounded return forecasts on the same history."""
 
     trade_date: date
     code: str
     board: Board
     action: RecommendationAction
     reference: ReturnReference | None
+    probability: float
     static_return_pct: float
     lstm_return_pct: float
     missing_codes: tuple[str, ...]
     local_static_return_pct: float | None
     local_lstm_return_pct: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceForecast:
+    predictions: tuple[SequenceReturnPrediction, ...]
+    calibration: ProbabilityCalibration
+    hit_rows: int
+    return_rows: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,9 +137,10 @@ class _Steps:
         self.formulas = tuple(catalog[name] for name in settings.factors)
         self.lookback = settings.prior_sessions - settings.steps + 1
         self._steps = settings.steps
-        self._capacity = universe_size * (sessions + settings.steps - 1)
+        capacity = _step_capacity(universe_size, sessions, settings.steps)
         self._max_windows = universe_size
-        self._values = array("d")
+        self._values = np.empty((capacity, len(self.formulas)), dtype=np.float64)
+        self._count = 0
         self._previous: OrderedDict[str, _Window] = OrderedDict()
 
     def append(self, row: StudySecurity, dates: tuple[date, ...]) -> tuple[int, ...] | None:
@@ -130,12 +162,13 @@ class _Steps:
             if step is None:
                 return None
             new_steps.append(step)
-        first = len(self._values) // len(self.formulas)
-        if first + len(new_steps) > self._capacity:
+        first = self._count
+        stop = first + len(new_steps)
+        if stop > len(self._values):
             raise StudyAlgorithmUnavailableError("sequence_step_budget_exceeded")
-        for step in new_steps:
-            self._values.extend(step)
-        offsets = reused + tuple(range(first, first + len(new_steps)))
+        self._values[first:stop] = new_steps
+        self._count = stop
+        offsets = reused + tuple(range(first, stop))
         if previous is None and len(self._previous) == self._max_windows:
             self._previous.popitem(last=False)
         self._previous[row.code] = _Window(history, offsets)
@@ -145,9 +178,8 @@ class _Steps:
     def finish(self) -> None:
         self._previous.clear()
 
-    def gather(self, offsets: NDArray[np.int64]) -> _Values:
-        vectors = np.frombuffer(self._values, dtype=np.float64).reshape(-1, len(self.formulas))
-        return vectors[offsets]
+    def gather(self, offsets: _Offsets) -> _Values:
+        return self._values[:self._count][offsets]
 
 
 def BuildSequenceBatches(
@@ -163,7 +195,7 @@ def BuildSequenceBatches(
     ):
         raise ValueError("sequence_window_invalid")
     for start in range(0, len(rows), settings.batch_size):
-        steps = _Steps(settings, settings.batch_size, sessions=1)
+        steps = _Steps(settings, min(settings.batch_size, len(rows) - start), sessions=1)
         codes = []
         offsets = []
         static = []
@@ -180,21 +212,31 @@ def BuildSequenceBatches(
             codes.append(row.code)
             offsets.append(indices)
         if codes:
-            sequences = steps.gather(np.asarray(offsets, dtype=np.int64))
+            sequences = steps.gather(np.asarray(offsets, dtype=np.uint32))
             yield SequenceBatch(tuple(codes), sequences, np.asarray(static, dtype=np.float64))
 
 
 @dataclass(frozen=True, slots=True)
 class _Samples:
     steps: _Steps
-    offsets: NDArray[np.int64]
+    offsets: _Offsets
     returns: _Values
+    hits: _Values
 
-    def batches(self, batch_size: int, check: Check) -> Iterator[tuple[_Values, _Values]]:
+    def batches(self, batch_size: int, check: Check, *, binary: bool = False) -> Iterator[tuple[_Values, _Values]]:
         for start in range(0, len(self.returns), batch_size):
             check()
             part = slice(start, start + batch_size)
-            yield self.steps.gather(self.offsets[part]), self.returns[part]
+            if binary:
+                yield self.steps.gather(self.offsets[part, -1:]), self.hits[part]
+                continue
+            # A confirmed suspension is a known miss but has no measured return.
+            values = self.returns[part]
+            covered = np.isfinite(values)
+            if covered.all():
+                yield self.steps.gather(self.offsets[part]), values
+            elif covered.any():
+                yield self.steps.gather(self.offsets[part][covered]), values[covered]
 
 
 def _rows(
@@ -218,10 +260,16 @@ def _samples(
     settings: SequenceReturnSettings,
     check: Check,
     universe_size: int,
+    *,
+    require_returns: bool = True,
 ) -> _Samples:
     steps = _Steps(settings, universe_size, sessions=len(dates))
-    offsets = array("q")
-    returns = array("d")
+    # A fixed-size destination avoids retaining a second backing buffer during growth.
+    capacity = universe_size * len(dates)
+    offsets = np.empty((capacity, settings.steps), dtype=np.uint32)
+    returns = np.empty(capacity, dtype=np.float64)
+    hits = np.empty(capacity, dtype=np.float64)
+    count = 0
     strategy = candidate.target.strategy
     horizon = 1 if strategy is Strategy.TOMORROW else 5
     for day in dates:
@@ -229,30 +277,38 @@ def _samples(
         index = calendar.index(day)
         observed = snapshot(day)
         ValidateReturnMaturity(observed, calendar[index + horizon], boundary)
-        start = len(returns)
+        start = count
+        has_return = False
         prior = calendar[index - settings.prior_sessions:index]
         for row in _rows(observed, day, candidate, universe_size):
             check()
-            realized = row.realized(strategy)
-            if realized is None or row.hit(candidate.target) is None:
+            hit = row.hit(candidate.target)
+            if hit is None:
                 continue
             indices = steps.append(row, prior)
             if indices is not None:
-                offsets.extend(indices)
-                returns.append(realized)
-        if len(returns) == start:
+                realized = row.realized(strategy)
+                offsets[count] = indices
+                hits[count] = float(hit)
+                returns[count] = realized if realized is not None else np.nan
+                count += 1
+                has_return = has_return or realized is not None
+        if require_returns and not has_return:
             raise StudyAlgorithmUnavailableError("sequence_required_date_without_returns")
+        if count == start:
+            raise StudyAlgorithmUnavailableError("sequence_required_date_without_hits")
     steps.finish()
-    positions = np.frombuffer(offsets, dtype=np.int64).reshape(-1, settings.steps)
-    return _Samples(steps, positions, np.frombuffer(returns))
+    return _Samples(steps, offsets[:count], returns[:count], hits[:count])
 
 
-def _transforms(fitting: _Samples, batch_size: int, check: Check) -> tuple[_Values, _Values]:
-    """Pool all fitting steps per channel, including the variance between batch means."""
+def _transforms(
+    fitting: _Samples, batch_size: int, check: Check, *, binary: bool,
+) -> tuple[_Values, _Values]:
+    """Pool fitting channels over labeled final steps for hits or priced windows for returns."""
     mean = np.zeros(len(fitting.steps.formulas), dtype=np.float64)
     squares = np.zeros_like(mean)
     count = 0
-    for features, _ in fitting.batches(batch_size, check):
+    for features, _ in fitting.batches(batch_size, check, binary=binary):
         values = features.reshape(-1, len(mean))
         center = values.mean(axis=0)
         delta = center - mean
@@ -271,14 +327,16 @@ def _fit(
     settings: SequenceReturnSettings,
     check: Check,
     *,
-    recurrent: bool,
+    objective: Literal["hit", "static", "lstm"],
 ) -> Callable[[_Values], _Values]:
-    """Fit one CPU regressor, keeping its lowest MSE checkpoint on the independent early period."""
+    """Keep one checkpoint per independent head, minimizing early log loss or squared error."""
     import torch
     from torch import nn
 
     width = len(settings.factors)
     mean, scale = transforms[0][:width], transforms[1][:width]
+    recurrent = objective == "lstm"
+    binary = objective == "hit"
 
     class _FinalState(nn.Module):
         def __init__(self) -> None:
@@ -302,10 +360,14 @@ def _fit(
     minimum = float("inf")
     for _ in range(settings.epochs):
         model.train()
-        for features, labels in fitting.batches(settings.batch_size, check):
+        for features, labels in fitting.batches(settings.batch_size, check, binary=binary):
             optimizer.zero_grad()
             forecast = model(normalized(features)).flatten()
-            loss = nn.functional.mse_loss(forecast, torch.from_numpy(labels.astype(np.float32)))
+            targets = torch.from_numpy(labels.astype(np.float32))
+            loss = (
+                nn.functional.binary_cross_entropy_with_logits(forecast, targets)
+                if binary else nn.functional.mse_loss(forecast, targets)
+            )
             if not torch.isfinite(loss):
                 raise StudyAlgorithmUnavailableError("sequence_loss_invalid")
             loss.backward()
@@ -313,9 +375,12 @@ def _fit(
         model.eval()
         error = 0.0
         with torch.inference_mode():
-            for features, labels in early.batches(settings.batch_size, check):
+            for features, labels in early.batches(settings.batch_size, check, binary=binary):
                 forecast = model(normalized(features)).flatten().numpy()
-                error += float(np.sum((forecast - labels) ** 2))
+                if binary:
+                    error += float(np.sum(np.logaddexp(0.0, (1 - 2 * labels) * forecast)))
+                else:
+                    error += float(np.sum((forecast - labels) ** 2))
         if not isfinite(error):
             raise StudyAlgorithmUnavailableError("sequence_loss_invalid")
         if error < minimum:
@@ -330,6 +395,24 @@ def _fit(
         return result
 
     return predict
+
+
+def _calibrate(
+    samples: _Samples, predict: Callable[[_Values], _Values], batch_size: int, check: Check,
+) -> ProbabilityCalibration:
+    """Fit a monotone map from the frozen classification logits, without touching evaluation rows."""
+    if not np.any(samples.hits == 0) or not np.any(samples.hits == 1):
+        raise StudyAlgorithmUnavailableError("study_calibration_single_class")
+    logits = np.empty_like(samples.hits)
+    offset = 0
+    for features, labels in samples.batches(batch_size, check, binary=True):
+        logits[offset:offset + len(labels)] = predict(features)
+        offset += len(labels)
+    try:
+        with threadpool_limits(limits=1, user_api="blas"):
+            return FitProbabilityCalibration(logits, samples.hits, check)
+    except (ValueError, FloatingPointError, np.linalg.LinAlgError) as exc:
+        raise StudyAlgorithmUnavailableError("study_calibration_fit_failed") from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,8 +431,8 @@ def RunSequenceReturns(
     *,
     universe_size: int,
     extra_factors: tuple[str, ...] = (),
-) -> tuple[SequenceReturnPrediction, ...]:
-    """Compare a last-step network and an LSTM. The caller reserves calibration and holdout days."""
+) -> SequenceForecast:
+    """Compare return heads with a separately trained and calibrated last-step classifier."""
     combined = replace(settings, factors=settings.factors + extra_factors)
     horizon = 1 if target.strategy is Strategy.TOMORROW else 5
     if (
@@ -380,6 +463,10 @@ def RunSequenceReturns(
         check,
         universe_size,
     )
+    if not np.any(fitting.hits == 0) or not np.any(fitting.hits == 1):
+        raise StudyAlgorithmUnavailableError("study_single_class")
+    hit_rows = len(fitting.hits)
+    return_rows = int(np.isfinite(fitting.returns).sum())
     early = _samples(
         candidate,
         calendar,
@@ -390,10 +477,13 @@ def RunSequenceReturns(
         check,
         universe_size,
     )
-    transforms = _transforms(fitting, settings.batch_size, check)
+    # The same compact store supports both passes. A confirmed miss without a price belongs
+    # in the classifier's fitting statistics even though it cannot supervise either return head.
+    hit_transforms = _transforms(fitting, settings.batch_size, check, binary=True)
+    return_transforms = _transforms(fitting, settings.batch_size, check, binary=False)
     predictions: list[SequenceReturnPrediction] = []
     try:
-        from torch.random import fork_rng
+        import torch
     except ImportError as exc:
         raise StudyAlgorithmUnavailableError("sequence_torch_unavailable") from exc
 
@@ -401,25 +491,46 @@ def RunSequenceReturns(
         static = _fit(
             training,
             validation,
-            transforms,
+            return_transforms,
             columns,
             check,
-            recurrent=False,
+            objective="static",
         )
         lstm = _fit(
             training,
             validation,
-            transforms,
+            return_transforms,
             columns,
             check,
-            recurrent=True,
+            objective="lstm",
         )
         return _Regressors(static, lstm)
 
-    with fork_rng(devices=[]), threadpool_limits(limits=1, user_api="openmp"):
+    with torch.random.fork_rng(devices=[]), torch.device("cpu"), threadpool_limits(limits=1, user_api="openmp"):
+        hit_logits = _fit(
+            fitting,
+            early,
+            hit_transforms,
+            settings,
+            check,
+            objective="hit",
+        )
         base = fit_pair(fitting, early, settings)
         local = fit_pair(fitting, early, combined) if extra_factors else None
         del fitting, early
+        calibration_rows = _samples(
+            candidate,
+            calendar,
+            split.calibration,
+            split.evaluation[0],
+            snapshot,
+            combined,
+            check,
+            universe_size,
+            require_returns=False,
+        )
+        calibration = _calibrate(calibration_rows, hit_logits, settings.batch_size, check)
+        del calibration_rows
         for day in split.evaluation:
             check()
             observed = snapshot(day)
@@ -431,6 +542,7 @@ def RunSequenceReturns(
             prior = calendar[index - combined.prior_sessions:index]
             daily: list[SequenceReturnPrediction] = []
             for batch in BuildSequenceBatches(rows, prior, combined, check):
+                probabilities = CalibratedD25Probabilities(hit_logits(batch.sequences), calibration.weights)
                 baseline = base.static(batch.sequences)
                 recurrent = base.lstm(batch.sequences)
                 local_static = local.static(batch.sequences) if local else None
@@ -442,6 +554,7 @@ def RunSequenceReturns(
                         boards[code],
                         actions.get(code, RecommendationAction.UNAVAILABLE),
                         references.get(code),
+                        float(probabilities[position]),
                         float(baseline[position]),
                         float(recurrent[position]),
                         (),
@@ -453,4 +566,4 @@ def RunSequenceReturns(
             present = {result.code for result in daily}
             missing = tuple(row.code for row in rows if row.code not in present)
             predictions.extend(replace(result, missing_codes=missing) for result in daily)
-    return tuple(predictions)
+    return SequenceForecast(tuple(predictions), calibration, hit_rows, return_rows)

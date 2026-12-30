@@ -9,6 +9,7 @@ from datetime import datetime
 from enum import Enum
 from types import MappingProxyType
 
+from trader.download.domain import security_master
 from trader.recommendation.domain.market.eligibility import QuoteStReasons
 from trader.recommendation.domain.market.models import (
     Board,
@@ -93,7 +94,7 @@ def BoardForCode(code: str) -> Board:
         return Board.UNSUPPORTED
     if normalized.startswith(("000", "001", "002", "003", "600", "601", "603", "605")):
         return Board.MAIN
-    if normalized.startswith(("300", "301")):
+    if normalized.startswith(security_master.CHINEXT_PREFIXES):
         return Board.CHINEXT
     if normalized.startswith(("688", "689")):
         return Board.STAR

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Protocol
 
+from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.market.models import Board, MarketQuote
 
 
@@ -178,7 +179,7 @@ def InferOnePriceLimit(
         return False
     if not all(math.isfinite(value) for value in (price, high, low, pct_change)):
         return False
-    limit_threshold = 19.5 if code.startswith(("300", "301", "688", "689")) else 9.5
+    limit_threshold = 19.5 if BoardForCode(code) in (Board.CHINEXT, Board.STAR) else 9.5
     return price > 0 and abs(high - low) < 1e-9 and abs(pct_change) >= limit_threshold
 
 

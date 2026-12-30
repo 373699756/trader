@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 from trader.infra.cache_contracts import BoundedCache, CacheIdentity, RequestKey
 from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.application.runtime.round_inputs import RoundFactorInputs, RoundFactors
+from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.market.factors import Clamp, WeightedScore
 from trader.recommendation.domain.market.feature_contracts import (
     CalculateProfileQfqAlpha,
@@ -30,6 +31,7 @@ from trader.recommendation.domain.market.history_metrics import (
     RequireQfqHistory,
 )
 from trader.recommendation.domain.market.models import (
+    Board,
     CrossSectionStats,
     FeatureSnapshot,
     MarketQuote,
@@ -592,7 +594,7 @@ class FeatureBuilder:
             or amount_median <= 0
             else Clamp(50.0 + 25.0 * quote.amount / amount_median)
         )
-        limit = quote.exchange_limit_pct or (20.0 if quote.code.startswith(("300", "301", "688", "689")) else 10.0)
+        limit = quote.exchange_limit_pct or (20.0 if BoardForCode(quote.code) in (Board.CHINEXT, Board.STAR) else 10.0)
         limit_proximity = (
             min(1.0, abs(quote.pct_change) / limit)
             if quote.has_price_limit is not False

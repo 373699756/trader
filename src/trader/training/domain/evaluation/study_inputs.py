@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
+from itertools import pairwise
 from math import isfinite
 from statistics import fmean
 from types import MappingProxyType
@@ -19,6 +20,9 @@ from trader.recommendation.domain.publication.models import Strategy
 
 if TYPE_CHECKING:
     from trader.training.domain.evaluation.history_qualification import HistoryDayQualification
+
+MAX_STUDY_LOOKBACK = 251
+MAX_STUDY_EVALUATION_SESSIONS = 366
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +74,7 @@ class StudySecurity:
                     raise ValueError("study_valuation_invalid")
                 previous = position
         dates = tuple(point.trade_date for point in self.model_history() if point is not None)
-        if (any(left >= right for left, right in zip(dates, dates[1:]))
+        if (any(left >= right for left, right in pairwise(dates))
                 or len({name for name, _ in self.company}) != len(self.company)
                 or any(not name or not isfinite(value) for name, value in self.company)):
             raise ValueError("study_observation_history_invalid")

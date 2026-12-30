@@ -40,6 +40,7 @@ from trader.download.domain.company_evidence import (
 )
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
 from trader.download.domain.download_failure import DownloadValidationFailure
+from trader.download.domain.security_master import CHINEXT_PREFIXES
 from trader.download.infra.company_document_ocr import CompanyOcrEngine
 from trader.download.infra.company_document_parser import CompanyTextCapability
 from trader.download.infra.company_document_process import CaptureDocumentTool
@@ -811,7 +812,7 @@ def _plate(code: str) -> str:
         return "shkcp" if code.startswith(("688", "689")) else "shmb"
     if code.startswith(("4", "8", "9")):
         return "bj"
-    return "szcy" if code.startswith(("300", "301", "302")) else "szmb"
+    return "szcy" if code.startswith(CHINEXT_PREFIXES) else "szmb"
 
 
 def _repair_groups(members: list[DisclosureSecurity]) -> tuple[DisclosureQuery, ...]:

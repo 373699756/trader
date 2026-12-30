@@ -8,7 +8,8 @@ from datetime import datetime
 
 from trader.infra.cache_contracts import CacheRequestKey, RequestKey
 from trader.infra.serialization.canonical import ContentHash
-from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.candidate.filters import BoardForCode
+from trader.recommendation.domain.market.models import Board, MarketQuote
 from trader.recommendation.domain.market.tail import MinuteBar
 from trader.recommendation.infra.normalization.merge_quote import SourceName, SourcePriority
 
@@ -36,7 +37,7 @@ def BuildSourceBatchIdentity(
 
 def SelectHistoryPopulationCodes(quotes: Sequence[MarketQuote]) -> tuple[str, ...]:
     """Return the full supported population before candidate ranking limits apply."""
-    board_order = {"main": 0, "chinext": 1, "star": 2}
+    board_order = {Board.MAIN: 0, Board.CHINEXT: 1, Board.STAR: 2}
     eligible = {
         quote.code: quote
         for quote in quotes
@@ -44,29 +45,19 @@ def SelectHistoryPopulationCodes(quotes: Sequence[MarketQuote]) -> tuple[str, ..
         and quote.price is not None
         and math.isfinite(quote.price)
         and quote.price > 0
-        and _history_board(quote.code) in board_order
+        and BoardForCode(quote.code) in board_order
     }
     return tuple(
         quote.code
         for quote in sorted(
             eligible.values(),
             key=lambda quote: (
-                board_order[_history_board(quote.code)],
+                board_order[BoardForCode(quote.code)],
                 quote.industry or "unknown",
                 quote.code,
             ),
         )
     )
-
-
-def _history_board(code: str) -> str:
-    if code.startswith(("000", "001", "002", "003", "600", "601", "603", "605")):
-        return "main"
-    if code.startswith(("300", "301")):
-        return "chinext"
-    if code.startswith(("688", "689")):
-        return "star"
-    return "unsupported"
 
 
 def NormalizeMarketCodes(codes: Sequence[str]) -> tuple[str, ...]:

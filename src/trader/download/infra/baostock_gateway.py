@@ -22,7 +22,7 @@ from trader.download.domain.baostock_daily import (
     BaoStockTradingStatus,
     JoinBaostockDailySides,
 )
-from trader.download.domain.security_master import ListedSecurity, ListingBoard
+from trader.download.domain.security_master import CHINEXT_PREFIXES, ListedSecurity, ListingBoard
 
 _DAILY_FIELDS = "date,code,open,high,low,close,preclose,volume,amount,adjustflag,turn,tradestatus,pctChg,isST"
 _DAILY_FACT_FIELDS = "date,code,tradestatus,isST"
@@ -606,7 +606,7 @@ def _source_code(security: ListedSecurity) -> str:
 def _board(source_code: str) -> ListingBoard | None:
     if source_code.startswith("sh.688") or source_code.startswith("sh.689"):
         return "star"
-    if source_code.startswith("sz.300") or source_code.startswith("sz.301"):
+    if source_code.startswith("sz.") and source_code.startswith(CHINEXT_PREFIXES, 3):
         return "chinext"
     main_prefixes = ("sh.600", "sh.601", "sh.603", "sh.605", "sz.000", "sz.001", "sz.002", "sz.003")
     return "main" if source_code.startswith(main_prefixes) else None

@@ -9,6 +9,7 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 from trader.download.domain.history_reference import HistoryStEvidence
+from trader.download.domain.prepared_reference import PreparedReferenceObservation
 from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.market.models import Board, MarketQuote
 from trader.recommendation.domain.market.quote_freshness import QuoteSessionTimes
@@ -109,14 +110,52 @@ class ReturnSnapshot:
     quotes: tuple[MarketQuote, ...] | None = None
     references: tuple[ReturnReference, ...] = ()
     intraday_eligibility: tuple[tuple[str, bool], ...] = ()
+    daily_label_maturity: date | None = None
+    daily_reference: PreparedReferenceObservation | None = None
+
+    def _verified_exclusions(self, members: frozenset[str]) -> frozenset[str]:
+        """Only an on-time, identity-bound official reference can justify absent ST securities."""
+        day = self.day
+        coverage = day.qualification.coverage
+        observation = self.daily_reference
+        if observation is None:
+            if coverage.official != coverage.matched:
+                raise ValueError("return_roster_conflict")
+            return frozenset()
+        source = observation.reference
+        if (
+            self.quotes is not None or source.identity != day.qualification.reference_hash
+            or observation.completed_at.date() != day.trade_date or observation.completed_at > self.observed_at
+            or day.trade_date not in source.open_dates
+        ):
+            raise ValueError("return_reference_mismatch")
+        official = {
+            item.code: item for item in source.official_universe
+            if item.listed_on <= day.trade_date and (item.delisted_on is None or day.trade_date < item.delisted_on)
+        }
+        allowed = frozenset(item.code for item in source.eligible_universe if item.code in official)
+        excluded = members - allowed
+        if (
+            len(official) != coverage.official or not allowed <= members <= official.keys()
+            or len(excluded) != coverage.st_excluded
+            or any(official[row.code].board != row.board.value for row in day.rows)
+            or self.st != tuple(item for item in source.st_evidence if item.code in members)
+        ):
+            raise ValueError("return_roster_conflict")
+        return excluded
 
     def __post_init__(self) -> None:
         day = self.day
         codes = tuple(row.code for row in day.rows)
         members = frozenset(codes)
         coverage = day.qualification.coverage
+        if self.daily_label_maturity is not None and (
+            self.quotes is not None or self.references or self.actions or self.labels_received_at is not None
+            or type(self.daily_label_maturity) is not date or self.daily_label_maturity <= day.trade_date
+        ):
+            raise ValueError("return_daily_maturity_invalid")
         if (
-            coverage.official > coverage.matched or coverage.identity_conflicts
+            coverage.identity_conflicts
             or day.qualification.reference_hash is not None and coverage.matched != coverage.listed
             or any(BoardForCode(row.code) is not row.board for row in day.rows)
         ):
@@ -134,19 +173,27 @@ class ReturnSnapshot:
                 raise ValueError("return_quote_identity_invalid")
         elif self.intraday_eligibility or self.observed_at != SignalCutoff(day.trade_date):
             raise ValueError("return_daily_cutoff_invalid")
+        excluded = self._verified_exclusions(members)
         eligible = dict(self.intraday_eligibility)
+        unknown_daily = (
+            not self.st and self.quotes is None and not self.actions and not self.references
+            and day.qualification.reference_hash is None and coverage.st_unknown == len(codes)
+        )
         if (
             self.observed_at.utcoffset() is None or self.observed_at > SignalCutoff(day.trade_date)
             or self.observed_at.astimezone(ZoneInfo("Asia/Shanghai")).date() != day.trade_date
             or day.d25_industries is not None
             or len({ref.code for ref in self.references}) != len(self.references)
             or any(ref.code not in members or ref.cutoff != self.observed_at for ref in self.references)
-            or len(codes) != coverage.listed or tuple(item.code for item in self.st) != codes
-            or sum(item.status == "unknown" for item in self.st) != coverage.st_unknown
-            or any(item.checked_on > day.trade_date or item.status == "ever_st" and (
+            or len(codes) != coverage.listed
+            or not unknown_daily and (
+                tuple(item.code for item in self.st) != codes
+                or sum(item.status == "unknown" and item.code not in excluded for item in self.st) != coverage.st_unknown
+                or any(item.checked_on > day.trade_date or (item.status == "ever_st" or item.code in excluded) and (
                        eligible[row.code] if self.quotes is not None else row.eligible
                    )
                    for row, item in zip(day.rows, self.st, strict=True))
+            )
             or len({code for code, _ in self.actions}) != len(self.actions)
             or any(code not in members or not isinstance(action, RecommendationAction) for code, action in self.actions)
         ):

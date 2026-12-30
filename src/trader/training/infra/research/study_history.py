@@ -49,7 +49,12 @@ from trader.recommendation.domain.scoring.company import IsCompanyRiskEffective
 from trader.recommendation.infra.normalization.quote import InferOnePriceLimit
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
-from trader.training.domain.evaluation.study_inputs import StudyDay, StudyIndustryReceipt, StudySecurity
+from trader.training.domain.evaluation.study_inputs import (
+    MAX_STUDY_LOOKBACK,
+    StudyDay,
+    StudyIndustryReceipt,
+    StudySecurity,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _LOOKBACK = 120
@@ -296,10 +301,11 @@ class StudyHistory:
         paths = DataPaths(root)
         self._source = LoadPublishedHistorySnapshot(paths.history, sqlite_policy=sqlite_policy)
         self.calendar = self._source.calendar.open_dates
+        self.label_cutoff = self._source.snapshot.label_cutoff
         self.snapshot_hash = self._source.snapshot.content_hash
         self.universe_size = len(self._source.universe.securities)
         self._positions = {day: index for index, day in enumerate(self.calendar)}
-        self._observed: dict[tuple[date, bool], HistoryDayQualification] = {}
+        self._observed: dict[tuple[date, int], HistoryDayQualification] = {}
         self._reader = HistorySnapshotReader(paths.history, sqlite_policy=sqlite_policy)
         self._control = HistoryControlIndex(paths.history / "catalog.sqlite3", sqlite_policy=sqlite_policy)
         self._tencent = HistoryPriceRepair(paths.history, sqlite_policy=sqlite_policy).source_codes(
@@ -469,8 +475,8 @@ class StudyHistory:
             codes = tuple(item.code for item in securities[offset:offset + _BATCH])
             seen: dict[str, CompanyFacts] = {}
 
-            def capture(facts: CompanyFacts) -> None:
-                seen[facts.code] = facts
+            def capture(facts: CompanyFacts, batch: dict[str, CompanyFacts] = seen) -> None:
+                batch[facts.code] = facts
                 self._facts_visible_from[facts.code] = max(facts.checked_at, facts.published_at)
 
             financial = {} if skip_financial else {
@@ -496,8 +502,18 @@ class StudyHistory:
         return result
 
     def days(self, dates: tuple[date, ...], *, lookback: int = _LOOKBACK) -> Generator[StudyDay, None, None]:
-        if type(lookback) is not int or not 0 <= lookback <= 251:
+        with closing(self.observations(dates, lookback=lookback, horizon=5 if lookback else 0)) as stream:
+            for day, _ in stream:
+                yield day
+
+    def observations(
+        self, dates: tuple[date, ...], *, lookback: int, horizon: int, blind_from: date | None = None,
+    ) -> Generator[tuple[StudyDay, PreparedReferenceObservation | None], None, None]:
+        """Keep the full same-day official reference, including names omitted from the price universe."""
+        if type(lookback) is not int or not 0 <= lookback <= MAX_STUDY_LOOKBACK:
             raise ValueError("study_history_lookback_invalid")
+        if type(horizon) is not int or horizon not in (0, 1, 5) or not lookback and horizon:
+            raise ValueError("study_history_horizon_invalid")
         if dates != tuple(sorted(set(dates))) or any(day not in self._positions for day in dates):
             raise ValueError("study_history_dates_invalid")
         window: dict[int, dict[str, _Bar]] = {}
@@ -512,7 +528,10 @@ class StudyHistory:
                 # A precheck may use the preceding session's close, but never opens labels.
                 signal_only = lookback == 0
                 start = max(0, index - lookback)
-                stop = index + 1 if signal_only else min(len(self.calendar), index + 6)
+                sessions = 0 if blind_from is not None and day >= blind_from else horizon
+                stop = min(len(self.calendar), index + 1 + sessions)
+                if blind_from is not None and day < blind_from <= self.calendar[stop - 1]:
+                    raise ValueError("study_history_labels_cross_blind_period")
                 for expired in tuple(window):
                     if expired < start:
                         del window[expired]
@@ -531,17 +550,20 @@ class StudyHistory:
                 history = tuple(window[position] for position in range(start, index + 1))
                 future = tuple(window[position] for position in range(index + 1, stop))
                 self.check_publication()
-                result = self._day(index, history, future, tails)
+                result, evidence = self._day(index, history, future, tails)
                 tails.clear()
                 self.check_publication()
                 if result.qualification.company_issue != self._company_issue:
                     # A concurrent publication invalidated the first, still unconsumed observation.
                     # Rebuild from verified prices only and keep company inputs disabled for this entire scan.
-                    result = self._day(index, history, future, tails)
-                if self._observed.setdefault((day, signal_only), result.qualification) != result.qualification:
+                    result, evidence = self._day(index, history, future, tails)
+                if self._observed.setdefault((day, sessions), result.qualification) != result.qualification:
                     raise ValueError("study_daily_evidence_changed")
-                yield result
-                if lookback == 251 and offset + 1 < len(dates) and self._positions[dates[offset + 1]] == index + 1:
+                yield result, evidence
+                if (
+                    lookback == MAX_STUDY_LOOKBACK and offset + 1 < len(dates)
+                    and self._positions[dates[offset + 1]] == index + 1
+                ):
                     tails = {
                         row.code: _HistoryTail(row.history, row.turnover_history_pct, row.valuations)
                         for row in result.rows
@@ -558,10 +580,11 @@ class StudyHistory:
         history: tuple[dict[str, _Bar], ...],
         future: tuple[dict[str, _Bar], ...],
         tails: dict[str, _HistoryTail],
-    ) -> StudyDay:
+    ) -> tuple[StudyDay, PreparedReferenceObservation | None]:
         day = self.calendar[index]
         anchor = datetime.combine(day, time(15), tzinfo=_SHANGHAI)
-        reference = _reference(self._references.read_as_of(anchor), anchor)
+        observation = self._references.read_as_of(anchor)
+        reference = _reference(observation, anchor)
         industry, industry_issue = _industry(self._industries, anchor)
         universe = self._source.universe.securities
         listed = tuple(item for item in universe if _listed(item, day))
@@ -621,7 +644,7 @@ class StudyHistory:
             company_hash=None if self._company_issue else self._company_hash or None,
             company_issue=self._company_issue,
         )
-        return StudyDay(day, tuple(rows), qualification, self._d25_industries)
+        return StudyDay(day, tuple(rows), qualification, self._d25_industries), observation
 
     def _security(
         self, item: HistorySecurityIdentity, index: int,

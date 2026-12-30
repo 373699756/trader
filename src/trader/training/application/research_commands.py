@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+from trader.training.domain.evaluation.study_inputs import MAX_STUDY_EVALUATION_SESSIONS
 
 if TYPE_CHECKING:
     from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from trader.training.application.daily_predictions import DailyPredictionReport
     from trader.training.application.daily_study import DailyStudyReport
     from trader.training.application.research_baseline import ResearchBaseline
+    from trader.training.application.return_evaluation import ReturnEvaluation
     from trader.training.application.selection_execution import SelectionResearchExecution
     from trader.training.application.terminal_holdout_execution import TerminalPreflightReport
     from trader.training.domain.evaluation.historical_industry_facts import HistoricalIndustryDatasetReport
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
         | HistoricalIndustryDatasetReport
         | PointInTimeDataQualificationReport
         | ResearchBaseline
+        | ReturnEvaluation
         | DailyStudyReport
         | SelectionResearchExecution
         | TerminalPreflightReport
@@ -87,6 +90,24 @@ class BaselineCommand:
     evidence_dir: Path
     diagnostics: Path | None
     dates: tuple[date, ...]
+
+
+@dataclass(frozen=True)
+class ReturnStudyCommand:
+    evidence_dir: Path
+    profile: ScoringProfileId
+    strategy: Strategy
+    evaluation_days: int | None
+    fit: bool
+
+    def __post_init__(self) -> None:
+        if (
+            self.profile not in SCORING_PROFILE_IDS or self.strategy not in (Strategy.TOMORROW, Strategy.D25)
+            or self.evaluation_days is not None and (
+                type(self.evaluation_days) is not int or not 1 <= self.evaluation_days <= MAX_STUDY_EVALUATION_SESSIONS
+            )
+        ):
+            raise ValueError("return_study_options_invalid")
 
 
 @dataclass(frozen=True)
@@ -197,4 +218,5 @@ class CompanyReplayCommand:
 ResearchEvidenceCommand = (
     BaselineCommand | CapabilityCommand | CompanyCaptureCommand | CompanyReplayCommand | QualificationCommand
     | IndustryAuditCommand | HoldoutCommand | SelectionCommand | DailyStudyCommand | DailyPredictionCommand
+    | ReturnStudyCommand
 )

@@ -2,7 +2,7 @@
   "terminal_holdout_sessions": 200,
   "sequence_study": {
     "compare_local": true,
-    "fit_sessions": 120,
+    "fit_sessions": 250,
     "steps": 60,
     "hidden_size": 16,
     "batch_size": 256,

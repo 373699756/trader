@@ -9,6 +9,7 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 ListingBoard = Literal["main", "chinext", "star"]
 LISTING_BOARDS: tuple[ListingBoard, ...] = ("main", "chinext", "star")
+CHINEXT_PREFIXES = ("300", "301", "302")
 _CODE = re.compile(r"^[0-9]{6}$")
 
 
@@ -38,4 +39,4 @@ class ListedSecurity:
         return "SSE" if self.board == "star" or self.code.startswith("6") else "SZSE"
 
 
-__all__ = ["LISTING_BOARDS", "ListedSecurity", "ListingBoard"]
+__all__ = ["CHINEXT_PREFIXES", "LISTING_BOARDS", "ListedSecurity", "ListingBoard"]

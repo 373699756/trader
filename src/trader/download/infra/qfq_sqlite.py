@@ -24,6 +24,7 @@ from trader.download.domain.published_history import (
 )
 from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqPlanningSnapshot, QfqPlanningState
 from trader.download.domain.qfq_window import QfqWindowConfiguration, QfqWindowSnapshot, QfqWindowState
+from trader.download.domain.security_master import CHINEXT_PREFIXES
 from trader.download.infra.download_failure_diagnostics import FAILURE_DIAGNOSTICS_SQL, WriteDownloadFailure
 from trader.download.infra.history_sqlite_read_connection import WatchHistoryRead
 from trader.download.infra.price_columns import (
@@ -58,6 +59,7 @@ from trader.infra.sqlite_publication import PublishSQLiteFile, VerifiedSQLitePub
 from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 _Rows: TypeAlias = tuple[tuple[int, PriceValues], ...]
+_SUPPORTED_PREFIXES = ("600", "601", "603", "605", "000", "001", "002", "003", *CHINEXT_PREFIXES, "688", "689")
 _SELECT = ",".join(PRICE_COLUMNS)
 _BAR_ROW_PARAMETERS = len(PRICE_COLUMNS) + 2
 _INSERT_ROWS_PER_STATEMENT = 999 // _BAR_ROW_PARAMETERS
@@ -96,9 +98,7 @@ def _validate_code(code: str) -> None:
         len(code) != 6
         or not code.isascii()
         or not code.isdigit()
-        or not code.startswith(
-            ("600", "601", "603", "605", "000", "001", "002", "003", "300", "301", "302", "688", "689")
-        )
+        or not code.startswith(_SUPPORTED_PREFIXES)
     ):
         raise ValueError("qfq_code_invalid")
 

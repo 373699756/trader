@@ -31,12 +31,14 @@ from trader.training.application.research_commands import (
     IndustryAuditCommand,
     QualificationCommand,
     ResearchEvidenceCommand,
+    ReturnStudyCommand,
     SelectionCommand,
 )
 
 COMMAND_SCHEMAS = {
     "research-heat": ("heat_comparison", "execution_failed"),
     "research-models": ("model_comparison", "execution_failed"),
+    "research-returns": ("return_study", "execution_failed"),
     "research-factors": ("factor_comparison", "execution_failed"),
     "research-baseline": ("formal_seat_baseline", "execution_failed"),
     "research-h1-capability": ("h1_capability_execution", "probe_failed"),
@@ -53,6 +55,7 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
     descriptions = (
         ("research-heat", "Compare six preselection heat policies on published daily data."),
         ("research-models", "Audit candidate resources and optionally fit offline studies."),
+        ("research-returns", "Check or fit one development-only daily return study on published data."),
         ("research-factors", "Measure factor coverage and rolling out-of-sample ablations."),
         ("research-baseline", "Summarize both strategies across all four profiles from existing evidence only."),
         ("research-h1-capability", "Probe two suppliers and seal fail-closed H1 evidence outside the repository."),
@@ -72,6 +75,13 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
     for name, description in descriptions:
         parser = subparsers.add_parser(name, help=description, description=description)
         parser.add_argument("--output", default="-", help="stdout or an absolute repository-external report path")
+        if name == "research-returns":
+            parser.add_argument("--model", choices=SCORING_PROFILE_IDS, required=True)
+            parser.add_argument("--strategy", choices=(Strategy.TOMORROW.value, Strategy.D25.value), required=True)
+            parser.add_argument("--evidence-dir", type=Path, help="absolute published data root")
+            parser.add_argument("--evaluation-days", type=int)
+            parser.add_argument("--fit", action="store_true", help="fit after a successful calendar and capacity check")
+            continue
         if name in {"research-h1-capability", "research-data-qualification"}:
             parser.add_argument("--code", default="600519", help="single six-digit sample; omitted from summaries")
             parser.add_argument("--historical-anchor-date", type=date.fromisoformat, default=date(2022, 1, 4))
@@ -209,10 +219,14 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         if not args.history_root.expanduser().is_absolute() or history.name != "history":
             raise ValueError("offline history root must name the history directory under the data root")
         return DailyStudyCommand("qualification", history.parent, tuple(args.dates or ()), args.evaluation_days)
-    if args.command in {"research-heat", "research-models", "research-factors"}:
+    if args.command in {"research-heat", "research-models", "research-factors", "research-returns"}:
         root = data_root if args.evidence_dir is None else args.evidence_dir.expanduser()
         if not root.is_absolute() or args.evidence_dir is not None and not root.is_dir():
             raise ValueError("study requires an absolute existing data directory")
+        if args.command == "research-returns":
+            return ReturnStudyCommand(
+                root.resolve(), ParseScoringProfile(args.model), Strategy(args.strategy), args.evaluation_days, args.fit,
+            )
         dates, features = tuple(args.dates or ()), tuple(args.features or ())
         count = args.evaluation_days
         if args.command == "research-factors":
@@ -405,7 +419,7 @@ def RunResearchEvidence(
             payload, exit_code = ProjectEvidenceResult(report, include_details=include_details)
             if output is None or require_new:
                 _write(payload, output)
-            elif isinstance(command, DailyStudyCommand):
+            elif isinstance(command, (DailyStudyCommand, ReturnStudyCommand)):
                 from trader.training.infra.research.selection_reports import PublishStudyReport
 
                 PublishStudyReport(output, payload)
@@ -447,7 +461,7 @@ def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path 
         roots = (command.evidence_dir,)
         if command.diagnostics is not None:
             roots += (command.diagnostics.resolve(),)
-    elif isinstance(command, (SelectionCommand, CompanyReplayCommand)):
+    elif isinstance(command, (SelectionCommand, CompanyReplayCommand, ReturnStudyCommand)):
         roots = (command.evidence_dir,)
     else:
         roots = (command.history_root,)
@@ -486,6 +500,12 @@ def _error_code(exc: BaseException, command: str) -> str:
 
     if isinstance(exc, CompanyCaptureError):
         return str(exc)
+    if command == "research-returns" and isinstance(exc, ValueError) and str(exc) in {
+        "return_roster_conflict", "return_snapshot_invalid", "return_daily_maturity_invalid",
+        "study_daily_evidence_changed", "study_company_publication_changed", "study_price_publication_changed",
+        "return_history_order_invalid", "return_trial_pool_mismatch", "return_outcome_invalid",
+    }:
+        return str(exc)
     if isinstance(exc, StudyReportBudgetExceededError):
         return "study_report_budget_exceeded"
     if isinstance(exc, ResearchCancelledError):
@@ -516,6 +536,7 @@ def _error_code(exc: BaseException, command: str) -> str:
     return {
         "research-heat": "invalid_study_evidence",
         "research-models": "invalid_study_evidence",
+        "research-returns": "invalid_return_study_evidence",
         "research-factors": "invalid_study_evidence",
         "research-baseline": "invalid_baseline_evidence",
         "research-h1-capability": "invalid_capability_evidence",

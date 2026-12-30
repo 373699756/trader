@@ -11,6 +11,7 @@ from typing import cast
 
 import polars as pl
 
+from trader.download.domain.security_master import CHINEXT_PREFIXES
 from trader.infra.market_data.observations import JsonScalar, SourceObservation
 from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.market.models import Board, MarketQuote
@@ -159,12 +160,7 @@ def _normalize_complete_realtime_rows(
     if valid_codes is not True:
         raise ValueError("complete realtime rows contain invalid codes")
 
-    special_board = (
-        pl.col("code").str.starts_with("300")
-        | pl.col("code").str.starts_with("301")
-        | pl.col("code").str.starts_with("688")
-        | pl.col("code").str.starts_with("689")
-    )
+    special_board = pl.col("code").str.slice(0, 3).is_in((*CHINEXT_PREFIXES, "688", "689"))
     limit_threshold = pl.when(special_board).then(pl.lit(19.5)).otherwise(pl.lit(9.5))
     frame = frame.with_columns((pl.col("price") * options.price_multiplier).alias("price")).with_columns(
         pl.max_horizontal("price", "high").alias("high")

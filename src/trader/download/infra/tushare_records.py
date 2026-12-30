@@ -11,6 +11,7 @@ from datetime import time as datetime_time
 from typing import Protocol, cast
 from zoneinfo import ZoneInfo
 
+from trader.download.domain.security_master import CHINEXT_PREFIXES
 from trader.infra.http_contracts import HttpTransport
 from trader.infra.market_data.observations import JsonScalar, SourceObservation
 
@@ -302,7 +303,7 @@ def _exchange_for_code(code: str) -> str:
 
 def _board_from_market(market: str, code: str) -> str:
     normalized = market.strip().lower()
-    if "创业" in market or "chinext" in normalized or code.startswith(("300", "301")):
+    if "创业" in market or "chinext" in normalized or code.startswith(CHINEXT_PREFIXES):
         return "chinext"
     if "科创" in market or "star" in normalized or code.startswith(("688", "689")):
         return "star"

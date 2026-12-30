@@ -33,7 +33,7 @@ from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecuri
 from trader.training.domain.evaluation.study_local import LOCAL_FACTORS
 from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudySplit
 from trader.training.infra.memory_admission import TrainingMemoryBudget, TrainingMemoryRequestExceedsBudget
-from trader.training.infra.research.return_inputs import PrepareReturnFold
+from trader.training.infra.research.return_inputs import PrepareReturnFold, ValidateReturnMaturity
 from trader.training.infra.research.return_models import FitReturnModels
 from trader.training.infra.research.return_run import RunReturnStudy
 from trader.training.infra.research.study_scoring import LoadStudyFittingSettings
@@ -54,6 +54,25 @@ def plan() -> ResearchExecutionPlan:
 
 def _check() -> None:
     pass
+
+
+def test_daily_maturity_cannot_substitute_for_receipts_or_erase_coverage() -> None:
+    day = _CALENDAR[40]
+    daily = _snapshot(day)
+    proxy = replace(daily, labels_received_at=None, daily_label_maturity=_CALENDAR[41])
+    ValidateReturnMaturity(proxy, _CALENDAR[41], _CALENDAR[42])
+    for mature, boundary in ((41, 41), (45, 52)):
+        with pytest.raises(ValueError, match="labels_not_mature"):
+            ValidateReturnMaturity(proxy, _CALENDAR[mature], _CALENDAR[boundary])
+    with pytest.raises(ValueError, match="daily_maturity_invalid"):
+        replace(proxy, labels_received_at=SignalCutoff(_CALENDAR[41]))
+    with pytest.raises(ValueError, match="daily_maturity_invalid"):
+        replace(_snapshot(day, intraday=True), labels_received_at=None, daily_label_maturity=_CALENDAR[41])
+    with pytest.raises(ValueError, match="snapshot_invalid"):
+        replace(proxy, st=())
+    with pytest.raises(ValueError, match="roster_conflict"):
+        first = replace(proxy.day.rows[0], board=Board.CHINEXT)
+        replace(proxy, day=replace(proxy.day, rows=(first, *proxy.day.rows[1:])))
 
 
 def test_d25_return_schedule_preserves_500_fit_days_and_terminal_holdout(plan: ResearchExecutionPlan) -> None:

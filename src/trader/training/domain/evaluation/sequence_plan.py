@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from math import isfinite
 
 from trader.training.domain.evaluation.study_factor_values import DAILY_FORMULAS
+from trader.training.domain.evaluation.study_inputs import MAX_STUDY_LOOKBACK
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +37,8 @@ class SequenceReturnSettings:
         }
         if not self.factors or len(set(self.factors)) != len(self.factors) or not set(self.factors) <= allowed:
             raise ValueError("sequence_study_factors_invalid")
+        if self.prior_sessions > MAX_STUDY_LOOKBACK:
+            raise ValueError("study_history_lookback_invalid")
 
     @property
     def prior_sessions(self) -> int:

@@ -110,6 +110,16 @@ def _matched(day: date, rows: list[ReturnSignal], count: int) -> ReturnRanking |
     return RankReturnSignals(day, tuple(rows))
 
 
+def ReturnWorkspaceBytes(
+    universe_size: int, days: int, candidate: ReturnCandidate, plan: ResearchExecutionPlan,
+) -> int:
+    """Bound retained candidate signals and paired controls in addition to training matrices."""
+    grouped = candidate.profile == "v2" and candidate.target.strategy is Strategy.D25
+    arms = 2 if candidate.profile == "v1" else 8 if grouped else 4
+    required = StudyWorkspaceBytes(universe_size, days, candidate, settings=plan.settings)
+    return required + universe_size * days * arms * 1024
+
+
 def RunReturnStudy(
     profile: ScoringProfileId, strategy: Strategy, *, plan: ResearchExecutionPlan, settings: StudyFittingSettings,
     calendar: tuple[date, ...], evaluation: tuple[date, ...], universe_size: int,
@@ -127,10 +137,7 @@ def RunReturnStudy(
     if not splits:
         raise StudyAlgorithmUnavailableError("return_study_dates_insufficient")
     split, = splits
-    required = StudyWorkspaceBytes(universe_size, len(evaluation), candidate, settings=plan.settings)
-    # Bound retained candidate signals, original and local controls across all paired arms.
-    arms = 2 if profile == "v1" else 8 if profile == "v2" and strategy is Strategy.D25 else 4
-    required += universe_size * len(evaluation) * arms * 1024
+    required = ReturnWorkspaceBytes(universe_size, len(evaluation), candidate, plan)
     with budget.reserve(required, check):
         fold = PrepareReturnFold(candidate, calendar, split, snapshot, universe_size, check, quote_policy=quote_policy)
         results = FitReturnModels(candidate, fold.inputs, settings, check)

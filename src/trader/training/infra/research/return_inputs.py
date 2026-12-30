@@ -156,6 +156,11 @@ def ReturnFeatures(
 
 def ValidateReturnMaturity(observed: ReturnSnapshot, mature_day: date, next_partition: date) -> None:
     """Reject labels observed before maturity or after the next partition has started."""
+    # Published daily bars only establish the final session, never an intraday receipt.
+    if observed.daily_label_maturity is not None:
+        if observed.daily_label_maturity != mature_day or mature_day >= next_partition:
+            raise StudyAlgorithmUnavailableError("return_labels_not_mature")
+        return
     zone = SignalCutoff(next_partition).tzinfo
     next_cutoff = datetime.combine(next_partition, observed.observed_at.astimezone(zone).time(), zone)
     received = observed.labels_received_at
@@ -267,7 +272,8 @@ def PrepareReturnFold(
             ))
             coverage.append(ReturnCoverage(
                 expected, observed.observed_at, observed.quotes is not None, tuple(row.code for row in day.rows),
-                tuple(item.code for item in observed.st if item.status == "unknown"),
+                tuple(item.code for item in observed.st if item.status == "unknown")
+                if observed.st else tuple(row.code for row in day.rows),
                 tuple(item.row.code for item in audits if item.missing_price),
                 tuple(item.row.code for item in audits if item.missing_preclose),
                 tuple(item.row.code for item in audits if item.ineligible or item.row.code in vetoes),

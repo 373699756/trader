@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
+from weakref import ReferenceType, ref
 
 import numpy as np
 import pytest
@@ -165,6 +166,53 @@ def test_three_sessions_reuse_verified_steps_after_one_missing_label(settings: S
     np.testing.assert_array_equal(samples.steps.gather(samples.offsets[-2:]), latest.sequences)
 
 
+def test_compact_offsets_match_independent_windows_and_keep_last_steps_across_batches(
+    settings: SequenceReturnSettings,
+) -> None:
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    candidate = StudyCandidate("v5", target, "sequence_return", settings.fit_sessions, settings.factors)
+
+    def snapshot(day: date) -> ReturnSnapshot:
+        return SequenceSnapshot(day, _CALENDAR, target.strategy)
+
+    samples = sequence_returns._samples(
+        candidate, _CALENDAR, _SPLIT.fitting, _SPLIT.early[0], snapshot, settings, lambda: None, 2,
+    )
+    assert samples.offsets.dtype == np.uint32 and samples.offsets.nbytes == 4 * 60 * 4
+    assert samples.steps._values.dtype == samples.returns.dtype == samples.hits.dtype == np.float64
+    actual = samples.steps._values.nbytes + samples.offsets.nbytes + samples.returns.nbytes + samples.hits.nbytes
+    assert actual == sequence_returns.SequenceSampleBytes(2, len(_SPLIT.fitting), settings)
+    independent = []
+    for day in _SPLIT.fitting:
+        index = _CALENDAR.index(day)
+        prior = _CALENDAR[index - settings.prior_sessions:index]
+        batch, = BuildSequenceBatches(snapshot(day).day.rows, prior, settings, lambda: None)
+        independent.append(batch.sequences)
+    expected = np.concatenate(independent)
+    for size in (1, 2, 3, 4):
+        batches = tuple(samples.batches(size, lambda: None))
+        np.testing.assert_array_equal(np.concatenate([x for x, _ in batches]), expected)
+        np.testing.assert_array_equal(np.concatenate([y for _, y in batches]), [6, -2, 6, -2])
+        binary = tuple(samples.batches(size, lambda: None, binary=True))
+        np.testing.assert_array_equal(np.concatenate([x for x, _ in binary]), expected[:, -1:])
+        np.testing.assert_array_equal(np.concatenate([y for _, y in binary]), [1, 0, 1, 0])
+        mean, scale = sequence_returns._transforms(samples, size, lambda: None, binary=True)
+        last = expected[:, -1]
+        np.testing.assert_allclose(mean, last.mean(axis=0), atol=1e-12)
+        std = last.std(axis=0)
+        np.testing.assert_allclose(scale, np.where(std > 1e-12, std, 1.0), atol=1e-12)
+
+
+def test_offsets_overflow_rejected_before_allocation(settings: SequenceReturnSettings) -> None:
+    limit = min(2**32, int(np.iinfo(np.intp).max))
+    sessions = limit - settings.steps + 1
+    assert sequence_returns.SequenceSampleBytes(1, sessions, settings) > limit
+    with pytest.raises(StudyAlgorithmUnavailableError, match="sequence_step_index_overflow"):
+        sequence_returns.SequenceSampleBytes(1, sessions + 1, settings)
+    with pytest.raises(StudyAlgorithmUnavailableError, match="sequence_step_index_overflow"):
+        sequence_returns._Steps(settings, 1, sessions + 1)
+
+
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 def test_calibration_maturity_must_precede_evaluation(settings: SequenceReturnSettings, strategy: Strategy) -> None:
     target = PredictionTarget(strategy, 500 if strategy is Strategy.TOMORROW else 100)
@@ -187,14 +235,26 @@ def test_calibration_maturity_must_precede_evaluation(settings: SequenceReturnSe
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 def test_regressors_share_the_same_rows_without_reading_blind_labels_or_probabilities(
-    settings: SequenceReturnSettings, strategy: Strategy
+    settings: SequenceReturnSettings, strategy: Strategy, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     torch = pytest.importorskip("torch")
     target = PredictionTarget(strategy, 500 if strategy is Strategy.TOMORROW else 100)
     requested: list[date] = []
     original = torch.random.get_rng_state()
+    threads = torch.get_num_threads()
+    stores: list[ReferenceType[sequence_returns._Steps]] = []
+    finish = sequence_returns._Steps.finish
+
+    def track(steps: sequence_returns._Steps) -> None:
+        finish(steps)
+        stores.append(ref(steps))
+
+    monkeypatch.setattr(sequence_returns._Steps, "finish", track)
 
     def snapshot(day: date) -> ReturnSnapshot:
+        if day == _SPLIT.calibration[0] or day == _SPLIT.evaluation[0]:
+            assert stores and all(store() is None for store in stores)
+            stores.clear()
         requested.append(day)
         observed = SequenceSnapshot(day, _CALENDAR, strategy)
         if day not in _SPLIT.evaluation:
@@ -210,7 +270,7 @@ def test_regressors_share_the_same_rows_without_reading_blind_labels_or_probabil
         rows = tuple(replace(row, tomorrow_return_pct=None, d25_return_pct=None) for row in observed.day.rows)
         return replace(observed, day=replace(observed.day, rows=rows), references=())
 
-    prediction, = RunSequenceReturns(
+    forecast = RunSequenceReturns(
         target,
         _CALENDAR,
         _SPLIT,
@@ -219,12 +279,13 @@ def test_regressors_share_the_same_rows_without_reading_blind_labels_or_probabil
         lambda: None,
         universe_size=2,
     )
-    assert tuple(requested) == _SPLIT.fitting + _SPLIT.early + _SPLIT.evaluation
+    prediction, = forecast.predictions
+    assert tuple(requested) == _SPLIT.dates
     assert prediction.code == "600001"
     assert prediction.missing_codes == ("600002",)
     assert prediction.reference and prediction.reference.probabilities == ReturnProbabilities(0.2, 0.8, 0.0)
     assert prediction.static_return_pct != prediction.lstm_return_pct
-    hidden, = RunSequenceReturns(
+    hidden = RunSequenceReturns(
         target,
         _CALENDAR,
         _SPLIT,
@@ -233,8 +294,9 @@ def test_regressors_share_the_same_rows_without_reading_blind_labels_or_probabil
         lambda: None,
         universe_size=2,
     )
-    assert hidden == replace(prediction, reference=None)
+    assert hidden == replace(forecast, predictions=(replace(prediction, reference=None),))
     assert torch.equal(torch.random.get_rng_state(), original)
+    assert torch.get_num_threads() == threads
 
 
 def test_only_fitting_channels_determine_normalization_for_both_arms(settings: SequenceReturnSettings) -> None:
@@ -264,7 +326,7 @@ def test_only_fitting_channels_determine_normalization_for_both_arms(settings: S
         settings,
         lambda: None,
         universe_size=2,
-    )
+    ).predictions
     unchanged, changed = RunSequenceReturns(
         target,
         _CALENDAR,
@@ -274,13 +336,133 @@ def test_only_fitting_channels_determine_normalization_for_both_arms(settings: S
         lambda: None,
         universe_size=2,
         extra_factors=("close_location",),
-    )
+    ).predictions
     assert unchanged.static_return_pct == first.static_return_pct
     assert unchanged.lstm_return_pct == first.lstm_return_pct
     assert changed.static_return_pct != second.static_return_pct
     assert changed.lstm_return_pct != second.lstm_return_pct
     assert first.local_static_return_pct is None and first.local_lstm_return_pct is None
     assert unchanged.local_static_return_pct is not None and unchanged.local_lstm_return_pct is not None
+
+
+def test_calibration_changes_only_hit_probability_and_suspensions_are_never_zero_returns(
+    settings: SequenceReturnSettings,
+) -> None:
+    pytest.importorskip("torch")
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    split = replace(_SPLIT, calibration=_CALENDAR[94:96])
+
+    def sample(day: date) -> ReturnSnapshot:
+        observed = SequenceSnapshot(day, _CALENDAR, target.strategy)
+        first, second = observed.day.rows
+        if day == split.fitting[0] or day == split.calibration[0]:
+            second = replace(second, confirmed_suspended=True, tomorrow_return_pct=None)
+        return replace(observed, day=replace(observed.day, rows=(first, second)), references=())
+
+    def changed(day: date) -> ReturnSnapshot:
+        observed = sample(day)
+        if day != split.calibration[-1]:
+            return observed
+        first, second = observed.day.rows
+        rows = first, replace(second, tomorrow_return_pct=5.0)
+        return replace(observed, day=replace(observed.day, rows=rows))
+
+    original = RunSequenceReturns(
+        target,
+        _CALENDAR,
+        split,
+        sample,
+        settings,
+        lambda: None,
+        universe_size=2,
+        extra_factors=("close_location",),
+    )
+    updated = RunSequenceReturns(
+        target,
+        _CALENDAR,
+        split,
+        changed,
+        settings,
+        lambda: None,
+        universe_size=2,
+        extra_factors=("close_location",),
+    )
+    assert (original.hit_rows, original.return_rows) == (4, 3)
+    assert (original.calibration.rows, original.calibration.positive_rows) == (4, 2)
+    assert (updated.calibration.rows, updated.calibration.positive_rows) == (4, 3)
+    assert any(x.probability != y.probability for x, y in zip(original.predictions, updated.predictions, strict=True))
+    for before, after in zip(original.predictions, updated.predictions, strict=True):
+        assert before == replace(after, probability=before.probability)
+
+
+def test_fitting_miss_without_a_price_does_not_change_hit_calibration_or_probabilities(
+    settings: SequenceReturnSettings,
+) -> None:
+    pytest.importorskip("torch")
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+
+    def priced(day: date) -> ReturnSnapshot:
+        return SequenceSnapshot(day, _CALENDAR, target.strategy)
+
+    def suspended(day: date) -> ReturnSnapshot:
+        observed = priced(day)
+        if day != _SPLIT.fitting[0]:
+            return observed
+        first, second = observed.day.rows
+        # A measured loss and a confirmed suspension are both misses for the same input.
+        miss = replace(second, confirmed_suspended=True, tomorrow_return_pct=None)
+        return replace(observed, day=replace(observed.day, rows=(first, miss)))
+
+    measured, unpriced = (
+        RunSequenceReturns(
+            target, _CALENDAR, _SPLIT, snapshot, settings, lambda: None,
+            universe_size=2, extra_factors=("close_location",),
+        )
+        for snapshot in (priced, suspended)
+    )
+    assert measured.hit_rows == unpriced.hit_rows == 4
+    assert (measured.return_rows, unpriced.return_rows) == (4, 3)
+    assert measured.calibration == unpriced.calibration
+    assert [(row.code, row.probability) for row in measured.predictions] == [
+        (row.code, row.probability) for row in unpriced.predictions
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case", "error"),
+    (
+        ("fit", "study_single_class"),
+        ("calibration", "study_calibration_single_class"),
+        ("late", "return_labels_not_mature"),
+        ("missing", "sequence_required_date_without_hits"),
+    ),
+)
+def test_probabilities_require_mature_distinct_binary_labels_before_reading_evaluation(
+    settings: SequenceReturnSettings, case: str, error: str,
+) -> None:
+    pytest.importorskip("torch")
+    target = PredictionTarget(Strategy.D25, 100)
+
+    def sample(day: date) -> ReturnSnapshot:
+        assert day not in _SPLIT.evaluation
+        observed = SequenceSnapshot(day, _CALENDAR, target.strategy)
+        if day not in (_SPLIT.fitting if case == "fit" else _SPLIT.calibration):
+            return observed
+        if case == "late":
+            return replace(observed, labels_received_at=SignalCutoff(_SPLIT.evaluation[0]))
+        rows = tuple(replace(row, d25_return_pct=None if case == "missing" else 0.0) for row in observed.day.rows)
+        return replace(observed, day=replace(observed.day, rows=rows))
+
+    with pytest.raises(StudyAlgorithmUnavailableError, match=error):
+        RunSequenceReturns(
+            target,
+            _CALENDAR,
+            _SPLIT,
+            sample,
+            settings,
+            lambda: None,
+            universe_size=2,
+        )
 
 
 @pytest.mark.parametrize(

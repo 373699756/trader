@@ -13,7 +13,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings
 from trader.training.domain.evaluation.study_factors import STUDY_FACTORS
-from trader.training.domain.evaluation.study_inputs import HEAT_GROUPS
+from trader.training.domain.evaluation.study_inputs import HEAT_GROUPS, MAX_STUDY_EVALUATION_SESSIONS
 
 CALIBRATIONS = ("production", "logistic_20", "logistic_60", "logistic_120", "isotonic")
 INTERACTION_PAIRS = (
@@ -142,7 +142,8 @@ def StudyEvaluationDates(
     *, strategies: frozenset[Strategy],
 ) -> tuple[date, ...]:
     if (
-        not 1 <= count <= 366 or len(requested) > 366 or tuple(sorted(set(requested))) != requested
+        not 1 <= count <= MAX_STUDY_EVALUATION_SESSIONS or len(requested) > MAX_STUDY_EVALUATION_SESSIONS
+        or tuple(sorted(set(requested))) != requested
         or tuple(sorted(set(calendar))) != calendar
     ):
         raise ValueError("study_calendar_invalid")
