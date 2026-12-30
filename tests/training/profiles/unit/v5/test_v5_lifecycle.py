@@ -16,12 +16,21 @@ from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
+from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 from trader.training.infra.d25.v5.probability import FitD25Tcn
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import TrainingSample, TrainingSampleMatrix
 from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn
+
+
+@pytest.mark.parametrize(
+    ("epochs", "expected"),
+    ((1, (1,)), (6, (6,)), (10, (6, 10)), (12, (6, 12)), (18, (6, 12, 18))),
+)
+def test_v5_diagnostics_include_final_epoch_once(epochs, expected):
+    assert TcnCheckpointEpochs(epochs) == expected
 
 
 def _training_matrix():
@@ -59,7 +68,8 @@ def test_d25_v5_reuses_exact_batches_without_changing_weights(monkeypatch, dtype
         batches.clear()
         reused.clear()
         model, logits = FitD25Tcn(private, parameters, 1, lambda: None)
-        assert [rows for rows, _ in batches] == [4, 4, 1] * 18
+        assert [rows for rows, _ in batches] == [4, 4, 1] * 12
+        assert tuple(epoch for epoch, _ in baseline.checkpoints) == (6,)
         assert batches == expected and all(reused[3:])
         assert source.labels.tobytes() == private.labels.tobytes()
         assert model.tensors == baseline.network.tensors()
@@ -193,7 +203,7 @@ def test_largest_d25_event_fit_or_cancel_closes_mappings_and_preserves_source(tm
         assert not tuple(work.glob("*-model.json"))
     else:
         assert len(tuple(work.glob("*-model.json"))) == 1
-        assert result["heads"][0]["actual_epochs"] == 18
+        assert result["heads"][0]["actual_epochs"] == 12
         assert 0 <= result["heads"][0]["brier"] <= 1
         assert all(head["reload_predictions_exact"] and head["model_snapshot_exact"] for head in result["heads"])
         assert all(head["predicted_rows"] == head["counts"]["validation"] == 9 for head in result["heads"])

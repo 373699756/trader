@@ -33,8 +33,10 @@ def _resources() -> dict[str, object]:
     }
 
 
-def _payload(number: int = 1, mode: str = "candidate") -> dict[str, object]:
-    source = BuildBenchmarkResult(number, mode, (0.8, 1.0, 1.0))
+def _payload(
+    number: int = 1, mode: str = "candidate", profiles: tuple[str, ...] = ("v1", "v2", "v3", "v5"),
+) -> dict[str, object]:
+    source = BuildBenchmarkResult(number, mode, (0.8, 1.0, 1.0), profiles)
     payload = deepcopy(RequireBenchmarkMapping(source.payload))
     payload.update(benchmark_mode=mode)
     summary = RequireBenchmarkMapping(payload["summary"])
@@ -45,14 +47,14 @@ def _payload(number: int = 1, mode: str = "candidate") -> dict[str, object]:
         unexpected_payload="not-for-review-output",
     )
     for name in ("initial", "repeat"):
-        RequireBenchmarkMapping(summary[name]).update(exit_code=0, reloaded_heads=8, resources=_resources())
+        RequireBenchmarkMapping(summary[name]).update(exit_code=0, reloaded_heads=2 * len(profiles), resources=_resources())
     scenario = RequireBenchmarkMapping(summary["sample_reuse"])
-    RequireBenchmarkMapping(scenario["run"]).update(exit_code=0, reloaded_heads=3, resources=_resources())
+    RequireBenchmarkMapping(scenario["run"]).update(exit_code=0, reloaded_heads=len(profiles) - 1, resources=_resources())
     scenario.update(
         cache_transfer_method="hardlink", linked_bytes=4096, copied_bytes=0,
         preparation_cache_released_after_verification=True,
     )
-    signatures = [[profile, "a" * 64, 4096, 1000, "b" * 64] for profile in ("v2", "v3", "v5")]
+    signatures = [[profile, "a" * 64, 4096, 1000, "b" * 64] for profile in profiles[1:]]
     scenario["source_cache_signatures_before"] = signatures
     scenario["source_cache_signatures_after"] = deepcopy(signatures)
     RequireBenchmarkMapping(scenario["preparation"])["resources"] = _resources()
@@ -466,27 +468,38 @@ def test_invalid_json_cannot_change_an_existing_identity(tmp_path: Path, raw: st
     assert (tmp_path / "identity.json").read_bytes() == before
 
 
-def _entries(tmp_path: Path, rounds: int) -> tuple[tuple[str, Path], ...]:
+def _entries(
+    tmp_path: Path, rounds: int, profiles: tuple[str, ...] = ("v1", "v2", "v3", "v5"),
+) -> tuple[tuple[str, Path], ...]:
     entries = []
     for number in range(1, rounds + 1):
         for mode in ("baseline_before", "candidate", "baseline_after"):
             stem = f"round-{number}-{mode}"
-            record, review = _review(tmp_path, _payload(number, mode), stem)
+            record, review = _review(tmp_path, _payload(number, mode, profiles), stem)
             assert review["status"] == "verified", review
             middle = f"round_{number}:" if rounds > 1 else ""
-            entries.append((f"training_alignment:{middle}{mode}:v1,v2,v3,v5", record))
+            entries.append((f"training_alignment:{middle}{mode}:{','.join(profiles)}", record))
     return tuple(entries)
 
 
 @pytest.mark.parametrize("rounds", (1, 5))
-def test_verified_files_use_the_existing_three_child_or_five_group_summary(tmp_path: Path, rounds: int) -> None:
-    comparison = SummarizeTrainingBenchmarkFiles(_entries(tmp_path, rounds))
+@pytest.mark.parametrize("profiles", (("v1", "v2", "v3"), ("v1", "v2", "v3", "v5")))
+def test_verified_files_use_the_existing_three_child_or_five_group_summary(
+    tmp_path: Path, rounds: int, profiles: tuple[str, ...],
+) -> None:
+    entries = _entries(tmp_path, rounds, profiles)
+    comparison = SummarizeTrainingBenchmarkFiles(entries)
     assert comparison["status"] == "verified" and comparison["comparable"] is True
     assert comparison["reviewed_children"] == rounds * 3
     if rounds == 5:
         assert comparison["timing_acceptance"] is True
         assert comparison["initial_wins"] == 5
+        scope = "three" if len(profiles) == 3 else "four"
+        assert str(comparison["acceptance_scope"]).startswith(f"{scope}_profiles_")
     assert comparison["performance_acceptance"] is False and comparison["production_authority"] is False
+    if len(profiles) == 3:
+        renamed = tuple((name + ",v5", path) for name, path in entries)
+        assert SummarizeTrainingBenchmarkFiles(renamed)["status"] == "failed"
 
 
 @pytest.mark.parametrize("mutation", ("raw_report", "identity", "reviewed_digest", "unverified", "name", "duplicate"))

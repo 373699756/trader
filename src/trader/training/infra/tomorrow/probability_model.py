@@ -32,6 +32,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
 from trader.training.domain.model_publication import ModelPublicationIdentity
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.tcn_checkpoints import MAX_TCN_CHECKPOINTS
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment, TomorrowEpochAssessment
 from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationLock,
@@ -540,7 +541,7 @@ def _trained_at(value: object) -> datetime:
 
 
 def DecodeTomorrowCheckpoints(value: object) -> tuple[TomorrowEpochAssessment, ...]:
-    if not isinstance(value, list) or len(value) not in (0, 3):
+    if not isinstance(value, list) or len(value) > MAX_TCN_CHECKPOINTS:
         raise ValueError("tomorrow_epoch_assessment_invalid")
     required = {item.name for item in fields(TomorrowEpochAssessment)}
     checkpoints = []

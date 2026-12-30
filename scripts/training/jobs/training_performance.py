@@ -7,13 +7,15 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from statistics import median
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 from scripts.core.contracts import DiagnosticCommand, DiagnosticResult
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-from scripts.training.options import TrainingOptions
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES
+
+if TYPE_CHECKING:
+    from scripts.training.options import TrainingOptions
 
 SAMPLE_PREPARATION_CONTROLLED_CAUSE = "training_sample_probe_controlled_fit_failure"
 
@@ -556,12 +558,24 @@ def _summarize_single(results: Sequence[DiagnosticResult]) -> dict[str, object]:
     }
 
 
+def BenchmarkProfiles(value: object) -> tuple[str, ...]:
+    """Accept complete current or historical profile sets for evidence review only."""
+    from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+    from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
+
+    if isinstance(value, (list, tuple)) and tuple(value) in (DEFAULT_PROFILES, SCORING_PROFILE_IDS):
+        return tuple(value)
+    return ()
+
+
 def _summarize_repeated(results: Sequence[DiagnosticResult]) -> dict[str, object]:
     groups: dict[int, list[DiagnosticResult]] = {}
-    malformed = False
+    expected = BenchmarkProfiles(results[0].name.rsplit(":", 1)[-1].split(",")) if results else ()
+    malformed = not expected
     for result in results:
         parts = result.name.split(":")
-        if len(parts) != 4 or parts[0] != "training_alignment" or not parts[1].startswith("round_"):
+        if (len(parts) != 4 or parts[0] != "training_alignment" or not parts[1].startswith("round_")
+                or tuple(parts[-1].split(",")) != expected):
             malformed = True
             continue
         try:
@@ -575,13 +589,13 @@ def _summarize_repeated(results: Sequence[DiagnosticResult]) -> dict[str, object
         groups.setdefault(number, []).append(replace(result, name=":".join((parts[0], *parts[2:]))))
     comparisons = [_summarize_checkouts(groups[number]) for number in sorted(groups)]
     comparable = bool(comparisons) and not malformed and all(item["comparable"] is True for item in comparisons)
-    identities = [_repeated_identity(result) for result in results]
+    identities = [_repeated_identity(result, expected) for result in results]
     comparable = comparable and bool(identities) and identities[0] is not None and all(
         identity == identities[0] for identity in identities
     )
     policies: dict[str, list[str]] = {"baseline": [], "candidate": []}
     for result in results:
-        policy = _repeated_policy(result)
+        policy = _repeated_policy(result, expected)
         role = "candidate" if ":candidate:" in result.name else "baseline"
         if policy is None:
             comparable = False
@@ -609,24 +623,24 @@ def _summarize_repeated(results: Sequence[DiagnosticResult]) -> dict[str, object
         comparable and enough and wins >= 4 and initial is not None and initial <= 0.90
         and all(value is not None and value <= 1.05 for value in others)
     )
+    scope = {3: "three", 4: "four"}.get(len(expected), "invalid")
     return {
         "mode": "repeated_product_checkouts", "rounds": comparisons,
         "comparable": comparable, "required_rounds": 5, "observed_rounds": len(groups),
         "initial_wins": wins, "candidate_median_ratio_vs_best_baseline": medians,
         "timing_acceptance": accepted, "performance_acceptance": False,
-        "acceptance_scope": "four_profiles_three_training_workloads; uncontended_window_and_resource_peaks_require_review",
+        "acceptance_scope": f"{scope}_profiles_three_training_workloads; uncontended_window_and_resource_peaks_require_review",
         "production_authority": False, "concurrency_enablement_gate": False,
     }
 
 
-def _repeated_identity(result: DiagnosticResult) -> tuple[object, ...] | None:
+def _repeated_identity(result: DiagnosticResult, expected: tuple[str, ...]) -> tuple[object, ...] | None:
     summary = result.payload.get("summary") if result.payload is not None else None
     if not isinstance(summary, Mapping):
         return None
     initial = summary.get("initial")
     if not isinstance(initial, Mapping):
         return None
-    expected = ("v1", "v2", "v3", "v5")
     identities = TrainingModelEvidence(initial, expected)
     fingerprints = _fingerprint_values(initial.get("numeric_fingerprints"), expected)
     if identities is None or fingerprints is None:
@@ -640,7 +654,7 @@ def _repeated_identity(result: DiagnosticResult) -> tuple[object, ...] | None:
     return summary.get("training_configuration_sha256"), _model_inputs(identities), fingerprints
 
 
-def _repeated_policy(result: DiagnosticResult) -> str | None:
+def _repeated_policy(result: DiagnosticResult, expected: tuple[str, ...]) -> str | None:
     summary = result.payload.get("summary") if result.payload is not None else None
     if not isinstance(summary, Mapping):
         return None
@@ -656,7 +670,7 @@ def _repeated_policy(result: DiagnosticResult) -> str | None:
             "name", "execution", "cpu", "components", "fanout", "candidate_source_hash", "options",
         )}
         if key == "execution_candidate":
-            budgets = _run_budgets(candidate.get("runs"))
+            budgets = _run_budgets(candidate.get("runs"), expected)
             if budgets is None:
                 return None
             projected["runs"] = budgets
@@ -667,7 +681,7 @@ def _repeated_policy(result: DiagnosticResult) -> str | None:
         return None
 
 
-def _run_budgets(value: object) -> list[dict[str, object]] | None:
+def _run_budgets(value: object, expected: tuple[str, ...]) -> list[dict[str, object]] | None:
     if not isinstance(value, (tuple, list)) or not value:
         return None
     settings = []
@@ -675,9 +689,7 @@ def _run_budgets(value: object) -> list[dict[str, object]] | None:
         if not isinstance(run, Mapping):
             return None
         profiles = run.get("profiles")
-        if not isinstance(profiles, (tuple, list)) or tuple(profiles) not in (
-            ("v1", "v2", "v3", "v5"), ("v2", "v3", "v5"),
-        ):
+        if not isinstance(profiles, (tuple, list)) or tuple(profiles) not in (expected, expected[1:]):
             return None
         numbers = {field: run.get(field) for field in (
             "cpu_capacity", "native_threads", "batch_rows", "queue_batches",

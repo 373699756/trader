@@ -81,7 +81,7 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
     path = Path(config_path).expanduser().resolve()
     raw = _read_config_sections(
         path,
-        {"runtime_dir", "data_dir", "strategy_config", "long_watchlist"},
+        {"runtime_dir", "data_dir", "strategy_config", "long_watchlist", "default_server_profiles", "default_training_profiles"},
         {
             "delivery.json": {"server", "api"},
             "scheduler.json": {"pipeline"},
@@ -104,6 +104,8 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
         raw,
         {
             "runtime_dir",
+            "default_server_profiles",
+            "default_training_profiles",
             "data_dir",
             "strategy_config",
             "long_watchlist",
@@ -231,6 +233,8 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
             },
         ),
         config_path=path,
+        default_server_profiles=_text(raw, "default_server_profiles"),
+        default_training_profiles=_text(raw, "default_training_profiles"),
         disk_medium=ParseDiskMedium(raw["disk_medium"]),
         project_root=project_root,
         runtime_dir=runtime_dir,

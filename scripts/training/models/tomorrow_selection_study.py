@@ -37,6 +37,7 @@ from trader.download.infra.history_partition_repack import RequireHistoryRepackI
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_selection import ParseTrainingProfiles
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
 from trader.training.domain.evaluation.history_qualification import (
     AggregateHistoryQualification,
@@ -549,6 +550,11 @@ def Main() -> int:
     parser.add_argument("--batch", choices=_BATCHES, required=True)
     args = parser.parse_args()
     try:
+        if args.batch == "v5":
+            try:
+                ParseTrainingProfiles("v5")
+            except ValueError as exc:
+                raise StudyAlgorithmUnavailableError(str(exc)) from exc
         runtime = LoadRuntimeSettings(args.config)
         with ReadOnlyTrainingSource(runtime.data_paths.history), threadpool_limits(limits=1):
             result = _run(args.config, runtime, args.batch, time.monotonic() + 10_800)

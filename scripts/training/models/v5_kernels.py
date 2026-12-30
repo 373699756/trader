@@ -88,7 +88,7 @@ def ProbeTomorrowFitting(checkout: Path) -> dict[str, object]:
         raise ValueError("tomorrow_fit_worker_wrong_checkout")
     settings = LoadTomorrowFitSettings(checkout, "v5")
     parameters = settings.parameters
-    if not isinstance(parameters, TcnFittingParameters) or parameters.epochs != 18 or not 1 <= settings.fit_dates <= 128:
+    if not isinstance(parameters, TcnFittingParameters) or parameters.epochs != 12 or not 1 <= settings.fit_dates <= 128:
         raise ValueError("tomorrow_fit_probe_settings_invalid")
     windows = TomorrowWindows(settings)
     stocks = 12

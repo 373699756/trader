@@ -16,7 +16,8 @@ from scripts.training.resources.execution_selection import (
     FanoutCandidate,
     ParseExecutionComponents,
 )
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES, ParseTrainingProfiles
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,7 @@ class TrainingOptions:
     baseline_checkout: Path | None = None
     v5_sample_root: Path | None = None
     v5_candidate_config: Path | None = None
-    training_profiles: tuple[ScoringProfileId, ...] = SCORING_PROFILE_IDS
+    training_profiles: tuple[ScoringProfileId, ...] = DEFAULT_PROFILES
     training_signal_date: date | None = None
     product_checkout: Path | None = None
     published_history_read_only: bool = False
@@ -56,6 +57,14 @@ class TrainingOptions:
     fanout_candidate: FanoutCandidate = "baseline"
 
     def __post_init__(self) -> None:
+        if self.action_identity in {"training-alignment", "training-performance"}:
+            ParseTrainingProfiles(",".join(self.training_profiles))
+        if self.action_identity == "v5-training" and (not self.v5_kernel_probe or self.v5_window_comparison):
+            ParseTrainingProfiles("v5")
+        if self.action_identity == "v5-lite" and (
+            self.quality_only or self.largest_only or self.v5_sample_root is not None and not self.prepare_only
+        ):
+            ParseTrainingProfiles("v5")
         if not isinstance(self.execution_components, tuple) or any(
             not isinstance(component, str) for component in self.execution_components
         ):

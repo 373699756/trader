@@ -324,7 +324,7 @@ def test_composed_command_owns_worker_shutdown_and_reports_independent_failure(
         )
         outcomes = (
             SelectedTrainingOutcome("v1", future.result()),
-            SelectedTrainingOutcome("v5", None, "dependency_missing"),
+            SelectedTrainingOutcome("v2", None, "dependency_missing"),
         )
         for outcome in outcomes:
             request.on_outcome(outcome)
@@ -334,7 +334,7 @@ def test_composed_command_owns_worker_shutdown_and_reports_independent_failure(
             if v1_status == "engineering_ready"
             else "train·V1·结果汇总" in immediate and "| 失败 | 状态 failed；错误 publication_failed" in immediate
         )
-        assert "train·V5·结果汇总" in immediate and "| 失败 | 状态 failed；错误 dependency_missing" in immediate
+        assert "train·V2·结果汇总" in immediate and "| 失败 | 状态 failed；错误 dependency_missing" in immediate
         return SelectedTrainingRun(
             outcomes,
             1,
@@ -344,10 +344,10 @@ def test_composed_command_owns_worker_shutdown_and_reports_independent_failure(
     monkeypatch.setattr("trader.training.entrypoints.selected_training.TrainSelectedProfiles", train)
     monkeypatch.setattr("trader.training.entrypoints.commands.ConfigureTrainingResources", lambda *_args: None)
     runtime = LoadRuntimeSettings(BuildColdStartConfig(tmp_path))
-    assert ExecuteSelectedTraining(runtime, ("v1", "v5"), report_output=TrainingReportOutput(json_output=True)) == 1
+    assert ExecuteSelectedTraining(runtime, ("v1", "v2"), report_output=TrainingReportOutput(json_output=True)) == 1
     assert not executors[0].status().running
     reports = ReadJsonReports(capsys.readouterr().out)
-    assert [item["profile"] for item in reports[:2]] == ["v1", "v5"]
+    assert [item["profile"] for item in reports[:2]] == ["v1", "v2"]
     assert reports[-1]["worker_capacity"] == 2
     assert reports[-1]["history_scan_passes"] == 1
     assert reports[-1]["status"] == "failed"
@@ -418,7 +418,8 @@ def test_composed_cancellation_restores_signal_handler_and_stops_executor(tmp_pa
 
     monkeypatch.setattr("trader.training.entrypoints.selected_training.TrainSelectedProfiles", train)
     monkeypatch.setattr("trader.training.entrypoints.commands.ConfigureTrainingResources", lambda *_args: None)
-    assert ExecuteSelectedTraining(LoadRuntimeSettings(BuildColdStartConfig(tmp_path)), ("v1", "v5"), report_output=TrainingReportOutput(json_output=True)) == 130
+    runtime = LoadRuntimeSettings(BuildColdStartConfig(tmp_path))
+    assert ExecuteSelectedTraining(runtime, ("v1", "v2"), report_output=TrainingReportOutput(json_output=True)) == 130
     assert signal.getsignal(signal.SIGTERM) == previous
     assert not workers[0].status().running
     assert '"status": "cancelled"' in capsys.readouterr().out

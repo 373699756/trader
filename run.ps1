@@ -10,9 +10,9 @@ function Show-Usage {
 本地 A 股研究看板
 
 日常使用（不做离线研究）:
-  .\run.ps1                         同时启动全部档位 V1、V2、V3、V5
+  .\run.ps1                         默认启动 V1、V2、V3
   .\run.ps1 v2                      只启动 V2
-  .\run.ps1 v1,v2,v3                同时启动所列档位，Web按钮互斥切换
+  .\run.ps1 v1,v2,v3,v5             同时启动四档，可在网页上切换
   .\run.ps1 -h                      查看本帮助
 
 下载与训练:
@@ -20,14 +20,15 @@ function Show-Usage {
   .\run.ps1 sync history            更新历史，自动续传
   .\run.ps1 sync company            更新每股最新公司字段，自动续传
   .\run.ps1 sync company fill       手动补采年度公告
-  .\run.ps1 train                   使用本地历史训练全部档位
-  .\run.ps1 train v1,v5             使用本地历史训练指定档位
-  .\run.ps1 train tomorrow          训练 Tomorrow 全部档位
-  .\run.ps1 train d25               训练 D25 全部档位
+  .\run.ps1 train                   使用本地历史训练 V1、V2、V3
+  .\run.ps1 train v1,v2             使用本地历史训练 V1、V2
+  .\run.ps1 train v5                单独训练 V5
+  .\run.ps1 train tomorrow          训练 V1、V2、V3 的 Tomorrow 策略
+  .\run.ps1 train d25               训练 V1、V2、V3 的 D25 策略
   .\run.ps1 train v3 tomorrow       只训练 V3 的 Tomorrow 策略
-  .\run.ps1 train v5 d25            只训练 V5 的 D25 策略
+  .\run.ps1 train v2 d25            只训练 V2 的 D25 策略
 
-档位以逗号分隔，可自由组合；省略时选择全部。
+档位以逗号分隔。V5 需显式启动，训练请单独执行 train v5。
 未完成可重跑原命令续传，仍需处理具体失败原因。
 "@ | Write-Host
 }
@@ -68,6 +69,10 @@ if ($Mode -eq "sync") {
     $Profiles = $Selection.Split(",")
     if (@($Profiles | Select-Object -Unique).Count -ne $Profiles.Count) {
         [Console]::Error.WriteLine("档位不能重复。")
+        exit 2
+    }
+    if ($Mode -eq "train" -and $Profiles -ccontains "v5" -and $Profiles.Count -gt 1) {
+        [Console]::Error.WriteLine("V5 仅允许单独显式执行 train v5。")
         exit 2
     }
     $ForwardArgs = @($Selection)

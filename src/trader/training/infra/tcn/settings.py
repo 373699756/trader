@@ -4,6 +4,8 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
+from trader.training.domain.tcn_checkpoints import MAX_TCN_EPOCHS
+
 TcnComputeDtype = Literal["float32", "float64"]
 TCN_NETWORK_CONTRACT = "causal_tcn_blocks4_kernel3_dilations1_2_4_8_three_logits"
 
@@ -59,7 +61,7 @@ class TcnFittingParameters:
             or not 0 <= self.weight_decay <= 1
             or not 0 <= self.dropout < 1
             or not 1 <= self.batch_size <= 256
-            or not 1 <= self.epochs <= 100
+            or not 1 <= self.epochs <= MAX_TCN_EPOCHS
             or self.seed < 0
             or not 1 <= self.compute_threads <= 4
         ):

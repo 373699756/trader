@@ -13,7 +13,7 @@ from scripts.training.options import TrainingOptions
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES, ParseExecutionComponents
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
-from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
+from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES, ParseProfileSelection
 
 
 def BuildParser(
@@ -37,7 +37,7 @@ def BuildParser(
         baseline_checkout=None,
         v5_sample_root=None,
         v5_candidate_config=None,
-        training_profiles=SCORING_PROFILE_IDS,
+        training_profiles=SCORING_PROFILE_IDS if action_identity == "training-resources" else DEFAULT_PROFILES,
         training_signal_date=None,
         product_checkout=None,
         published_history_read_only=False,
@@ -64,10 +64,10 @@ def BuildParser(
     if action_identity in ("v5-training","training-alignment","training-performance","model-inputs",):
         parser.add_argument('--history-root', type=Path, default=None, help='published history input; active history requires explicit read-only mode')
     if action_identity in ("v5-training",):
-        parser.add_argument('--v5-probe-directory', type=Path, help='new external directory for isolated V5 training')
+        parser.add_argument('--v5-probe-directory', type=Path, help='V5 仅允许单独显式执行 train v5')
     if action_identity in ("v5-training",):
         parser.add_argument('--v5-kernel-probe', action='store_true', help='synthetic CPU kernel comparison; no history reads')
-        parser.add_argument('--v5-window-comparison', action='store_true', help='compare D25 V5 windows and inputs on a bounded industry')
+        parser.add_argument('--v5-window-comparison', action='store_true', help='V5 仅允许单独显式执行 train v5')
     if action_identity in ("v5-samples","training-samples","v5-lite","training-alignment","training-performance",):
         parser.add_argument('--training-probe-directory', type=Path, help='new external directory for all-profile training')
     if action_identity in ("v5-samples",):
@@ -75,7 +75,7 @@ def BuildParser(
     if action_identity in ("training-samples","training-performance",):
         parser.add_argument('--baseline-checkout', type=Path, help='isolated checkout for history-write, download-performance or database-baseline comparisons')
     if action_identity in ("v5-lite",):
-        parser.add_argument('--v5-sample-root', type=Path, help='sealed compact V5 cache for isolated lite comparison')
+        parser.add_argument('--v5-sample-root', type=Path, help='V5 sample preparation only, requires --prepare-samples --prepare-only')
     if action_identity in ("v5-lite",):
         parser.add_argument('--v5-candidate-config', type=Path, help='explicit training JSON candidate for v5-lite')
     if action_identity in ("v5-lite",):
@@ -91,7 +91,7 @@ def BuildParser(
     if action_identity in ("v5-lite",):
         parser.add_argument("--prepare-only", action="store_true")
     if action_identity in ("training-alignment","training-performance","training-resources",):
-        parser.add_argument('--training-profiles', type=ParseProfileSelection, default=SCORING_PROFILE_IDS, help='comma-separated profiles for training-alignment and training-performance')
+        parser.add_argument('--training-profiles', type=ParseProfileSelection, help='comma-separated profiles, training defaults to v1,v2,v3')
     if action_identity in ("training-alignment",):
         parser.add_argument("--product-checkout", type=Path, help="explicit frozen product checkout")
     if action_identity in ("training-alignment", "training-performance"):
@@ -161,13 +161,8 @@ def ParseOptions(args: argparse.Namespace) -> TrainingOptions:
         for checkout in (options.baseline_checkout, options.product_checkout):
             if checkout is not None:
                 RequireIndependentOutput(options.training_probe_directory, checkout)
-    if options.action_identity == "v5-training":
-        if options.v5_window_comparison and options.v5_kernel_probe:
-            raise ValueError("V5 window comparison requires real history")
-        if options.v5_kernel_probe and options.v5_probe_directory is not None:
-            raise ValueError("V5 kernel and real training probes are mutually exclusive")
-        if not options.v5_kernel_probe and options.v5_probe_directory is None:
-            raise ValueError("v5-training requires --v5-probe-directory")
+    if options.action_identity == "v5-training" and options.v5_kernel_probe and options.v5_probe_directory is not None:
+        raise ValueError("V5 kernel and real training probes are mutually exclusive")
     if options.action_identity in {"v5-samples", "v5-lite", "training-samples"} and options.training_probe_directory is None:
         raise ValueError(f"{options.action_identity} requires --training-probe-directory")
     if options.action_identity == "training-samples" and options.baseline_checkout is None:

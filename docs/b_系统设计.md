@@ -25,7 +25,9 @@
 
 荐股启动须先读完已发布的永久排除凭据。首次读取失败时标记资格资料暂不可用，后台按既有观察间隔重试受影响的档位，成功后才采用本轮报价总体。成功读到空集时正常继续。
 
-`train`只调用`bootstrap.ExecuteSelectedTraining`，读取已经发布的本地资料。缺资料时提示用户手动执行`./run.sh sync history`。`train`或`train <档位列表>`选择两个策略，`train tomorrow`和`train d25`选择对应策略的全部档位，`train v3 tomorrow`和`train v5 d25`按模型目录顺序先选档位，再选策略。Bash和PowerShell入口转发到同一个CLI，线程和磁盘资源继续由组合根准备。
+无参数启动 `./run.sh`、`run.ps1` 或 `trader-server` 时读取 `config/runtime.json` 的 `default_server_profiles`，出厂配置运行 V1、V2、V3。显式启动仍允许 V5，保留现有工件校验、缺失降级和只读历史。
+
+`train` 只调用 `bootstrap.ExecuteSelectedTraining`，读取本地已发布资料。缺资料时提示手动执行 `./run.sh sync history`。省略档位时读取同文件 `default_training_profiles`，出厂配置训练 V1、V2、V3 两个策略。`train tomorrow` 和 `train d25` 只训练所选策略的配置档位，也可用 `train v1,v3 d25` 限定档位。V5 仅允许显式执行 `train v5 [tomorrow|d25]`，默认训练配置含 V5 或混选 V5 时在准备训练资源前整批拒绝。Bash 和 PowerShell 转发到同一 CLI。
 
 Bash 启动器对直接指向虚拟环境 `bin/python3` 的入口检查解释器目录、本项目可编辑安装路径以及 Flask、Werkzeug 是否可定位。其它包装脚本仍通过 `--help` 验读。入口缺失、环境移位、依赖声明较新或显式指定 `FORCE_INSTALL_DEPS=1` 时重新安装。快速检查不保证所有依赖都能导入。实际命令启动后如有错误，保留其退出码，不自动重跑下载或训练。
 
@@ -39,9 +41,9 @@ Bash 启动器对直接指向虚拟环境 `bin/python3` 的入口检查解释器
 
 `trader-cli` 的 `validate-config` 经组合根检查运行、策略、下载、训练和研究配置。校验失败时返回退出码 2，标准输出包含 JSON 失败类别。`training-reminder-status` 读取已保存的训练到期与提醒状态。
 
-`research-baseline` 一次读取四档双策略的正式冻结及结算。默认使用配置数据根，`--evidence-dir` 可指定另一份已有数据根的绝对路径。`--dates` 接受升序、不重复的 1 至 366 个信号日，省略时先取八组冻结日期并集的最近 366 天，八组都缺榜的日期需显式列入。`--training-diagnostics` 可指定已有合训回执的绝对路径。该命令不下载、不拟合、不启动服务、不打开终端留出。
+`research-baseline` 默认读取四档双策略的正式冻结及结算。默认使用配置数据根，`--evidence-dir` 可指定另一份已有数据根的绝对路径。`--dates` 接受升序、不重复的 1 至 366 个信号日，省略时先取本次范围内冻结日期并集的最近 366 天，整组都缺榜的日期需显式列入。`--training-diagnostics` 可指定已有合训回执的绝对路径。传入回执时按其完整三档或四档确定双策略范围，逐节核对档位一致。该命令不下载、不拟合、不启动服务、不打开终端留出。
 
-报告在 `profiles[].six_seat_order` 分列本档、同策略四档和八组都有六席可比涨跌幅的日期，按冻结名次汇总各席表现。与 `common_settled_dates` 分开，后者可包含空榜或已结算但无价格的席位。历史原概率缺失数单列，详见[评分设计第 15.1 节](c_评分设计.md#151-建立八个模型头的收益基线)。
+报告在 `profiles[].six_seat_order` 分列本档、同策略全部参与档位和双策略全部参与组合都有六席可比涨跌幅的日期，按冻结名次汇总各席表现。与 `common_settled_dates` 分开，后者可包含空榜或已结算但无价格的席位。历史原概率缺失数单列，详见[评分设计第 15.1 节](c_评分设计.md#151-建立八个模型头的收益基线)。
 
 已结算席位缺少实际涨跌幅时，按档位和策略核对每组的有价数。组内已结席全部缺价时在 `gaps` 列出 `return_evidence_missing`，只缺部分时列出 `realized_returns_incomplete`，均按证据不足退出。待结席位另记 `settlements_pending`，正式空席不计缺价。
 
@@ -1001,7 +1003,7 @@ CodexC唯一后台对冻结版本在空闲或独立机器实测。A/B/C交付合
 | 专项 | 必须核验的边界 |
 | --- | --- |
 | 架构和业务 | 三业务依赖、CreateApp无副作用、只读HTTP/Web、评分与结构化veto分离、共享输入和四档双策略完整发布 |
-| V5启动和降级 | 核默认四档与`./run.sh train v5`、`./run.sh v5`单档及PowerShell同义入口；V5独立TCN从同一已发布历史读取有界窗口，不借V3模型或新增下载源。序列在裁剪最近20根预读前生成并计入共享缓存；Torch仅V5按需加载，V1/V2/V3不加载。V5缺依赖或工件关闭其新决策准入，保留只读Web及合法旧投影，整批发布继续遵守共同屏障 |
+| V5启动和降级 | 核默认三档、`./run.sh train v5` 单独执行及混选拒绝、`./run.sh v5` 显式启动及 PowerShell 同义入口；V5独立TCN从同一已发布历史读取有界窗口，不借V3模型或新增下载源。序列在裁剪最近20根预读前生成并计入共享缓存；Torch仅V5按需加载，V1/V2/V3不加载。V5缺依赖或工件关闭其新决策准入，保留只读Web及合法旧投影，整批发布继续遵守共同屏障 |
 | 乱序和恢复 | 来源乱序、超时、取消、迟到、慢客户端、SSE游标、15:00 first-wins及摘要恢复；旧正式记录不可改写 |
 | 安装包 | 仓库外安装wheel，核console scripts、资源、包内各平台维护模板及`pip check`，不能只凭仓库内可导入签安装通过 |
 | 桌面 | 使用当前稳定版Chrome、Edge或Firefox，实际渲染、交互、模型身份、同轮诊断、历史及Long一致且可读，不强制固定分辨率 |

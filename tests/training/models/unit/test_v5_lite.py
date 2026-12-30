@@ -18,15 +18,23 @@ from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 from trader.training.infra.sample_schema import SampleFormatId
 
 
-def test_lite_comparison_rejects_a_retired_epoch_count_before_loading_samples(tmp_path):
+def test_v5_sample_diagnostic_reads_current_training_defaults():
+    from scripts.training.models.v5_lite import TOOL_ROOT, _parameters
+
+    fit_dates, parameters = _parameters(TOOL_ROOT / "config/training.json")
+    assert (fit_dates, parameters.epochs) == (30, 12)
+
+
+@pytest.mark.parametrize("epochs", (10, 18, 30))
+def test_lite_comparison_rejects_a_retired_epoch_count_before_loading_samples(tmp_path, epochs):
     from scripts.training.models.v5_lite import TOOL_ROOT, _parameters
 
     config = json.loads((TOOL_ROOT / "config/training.json").read_text(encoding="utf-8"))
     profile, = (item for item in config["profiles"] if item["profile"] == "v5")
-    profile["tcn"]["epochs"] = 30
+    profile["tcn"]["epochs"] = epochs
     path = tmp_path / "training.json"
     AtomicWriteJson(path, config)
-    with pytest.raises(ValueError, match="10 epochs"):
+    with pytest.raises(ValueError, match="12 epochs"):
         _parameters(path)
 
 
@@ -52,17 +60,20 @@ def test_lite_diagnostic_requires_explicit_output_and_routes_sample_input(tmp_pa
                 str(tmp_path / "candidate.json"),
                 "--v5-sample-root",
                 str(tmp_path / "source"),
+                "--prepare-samples",
+                "--prepare-only",
             ]
         )
     )
     (command,) = BuildToolCommands(options)
     assert command.name == "v5_lite"
-    assert command.argv[-2:] == ("--sample-root", str(tmp_path / "source"))
+    assert command.argv[command.argv.index("--sample-root") + 1] == str(tmp_path / "source")
+    assert command.argv[-2:] == ("--prepare-samples", "--prepare-only")
     assert "--candidate-config" in command.argv
     with pytest.raises(ValueError, match="v5-candidate-config"):
         ParseBusinessOptions(ParseToolArguments([
             *SelectionArguments('v5-lite'), "--training-probe-directory", str(tmp_path / "new"),
-            "--v5-sample-root", str(tmp_path / "source"),
+            "--v5-sample-root", str(tmp_path / "source"), "--prepare-samples", "--prepare-only",
         ]))
 
 
@@ -155,29 +166,31 @@ def test_compute_only_or_interrupted_probe_cannot_claim_quality_passed(tmp_path,
     assert not tuple(work.glob("*.sqlite3"))
 
 
-def test_quality_only_uses_explicit_reference_and_never_runs_kernel_performance_probe(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("flags", (
+    (), ("--quality-only",), ("--largest-only",), ("--prepare-samples",),
+    ("--prepare-samples", "--prepare-only", "--quality-only"),
+))
+def test_v5_lite_rejects_real_fits_before_sample_preparation(tmp_path, flags):
+    work, samples, candidate = tmp_path / "work", tmp_path / "samples", tmp_path / "candidate.json"
+    with pytest.raises(ValueError, match="V5 仅允许单独显式执行 train v5"):
+        ParseBusinessOptions(ParseToolArguments([
+            *SelectionArguments("v5-lite"), "--training-probe-directory", str(work),
+            "--v5-sample-root", str(samples), "--v5-candidate-config", str(candidate), *flags,
+        ]))
+    assert not work.exists() and not samples.exists()
+
+
+@pytest.mark.parametrize("flags", ((), ("--quality-only",), ("--largest-only",), ("--prepare-samples",)))
+def test_v5_lite_worker_rejects_real_fitting(tmp_path, monkeypatch, flags):
     from scripts.training.models import v5_lite
 
-    reference = tmp_path / "reference.json"
-    candidate = tmp_path / "candidate.json"
-    parameters = TcnFittingParametersFixture()
-    selected = []
-    monkeypatch.setattr(v5_lite, "_parameters", lambda path, **_kwargs: (selected.append(path) or (61, parameters)))
-    monkeypatch.setattr(v5_lite, "ProbeLiteKernels", lambda: pytest.fail("quality mode ran a performance probe"))
-    monkeypatch.setattr(
-        "scripts.training.samples.v5_quality_samples.PrepareV5QualitySamples",
-        lambda *_args, **_kwargs: pytest.fail("quality mode rebuilt existing sample inputs"),
-    )
-    monkeypatch.setattr(v5_lite, "_quality", lambda *_args, **_kwargs: {"passed": True, "fixture": True})
+    work, samples, candidate = tmp_path / "work", tmp_path / "samples", tmp_path / "candidate.json"
     monkeypatch.setattr("sys.argv", [
-        "v5_lite", "--work-root", str(tmp_path / "work"), "--sample-root", str(tmp_path / "samples"),
-        "--candidate-config", str(candidate), "--reference-config", str(reference), "--quality-only",
+        "v5_lite", "--work-root", str(work), "--sample-root", str(samples), "--candidate-config", str(candidate), *flags,
     ])
-    assert v5_lite.Main() == 0
-    report = json.loads(capsys.readouterr().out)
-    assert selected == [reference, candidate]
-    assert report["summary"]["compute_probe_skipped"] is True
-    assert "compute" not in report["summary"]
+    with pytest.raises(ValueError, match="V5 仅允许单独显式执行 train v5"):
+        v5_lite.Main()
+    assert not work.exists() and not samples.exists()
 
 
 @pytest.mark.parametrize("name", ("complete.json", "samples.sqlite3"))
@@ -193,9 +206,7 @@ def test_quality_snapshot_rejects_source_links_before_copying(tmp_path, name):
     assert protected.read_bytes() == b"keep" and not tuple(work.iterdir())
 
 
-def test_quality_entry_preserves_root_link_until_snapshot_validation(tmp_path, monkeypatch, capsys):
-    from scripts.training.models import v5_lite
-
+def test_quality_entry_preserves_root_link_until_snapshot_validation(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     linked = tmp_path / "linked"
@@ -203,19 +214,12 @@ def test_quality_entry_preserves_root_link_until_snapshot_validation(tmp_path, m
     options = ParseBusinessOptions(ParseToolArguments([
         *SelectionArguments("v5-lite"), "--training-probe-directory", str(tmp_path / "work"),
         "--v5-candidate-config", str(tmp_path / "candidate.json"), "--v5-sample-root", str(linked),
-        "--quality-only",
+        "--prepare-samples", "--prepare-only",
     ]))
     (command,) = BuildToolCommands(options)
     assert command.argv[command.argv.index("--sample-root") + 1] == str(linked)
-    parameters = TcnFittingParametersFixture()
-    monkeypatch.setattr(v5_lite, "_parameters", lambda *_args, **_kwargs: (61, parameters))
-    monkeypatch.setattr("sys.argv", [
-        "v5_lite", "--work-root", str(tmp_path / "work"), "--sample-root", str(linked),
-        "--candidate-config", str(tmp_path / "candidate.json"), "--quality-only",
-    ])
-    assert v5_lite.Main() == 1
-    report = json.loads(capsys.readouterr().out)
-    assert "symbolic links" in report["summary"]["failure"]
+    with pytest.raises(ValueError, match="symbolic links"):
+        _prepare(linked, tmp_path / "work", time.monotonic() + 10, 61, sqlite_policy=SQLitePolicyFixture())
     assert linked.is_symlink() and not tuple((tmp_path / "work").glob("*.sqlite3"))
 
 

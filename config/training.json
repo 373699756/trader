@@ -113,7 +113,7 @@
         "weight_decay": 0.0001,
         "dropout": 0.1,
         "batch_size": 256,
-        "epochs": 18,
+        "epochs": 12,
         "seed": 0,
         "hidden_channels": 8,
         "compute_dtype": "float32",

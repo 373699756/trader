@@ -244,6 +244,8 @@ class ApiSettings:
 class RuntimeSettings:
     config_version: str
     config_path: Path
+    default_server_profiles: str
+    default_training_profiles: str
     project_root: Path
     runtime_dir: Path
     data_paths: DataPaths

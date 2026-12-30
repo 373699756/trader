@@ -42,6 +42,12 @@ _GAINS = (-5.0, -4.99999999, None, None, 0.0, 0.0, 2.0, 5.0, 6.0, 7.0)
 _COSTS = (0.002, 0.005, 0.01)
 
 
+def test_v5_study_rejected_before_history_loading(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("sys.argv", ["worker", "--config", "missing.json", "--batch", "v5"])
+    assert study.Main() == 1
+    assert json.loads(capsys.readouterr().out)["summary"]["reason"] == "V5 仅允许单独显式执行 train v5"
+
+
 def _volatility_calendar() -> tuple[date, ...]:
     first = date(2024, 11, 12)
     days = tuple(first + timedelta(days=i) for i in range(-870, 42 + 205))

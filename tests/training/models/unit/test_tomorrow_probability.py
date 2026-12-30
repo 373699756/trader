@@ -311,7 +311,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         ]
         batches = [event for event in events if event.fit_detail is not None]
         if head.profile == "v5":
-            assert [checkpoint.epoch for checkpoint in diagnostic.checkpoints] == [6, 12, 18]
+            assert [checkpoint.epoch for checkpoint in diagnostic.checkpoints] == [6, 12]
             for point in diagnostic.checkpoints:
                 assert point.mean_return is not None and -0.06 <= point.mean_return <= 0.061
                 assert point.seats == 120 and point.unsettled == 0
@@ -323,8 +323,8 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
             assert aligned.last_date == dates[-days - 1] and aligned.processed_rows == aligned.total_days * len(codes)
             for stage in ("model_fit", "final_model_refit"):
                 updates = [event.fit_detail for event in batches if event.stage == stage]
-                assert {detail.epoch for detail in updates} == set(range(1, 19))
-                assert all(detail.total_epochs == 18 and detail.training_rows == 30 * len(codes) for detail in updates)
+                assert {detail.epoch for detail in updates} == set(range(1, 13))
+                assert all(detail.total_epochs == 12 and detail.training_rows == 30 * len(codes) for detail in updates)
                 assert updates[0].completed_batches == 0
                 assert updates[-1].completed_batches == updates[-1].total_batches > 0
         else:

@@ -27,7 +27,7 @@ def test_five_rounds_plan_fifteen_fresh_children_with_candidate_flags_only_on_ca
     commands = BuildTrainingBenchmarkCommands(options, "/test/venv/bin/python3")
     assert len(commands) == 15
     assert [command.name for command in commands] == [
-        f"training_alignment:round_{number}:{mode}:v1,v2,v3,v5"
+        f"training_alignment:round_{number}:{mode}:v1,v2,v3"
         for number in range(1, 6)
         for mode in BENCHMARK_MODES
     ]

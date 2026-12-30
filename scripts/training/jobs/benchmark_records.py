@@ -10,6 +10,7 @@ from pathlib import Path
 
 from scripts.core.contracts import DiagnosticResult
 from scripts.training.jobs.training_performance import (
+    BenchmarkProfiles,
     IsComputationEvidenceValid,
     SummarizeTrainingBenchmark,
     TrainingModelEvidence,
@@ -18,8 +19,9 @@ from scripts.training.jobs.training_performance import (
 )
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.serialization.sealing import PublishImmutable
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
 
-_PROFILES = ("v1", "v2", "v3", "v5")
 _STRATEGIES = ("tomorrow", "d25")
 _MODES = ("baseline_before", "candidate", "baseline_after")
 _REPORT_LIMIT = 32 * 1024**2
@@ -42,6 +44,7 @@ class _ChildReview:
     details: dict[str, object]
     total_seconds: float
     mode: str
+    profiles: tuple[str, ...]
     numeric_failure: str | None = None
 
 
@@ -60,13 +63,13 @@ def ReviewTrainingBenchmarkChild(report: Path, *, identity_path: Path) -> dict[s
         if reviewed.numeric_failure is not None:
             if identity_file.exists():
                 persisted, _identity_file_hash = _read_document(identity_file)
-                _require_identity(persisted, reviewed.identity, compare_numeric=False)
+                _require_identity(persisted, reviewed.identity, reviewed.profiles, compare_numeric=False)
             raise ValueError(reviewed.numeric_failure)
         created = PublishImmutable(identity_file, _render(reviewed.identity))
         if created:
             SyncDirectory(identity_file.parent)
         persisted, _identity_file_hash = _read_document(identity_file)
-        _require_identity(persisted, reviewed.identity)
+        _require_identity(persisted, reviewed.identity, reviewed.profiles)
         return {
             "status": "verified",
             "verified": True,
@@ -119,7 +122,7 @@ def SummarizeTrainingBenchmarkFiles(entries: tuple[tuple[str, Path], ...]) -> di
             identities.add(identity_hash)
             parts = name.split(":")
             if (len(parts) not in (3, 4) or parts[0] != "training_alignment"
-                    or parts[-2] != reviewed.mode or tuple(parts[-1].split(",")) != _PROFILES):
+                    or parts[-2] != reviewed.mode or tuple(parts[-1].split(",")) != reviewed.profiles):
                 raise ValueError("training_benchmark_child_name_mismatch")
             if reviewed.numeric_failure is not None:
                 raise ValueError(reviewed.numeric_failure)
@@ -168,16 +171,20 @@ def _review_child(payload: dict[str, object]) -> _ChildReview:
     repeat = _mapping(summary.get("repeat"), "training_benchmark_repeat_missing")
     scenario = _mapping(summary.get("sample_reuse"), "training_benchmark_sample_reuse_missing")
     sample = _mapping(scenario.get("run"), "training_benchmark_sample_reuse_missing")
-    heads = _head_values(initial, _PROFILES, reused=False)
-    _head_values(repeat, _PROFILES, reused=True)
-    _head_values(sample, _PROFILES[1:], reused=False, d25_only=True)
+    execution = _mapping(initial.get("execution"), "training_benchmark_execution_missing")
+    profiles = BenchmarkProfiles(execution.get("profiles"))
+    if not profiles:
+        raise ValueError("training_benchmark_profiles_incomplete")
+    heads = _head_values(initial, profiles, reused=False)
+    _head_values(repeat, profiles, reused=True)
+    _head_values(sample, profiles[1:], reused=False, d25_only=True)
     history_reads = {
-        "initial": _scan(initial, _PROFILES, first=True),
-        "repeat": _scan(repeat, _PROFILES, first=False),
-        "sample_reuse": _scan(sample, _PROFILES[1:], first=False),
+        "initial": _scan(initial, profiles, first=True),
+        "repeat": _scan(repeat, profiles, first=False),
+        "sample_reuse": _scan(sample, profiles[1:], first=False),
     }
-    reuse_failures = TrainingReuseFailures(initial, repeat, _PROFILES)
-    sample_failures = TrainingSampleReuseFailures(initial, scenario, _PROFILES)
+    reuse_failures = TrainingReuseFailures(initial, repeat, profiles)
+    sample_failures = TrainingSampleReuseFailures(initial, scenario, profiles)
     if "repeat_reuse_failures" in summary and _failure_codes(summary["repeat_reuse_failures"]) != reuse_failures:
         raise ValueError("training_benchmark_evidence_invalid:reuse_reported_failures_mismatch")
     if "failures" in scenario and _failure_codes(scenario["failures"]) != sample_failures:
@@ -188,13 +195,13 @@ def _review_child(payload: dict[str, object]) -> _ChildReview:
     )
     if evidence_failures:
         raise ValueError("training_benchmark_evidence_invalid:" + ",".join(evidence_failures))
-    fingerprints = _fingerprints(initial, _PROFILES)
-    repeat_numeric = fingerprints != _fingerprints(repeat, _PROFILES)
-    sample_numeric = [head for head in fingerprints if head["profile"] in _PROFILES[1:] and head["strategy"] == "d25"] != _fingerprints(
-        sample, _PROFILES[1:], d25_only=True,
+    fingerprints = _fingerprints(initial, profiles)
+    repeat_numeric = fingerprints != _fingerprints(repeat, profiles)
+    sample_numeric = [head for head in fingerprints if head["profile"] in profiles[1:] and head["strategy"] == "d25"] != _fingerprints(
+        sample, profiles[1:], d25_only=True,
     )
-    before = _cache_signatures(scenario.get("source_cache_signatures_before"))
-    after = _cache_signatures(scenario.get("source_cache_signatures_after"))
+    before = _cache_signatures(scenario.get("source_cache_signatures_before"), profiles[1:])
+    after = _cache_signatures(scenario.get("source_cache_signatures_after"), profiles[1:])
     if before != after:
         raise ValueError("training_benchmark_sample_source_changed")
     if scenario.get("cache_transfer_method") == "hardlink":
@@ -204,7 +211,7 @@ def _review_child(payload: dict[str, object]) -> _ChildReview:
         if released is not True and not (sample_numeric and released is False):
             raise ValueError("training_benchmark_hardlink_cache_not_released")
     policies = {
-        key: _policy(summary.get(key), key) for key in
+        key: _policy(summary.get(key), key, profiles) for key in
         ("execution_candidate", "computation_candidate", "scheduling_candidate")
     }
     if mode.startswith("baseline_") and (
@@ -267,7 +274,7 @@ def _review_child(payload: dict[str, object]) -> _ChildReview:
         "preparation": preparation_details,
         "policies": policies,
         "total_seconds": total,
-    }, total, mode, numeric_failure=numeric_failure)
+    }, total, mode, profiles, numeric_failure=numeric_failure)
 
 
 def _failure_codes(value: object) -> tuple[str, ...]:
@@ -337,8 +344,8 @@ def _fingerprints(
             for (profile, strategy), digest in sorted(parsed.items())]
 
 
-def _cache_signatures(value: object) -> list[list[object]]:
-    if not isinstance(value, list) or len(value) != 3:
+def _cache_signatures(value: object, expected: tuple[str, ...]) -> list[list[object]]:
+    if not isinstance(value, list) or len(value) != len(expected):
         raise ValueError("training_benchmark_sample_source_signatures_missing")
     parsed: list[list[object]] = []
     seen: set[str] = set()
@@ -346,7 +353,7 @@ def _cache_signatures(value: object) -> list[list[object]]:
         if not isinstance(row, list) or len(row) != 5:
             raise ValueError("training_benchmark_sample_source_signature_invalid")
         profile = _text(row[0], "training_benchmark_sample_source_signature_invalid")
-        if profile not in _PROFILES[1:] or profile in seen or any(type(row[position]) is not int or row[position] <= 0 for position in (2, 3)):
+        if profile not in expected or profile in seen or any(type(row[position]) is not int or row[position] <= 0 for position in (2, 3)):
             raise ValueError("training_benchmark_sample_source_signature_invalid")
         seen.add(profile)
         parsed.append([profile, _hash(row[1]), row[2], row[3], _hash(row[4])])
@@ -386,7 +393,7 @@ def _resources(value: object) -> dict[str, object]:
     return {name: fields[name] for name in _RESOURCE_FIELDS if name in fields}
 
 
-def _policy(value: object, name: str) -> dict[str, object]:
+def _policy(value: object, name: str, expected: tuple[str, ...]) -> dict[str, object]:
     fields = _mapping(value, "training_benchmark_policy_missing:" + name)
     if name == "execution_candidate":
         if (fields.get("execution") not in ("baseline", "resources", "selected")
@@ -434,14 +441,14 @@ def _policy(value: object, name: str) -> dict[str, object]:
         runs = fields["runs"]
         if not isinstance(runs, list):
             raise ValueError("training_benchmark_policy_runs_invalid")
-        projected["runs"] = [_policy_run(run) for run in runs]
+        projected["runs"] = [_policy_run(run, expected) for run in runs]
     return projected
 
 
-def _policy_run(value: object) -> dict[str, object]:
+def _policy_run(value: object, expected: tuple[str, ...]) -> dict[str, object]:
     run = _mapping(value, "training_benchmark_policy_runs_invalid")
     profiles = run.get("profiles")
-    if not isinstance(profiles, list) or profiles not in (list(_PROFILES), list(_PROFILES[1:])):
+    if not isinstance(profiles, list) or tuple(profiles) not in (expected, expected[1:]):
         raise ValueError("training_benchmark_policy_runs_invalid")
     for key in ("cpu_capacity", "native_threads"):
         number = run.get(key)
@@ -453,7 +460,7 @@ def _policy_run(value: object) -> dict[str, object]:
     if "memory_capacity_bytes" not in run:
         raise ValueError("training_benchmark_policy_runs_invalid")
     threads = _mapping(run.get("profile_threads"), "training_benchmark_policy_runs_invalid")
-    for profile in _PROFILES[:3]:
+    for profile in DEFAULT_PROFILES:
         number = threads.get(profile)
         if type(number) is not int or number < 1:
             raise ValueError("training_benchmark_policy_runs_invalid")
@@ -462,7 +469,7 @@ def _policy_run(value: object) -> dict[str, object]:
         raise ValueError("training_benchmark_policy_runs_invalid")
     return {
         "profiles": profiles, "cpu_capacity": run["cpu_capacity"], "native_threads": run["native_threads"],
-        "profile_threads": {profile: threads[profile] for profile in _PROFILES[:3]}, "memory_capacity_bytes": memory,
+        "profile_threads": {profile: threads[profile] for profile in DEFAULT_PROFILES}, "memory_capacity_bytes": memory,
         "batch_rows": run["batch_rows"], "queue_batches": run["queue_batches"],
     }
 
@@ -541,7 +548,7 @@ def _digest(value: dict[str, object]) -> str:
 
 
 def _require_identity(
-    persisted: dict[str, object], current: dict[str, object], *, compare_numeric: bool = True,
+    persisted: dict[str, object], current: dict[str, object], profiles: tuple[str, ...], *, compare_numeric: bool = True,
 ) -> None:
     if set(persisted) != set(current):
         raise ValueError("training_benchmark_frozen_identity_invalid")
@@ -552,7 +559,7 @@ def _require_identity(
     if persisted["initial_history_rows_read"] != current["initial_history_rows_read"]:
         raise ValueError("training_benchmark_source_population_changed")
     if not compare_numeric and _fingerprints(
-        {"numeric_fingerprints": persisted["numeric_fingerprints"]}, _PROFILES
+        {"numeric_fingerprints": persisted["numeric_fingerprints"]}, profiles
     ) != persisted["numeric_fingerprints"]:
         raise ValueError("training_benchmark_frozen_identity_invalid")
     if compare_numeric and persisted["numeric_fingerprints"] != current["numeric_fingerprints"]:
@@ -605,7 +612,7 @@ def _numeric_difference_code(code: str) -> bool:
     parts = code.split(":")
     return (
         len(parts) == 3 and parts[0] == "training_benchmark_numeric_values_changed"
-        and parts[1] in _PROFILES and parts[2] in _STRATEGIES
+        and parts[1] in SCORING_PROFILE_IDS and parts[2] in _STRATEGIES
     )
 
 

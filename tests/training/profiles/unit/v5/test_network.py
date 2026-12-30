@@ -30,7 +30,7 @@ def test_tomorrow_fit_probe_isolates_overlapping_windows_and_restores_torch(monk
     assert torch.get_num_threads() == threads and torch.equal(torch.get_rng_state(), rng)
     summary = json.loads(capsys.readouterr().out)["summary"]
     assert summary["history_reads"] == 0 and not summary["production_authority"]
-    assert summary["epochs"] == 18 and summary["observed_rows_per_fit"] == 11 * settings.fit_dates
+    assert summary["epochs"] == 12 and summary["observed_rows_per_fit"] == 11 * settings.fit_dates
     assert summary["fitting_hash"] == settings.fitting_identity
     for field in ("model_sha256", "scores_sha256"):
         assert len(summary["model_fit"][field]) == len(summary["final_model_refit"][field]) == 64

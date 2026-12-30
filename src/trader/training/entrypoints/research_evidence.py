@@ -14,8 +14,12 @@ from pathlib import Path
 from trader.infra.http_contracts import HttpError, HttpTimeout
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ParseScoringProfile
-from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ParseScoringProfile
+from trader.recommendation.domain.scoring.profile_selection import (
+    DEFAULT_PROFILES,
+    ParseProfileSelection,
+    ParseTrainingProfiles,
+)
 from trader.training.application.research_commands import (
     BaselineCommand,
     CapabilityCommand,
@@ -86,10 +90,10 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             parser.add_argument("--evidence-dir", type=Path, help="absolute published data root")
             parser.add_argument("--features", nargs="+", help="ordered research factor names")
             if name != "research-factors":
-                parser.add_argument("--fit", action="store_true", help="explicitly fit isolated research candidates")
+                parser.add_argument("--fit", action="store_true", help="fit isolated candidates for V1, V2 and V3 only")
                 parser.add_argument("--folds", type=int, default=1)
             if name == "research-models":
-                parser.add_argument("--profiles", default="v1,v2,v3,v5")
+                parser.add_argument("--profiles", help="comma-separated profiles, V5 is available for audits only")
                 parser.add_argument("--algorithms", nargs="+")
                 parser.add_argument("--trials", nargs="+", help="up to three comparison keys listed in the study audit")
                 parser.add_argument("--confirm-days", type=int, default=0, help="reserve trailing development days for combinations")
@@ -220,8 +224,13 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         count = 60 if args.evaluation_days is None else args.evaluation_days
         if args.command == "research-factors":
             return DailyStudyCommand("factors", root.resolve(), dates, count, features)
+        profiles = DEFAULT_PROFILES if args.fit else SCORING_PROFILE_IDS
         if args.command == "research-heat":
-            return DailyStudyCommand("heat", root.resolve(), dates, count, features, fit=args.fit, folds=args.folds)
+            return DailyStudyCommand(
+                "heat", root.resolve(), dates, count, features, profiles, fit=args.fit, folds=args.folds,
+            )
+        if args.profiles is not None:
+            profiles = ParseTrainingProfiles(args.profiles) if args.fit else ParseProfileSelection(args.profiles)
         diagnostics = args.training_diagnostics
         if diagnostics is not None and not diagnostics.is_absolute():
             raise ValueError("diagnostics path must be absolute")
@@ -233,7 +242,7 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
             kronos = KronosRequest(*inputs)
         study = DailyStudyCommand(
             "models", root.resolve(), dates, count, features,
-            ParseProfileSelection(args.profiles), tuple(args.algorithms or ()), args.fit, args.window, args.folds, diagnostics,
+            profiles, tuple(args.algorithms or ()), args.fit, args.window, args.folds, diagnostics,
             args.confirm_days, tuple(args.trials or ()), kronos, require_regimes=args.require_regimes,
         )
         if kronos is not None:

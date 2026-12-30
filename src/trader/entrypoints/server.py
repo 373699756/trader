@@ -32,7 +32,7 @@ from trader.infra.shutdown import (
     ShutdownStep,
     ShutdownWatchdogStartError,
 )
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 
 _LOGGER = logging.getLogger(__name__)
@@ -84,15 +84,14 @@ def BuildParser() -> argparse.ArgumentParser:
         "profiles",
         nargs="?",
         type=ParseProfileSelection,
-        default=SCORING_PROFILE_IDS,
-        help="Comma-separated profiles to run together; defaults to all profiles.",
+        help="Comma-separated profiles to run together. Omit to use default_server_profiles.",
     )
     return parser
 
 
 def Main(argv: list[str] | None = None) -> int:
     args = BuildParser().parse_args(argv)
-    profiles = cast(tuple[ScoringProfileId, ...], args.profiles)
+    profiles = cast(tuple[ScoringProfileId, ...] | None, args.profiles)
     config_path = _absolute_config_path(args.config)
     settings = LoadRuntimeSettings(config_path)
     _validate_bind(settings)

@@ -87,9 +87,12 @@ def test_all_profile_probe_requires_external_isolated_history_and_new_output(tmp
     assert commands[0].name == "training_alignment"
     assert "scripts.training.jobs.training_alignment" in commands[0].argv
     with pytest.raises(ValueError, match="external_history_copy"):
-        _probe(Path(__file__).resolve().parents[4] / "data/history", tmp_path / "probe", sqlite_policy=SQLitePolicyFixture())
+        _probe(
+            Path(__file__).resolve().parents[4] / "data/history", tmp_path / "probe",
+            options.training_profiles, sqlite_policy=SQLitePolicyFixture(),
+        )
     with pytest.raises(ValueError, match="new_separate_output"):
-        _probe(tmp_path / "history", tmp_path, sqlite_policy=SQLitePolicyFixture())
+        _probe(tmp_path / "history", tmp_path, options.training_profiles, sqlite_policy=SQLitePolicyFixture())
 
 
 @pytest.mark.parametrize("failure", ("current_industry_not_published", "current_industry_publication_expired"))
@@ -147,11 +150,14 @@ def test_entry_selects_checkout_before_loading_its_sqlite_policy(
         return {"status": "passed"}
 
     def probe(history, work, profiles, *, runtime_config, sqlite_policy, require_reuse):
+        assert profiles == ("v1", "v2", "v3")
         assert require_reuse is (benchmark_mode not in {"baseline_before", "baseline_after"})
         return inputs(history, runtime_config, sqlite_policy=sqlite_policy)
 
     argv = ["probe", "--history-root", str(tmp_path / "history"), "--product-checkout", str(product)]
     argv += ["--inputs-only"] if inputs_only else ["--work-root", str(tmp_path / "output")]
+    if inputs_only:
+        argv += ["--profiles", "v5"]
     if explicit_config:
         argv += ["--runtime-config", str(config)]
     if benchmark_mode is not None:
@@ -164,6 +170,21 @@ def test_entry_selects_checkout_before_loading_its_sqlite_policy(
     monkeypatch.setattr(module, "_probe", probe)
     monkeypatch.setattr(module, "EmitReport", lambda report: None)
     assert module.Main() == 0
+
+
+def test_direct_worker_rejects_mixed_v5_before_config_or_training(tmp_path, monkeypatch, capsys):
+    from scripts.training.jobs import training_alignment as module
+
+    monkeypatch.setattr(sys, "argv", [
+        "probe", "--history-root", str(tmp_path / "history"), "--work-root", str(tmp_path / "output"),
+        "--profiles", "v1,v5",
+    ])
+    monkeypatch.setattr(module, "_select_product", lambda _checkout: Path(__file__).resolve().parents[4])
+    monkeypatch.setattr("trader.infra.settings.LoadRuntimeSettings", lambda _: pytest.fail("config read"))
+    monkeypatch.setattr(module, "_probe", lambda *_args, **_kwargs: pytest.fail("fitting started"))
+    assert module.Main() == 1
+    assert "V5 仅允许单独显式执行 train v5" in capsys.readouterr().out
+    assert not (tmp_path / "output").exists()
 
 
 @pytest.mark.parametrize("inputs_only", (False, True))

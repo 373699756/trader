@@ -1,4 +1,4 @@
-"""The opt-in V5 probe requires an explicit external output directory."""
+"""V5 diagnostics permit synthetic probes and reject real fitting."""
 
 from pathlib import Path
 
@@ -8,27 +8,27 @@ from scripts.core.catalog import SelectionArguments
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 
 
-def test_v5_probe_requires_explicit_external_directory(tmp_path: Path):
-    with pytest.raises(ValueError, match="v5-training requires"):
-        ParseBusinessOptions(ParseToolArguments([*SelectionArguments('v5-training')]))
-    options = ParseBusinessOptions(
-        ParseToolArguments([*SelectionArguments('v5-training'), "--v5-probe-directory", str(tmp_path / "probe")])
-    )
-    assert options.v5_probe_directory == tmp_path / "probe"
-    assert options.action_identity == "v5-training"
+@pytest.mark.parametrize("flags", ((), ("--v5-window-comparison",), ("--v5-window-comparison", "--v5-kernel-probe")))
+def test_v5_training_diagnostics_require_the_production_command(tmp_path: Path, flags):
+    args = [*SelectionArguments("v5-training"), *flags]
+    for extra in ([], ["--v5-probe-directory", str(tmp_path / "probe")]):
+        with pytest.raises(ValueError, match="V5 仅允许单独显式执行 train v5"):
+            ParseBusinessOptions(ParseToolArguments([*args, *extra]))
+    assert not (tmp_path / "probe").exists()
 
 
-def test_v5_window_comparison_uses_only_real_probe_with_new_directory(tmp_path: Path):
-    args = [*SelectionArguments("v5-training"), "--v5-window-comparison"]
-    with pytest.raises(ValueError, match="requires real history"):
-        ParseBusinessOptions(ParseToolArguments([*args, "--v5-kernel-probe"]))
-    with pytest.raises(ValueError, match="v5-training requires"):
-        ParseBusinessOptions(ParseToolArguments(args))
+@pytest.mark.parametrize("window", (False, True))
+def test_real_v5_training_is_disabled_before_history_or_output(tmp_path: Path, monkeypatch, capsys, window):
+    from scripts.training.models import v5_training
+
     output = tmp_path / "probe"
-    options = ParseBusinessOptions(ParseToolArguments([*args, "--v5-probe-directory", str(output)]))
-    command, = BuildToolCommands(options)
-    assert "--window-comparison" in command.argv and "--history-root" in command.argv
-    assert command.argv[command.argv.index("--work-root") + 1] == str(output)
+    worker = ["worker", "--history-root", str(tmp_path / "history"), "--work-root", str(output)]
+    if window:
+        worker.append("--window-comparison")
+    monkeypatch.setattr("sys.argv", worker)
+    with pytest.raises(SystemExit) as error:
+        v5_training.Main()
+    assert error.value.code == 2 and "V5 仅允许单独显式执行 train v5" in capsys.readouterr().err
     assert not output.exists()
 
 

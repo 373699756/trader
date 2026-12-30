@@ -25,6 +25,7 @@ from scripts.training.output_paths import RequireIndependentOutput
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_selection import ParseTrainingProfiles
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
 from trader.training.domain.evaluation.history_qualification import (
     AggregateHistoryQualification,
@@ -248,6 +249,10 @@ def Main() -> int:
     args = parser.parse_args()
     started = time.monotonic()
     try:
+        try:
+            ParseTrainingProfiles("v5")
+        except ValueError as exc:
+            raise _WindowRejected(str(exc)) from exc
         runtime = LoadRuntimeSettings(args.config)
         with ExitStack() as stack:
             stream = sys.stderr

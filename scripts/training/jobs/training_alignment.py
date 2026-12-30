@@ -60,7 +60,7 @@ class _MeasurementOptions(TypedDict, total=False):
 def _probe(
     history: Path,
     work: Path,
-    profiles: tuple[ScoringProfileId, ...] | None = None,
+    profiles: tuple[ScoringProfileId, ...],
     *,
     runtime_config: Path | None = None, sqlite_policy: SQLiteIoPolicy,
     require_reuse: bool = True,
@@ -82,7 +82,6 @@ def _probe(
     from trader.infra.settings import LoadRuntimeSettings
     from trader.infra.settings.data_paths import DataPaths
     from trader.recommendation.domain.market.history_alignment import HISTORY_ALIGNMENT_CONTRACT
-    from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
 
@@ -109,7 +108,6 @@ def _probe(
     training_identity = source.snapshot.training_input_hash
     work.mkdir(parents=True)
     started = time.monotonic()
-    profiles = SCORING_PROFILE_IDS if profiles is None else profiles
     configuration_hash = hashlib.sha256(
         b"".join(
             hashlib.sha256((runtime.project_root / "config" / name).read_bytes()).digest()
@@ -489,15 +487,23 @@ def Main() -> int:
         product = _select_product(args.product_checkout)
         if args.work_root is not None:
             RequireIndependentOutput(args.work_root, product)
-        from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
         from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 
+        # A measured checkout may predate the V5 restriction. Enforce it in the worker.
+        if args.profiles is None and not args.inputs_only:
+            from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
+
+            profiles = DEFAULT_PROFILES
+        else:
+            profiles = ParseProfileSelection(args.profiles) if args.profiles is not None else ()
+        if not args.inputs_only and "v5" in profiles:
+            EmitReport({"status": "failed", "summary": {"failure": "V5 仅允许单独显式执行 train v5"}})
+            return 1
         runtime_config = args.runtime_config or product / "config/runtime.json"
         from trader.bootstrap import BuildSQLitePolicy
         from trader.infra.settings import LoadRuntimeSettings
 
         sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(runtime_config))
-        profiles = ParseProfileSelection(args.profiles) if args.profiles is not None else SCORING_PROFILE_IDS
         if args.inputs_only:
             report = InspectHistoryInputs(args.history_root, runtime_config, sqlite_policy=sqlite_policy)
         elif args.work_root is not None:

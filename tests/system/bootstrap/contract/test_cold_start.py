@@ -82,7 +82,7 @@ def test_missing_profile_does_not_disable_a_complete_other_profile(tmp_path, mon
     assert seen == [("v3", 100)]
 
 
-def test_all_tomorrow_profiles_load_independently_with_equal_targets(tmp_path, monkeypatch):
+def test_default_tomorrow_profiles_load_independently_without_v5(tmp_path, monkeypatch):
     calls = []
 
     def load(model_root, profile, target, *, project_root):
@@ -92,8 +92,8 @@ def test_all_tomorrow_profiles_load_independently_with_equal_targets(tmp_path, m
     monkeypatch.setattr("trader.training.infra.tomorrow.probability_model.LoadTomorrowProbabilityModel", load)
     system = BuildProfiledSystem(BuildColdStartConfig(tmp_path))
     client = system.app.test_client()
-    assert sorted(calls) == [(profile, 500) for profile in SCORING_PROFILE_IDS]
-    for profile in SCORING_PROFILE_IDS:
+    assert sorted(calls) == [(profile, 500) for profile in ("v1", "v2", "v3")]
+    for profile in ("v1", "v2", "v3"):
         heads = client.get(f"/api/status?profile={profile}").get_json()["scoring_profile"]["heads"]
         assert heads["tomorrow"]["is_enable"]
         assert heads["tomorrow"]["model_hash"] == profile[-1] * 64

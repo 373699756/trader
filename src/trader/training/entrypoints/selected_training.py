@@ -18,7 +18,6 @@ from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import ManagedWorkerExecutor, WorkerFutureExecutor
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    SCORING_PROFILE_IDS,
     TOMORROW_PROBABILITY_SCORE_SCALE,
     RankingSource,
     ScoringProfileId,
@@ -427,7 +426,7 @@ def _failure_summary(
         causes = {cause.code for cause in diagnostic.causes}
         if "current_industry_publication_expired" in causes or "current_industry_not_published" in causes:
             detail = "已过期" if "current_industry_publication_expired" in causes else "尚未发布"
-            scope = "" if profiles == SCORING_PROFILE_IDS else f" {','.join(profiles)}"
+            scope = f" {','.join(profiles)}"
             command.report_notice(
                 "D25 未开始",
                 f"行业资料{detail}。请沿用原配置执行 ./run.sh sync history，确认行业资料已更新后执行 ./run.sh train{scope} d25",

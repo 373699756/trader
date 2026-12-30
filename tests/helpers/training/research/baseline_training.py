@@ -90,8 +90,9 @@ def _d25(profile: ScoringProfileId, target: PredictionTarget) -> dict[str, objec
     }
 
 
-def BaselineTrainingDocument(targets: PredictionTargets) -> dict[str, object]:
-    profiles = SCORING_PROFILE_IDS
+def BaselineTrainingDocument(
+    targets: PredictionTargets, profiles: tuple[ScoringProfileId, ...] = SCORING_PROFILE_IDS,
+) -> dict[str, object]:
     reports = [_d25(profile, targets.for_profile(profile, Strategy.D25)) for profile in profiles]
     clean = {"completed": True, "timed_out": False, "cancelled_count": 0}
     reports.append({

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
+from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
 from trader.training.infra.sample_index import TrainingSampleMatrix
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tcn.transforms import FitTcnFeatureTransforms
@@ -46,8 +47,7 @@ def FitMulticlassTcn(
 
     from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
 
-    if parameters.epochs != 18:
-        raise ValueError("multiclass_v5_requires_18_epochs")
+    snapshot_epochs = TcnCheckpointEpochs(parameters.epochs)[:-1]
     if consume_features:
         features = training.features
         whole_mapping = isinstance(features.base, mmap.mmap) and features.nbytes == len(features.base)
@@ -96,7 +96,7 @@ def FitMulticlassTcn(
             optimizer.step()
             if report is not None:
                 report(epoch, number, batches)
-        if epoch in (6, 12):
+        if epoch in snapshot_epochs:
             # Never reseed, reinitialize or switch the training network to eval mode.
             snapshot = deepcopy(network)
             snapshot.eval()

@@ -35,7 +35,7 @@ def test_benchmark_plans_direct_children_with_distinct_external_outputs(tmp_path
             "--training-probe-directory",
             str(tmp_path / "work"),
             "--training-profiles",
-            "v1,v5",
+            "v1,v3",
         ]
     )
     options = ParseBusinessOptions(args)
@@ -43,10 +43,10 @@ def test_benchmark_plans_direct_children_with_distinct_external_outputs(tmp_path
     assert len(commands) == 5
     assert [command.name for command in commands] == [
         "training_alignment:serial_before:v1",
-        "training_alignment:serial_before:v5",
-        "training_alignment:parallel:v1,v5",
+        "training_alignment:serial_before:v3",
+        "training_alignment:parallel:v1,v3",
         "training_alignment:serial_after:v1",
-        "training_alignment:serial_after:v5",
+        "training_alignment:serial_after:v3",
     ]
     assert all("scripts.training.jobs.training_alignment" in command.argv for command in commands)
     assert len({command.argv[command.argv.index("--work-root") + 1] for command in commands}) == 5
@@ -147,15 +147,15 @@ def test_checkout_comparison_uses_same_harness_config_and_distinct_outputs(tmp_p
                 "--training-probe-directory",
                 str(tmp_path / "work"),
                 "--training-profiles",
-                "v1,v5",
+                "v1,v3",
             ]
         )
     )
     commands = BuildToolCommands(replace(options, baseline_checkout=baseline))
     assert [command.name for command in commands] == [
-        "training_alignment:baseline_before:v1,v5",
-        "training_alignment:candidate:v1,v5",
-        "training_alignment:baseline_after:v1,v5",
+        "training_alignment:baseline_before:v1,v3",
+        "training_alignment:candidate:v1,v3",
+        "training_alignment:baseline_after:v1,v3",
     ]
     selected = [command.argv[command.argv.index("--product-checkout") + 1] for command in commands]
     assert selected[0] == selected[-1] == str(baseline)

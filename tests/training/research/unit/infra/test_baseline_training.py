@@ -129,6 +129,28 @@ def test_reject_incomplete_or_mixed_training_evidence(tmp_path, targets, locatio
         ReadBaselineTraining(path, targets)
 
 
+@pytest.mark.parametrize("profiles", (("v1", "v2"), ("v1", "v2", "v5"), ("v1", "v3", "v3")))
+def test_joint_training_requires_a_complete_profile_set(tmp_path, targets, profiles):
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(BaselineTrainingDocument(targets, profiles)), encoding="utf-8")
+    with pytest.raises(ValueError, match="baseline_training_profiles_invalid"):
+        ReadBaselineTraining(path, targets)
+
+
+@pytest.mark.parametrize("section", ("profiles", "results", "progress_shutdown", "tomorrow_probability", "d25"))
+def test_joint_training_rejects_a_profile_missing_from_one_section(tmp_path, targets, section):
+    document = BaselineTrainingDocument(targets)
+    reports = document["reports"]
+    if section == "d25":
+        reports.pop(-2)
+    else:
+        reports[-1][section].pop()
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="baseline_training_profiles_invalid"):
+        ReadBaselineTraining(path, targets)
+
+
 def test_file_must_be_one_existing_diagnostics_document(tmp_path, targets):
     path = tmp_path / "report.json"
     with pytest.raises(OSError):

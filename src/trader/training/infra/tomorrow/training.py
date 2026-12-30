@@ -781,9 +781,9 @@ def _calibrate(
 
 def _checkpoint_diagnostics(
     samples: _Samples, fitted: _FittedHead, calibration: tuple[int, int], start: int, end: int,
-    final_probabilities: _FloatArray, check: Callable[[], None],
+    final_probabilities: _FloatArray, check: Callable[[], None], *, epochs: int,
 ) -> tuple[TomorrowEpochAssessment, ...]:
-    """Score fixed six-epoch checkpoints without selecting weights on assessment data."""
+    """Score intermediate and final checkpoints without selecting weights on assessment data."""
     calibration_rows, calibration_labels = _observed_rows(samples, samples.rows(*calibration))
     assessment = samples.rows(start, end)
     labels = samples.labels[assessment]
@@ -799,7 +799,7 @@ def _checkpoint_diagnostics(
         check()
         evidence = FitOutcomeCalibration(score(calibration_rows), calibration_labels, check)
         record(epoch, CalibratedOutcomes(score(samples.features[assessment]), evidence))
-    record(18, final_probabilities)
+    record(epochs, final_probabilities)
     return tuple(checkpoints)
 
 
@@ -829,9 +829,12 @@ def _train(
     training_rate = float(np.mean(fitting_labels[np.isfinite(fitting_labels)] == 2))
     probabilities = CalibratedOutcomes(fitted.scores(samples.features[assessment]), diagnostic_calibration)
     downside_brier, neutral_brier, brier, log_loss = ClassMetrics(probabilities[assessed], assessment_labels)
+    parameters = request.settings.parameters
     checkpoints = (
-        _checkpoint_diagnostics(samples, fitted, diagnosis.calibration, assessment_begin, end, probabilities, check)
-        if request.profile == "v5" else ()
+        _checkpoint_diagnostics(
+            samples, fitted, diagnosis.calibration, assessment_begin, end, probabilities, check, epochs=parameters.epochs,
+        )
+        if isinstance(parameters, TcnFittingParameters) else ()
     )
     # Daily price samples lack the local evidence and risk inputs needed for V1 seats.
     hits, seats, unsettled = (

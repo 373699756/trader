@@ -408,7 +408,7 @@ def test_d25_models_fit_publish_recover_and_score_three_classes(
     parameters = {
         "v2": LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, None, 63, 16, 7),
         "v3": LightGBMFittingParameters(None, 0.1, 3, 7, 2, 8, 3, 63, 16, 7),
-        "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10, epochs=18),
+        "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10),
     }[profile_id]
     request = D25EventFitRequest(profile_id, contract, split, parameters, 1, BindDiagnosticRun(profile_id, _BINDING))
     if profile_id == "v5":
@@ -461,8 +461,10 @@ def test_d25_models_fit_publish_recover_and_score_three_classes(
         assert isinstance(model.industry_models[0][1], D25TreeModel)
         assert model.fitting_dates == (*split.fitting_dates, *split.early_stopping_dates)
     if profile_id == "v5":
-        assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 19))
-        assert tuple(c.epoch for c in model.assessment.checkpoints) == (6, 12, 18)
+        assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 13))
+        assert tuple(c.epoch for c in model.assessment.checkpoints) == (6, 12)
+        with pytest.raises(ValueError, match="d25_checkpoint_assessment_invalid"):
+            replace(model.assessment, checkpoints=model.assessment.checkpoints[1:])
         assert all(c.seats == len(split.validation_dates) * 4 for c in model.assessment.checkpoints)
         assert model.assessment.checkpoints[-1].brier == model.assessment.brier
         assert model.assessment.checkpoints[-1].log_loss == model.assessment.log_loss

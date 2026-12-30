@@ -30,7 +30,9 @@ chmod +x run.sh
 .\run.ps1
 ~~~
 
-Windows CMD执行run.bat。脚本按需创建.venv并安装项目，默认同进程启动V1、V2、V3、V5，Web默认显示V2。
+Windows CMD执行run.bat。脚本按需创建.venv并安装项目，默认同进程启动V1、V2、V3，Web默认显示V2。 V5 只在显式指定时启动，例如 `./run.sh v5`。
+
+在 `config/runtime.json` 用 `default_server_profiles` 和 `default_training_profiles` 分别设置默认启动、训练档位，按逗号分隔。命令行显式指定时优先。默认训练档位限 `v1`、`v2`、`v3`。
 启动可以显示缺数据状态，不会自动训练；坏模型与缺模型分别报错，不能伪造预测。
 
 ### 2.2 日常命令
@@ -41,16 +43,16 @@ Windows CMD执行run.bat。脚本按需创建.venv并安装项目，默认同进
 | 依次更新参考、完整历史和公司资料 | ./run.sh sync |
 | 只维护完整历史，不自动训练 | ./run.sh sync history |
 | 只更新公司资料 | ./run.sh sync company |
-| 训练四档各自的 Tomorrow 和 D25 | ./run.sh train |
-| 训练 V1、V5 各自的 Tomorrow 和 D25 | ./run.sh train v1,v5 |
-| 训练 Tomorrow 的四个档位 | ./run.sh train tomorrow |
-| 训练 D25 的四个档位 | ./run.sh train d25 |
+| 训练 V1、V2、V3 各自的 Tomorrow 和 D25 | ./run.sh train |
+| 训练 V1、V3 各自的 Tomorrow 和 D25 | ./run.sh train v1,v3 |
+| 训练 Tomorrow 的三个档位 | ./run.sh train tomorrow |
+| 训练 D25 的三个档位 | ./run.sh train d25 |
 | 只训练 V3 的 Tomorrow 策略 | ./run.sh train v3 tomorrow |
-| 只训练 V5 的 D25 策略 | ./run.sh train v5 d25 |
+| 只训练 V2 的 D25 策略 | ./run.sh train v2 d25 |
 | 只启动V3 | ./run.sh v3 |
 | 同进程启动任意组合 | ./run.sh v1,v2,v3 |
 
-档位直接用逗号分隔，无需--profile；不再使用both。Web只显示已启动档位的按钮，一次查看一个档位；切换视图不会停止其它档位。
+单独执行 `./run.sh train v5` 可训练 V5，默认 12 轮、30 个拟合交易日，可追加 `tomorrow` 或 `d25`。V5 不参加混合训练。Web 只显示已启动档位的按钮，切换视图不会停止其它档位。
 
 Shell与PowerShell使用相同的精简命令和参数范围，Windows可将上表的`./run.sh`替换为`.\run.ps1`。训练JSON／诊断参数仍由独立`trader-cli`提供，不经启动脚本转发。
 
@@ -59,7 +61,7 @@ Shell与PowerShell使用相同的精简命令和参数范围，Windows可将上�
 首次使用建议：
 
 1. 运行`./run.sh sync`，准备参考后依次更新完整历史和公司资料。也可指定单项，待补时按原因补缺或续传。
-2. 运行 `train`，用本地已发布历史分别训练四档，也可指定 `train v2,v3`。D25 使用本轮固定的最新有效行业映射。D25 每档以一份达标模型工件保存权重、校准和验证证据。启用当前代码前需重新训练，原双模型工件无法复用。训练会检查工件复用与日期准入，资料不足时提示手动维护。真实质量和收益独立验收，旧 Shadow 记录保持原身份。V5 需要可选 CPU 依赖，使用 10 轮方案。
+2. 运行 `train`，用本地已发布历史按配置训练三档，也可指定 `train v2,v3`。D25 使用本轮固定的最新有效行业映射。D25 每档以一份达标模型工件保存权重、校准和验证证据。启用当前代码前需重新训练，原双模型工件无法复用。训练会检查工件复用与日期准入，资料不足时提示手动维护。真实质量和收益独立验收，旧 Shadow 记录保持原身份。V5 需要可选 CPU 依赖，使用 10 轮方案。
 3. 正常启动或重启服务，加载所选档位模型。
 4. 查看页面输入准备和诊断，确认是否真正达到评分条件。
 
@@ -77,7 +79,7 @@ train只使用本地已发布资料，不下载资料，也不是普通启动的
 .venv/bin/trader-cli --config "$PWD/config/runtime.json" research-baseline
 ```
 
-默认汇总最近最多 366 个冻结日期。可用 `--dates 2026-08-17 2026-08-18` 固定信号日，用 `--training-diagnostics /绝对路径/train-diagnostic.json` 核对已有的四档合训回执。缺回执或结算不齐时仍输出可核实的汇总及缺口，退出码为 1。详见[基线口径](docs/c_评分设计.md#151-建立八个模型头的收益基线)。
+默认汇总最近最多 366 个冻结日期。可用 `--dates 2026-08-17 2026-08-18` 固定信号日，用 `--training-diagnostics /绝对路径/train-diagnostic.json` 核对三档合训回执或已有四档合训回执。缺回执或结算不齐时仍输出可核实的汇总及缺口，退出码为 1。详见[基线口径](docs/c_评分设计.md#151-建立八个模型头的收益基线)。
 
 研究命令默认只读已发布的本地资料。以下示例不会启动模型训练。
 

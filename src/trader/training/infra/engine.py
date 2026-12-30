@@ -67,6 +67,7 @@ from trader.training.domain.profile_training import (
     ProfileTrainingPlan,
     ProfileTrainingSource,
 )
+from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
 from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
 from trader.training.infra.d25.probability_model import (
@@ -373,8 +374,11 @@ class _ProfileTrainingAdapter:
         event_matrix_bytes = event_rows * (width + 1) * 8
         score_bytes = sum(item.calibration + item.validation for item in counts) * 64
         if isinstance(request.settings.fitting, TcnFittingParameters):
-            # Retain three score triplets, row identity and daily ranking evidence at 6/12/18.
-            score_bytes = sum(item.calibration * 128 + item.validation * 512 for item in counts)
+            # Retain one float64 logits triplet per checkpoint, plus row identity and daily ranking evidence.
+            logits_bytes = len(TcnCheckpointEpochs(request.settings.fitting.epochs)) * 3 * 8
+            score_bytes = sum(
+                item.calibration * (56 + logits_bytes) + item.validation * (440 + logits_bytes) for item in counts
+            )
             batch_arrays = request.settings.fitting.batch_size * (width + 1) * 24
             estimate = 512 * 1024**2 + event_matrix_bytes + batch_arrays + score_bytes
         else:

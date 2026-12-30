@@ -165,8 +165,8 @@ def test_model_audit_does_not_compare_partial_calendar_coverage(source, capsys):
 def test_window_study_stops_all_registered_trials_before_fit_when_market_states_are_missing(source, capsys):
     argv = [
         *_ARGUMENTS, "research-models", "--fit", "--evaluation-days", "365", "--folds", "6",
-        "--confirm-days", "180", "--require-regimes", "--profiles", "v2,v5",
-        "--trials", "lightgbm_recent", "window_750", "window_120",
+        "--confirm-days", "180", "--require-regimes", "--profiles", "v2,v3",
+        "--trials", "lightgbm_recent", "window_750", "window_500",
     ]
     source.industry_receipt = StudyIndustryReceipt("c" * 64, "a" * 64, None, 8, 0, None)
     assert Main(argv) == 1
@@ -207,11 +207,11 @@ def test_natural_distribution_allows_fitting_and_preserves_the_evidence_gap(sour
     monkeypatch.setattr(StudyFitRunner, "run", run)
     assert Main([
         *_ARGUMENTS, "research-models", "--fit", "--evaluation-days", "365", "--folds", "6",
-        "--confirm-days", "180", "--profiles", "v2,v5", "--trials", "lightgbm_recent", "window_750", "window_120",
+        "--confirm-days", "180",
     ]) == 1
     result = json.loads(capsys.readouterr().out)
     assert source.read == [(_CALENDAR[-570:-390], 120)]
-    assert fits == [("v2", 1000, 6)] * 2 + [("v5", 61, 6)] * 2
+    assert fits == [("v1", 750, 6)] * 2 + [("v2", 1000, 6)] * 2 + [("v3", 750, 6)] * 2
     assert result["development_regimes"] == {
         "declining": 36, "neutral": 90, "rising": 54, "minimum_days_each": 40,
         "sufficient": False, "signal_only_no_labels": False,
@@ -270,6 +270,7 @@ def test_high_level_output_is_external_idempotent_and_cannot_overlap_inputs(sour
     ["--evaluation-days", "0"], ["--profiles", "v1", "--window", "120"],
     ["--profiles", "v1", "--algorithms", "rankglu"], ["--features", "no_such_factor"],
     ["--folds", "13"], ["--confirm-days", "20"], ["--fit", "--confirm-days", "58"],
+    ["--fit", "--profiles", "v5"], ["--fit", "--profiles", "v2,v5"],
     ["--trials", "bogus"], ["--trials", "rolling", "rolling"],
     ["--trials", "equal", "rolling", "no_risk", "probability"],
 ])
@@ -281,7 +282,7 @@ def test_reject_invalid_registration_before_reading_any_label(options, source, c
 
 def test_memory_and_cancellation_block_input_scan(source, tmp_path):
     plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
-    command = DailyStudyCommand("heat", tmp_path, fit=True)
+    command = DailyStudyCommand("heat", tmp_path, profiles=("v1", "v2", "v3"), fit=True)
     runner = StudyFitRunner(source, TrainingMemoryBudget(1), monotonic=lambda: 0, cpu_time=lambda: 0)
     def execute(cancel):
         return ExecuteDailyStudy(
@@ -336,12 +337,14 @@ def test_rolling_weights_use_only_mature_fitting_spreads_and_stay_inside_bounds(
 
 def test_model_trial_budget_and_frozen_window_controls(source, tmp_path):
     plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
-    command = DailyStudyCommand("models", tmp_path, fit=True)
+    command = DailyStudyCommand("models", tmp_path, profiles=("v1", "v2", "v3"), fit=True)
     runner = StudyFitRunner(source, TrainingMemoryBudget(1), monotonic=lambda: 0, cpu_time=lambda: 0)
     families = daily_study._families(command, plan, runner)
-    assert len(families) == 8
+    assert len(families) == 6
     assert all(family[0].change == "control" and len(family) <= 4 for family in families)
-    assert tuple(item.window for item in families[-1]) == (61, 120, 250)
+    assert tuple(family[0].window for family in families) == (750, 750, 1000, 1000, 750, 750)
+    with pytest.raises(ValueError, match="study_registration_invalid"):
+        daily_study._families(replace(command, profiles=("v3", "v5")), plan, runner)
     candidate = replace(command, profiles=("v1",), trials=("logistic_interactions", "rolling", "heat_structure"))
     for control, interactions, structure, rolling in daily_study._families(candidate, plan, runner):
         assert len(interactions.factors) == 10 and structure.group == "E"
@@ -407,7 +410,7 @@ def test_inconsistent_or_future_points_cannot_supply_an_anchor_or_determinate_la
 
 
 @pytest.mark.parametrize("pending", (False, True))
-def test_explicit_48_arm_comparison_reranks_against_matching_controls(source, monkeypatch, capsys, pending):
+def test_heat_comparison_reranks_trainable_profiles_against_matching_controls(source, monkeypatch, capsys, pending):
     source.pending_date = _LAST if pending else None
     executed = []
     def synthetic_run(self, candidate, splits, required, check):
@@ -431,7 +434,8 @@ def test_explicit_48_arm_comparison_reranks_against_matching_controls(source, mo
     monkeypatch.setattr(StudyFitRunner, "run", synthetic_run)
     assert Main([*_ARGUMENTS, "research-heat", "--evaluation-days", "2", "--folds", "2", "--fit"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert len(executed) == len(set(executed)) == len(report["results"]) == 48
+    assert len(executed) == len(set(executed)) == len(report["results"]) == 36
+    assert {row["profile"] for row in report["results"]} == {"v1", "v2", "v3"}
     control, _, expanded = report["results"][:3]
     assert control["heat_group"] == "B" and control["inference"] is None
     assert expanded["heat_group"] == "C" and expanded["metrics"]["entrants"]["hits"] == (1 if pending else 2)

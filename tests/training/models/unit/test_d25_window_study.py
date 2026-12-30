@@ -218,6 +218,10 @@ def test_window_progress_cannot_replace_other_outputs_and_failure_is_visible(
         ParseArguments([*action, "--report", str(path), "--", *options])
     capsys.readouterr()
     monkeypatch.setattr(sys, "argv", ["worker", *args.native_arguments])
+    assert study.Main() == 1
+    assert json.loads(capsys.readouterr().out)["summary"]["reason"] == "V5 仅允许单独显式执行 train v5"
+    assert not path.exists()
+    monkeypatch.setattr(study, "ParseTrainingProfiles", Mock(return_value=("v5",)))
     runtime = Mock(project_root=tmp_path / "product")
     runtime.data_paths.root = tmp_path / "data"
     runtime.data_paths.history = runtime.data_paths.root / "history"

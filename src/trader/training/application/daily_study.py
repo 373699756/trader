@@ -10,6 +10,7 @@ from typing import Protocol
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
 from trader.training.application.factor_study import ExecuteFactorStudy, FactorStudyReport
 from trader.training.application.research_commands import DailyStudyCommand, KronosEvidence
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
@@ -122,10 +123,11 @@ class DailyStudyReport:
 def _families(
     command: DailyStudyCommand, plan: ResearchExecutionPlan, runner: StudyRunnerPort,
 ) -> tuple[tuple[StudyCandidate, ...], ...]:
+    allowed_profiles = DEFAULT_PROFILES if command.fit else SCORING_PROFILE_IDS
     if (
         command.kind not in {"heat", "qualification", "models", "factors"}
         or len(set(command.features)) != len(command.features) or not set(command.features) <= set(STUDY_FACTOR_NAMES)
-        or not command.profiles or not set(command.profiles) <= set(SCORING_PROFILE_IDS)
+        or not command.profiles or not set(command.profiles) <= set(allowed_profiles)
         or len(set(command.profiles)) != len(command.profiles)
         or len(set(command.algorithms)) != len(command.algorithms) or not 1 <= command.folds <= 12
         or command.kind != "models" and (command.algorithms or command.window is not None or command.confirm_days or command.trials)
@@ -134,7 +136,7 @@ def _families(
             command.algorithms or command.window is not None or command.features and "features" not in command.trials
         )
         or command.kind in {"factors", "qualification"} and command.fit
-        or command.kind == "heat" and command.profiles != SCORING_PROFILE_IDS
+        or command.kind == "heat" and command.profiles != allowed_profiles
         or command.confirm_days < 0 or command.confirm_days and not command.fit
     ):
         raise ValueError("study_registration_invalid")
@@ -187,7 +189,6 @@ def _families(
                         "v1": ("equal", "no_risk", "rolling"),
                         "v2": ("lightgbm_recent", "catboost", "features"),
                         "v3": ("lambdarank_6", "lambdarank_20", "lambdarank_graded"),
-                        "v5": ("window_120", "window_250"),
                     }[profile]
                 if keys:
                     trials = [base, *(item for item in trials[1:] if item.trial_key in keys)]

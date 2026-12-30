@@ -1,4 +1,4 @@
-"""Offline CLI contract for eight independent formal freeze and settlement histories."""
+"""Offline CLI contract for independent formal freeze and settlement histories."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.research.baseline_freezes import WriteBaselineFreeze
-from tests.helpers.training.research.baseline_training import WriteBaselineTraining
+from tests.helpers.training.research.baseline_training import BaselineTrainingDocument, WriteBaselineTraining
 from trader.entrypoints.cli import Main
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
@@ -120,6 +120,31 @@ def test_joint_report_uses_only_bound_models_and_the_job_wall_clock(evidence, ca
             assert row["ranking_source"] == "local_score"
     text = json.dumps(payload)
     assert "600001" not in text and "record:" not in text and "diagnostics.json" not in text
+
+
+def test_three_profile_receipt_limits_calendar_and_settlement_comparison(tmp_path, capsys):
+    targets = LoadPredictionTargets(_CONFIG / "strategy.json")
+    diagnostics = tmp_path / "training.json"
+    document = BaselineTrainingDocument(targets, ("v3", "v1", "v2"))
+    diagnostics.write_text(json.dumps(document), encoding="utf-8")
+    root = tmp_path / "data"
+    for model in ReadBaselineTraining(diagnostics, targets).models:
+        WriteBaselineFreeze(root, model.profile, model.strategy, _DAY, quality=model.quality)
+    WriteBaselineFreeze(root, "v5", Strategy.TOMORROW, _LATER)
+
+    arguments = [*_ARGUMENTS, "--evidence-dir", str(root)]
+    assert Main([*arguments, "--training-diagnostics", str(diagnostics)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["dates"] == report["common_settled_dates"] == [_DAY.isoformat()]
+    assert [(row["profile"], row["strategy"]) for row in report["profiles"]] == [
+        (profile, strategy) for strategy in ("tomorrow", "d25") for profile in ("v1", "v2", "v3")
+    ]
+    assert all(row["common_settled"]["fixed_six_hit_rate"] == 1 / 6 for row in report["profiles"])
+
+    assert Main(arguments) == 1
+    history = json.loads(capsys.readouterr().out)
+    assert len(history["profiles"]) == 8 and history["common_settled_dates"] == []
+    assert history["dates"] == [_DAY.isoformat(), _LATER.isoformat()]
 
 
 def test_six_seat_order_separates_priced_dates_from_common_settlements(tmp_path, capsys):

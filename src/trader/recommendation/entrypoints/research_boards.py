@@ -12,7 +12,6 @@ from trader.download.entrypoints.v8_panel import ExecutePanel
 from trader.infra.serialization.canonical_codec import EncodeCanonicalValue
 from trader.infra.settings import RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.infra.derived_boards import BoardFailure
 from trader.recommendation.infra.v8_inference import InstallV8Weights
 
 
@@ -32,6 +31,7 @@ def AddBoardParser(subparsers: argparse._SubParsersAction) -> None:
 
 def ExecuteBoards(args: argparse.Namespace, runtime: RuntimeSettings) -> int:
     from trader.bootstrap import BuildBoardReplay, OpenExternalHttp
+    from trader.recommendation.infra.derived_boards import BoardFailure
 
     try:
         if args.command == "v8-weights":

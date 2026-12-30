@@ -1,4 +1,4 @@
-"""Real bounded-industry V5 fit with read-only source and external disposable outputs."""
+"""Synthetic V5 CPU probes. Use the explicit train v5 command for real-history fitting."""
 
 from __future__ import annotations
 
@@ -45,7 +45,6 @@ from trader.training.application.resources import TrainingSampleSettings
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
 from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
-from trader.training.infra.tcn.network import ConfigureTcnRuntime
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
@@ -110,6 +109,8 @@ def _probe(
     window_comparison: bool = False,
 ) -> dict[str, object]:
     import resource
+
+    from trader.training.infra.tcn.network import ConfigureTcnRuntime
 
     source, work = source.resolve(), work.resolve()
     if work.is_relative_to(project) or work == source or work.is_relative_to(source) or source.is_relative_to(work):
@@ -249,6 +250,13 @@ def Main() -> int:
     synthetic.add_argument("--tomorrow-fit-checkout", type=Path)
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     args = parser.parse_args()
+    if not args.kernel_probe and args.tomorrow_fit_checkout is None:
+        from trader.recommendation.domain.scoring.profile_selection import ParseTrainingProfiles
+
+        try:
+            ParseTrainingProfiles("v5")
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.tomorrow_fit_checkout is None:
         from trader.bootstrap import BuildSQLitePolicy
         from trader.infra.settings import LoadRuntimeSettings

@@ -1,4 +1,4 @@
-"""Bounded paired V5 lightweight compute and real-sample acceptance diagnostic."""
+"""Bounded V5 synthetic compute and sample preparation without real-data fitting."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
 from trader.infra.settings.parser import Integer, ProfileMapping, ReadJsonObject, RequireExactKeys, RequireMapping
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.domain.scoring.profile_selection import ParseTrainingProfiles
 from trader.training.application.resources import TrainingSampleSettings
 from trader.training.application.training_progress import TrainingFitDetail
 from trader.training.domain.evaluation.baseline import MeanRankIc, PopulationSpearman
@@ -199,8 +200,8 @@ def _parameters(path: Path) -> tuple[int, TcnFittingParameters]:
     parameters = ParseTcnParameters(
         RequireMapping(profile, "tcn"), Integer(profile, "minimum_industry_training_rows", minimum=1)
     )
-    if parameters.epochs != 18:
-        raise ValueError("V5 D25 diagnostics require exactly 18 epochs")
+    if parameters.epochs != 12:
+        raise ValueError("V5 D25 diagnostics require exactly 12 epochs")
     return Integer(profile, "fit_dates", minimum=30), parameters
 
 
@@ -508,11 +509,13 @@ def Main() -> int:
     parser.add_argument("--reference-config", type=Path)
     parser.add_argument("--runtime-config", type=Path)
     parser.add_argument("--quality-only", action="store_true")
-    parser.add_argument("--largest-only", action="store_true", help="single configured fit/reload per head; no relative quality evidence")
+    parser.add_argument("--largest-only", action="store_true", help="V5 仅允许单独显式执行 train v5")
     parser.add_argument("--cancel-after-batches", type=int, help="largest-only cancellation exercise per head")
     parser.add_argument("--prepare-samples", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
+    if args.quality_only or args.largest_only or args.sample_root is not None and not args.prepare_only:
+        ParseTrainingProfiles("v5")
     from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     from trader.training.infra.resource_settings import LoadTrainingResourceSettings

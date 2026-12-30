@@ -1,6 +1,7 @@
 """Training evidence for a single joint Tomorrow and D25 baseline."""
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, timedelta
 from math import isfinite
@@ -8,9 +9,18 @@ from math import isfinite
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
 from trader.training.domain.model_quality import ModelQuality
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def BaselineProfiles(values: Collection[str]) -> tuple[ScoringProfileId, ...]:
+    """Accept only complete joint runs and keep historical four-profile receipts readable."""
+    for profiles in (DEFAULT_PROFILES, SCORING_PROFILE_IDS):
+        if len(values) == len(profiles) and set(values) == set(profiles):
+            return profiles
+    raise ValueError("baseline_training_profiles_invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,8 +79,13 @@ class BaselineTraining:
     industry_content_hash: str
     models: tuple[BaselineModel, ...]
 
+    @property
+    def profiles(self) -> tuple[ScoringProfileId, ...]:
+        return BaselineProfiles({model.profile for model in self.models})
+
     def __post_init__(self) -> None:
-        expected = {(profile, strategy) for profile in SCORING_PROFILE_IDS for strategy in (Strategy.TOMORROW, Strategy.D25)}
+        profiles = self.profiles
+        expected = {(profile, strategy) for profile in profiles for strategy in (Strategy.TOMORROW, Strategy.D25)}
         production = {model.model_identity for model in self.models}
         diagnostics = {model.diagnostic_model_identity for model in self.models if model.strategy is Strategy.TOMORROW}
         if (
@@ -78,7 +93,7 @@ class BaselineTraining:
             or not _SHA256.fullmatch(self.history_snapshot_hash) or not _SHA256.fullmatch(self.industry_content_hash)
             or len(self.models) != len(expected) or {(model.profile, model.strategy) for model in self.models} != expected
             or len({model.quality.source_cutoff for model in self.models}) != 1
-            or len(production) != len(expected) or len(diagnostics) != len(SCORING_PROFILE_IDS)
+            or len(production) != len(expected) or len(diagnostics) != len(profiles)
             or not production.isdisjoint(diagnostics)
             or any(
                 len({model.assessment_dates[-1] for model in self.models if model.strategy is strategy}) != 1

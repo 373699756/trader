@@ -24,6 +24,7 @@ from trader.training.domain.d25_assessment import D25Checkpoint
 from trader.training.domain.evaluation.study_schedule import StudyCandidate
 from trader.training.domain.evaluation.study_selection import RankStudySignals, StudySignal
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
+from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities,
     CalibrateD25Outcomes,
@@ -77,13 +78,13 @@ def FitD25Probability(
     scores = np.empty((len(labels), 3))
     validation_scores = np.empty((len(validation_labels), 3))
     # Reserve only raw logits and identities, never more industry-sized matrices.
-    snapshots = (6, 12) if request.profile == "v5" else ()
+    epochs = request.parameters.epochs if isinstance(request.parameters, TcnFittingParameters) else 0
+    snapshots = TcnCheckpointEpochs(epochs)[:-1] if request.profile == "v5" else ()
     earlier = {epoch: (np.empty_like(scores), np.empty_like(validation_scores)) for epoch in snapshots}
     validation_rows: list[tuple[date, str, str]] = []
     validation_dates: set[date] = set()
     validation_position = training_rows = training_positive_rows = 0
     position = skipped = 0
-    epochs = request.parameters.epochs if isinstance(request.parameters, TcnFittingParameters) else 0
 
     def report(state: TrainingProgressState, detail: TrainingFitDetail | None = None) -> None:
         if progress is not None:
@@ -148,7 +149,7 @@ def FitD25Probability(
             if end > len(validation_scores):
                 raise ValueError("d25_probability_validation_counts_changed")
             validation_scores[validation_position:end] = logits(batch.features)
-            if snapshots:
+            if request.profile == "v5":
                 validation_rows.extend(zip(batch.trade_dates, batch.codes, batch.boards, strict=True))
                 for epoch, predict in predictions.items():
                     earlier[epoch][1][validation_position:end] = predict(batch.features)
@@ -173,7 +174,7 @@ def FitD25Probability(
         validation_dates=request.split.validation_dates, scored_dates=validation_dates, sample_rows=sample_rows,
         labeled_rows=labeled_rows, training_rows=training_rows, training_positive_rows=training_positive_rows,
     )
-    if snapshots and validation_position:
+    if request.profile == "v5" and validation_position:
         checkpoints: list[D25Checkpoint] = []
         for epoch, (fit_scores, held_out) in earlier.items():
             check()

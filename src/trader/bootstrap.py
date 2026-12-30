@@ -126,8 +126,8 @@ from trader.recommendation.application.runtime.scheduler_runtime import Schedule
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler
 from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
-from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
+from trader.recommendation.domain.scoring import profile_selection
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra import derived_boards, policy_settings, v6_settings
 from trader.recommendation.infra.deepseek.cache import BuildSharedReviewCacheIdentity, ReviewCache
 from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
@@ -380,7 +380,7 @@ def ExecuteSelectedTraining(
     from trader.training.entrypoints.commands import ConfigureTrainingResources
     from trader.training.infra.cpu_admission import AvailableTrainingCpus, TrainingCpuBudget
 
-    scoring_profiles = ParseProfileSelection(",".join(scoring_profiles))
+    scoring_profiles = profile_selection.ParseTrainingProfiles(",".join(scoring_profiles), explicit=True)
     prediction_targets = LoadPredictionTargets(runtime.strategy_config_path)
     medium = runtime.disk_medium or DiskProbe().inspect(runtime.data_paths.root).kind
     resources = LoadTrainingResourceSettings(runtime.project_root, medium)
@@ -866,12 +866,13 @@ def _build_input_preloader(
 
 
 def BuildProfiledSystem(
-    config_path: str | Path, *, profiles: tuple[ScoringProfileId, ...] = SCORING_PROFILE_IDS,
+    config_path: str | Path, *, profiles: tuple[ScoringProfileId, ...] | None = None,
     runtime: RuntimeSettings | None = None,
 ) -> ProfiledApplicationSystem[Flask]:
     """Build the selected profiles with one shared resource owner and read-only surface."""
-    profiles = ParseProfileSelection(",".join(profiles))
     settings = runtime if runtime is not None else LoadRuntimeSettings(config_path)
+    selected = settings.default_server_profiles if profiles is None else ",".join(profiles)
+    profiles = profile_selection.ParseProfileSelection(selected)
     default_profile = "v2" if "v2" in profiles else profiles[0]
     strategies = LoadProfileStrategySettings(settings.strategy_config_path, profiles)
     default_strategy = next(strategy for strategy in strategies if strategy.scoring_profile == default_profile)

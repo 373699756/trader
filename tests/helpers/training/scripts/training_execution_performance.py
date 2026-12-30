@@ -1,4 +1,4 @@
-"""Execution benchmark admission uses frozen four-profile, three-workload evidence."""
+"""Execution benchmark admission uses frozen evidence for three workloads."""
 
 from __future__ import annotations
 
@@ -205,14 +205,16 @@ def BuildSampleScenario(mode: str, seconds: float, profiles: Sequence[str] = _PR
     }
 
 
-def BuildBenchmarkResult(number: int, mode: str, ratios: tuple[float, float, float]) -> DiagnosticResult:
+def BuildBenchmarkResult(
+    number: int, mode: str, ratios: tuple[float, float, float], profiles: tuple[str, ...] = _PROFILES,
+) -> DiagnosticResult:
     candidate = mode == "candidate"
     factor = 1.1 if mode == "baseline_before" else 1.0
     initial, sample, repeat = ratios if candidate else (factor, factor, factor)
     summary = {
-        "initial": BuildBenchmarkRun(mode, _PROFILES, 100.0 * initial, False),
-        "repeat": BuildBenchmarkRun(mode, _PROFILES, 2.0 * repeat, True),
-        "sample_reuse": BuildSampleScenario(mode, 20.0 * sample),
+        "initial": BuildBenchmarkRun(mode, profiles, 100.0 * initial, False),
+        "repeat": BuildBenchmarkRun(mode, profiles, 2.0 * repeat, True),
+        "sample_reuse": BuildSampleScenario(mode, 20.0 * sample, profiles),
         "source_identity_unchanged": True,
         "source_files_unchanged": True,
         "source_data_writes": 0,
@@ -224,10 +226,10 @@ def BuildBenchmarkResult(number: int, mode: str, ratios: tuple[float, float, flo
             "production_enabled": False,
             "performance_evidence": False,
             "runs": [{
-                "profiles": list(profiles), "cpu_capacity": 3, "native_threads": 1 if candidate else 2,
+                "profiles": list(selected), "cpu_capacity": 3, "native_threads": 1 if candidate else 2,
                 "profile_threads": {"v1": 2, "v2": 2, "v3": 2}, "memory_capacity_bytes": 1024,
                 "batch_rows": 256, "queue_batches": 2,
-            } for profiles in (_PROFILES, _PROFILES, _PROFILES[1:], _PROFILES[1:])],
+            } for selected in (profiles, profiles, profiles[1:], profiles[1:])],
             **({
                 "candidate_source_hash": BenchmarkDigest("execution-candidate"),
                 "options": {
@@ -242,7 +244,7 @@ def BuildBenchmarkResult(number: int, mode: str, ratios: tuple[float, float, flo
     # Exercise the JSON adapter's actual lists and primitives, including independent child payloads.
     payload: object = json.loads(json.dumps({"status": "passed", "summary": summary}, allow_nan=False))
     return DiagnosticResult(
-        f"training_alignment:round_{number}:{mode}:v1,v2,v3,v5", 0, 999999.0, RequireBenchmarkMapping(payload), None,
+        f"training_alignment:round_{number}:{mode}:{','.join(profiles)}", 0, 999999.0, RequireBenchmarkMapping(payload), None,
     )
 
 

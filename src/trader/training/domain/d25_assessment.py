@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.tcn_checkpoints import MAX_TCN_EPOCHS, TcnCheckpointEpochs
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +22,7 @@ class D25Checkpoint:
 
     def __post_init__(self) -> None:
         if (
-            type(self.epoch) is not int or self.epoch not in (6, 12, 18)
+            type(self.epoch) is not int or not 1 <= self.epoch <= MAX_TCN_EPOCHS
             or type(self.hits) is not int or type(self.seats) is not int or not 0 <= self.hits <= self.seats
             or isinstance(self.log_loss, bool) or not math.isfinite(self.log_loss) or self.log_loss < 0
             or any(isinstance(item, bool) or not 0 <= item <= 1
@@ -75,7 +76,7 @@ class D25ProbabilityAssessment:
         if self.checkpoints:
             final = self.checkpoints[-1]
             if (
-                tuple(point.epoch for point in self.checkpoints) != (6, 12, 18)
+                tuple(point.epoch for point in self.checkpoints) != TcnCheckpointEpochs(final.epoch)
                 or any(not 0 < point.seats <= min(self.scored_rows, len(self.scored_dates) * 6)
                        or point.hits > self.positive_rows for point in self.checkpoints)
                 or (final.downside_brier, final.neutral_brier, final.brier, final.log_loss)

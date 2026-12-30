@@ -42,7 +42,7 @@ def test_explicit_v1_build_is_lazy_authorized_and_binds_complete_published_histo
 def test_v1_cli_and_diagnostics_require_its_own_d25_model(tmp_path: Path) -> None:
     parser = CliParser()
     assert parser.parse_args(["train", "v1"]).profiles == ("v1",)
-    assert parser.parse_args(["train", "v1,v5"]).profiles == ("v1", "v5")
+    assert parser.parse_args(["train", "v1,v3"]).profiles == ("v1", "v3")
     report = PerformanceRun(BuildBootstrapConfig(tmp_path), scoring_profile="v1")
     assert report["status"] == "failed"
     assert report["failures"] == ["model_unavailable"]

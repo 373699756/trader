@@ -92,7 +92,7 @@ def test_diagnostic_configuration_requires_current_resources(tmp_path):
     document = _configuration(tmp_path)
     _write(tmp_path, document)
     path = tmp_path / "config/training.json"
-    assert _parameters(path)[1].epochs == 18
+    assert _parameters(path)[1].epochs == 12
     del document["resources"]
     _write(tmp_path, document)
     with pytest.raises(ValueError):
@@ -119,7 +119,7 @@ def test_nondefault_machine_settings_reach_training_composition_root(tmp_path, m
     monkeypatch.setattr(memory_admission, "FittingMemoryCapacity", lambda setting: setting.maximum_bytes - setting.reserve_bytes)
 
     def run(_runtime, profiles, **dependencies):
-        assert profiles == ("v3", "v5")
+        assert profiles == ("v3", "v2")
         cpu = dependencies["cpu_budget"]
         fanout = dependencies["fanout_settings"]
         assert (cpu.capacity, cpu.native_threads, fanout.batch_rows, fanout.queue_batches) == expected
@@ -131,7 +131,7 @@ def test_nondefault_machine_settings_reach_training_composition_root(tmp_path, m
         return 0
 
     monkeypatch.setattr("trader.training.entrypoints.selected_training.RunSelectedTraining", run)
-    assert ExecuteSelectedTraining(runtime, ("v3", "v5")) == 0
+    assert ExecuteSelectedTraining(runtime, ("v3", "v2")) == 0
     assert observed == [expected[1]]
 
 

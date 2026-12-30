@@ -31,6 +31,7 @@ from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISM
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
+from trader.training.domain.tcn_checkpoints import MAX_TCN_CHECKPOINTS
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -484,7 +485,7 @@ def _assessment(value: object) -> D25ProbabilityAssessment:
 
 
 def DecodeD25Checkpoints(value: object) -> tuple[D25Checkpoint, ...]:
-    if not isinstance(value, list) or len(value) not in (0, 3):
+    if not isinstance(value, list) or len(value) > MAX_TCN_CHECKPOINTS:
         raise ValueError("d25_checkpoint_invalid")
     checkpoints = []
     for raw in value:

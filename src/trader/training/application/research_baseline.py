@@ -1,4 +1,4 @@
-"""Compare the eight current decision rules using only saved formal records."""
+"""Compare joint training profiles or all saved formal histories when no receipt is supplied."""
 
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ from trader.training.domain.evaluation.seat_performance import (
     SeatReturnOrder,
 )
 
-_KEYS = tuple((profile, strategy) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS)
 _MAX_DATES = 366
 
 
@@ -132,13 +131,15 @@ def ExecuteResearchBaseline(
             raise ResearchCancelledError("research_cancelled")
 
     check()
+    selected_profiles = SCORING_PROFILE_IDS if training is None else training.profiles
+    keys = tuple((profile, strategy) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in selected_profiles)
     explicit = bool(dates)
     if explicit:
         if len(dates) > _MAX_DATES or tuple(sorted(set(dates))) != dates:
             raise ValueError("baseline_dates_invalid")
     else:
         listed: set[date] = set()
-        for profile, strategy in _KEYS:
+        for profile, strategy in keys:
             check()
             listed.update(evidence.dates(profile, strategy))
         dates = tuple(sorted(listed)[-_MAX_DATES:])
@@ -147,7 +148,7 @@ def ExecuteResearchBaseline(
     common = frozenset(dates)
     priced = {Strategy.TOMORROW: common, Strategy.D25: common}
     downside = {Strategy.TOMORROW: common, Strategy.D25: common}
-    for profile, strategy in _KEYS:
+    for profile, strategy in keys:
         target = targets.for_profile(profile, strategy)
         model = None if training is None else next(
             item for item in training.models if item.profile == profile and item.strategy is strategy

@@ -50,6 +50,7 @@ _D25_STANDARD = (
 )
 _V1_SETTINGS = ("training/domain/v1/learned_rank.py", "training/infra/learned_rank_settings.py")
 _TCN = (
+    "training/domain/tcn_checkpoints.py",
     "training/infra/price_volume.py", "recommendation/domain/market/v5/features.py",
     "training/infra/tcn/multiclass_fitting.py", "training/infra/tcn/configuration.py", "training/infra/tcn/manifest.py",
     "training/infra/tcn/network.py", "training/infra/tcn/settings.py", "training/infra/tcn/tensors.py",

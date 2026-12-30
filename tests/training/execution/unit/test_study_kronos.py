@@ -18,8 +18,6 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.research_commands import KronosRequest
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
 from trader.training.domain.evaluation.study_inputs import StudyDay
-from trader.training.domain.evaluation.study_run import CalibrationReceipt
-from trader.training.domain.evaluation.study_selection import StudyForecast
 from trader.training.infra import memory_admission
 from trader.training.infra.research import study_history, study_kronos
 from trader.training.infra.research.study_algorithms import (
@@ -27,7 +25,6 @@ from trader.training.infra.research.study_algorithms import (
     StudyAlgorithmUnavailableError,
     StudyMatrix,
 )
-from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_kronos import LocalKronosMini
 from trader.training.infra.research.study_scoring import FitStudyScores
 
@@ -175,7 +172,7 @@ def test_unrequested_or_incomplete_encoder_options_never_open_files(tmp_path, mo
         assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_study_evidence"
 
 
-def test_cli_loads_frozen_cpu_encoder_only_in_admitted_v5_trials_and_registers_evidence(tmp_path, monkeypatch, capsys):
+def test_frozen_cpu_encoder_uses_the_pinned_weights_and_probe(tmp_path):
     torch = pytest.importorskip("torch")
 
     class Encoder(torch.nn.Module):
@@ -187,6 +184,16 @@ def test_cli_loads_frozen_cpu_encoder_only_in_admitted_v5_trials_and_registers_e
             return torch.round(history[:, -1, :2]) * self.gain
 
     torch.jit.trace(Encoder(), torch.ones(1, 60, 6)).save(str(tmp_path / "encoder.pt"))
+    request = _request(tmp_path)
+    local = LocalKronosMini(request)
+    assert local.evidence.probe_sha256 == request.probe_sha256
+    assert local.evidence.encoder_sha256 == request.encoder_sha256
+    encoder = local.load(_CALENDAR, _CALENDAR[2], Mock()).encoder
+    values = encoder(np.full((3, 60, 6), 1.6, dtype=np.float32))
+    np.testing.assert_array_equal(values, np.full((3, 2), 2.0, dtype=np.float32))
+
+
+def test_cli_rejects_v5_fitting_before_loading_the_encoder_and_keeps_read_only_audits(tmp_path, monkeypatch, capsys):
     history = Mock(calendar=_CALENDAR, universe_size=1, snapshot_hash="a" * 64, industry_receipt=None)
     history.days.side_effect = lambda dates, **kw: (
         StudyDay(day, (), HistoryDayQualification(day, HistoryCoverage(0, 0, 0))) for day in dates
@@ -194,35 +201,10 @@ def test_cli_loads_frozen_cpu_encoder_only_in_admitted_v5_trials_and_registers_e
     monkeypatch.setattr(study_history, "StudyHistory", lambda *args, **kwargs: history)
     monkeypatch.setattr(memory_admission, "FittingMemoryCapacity", lambda _: 1024**3)
     monkeypatch.setattr(bootstrap, "OpenExternalHttp", lambda: pytest.fail("unexpected HTTP"))
-    encoded = []
-
-    def synthetic_fold(self, candidate, split, check, kronos):
-        if candidate.algorithm == "kronos_mini":
-            encoded.append(candidate.target.strategy.value)
-            values = kronos.encoder(np.full((3, 60, 6), 1.6, dtype=np.float32))
-            np.testing.assert_array_equal(values, np.full((3, 2), 2.0, dtype=np.float32))
-        else:
-            assert kronos is None
-        receipt = CalibrationReceipt("production", 1, 1, False, 8, 400, 10, 0.5)
-        return receipt, tuple(StudyForecast(day, 0, (), (), (), (), (), ()) for day in split.evaluation)
-
-    monkeypatch.setattr(StudyFitRunner, "_fold", synthetic_fold)
-    request = _request(tmp_path)
-    assert Main([*_CLI, *_TRIAL, *_options(request)]) == 0
-    raw = capsys.readouterr().out
-    report = json.loads(raw)
-    assert str(tmp_path) not in raw and encoded == ["tomorrow", "d25"]
-    assert report["kronos_evidence"]["probe_sha256"] == request.probe_sha256
-    assert report["kronos_evidence"]["encoder_sha256"] == request.encoder_sha256
-    assert not report["production_authority"] and not report["performance_validated"]
-    over = _request(tmp_path, peak_rss_bytes=1024**3)
-    assert Main([*_CLI, *_TRIAL, *_options(over)]) == 1
-    refused = json.loads(capsys.readouterr().out)
-    assert refused["registration_hash"] != report["registration_hash"] and encoded == ["tomorrow", "d25"]
-    assert [row["unavailable"] for row in refused["results"] if row["algorithm"] == "kronos_mini"] == [
-        "study_memory_budget_insufficient", "study_memory_budget_insufficient",
-    ]
     monkeypatch.setattr(study_kronos, "LocalKronosMini", lambda *_: pytest.fail("unexpected probe"))
+    assert Main([*_CLI, *_TRIAL, *_options(_request(tmp_path))]) == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_study_evidence"
+    history.days.assert_not_called()
     assert Main([*_CLI, *_TRIAL[1:]]) == 1
     audit = json.loads(capsys.readouterr().out)
     assert audit["kronos_evidence"] is None and all(row["unavailable"] == "fit_not_requested" for row in audit["results"])

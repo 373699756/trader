@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,11 +18,16 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.profile_training import TrainingRunResult
 from trader.training.application.training_progress import TrainingProgressPort
+from trader.training.domain.d25_assessment import D25Checkpoint
+from trader.training.domain.tomorrow_probability import TomorrowEpochAssessment
 from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
-from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
+from trader.training.infra.d25.probability_model import DecodeD25Checkpoints, LoadD25ScoringProfile
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
+from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tcn.tensors import DecodeTcnNetwork, DecodeTcnTensors, TensorShapes
+from trader.training.infra.tomorrow.probability_model import DecodeTomorrowCheckpoints
+from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.training_settings import LoadD25TrainingSettings, ProfileTrainingSettings
 
 
@@ -47,6 +52,20 @@ def _run_v5_training(
         ),
         sqlite_policy=SQLitePolicyFixture(),
     )
+
+
+def test_v5_default_training_settings_and_checkpoint_readback():
+    d25 = LoadD25TrainingSettings(ROOT, "v5")
+    tomorrow = LoadTomorrowFitSettings(ROOT, "v5")
+    assert d25.fit_dates == tomorrow.fit_dates == 30
+    assert isinstance(d25.fitting, TcnFittingParameters) and isinstance(tomorrow.parameters, TcnFittingParameters)
+    assert d25.fitting.epochs == tomorrow.parameters.epochs == 12
+    d25_points = tuple(D25Checkpoint(epoch, 0.23, 0.21, 0.14, 0.95, 30, 120) for epoch in (6, 12))
+    tomorrow_points = tuple(
+        TomorrowEpochAssessment(epoch, 0.23, 0.21, 0.14, 0.95, 30, 120, 0, 0.01) for epoch in (6, 12)
+    )
+    assert DecodeD25Checkpoints([asdict(point) for point in d25_points]) == d25_points
+    assert DecodeTomorrowCheckpoints([asdict(point) for point in tomorrow_points]) == tomorrow_points
 
 
 def test_missing_future_label_reports_exact_partition_and_signal_day(tmp_path, monkeypatch):
@@ -93,7 +112,6 @@ def test_v5_event_fit_publish_reload_and_calibration_failure_preserves_model(tmp
     monkeypatch.setattr("trader.training.infra.engine.SQLiteHistoryTrainingInputSnapshot.open", lambda _p, *, industry_snapshot, sqlite_policy: history)
     settings = replace(
         LoadD25TrainingSettings(ROOT, "v5"),
-        fit_dates=61,
         fitting=TcnFittingParametersFixture(
             minimum_industry_training_rows=10,
             hidden_channels=8,
@@ -112,7 +130,8 @@ def test_v5_event_fit_publish_reload_and_calibration_failure_preserves_model(tmp
     head, = result.heads
     assert head.strategy is Strategy.D25
     assert head.model_hash == head.probability.probability_hash
-    assert head.training_rows == head.probability.assessment.training_rows > 0
+    assert head.training_rows == head.probability.assessment.training_rows == 30 * len(history.snapshot.training_codes)
+    assert tuple(item.epoch for item in head.probability.assessment.checkpoints) == (6, 12)
     assert any(item.stage == "event_model_fit" for item in updates)
     assert not (tmp_path / "samples").exists()
     directory = models / "v5" / "d25"

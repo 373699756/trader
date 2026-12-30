@@ -7,6 +7,7 @@ from trader.download.domain.history_sync import HistorySyncConfiguration
 from trader.infra.settings import RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection, ParseTrainingProfiles
 from trader.recommendation.infra.settings.models import StrategySettings
 from trader.training.infra.tcn.configuration import TcnConfigurationDocument
 from trader.training.infra.tcn.settings import TcnFittingParameters
@@ -32,6 +33,8 @@ def ProjectValidatedConfiguration(report: ValidatedConfiguration) -> dict[str, o
     return {
         "status": "ok",
         "runtime_version": runtime.config_version,
+        "default_training_profiles": ParseTrainingProfiles(runtime.default_training_profiles),
+        "default_server_profiles": ParseProfileSelection(runtime.default_server_profiles),
         "strategy_version": strategy.strategy_version,
         "scoring_profile": strategy.scoring_profile,
         "prediction_targets": {

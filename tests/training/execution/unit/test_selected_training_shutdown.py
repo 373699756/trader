@@ -49,7 +49,7 @@ _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}"
 @pytest.mark.parametrize(
     "profiles, strategy, reason, hint",
     (
-        (("v1", "v2", "v3", "v5"), None, "current_industry_publication_expired", "./run.sh train d25"),
+        (("v1", "v2", "v3"), None, "current_industry_publication_expired", "./run.sh train v1,v2,v3 d25"),
         (("v1", "v3"), None, "current_industry_not_published", "./run.sh train v1,v3 d25"),
         (("v3",), Strategy.D25, "current_industry_publication_expired", "./run.sh train v3 d25"),
         (("v1",), None, "current_industry_snapshot_invalid", None),

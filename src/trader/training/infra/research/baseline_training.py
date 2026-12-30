@@ -13,7 +13,6 @@ from trader.infra.serialization.fields import IsFiniteNumber, IsInteger, IsNonEm
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    SCORING_PROFILE_IDS,
     WEIGHTED_EVIDENCE_SCORE_SCALE,
     D25ScoreScale,
     ParseScoringProfile,
@@ -22,7 +21,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
     TomorrowScoreScale,
 )
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
-from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineTraining
+from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineProfiles, BaselineTraining
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
 from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY, BuildTrainingInputHash
@@ -40,12 +39,16 @@ def ReadBaselineTraining(path: Path, targets: PredictionTargets) -> BaselineTrai
         raw = ReadRegularFile(path, maximum_bytes=32 * 1024**2)
         document = _object(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_number))
         reports = document["reports"]
-        if set(document) != {"reports"} or not isinstance(reports, list) or len(reports) != len(SCORING_PROFILE_IDS) + 1:
+        if set(document) != {"reports"} or not isinstance(reports, list) or not reports:
             raise ValueError("baseline_training_reports_invalid")
         summary = _object(reports[-1])
-        profiles = _profiles(reports[:-1])
-        _require_completed(summary, profiles)
-        tomorrow = _profiles(summary["tomorrow_probability"])
+        labels = summary["profiles"]
+        if not IsTextSequence(labels):
+            raise ValueError("baseline_training_profiles_invalid")
+        profiles = BaselineProfiles(labels)
+        d25 = _profiles(reports[:-1], profiles)
+        _require_completed(summary, d25)
+        tomorrow = _profiles(summary["tomorrow_probability"], profiles)
         snapshot = _text(tomorrow["v1"]["history_snapshot_hash"])
         industry = _object(summary["industry"])
         if industry["policy"] != TRAINING_INDUSTRY_POLICY:
@@ -54,10 +57,10 @@ def ReadBaselineTraining(path: Path, targets: PredictionTargets) -> BaselineTrai
         input_hash = BuildTrainingInputHash(snapshot, industry_hash)
         models = tuple(
             _tomorrow(profile, tomorrow[profile], targets.for_profile(profile, Strategy.TOMORROW), snapshot)
-            for profile in SCORING_PROFILE_IDS
+            for profile in profiles
         ) + tuple(
-            _d25(profile, profiles[profile], targets.for_profile(profile, Strategy.D25), input_hash)
-            for profile in SCORING_PROFILE_IDS
+            _d25(profile, d25[profile], targets.for_profile(profile, Strategy.D25), input_hash)
+            for profile in profiles
         )
         return BaselineTraining(_number(summary["elapsed_seconds"]), snapshot, industry_hash, models)
     except (KeyError, OverflowError, RecursionError) as exc:
@@ -65,17 +68,17 @@ def ReadBaselineTraining(path: Path, targets: PredictionTargets) -> BaselineTrai
 
 
 def _require_completed(summary: _Row, reports: dict[ScoringProfileId, _Row]) -> None:
-    profiles = summary["profiles"]
+    profiles = tuple(reports)
     shutdown = _object(summary["shutdown"])
     if (
         summary["strategy"] is not None or summary["status"] != "completed" or summary["training_status"] != "completed"
-        or not IsTextSequence(profiles) or sorted(profiles) != list(SCORING_PROFILE_IDS) or summary["not_started"] != []
+        or summary["not_started"] != []
         or "shutdown_diagnostic" in summary or shutdown["failure"] is not None or shutdown["watchdog_failure"] is not None
     ):
         raise ValueError("baseline_training_incomplete")
     _require_shutdown(shutdown, "training_executor")
-    results = _profiles(summary["results"])
-    progress = _profiles(summary["progress_shutdown"])
+    results = _profiles(summary["results"], profiles)
+    progress = _profiles(summary["progress_shutdown"], profiles)
     for profile, report in reports.items():
         _require_shutdown(progress[profile], "progress_heartbeat")
         result = results[profile]
@@ -209,13 +212,15 @@ def _assessment(row: _Row) -> D25ProbabilityAssessment:
     return evidence
 
 
-def _profiles(values: object) -> dict[ScoringProfileId, _Row]:
-    if not isinstance(values, list) or len(values) != len(SCORING_PROFILE_IDS):
+def _profiles(values: object, expected: tuple[ScoringProfileId, ...]) -> dict[ScoringProfileId, _Row]:
+    if not isinstance(values, list) or len(values) != len(expected):
         raise ValueError("baseline_training_profiles_invalid")
     rows = tuple(_object(item) for item in values)
     result = {ParseScoringProfile(_text(row["profile"])): row for row in rows}
     if len(result) != len(rows):
         raise ValueError("baseline_training_profiles_duplicate")
+    if set(result) != set(expected):
+        raise ValueError("baseline_training_profiles_invalid")
     return result
 
 
