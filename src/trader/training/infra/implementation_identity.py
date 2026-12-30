@@ -78,6 +78,10 @@ def _lane_sources(root: Path, strategy: Strategy, profile: ScoringProfileId) -> 
         dependencies.append(f"training/infra/tomorrow/{profile}/model.py")
         if profile in {"v2", "v3"}:
             dependencies.append("training/infra/tomorrow/tree.py")
+        if profile == "v3":
+            dependencies.extend((
+                "recommendation/domain/market/v3/tomorrow_features.py", "training/infra/tomorrow/v3/samples.py",
+            ))
         if profile == "v5":
             dependencies.append("training/infra/tomorrow/v5/samples.py")
     else:

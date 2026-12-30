@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 from datetime import date
@@ -14,10 +14,10 @@ import numpy as np
 
 from scripts.training.models.study_implementation import StudyImplementationIdentity
 from trader.bootstrap import BuildSQLitePolicy
-from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.settings import RuntimeSettings
 from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FEATURE_NAMES
+from trader.recommendation.domain.market.v3.tomorrow_features import V3_PRIOR_SESSIONS, V3_SIGNAL_NAMES
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
@@ -35,10 +35,6 @@ from trader.training.infra.tomorrow import training
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
 
-_PRIOR = 20
-_EXTRA = ("return_1d", "return_5d", "volume_to_5d_average", "volatility_20d")
-
-
 def ResolutionSplits(
     calendar: tuple[date, ...], plan: ResearchExecutionPlan, fit_dates: int,
 ) -> tuple[StudySplit, ...]:
@@ -54,69 +50,28 @@ def ResolutionSplits(
     )
     control = StudyCandidate("v3", target, "lambdarank", fit_dates, ())
     splits = RollingStudySplits(control, calendar, evaluation, 3, plan)
-    if not splits or len(evaluation) != settings.evaluation_sessions or calendar.index(splits[0].fitting[0]) < _PRIOR:
+    if (
+        not splits or len(evaluation) != settings.evaluation_sessions
+        or calendar.index(splits[0].fitting[0]) < V3_PRIOR_SESSIONS
+    ):
         raise ValueError("tomorrow_rank_resolution_history_insufficient")
     return splits
-
-
-def _capture(
-    rows: Iterable[HistoryTrainingRow], dates: tuple[date, ...], columns: dict[int, int],
-    closes: np.ndarray, volumes: np.ndarray, check: Callable[[], None],
-) -> Iterator[HistoryTrainingRow]:
-    positions = {day: index for index, day in enumerate(dates)}
-    last = None
-    for row in rows:
-        if last != row.trade_date:
-            last = row.trade_date
-            check()
-        day = positions[row.trade_date]
-        column = columns[int(row.code)]
-        point = row.point
-        if point is not None and row.cell_status == "complete":
-            close, volume = point.qfq_close_price, point.raw_volume
-            if point.qfq_reconstruction_anchor is None and close is not None and close > 0:
-                closes[day, column] = close
-            if volume is not None and volume >= 0:
-                volumes[day, column] = volume
-        if day >= _PRIOR:
-            yield row
-
-
-def SignalFeatures(closes: np.ndarray, volumes: np.ndarray, day: int, indices: np.ndarray) -> np.ndarray:
-    """Use the signal close and preceding sessions only. Gaps remain missing, without dropping any stock."""
-    if day < _PRIOR:
-        raise ValueError("tomorrow_rank_resolution_warmup_missing")
-    prices = closes[day - _PRIOR:day + 1, indices]
-    volume_mean = volumes[day - 5:day, indices].mean(axis=0)
-    ratio = np.divide(
-        volumes[day, indices], volume_mean, out=np.full(len(indices), np.nan), where=volume_mean > 0,
-    )
-    returns = prices[1:] / prices[:-1] - 1
-    return np.column_stack((returns[-1], prices[-1] / prices[-6] - 1, ratio, returns.std(axis=0)))
 
 
 def _read_samples(
     source: training.TomorrowHistoryInput, codes: tuple[str, ...], dates: tuple[date, ...],
     plan: ResearchExecutionPlan, check: Callable[[], None],
 ) -> tuple[training._Samples, training._Samples]:
-    columns = {int(code): index for index, code in enumerate(codes)}
-    closes = np.full((len(dates), len(codes)), np.nan)
-    volumes = np.full_like(closes, np.nan)
-    calendar = dates[_PRIOR:]
+    cap = (len(dates) - V3_PRIOR_SESSIONS - 1) * len(codes)
     target = plan.prediction_targets.for_profile("v3", Strategy.TOMORROW)
     with closing(source.reader.iter_training_rows(
         source.state.snapshot, dates, codes, industry_snapshot=None,
     )) as rows:
-        captured = _capture(rows, dates, columns, closes, volumes, check)
-        samples = training._collect_samples(captured, calendar, (len(calendar) - 1) * len(codes), check, target)
-    extra = np.empty((len(samples.labels), len(_EXTRA)))
-    for day in range(len(calendar) - 1):
-        section = samples.rows(day, day + 1)
-        indices = np.array([columns[int(code)] for code in samples.codes[section]], dtype=int)
-        if not len(indices):
-            raise ValueError("tomorrow_rank_resolution_empty_day")
-        extra[section] = SignalFeatures(closes, volumes, day + _PRIOR, indices)
-    return samples, replace(samples, features=np.column_stack((samples.features, extra)))
+        expanded = training._collect_samples(rows, dates, cap, check, target, rank_prior=V3_PRIOR_SESSIONS)
+    if any(a == b for a, b in zip(expanded.offsets[:-1], expanded.offsets[1:], strict=True)):
+        raise ValueError("tomorrow_rank_resolution_empty_day")
+    assert isinstance(expanded.features, np.ndarray)
+    return replace(expanded, features=expanded.features[:, :len(TOMORROW_FEATURE_NAMES)]), expanded
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,16 +108,18 @@ def _evaluate(
         check()
         return False
 
-    if names == TOMORROW_FEATURE_NAMES:
+    if names == TOMORROW_FEATURE_NAMES + V3_SIGNAL_NAMES:
         tree = training.FitTomorrowRanker(fitting, early, parameters, check, 1)
     else:
         tree = FitDailyRanker(
             fitting, early, parameters, compute_threads=1, cancel_requested=cancelled, feature_names=names,
         )
     x, y = training._observed_rows(samples, samples.rows(*span(split.calibration)))
+    assert isinstance(x, np.ndarray)
     calibration = FitOutcomeCalibration(TomorrowTreeScores(tree, x), y, check)
     start, end = span(split.evaluation)
     section = samples.rows(start, end)
+    assert isinstance(samples.features, np.ndarray)
     raw = TomorrowTreeScores(tree, samples.features[section])
     probabilities = CalibratedOutcomes(raw, calibration)[:, 2]
     hits, seats, unknown, _ = training._seat_hits(probabilities, samples, start, end)
@@ -212,23 +169,25 @@ def CompareRankResolution(config: Path, runtime: RuntimeSettings, size: int, dea
     first = calendar.index(splits[0].fitting[0])
     last = calendar.index(splits[-1].evaluation[-1])
     # One additional session settles the last label. Never fit or assess that date.
-    dates = calendar[first - _PRIOR:last + 2]
+    dates = calendar[first - V3_PRIOR_SESSIONS:last + 2]
     universe = (item.code for item in source.state.universe.securities)
     codes = tuple(sorted(universe, key=lambda code: sha256(code.encode()).digest())[:size])
+    # Keep the six-column study reference fixed as the deployed model changes.
     current = settings.ranker
-    capacity = replace(current, max_depth=5, num_leaves=23)
-    patience = replace(current, early_stopping_rounds=50)
+    reference = replace(current, max_depth=3, num_leaves=7, early_stopping_rounds=20)
+    capacity = replace(reference, max_depth=current.max_depth, num_leaves=current.num_leaves)
+    patience = replace(reference, early_stopping_rounds=current.early_stopping_rounds)
     trials = (
-        ("control", current, False), ("capacity", capacity, False), ("patience", patience, False),
-        ("features", current, True), ("combined", replace(capacity, early_stopping_rounds=50), True),
+        ("control", reference, False), ("capacity", capacity, False), ("patience", patience, False),
+        ("features", reference, True), ("combined", current, True),
     )
     base, expanded = _read_samples(source, codes, dates, plan, check)
     results = []
     for name, parameters, use_extra in trials:
         check()
-        features = TOMORROW_FEATURE_NAMES + (_EXTRA if use_extra else ())
+        features = TOMORROW_FEATURE_NAMES + (V3_SIGNAL_NAMES if use_extra else ())
         folds = [
-            _evaluate(expanded if use_extra else base, dates[_PRIOR:], split, parameters, features, check)
+            _evaluate(expanded if use_extra else base, dates[V3_PRIOR_SESSIONS:], split, parameters, features, check)
             for split in splits
         ]
         results.append({"name": name, "features": features, "parameters": asdict(parameters), "folds": folds})

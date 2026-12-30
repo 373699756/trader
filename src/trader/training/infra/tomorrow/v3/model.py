@@ -6,11 +6,13 @@ import lightgbm as lgb
 import numpy as np
 
 from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FEATURE_NAMES
+from trader.recommendation.domain.market.v3.tomorrow_features import V3_SIGNAL_NAMES
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.ranking import DailyRankRows, FitDailyRanker
 from trader.training.infra.tomorrow.tree import LoadTomorrowTree
 
 ALGORITHM = "lambdarank"
+V3_FEATURE_NAMES = TOMORROW_FEATURE_NAMES + V3_SIGNAL_NAMES
 
 
 def FitTomorrowRanker(
@@ -26,9 +28,9 @@ def FitTomorrowRanker(
 
     return FitDailyRanker(
         fitting, early, settings, compute_threads=threads, cancel_requested=cancelled,
-        feature_names=TOMORROW_FEATURE_NAMES,
+        feature_names=V3_FEATURE_NAMES,
     )
 
 
 def LoadTomorrowRanker(tree: str) -> lgb.Booster:
-    return LoadTomorrowTree(tree, "lambdarank")
+    return LoadTomorrowTree(tree, "lambdarank", V3_FEATURE_NAMES)

@@ -97,6 +97,17 @@
     {
       "profile": "v3",
       "fit_dates": 250,
+      "tomorrow_lambdarank": {
+        "learning_rate": 0.05,
+        "max_depth": 5,
+        "num_leaves": 23,
+        "minimum_leaf_rows": 20,
+        "boosting_rounds": 200,
+        "early_stopping_rounds": 50,
+        "maximum_bins": 63,
+        "histogram_pool_mib": 64,
+        "seed": 0
+      },
       "lambdarank": {
         "learning_rate": 0.05,
         "max_depth": 3,

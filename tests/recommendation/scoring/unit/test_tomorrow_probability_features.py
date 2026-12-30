@@ -118,6 +118,9 @@ def test_each_tomorrow_profile_supplies_the_model_input_contract(profile, applic
     if profile == "v5":
         assert len(row) == len(TOMORROW_SEQUENCE_FEATURE_NAMES) == 366
         assert row == tuple(np.asarray((*base, *sequence.values), dtype=np.float32).tolist())
+    elif profile == "v3":
+        assert len(row) == 10 and row[:6] == base
+        assert np.isnan(row[6:]).all()
     else:
         assert len(row) == len(TOMORROW_FEATURE_NAMES) == 6
         assert row == base

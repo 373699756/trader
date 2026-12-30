@@ -36,6 +36,7 @@ from trader.recommendation.domain.market.tomorrow_probability import (
     BuildTomorrowFeatures,
     BuildTomorrowSequenceFeatures,
 )
+from trader.recommendation.domain.market.v3.tomorrow_features import V3_PRIOR_SESSIONS
 from trader.recommendation.domain.market.v5.features import (
     SEQUENCE_CHANNELS,
     SEQUENCE_STEPS,
@@ -96,7 +97,8 @@ from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, Tom
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
 from trader.training.infra.tomorrow.v1.model import FitTomorrowLogistic, LogisticTomorrowModel, TomorrowLogisticScores
 from trader.training.infra.tomorrow.v2.model import FitTomorrowClassifier
-from trader.training.infra.tomorrow.v3.model import FitTomorrowRanker
+from trader.training.infra.tomorrow.v3.model import V3_FEATURE_NAMES, FitTomorrowRanker
+from trader.training.infra.tomorrow.v3.samples import V3SampleHistory
 from trader.training.infra.tomorrow.v5.model import FitTomorrowTcn, TomorrowTcnModel
 from trader.training.infra.tomorrow.v5.samples import AppendTomorrowSequencePoints, CompletedTomorrowSequence
 
@@ -304,6 +306,8 @@ def TrainTomorrowProbability(
                 reporter.fail()
             else:
                 warmup = SEQUENCE_STEPS + 1 if profile == "v5" else 0
+                if profile == "v3":
+                    warmup = V3_PRIOR_SESSIONS
                 days = request.dates.fitting + request.dates.reserve
                 if len(history.open_dates) < days + warmup + 1:
                     result = replace(
@@ -325,7 +329,9 @@ def TrainTomorrowProbability(
     return tuple(results[profile] for profile in profiles)
 
 
-def _sample_bytes(cap: int, warmup: int, universe_count: int) -> int:
+def _sample_bytes(cap: int, warmup: int, universe_count: int, *, rank: bool = False) -> int:
+    if rank:
+        return cap * (5 * len(V3_FEATURE_NAMES) + 15) * 8 + universe_count * 4096
     if warmup:
         width = len(TomorrowFeatureNames("v5"))
         return 2 * cap * (4 * width + 40) + warmup * universe_count * 160 + 64 * 1024**2
@@ -343,11 +349,17 @@ def _train_sample_group(
 
     target = requests[0].target
     sequence = requests[0].profile == "v5"
+    rank = any(item.profile == "v3" for item in requests)
     warmup = SEQUENCE_STEPS + 1 if sequence else 0
     limit = max(item.dates.fitting + item.dates.reserve for item in requests)
-    calendar = history.open_dates[-(limit + warmup + 1):]
-    cap = max(0, len(calendar) - warmup - 1) * history.universe_count
-    required_bytes = _sample_bytes(cap, warmup, history.universe_count)
+    # A longer V1/V2 window can already contain some or all of the ranker's prior sessions.
+    read_days = max(
+        item.dates.fitting + item.dates.reserve + (V3_PRIOR_SESSIONS if item.profile == "v3" else warmup)
+        for item in requests
+    )
+    calendar = history.open_dates[-(read_days + 1):]
+    cap = limit * history.universe_count
+    required_bytes = _sample_bytes(cap, warmup, history.universe_count, rank=rank)
     try:
         check()
         if not cap:
@@ -363,12 +375,18 @@ def _train_sample_group(
             with closing(history.iter_training_rows(read_dates)) as rows:
                 samples = _collect_samples(
                     rows, calendar, cap, check, target, warmup=warmup, source_identity=history.snapshot_hash,
+                    rank_prior=read_days - limit if rank else None,
                     alignment_calendar=read_dates, listing_intervals=history.listing_intervals if sequence else (),
                     reuse_sequence_steps=reuse_sequence_steps,
                     progress=publish_samples if any(reporter.notify is not None for reporter in reporters) else None,
                 )
+            base = samples
+            if rank:
+                assert isinstance(samples.features, np.ndarray)
+                base = replace(samples, features=samples.features[:, :len(TOMORROW_FEATURE_NAMES)])
             return tuple(_fit_pending(
-                item, samples, calendar[warmup:-1], history.snapshot_hash, model_root, check,
+                item, samples if item.profile == "v3" else base, calendar[-limit - 1:-1],
+                history.snapshot_hash, model_root, check,
                 cpu_budget.native_threads, reporter,
             ) for item, reporter in zip(requests, reporters, strict=True))
     except TrainingMemoryRequestExceedsBudget as exc:
@@ -376,15 +394,20 @@ def _train_sample_group(
         blocked = []
         for item, reporter in zip(requests, reporters, strict=True):
             cap = (item.dates.fitting + item.dates.reserve) * history.universe_count
-            if _sample_bytes(cap, warmup, history.universe_count) <= exc.capacity_bytes:
+            if _sample_bytes(cap, warmup, history.universe_count, rank=item.profile == "v3") <= exc.capacity_bytes:
                 smaller.append((item, reporter))
             else:
                 blocked.append(TomorrowProbabilityProfileResult(item.target, item.profile, _training_failure(history.snapshot_hash, exc)))
                 reporter.fail()
-        if smaller:
+        # A long six-column window and a shorter ten-column window may each
+        # fit by themselves while their shared matrix exceeds the budget.
+        for is_rank in (False, True):
+            group = [(item, reporter) for item, reporter in smaller if (item.profile == "v3") == is_rank]
+            if not group:
+                continue
             blocked.extend(_train_sample_group(
-                history, model_root, tuple(item for item, _ in smaller), cpu_budget, memory, check,
-                tuple(reporter for _, reporter in smaller), reuse_sequence_steps,
+                history, model_root, tuple(item for item, _ in group), cpu_budget, memory, check,
+                tuple(reporter for _, reporter in group), reuse_sequence_steps,
             ))
         return tuple(blocked)
     except (OSError, ValueError, HistorySnapshotReadError, lgb.basic.LightGBMError, np.linalg.LinAlgError) as exc:
@@ -465,6 +488,7 @@ def _collect_samples(
     target: PredictionTarget,
     *,
     warmup: int = 0,
+    rank_prior: int | None = None,
     reuse_sequence_steps: bool = False,
     source_identity: str = "",
     alignment_calendar: tuple[date, ...] | None = None,
@@ -497,12 +521,18 @@ def _collect_samples(
             report("running", "warmup", TrainingAlignmentProgress(prefix_days, prefix_total, prefix_rows, day))
 
     read_days = processed_rows = warmup_rows = 0
+    if rank_prior is not None and (warmup or not 0 <= rank_prior <= V3_PRIOR_SESSIONS):
+        raise ValueError("tomorrow_rank_history_invalid")
+    rank_history = V3SampleHistory() if rank_prior is not None else None
+    prior_days = warmup if rank_prior is None else rank_prior
     written = pending = missing_features = 0
     report(
-        "started", "warmup" if warmup else "generation",
+        "started", "warmup" if prior_days else "generation",
         TrainingAlignmentProgress(0, prefix_total, 0) if prefix_total else None,
     )
     columns = TomorrowFeatureNames("v5") if warmup else TOMORROW_FEATURE_NAMES
+    if rank_history is not None:
+        columns = V3_FEATURE_NAMES
     features = np.empty((cap, len(columns)), dtype=np.float32 if warmup else np.float64)
     labels: _FloatArray = np.empty(cap, dtype=np.float64)
     returns = np.full(cap, np.nan, dtype=np.float64) if warmup else None
@@ -529,7 +559,7 @@ def _collect_samples(
                 raise ValueError("tomorrow_history_stream_out_of_order")
             _, current, aligned_rows = group
             group = next(grouped, None)
-        if day_index > warmup:
+        if day_index > prior_days:
             sequence_dates = calendar[day_index - warmup - 1:day_index - 1] if warmup else ()
             for row in previous:
                 point = row.point
@@ -542,6 +572,8 @@ def _collect_samples(
                 if vector is None:
                     missing_features += 1
                     continue
+                if rank_history is not None:
+                    vector += rank_history.signals(row.code, day_index - 1, point)
                 points = rolling.get(row.code) if warmup else None
                 prior = last_window.get(row.code) if reuse else None
                 # One aligned point may be appended per stock and session. The prior
@@ -595,16 +627,18 @@ def _collect_samples(
         if warmup:
             AppendTomorrowSequencePoints(rolling, previous_aligned, warmup)
             previous_aligned = aligned_rows
+        if rank_history is not None:
+            rank_history.append(day_index - 1, previous)
         previous = tuple(current.values())
         if progress is not None:
             read_days += bool(current)
             processed_rows += len(current)
-            if day_index < warmup:
+            if day_index < prior_days:
                 warmup_rows += len(current)
-            report("running", "warmup" if warmup and day_index <= warmup else "generation")
+            report("running", "warmup" if prior_days and day_index <= prior_days else "generation")
     if group is not None:
         raise ValueError("tomorrow_history_stream_out_of_range")
-    report("completed", "warmup" if warmup and len(calendar) <= warmup + 1 else "generation")
+    report("completed", "warmup" if prior_days and len(calendar) <= prior_days + 1 else "generation")
     return _Samples(
         features[:written], labels[:written], codes[:written], boards[:written], tuple(offsets),
         tuple(pending_offsets), tuple(missing_offsets), returns[:written] if returns is not None else None,

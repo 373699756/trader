@@ -5733,7 +5733,7 @@ engineering packaging install
 </table></div>
 <p><strong>D25 线上历史资格。</strong> T 是报价对应的市场交易日。按<a href="../src/trader/recommendation/infra/market_data/published_history_cache.py#L485" title="仓库原文件 · ../src/trader/recommendation/infra/market_data/published_history_cache.py">逐股对齐后的连续窗口</a>计数，V1 至少要有 T 前 251 日，V2 按 <code>history_sessions</code> 取 22–36 日，默认 36 日，V3、V5 至少 61 日。历史已含 T 时先扣除这一日。比如 V3 已能取到 T−60 的价格，但只有 60 个前置日，仍记 <code>history_window_insufficient</code>。该股保留在覆盖统计中，不进本档模型、残差和市场动量总体，也不能入席。V2、V3 的日线训练和线上都先按上述前置日数确定当日总体，再计算残差及适用的市场均值。重新训练条件见<a href="#e-training-parity">训练对照</a>。</p>
 <h4 id="c-日线输入对比">分别核对两个策略的量价输入</h4>
-<p>Tomorrow 的达标模型按下表顺序读取信号日的六列。训练使用完整原始日线，盘中推断使用截至本轮的报价、累计成交股数及板块。V5 在这六列之后追加下文的信号日前历史序列。本地评分和硬过滤另有自己的历史、分钟与公司资料要求。<a href="../src/trader/recommendation/domain/market/tomorrow_probability.py" title="仓库原文件 · ../src/trader/recommendation/domain/market/tomorrow_probability.py">Tomorrow 列定义与计算</a></p>
+<p>Tomorrow 的达标模型按下表顺序读取信号日的六列基础特征。训练使用完整原始日线，盘中推断使用截至本轮的报价、累计成交股数及板块。V3 在基础列后追加下述四项量价特征。V5 在这六列之后追加下文的信号日前历史序列。本地评分和硬过滤另有自己的历史、分钟与公司资料要求。<a href="../src/trader/recommendation/domain/market/tomorrow_probability.py" title="仓库原文件 · ../src/trader/recommendation/domain/market/tomorrow_probability.py">Tomorrow 列定义与计算</a></p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -5768,6 +5768,8 @@ engineering packaging install
 </tr>
 </tbody>
 </table></div>
+<p><strong>Tomorrow V3 追加的四列。</strong> 按顺序读取信号价相对前 1 日、前 5 日收盘的涨幅，当日累计股数与此前 5 个交易日均量之比，以及含信号日的 20 个单日涨幅的总体标准差。涨幅和波动率均用小数。预热保留信号日前 20 个交易日，已发布的当日收盘不能再次算作前一日。训练用可核验的前复权收盘，在线报价通过价格基准核验后换算到同一口径，成交股数不做复权。</p>
+<p>停牌和估算占用原日历位置。重建的复权价不作实测收盘价，不影响独立核实的原始股数。附加列各自判缺，留档记为空，进入 LightGBM 时才按缺失值处理；基础六列仍须全部有效。附加列不参与本地扣分，缺少有效达标概率的股票仍不能入席。</p>
 <p>D25 的日线历史来自已发布的 <code>data/history/prices_&lt;year&gt;.sqlite3</code>，发布和日历身份在 <code>catalog.sqlite3</code>，实时锚点来自当轮报价。下表列出 D25 模型输入、派生输入所需的基础量。窗口和档位参数见 <code>config/training.json</code>。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -12487,7 +12489,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>训练完成时间用带时区的上海时间记录，复用工件保留原完成时间。各档另有最近一次训练回执，记录完成、复用、失败或取消、结束时间、已知的资料截止日及原因。已完成的档位在后续档位取消时保留自己的回执和结束时间。实际输入尚未打开时，资料截止日记为未知。失败回执可以与上一份仍在使用的模型同时出现。服务启动逐档报告所加载模型的训练完成时间、资料截止日、校准方式和概率验证结果。运行中磁盘已有新模型时，区分磁盘结果与本进程实际采用的模型。<a href="../src/trader/training/infra/training_attempts.py" title="仓库原文件 · ../src/trader/training/infra/training_attempts.py">最近训练回执</a> <a href="../src/trader/recommendation/infra/runtime/startup_readiness.py" title="仓库原文件 · ../src/trader/recommendation/infra/runtime/startup_readiness.py">启动报告</a></p>
 <p>八个组合的拟合与专用特征代码分别归 <code>training/infra/tomorrow/{v1,v2,v3,v5}</code> 和 <code>training/infra/d25/{v1,v2,v3,v5}</code>。策略级加载与发布分别由 <a href="../src/trader/training/infra/tomorrow/probability_model.py" title="仓库原文件 · ../src/trader/training/infra/tomorrow/probability_model.py">Tomorrow 概率模型</a> 和 <a href="../src/trader/training/infra/d25/probability_model.py" title="仓库原文件 · ../src/trader/training/infra/d25/probability_model.py">D25 概率模型</a> 负责。<a href="../src/trader/training/infra/implementation_identity.py" title="仓库原文件 · ../src/trader/training/infra/implementation_identity.py">训练实现摘要</a> 绑定所选组合及其公共依赖的源码相对路径和内容。移动文件也会改变受影响组合的实现摘要。各组合按自身合同核验，历史研究保留原输入与报告身份。</p>
 <h3 id="e-模型身份">模型复用时核对哪些内容</h3>
-<p>Tomorrow 的设置摘要只取本档实际使用的窗口、拟合和校准参数。V1 的 Logistic 使用 <code>l2_penalty</code>，V3 的 LambdaRank 使用 <code>lambdarank</code>。D25 的行业最小行数不影响 Tomorrow 的拟合参数摘要。历史价格投影实现变化时，八个组合都要按新身份核验。</p>
+<p>Tomorrow 的设置摘要只取本档实际使用的窗口、拟合和校准参数。V1 的 Logistic 使用 <code>l2_penalty</code>，V3 的 LambdaRank 使用 <code>tomorrow_lambdarank</code>，D25 V3 单独使用 <code>lambdarank</code>。D25 的行业最小行数不影响 Tomorrow 的拟合参数摘要。历史价格投影实现变化时，八个组合都要按新身份核验。</p>
 <p>D25 四档的实现摘要覆盖日线供给描述与消费校验。V2、V3、V5 拟合和到期观察共用训练合同，实际拟合参数、计算线程和样本日期参与核对。独立内存诊断的默认上限 2,048 MiB 由<a href="../scripts/training/resources/memory.py" title="仓库原文件 · ../scripts/training/resources/memory.py">诊断工具</a>维护，调整上限不影响模型复用。训练内存准入继续读取资源配置。</p>
 <p>D25 评分加载在同一发布锁内取得同代 <code>model.json</code> 和 <code>metadata.json</code>，核验模型实际内容、校准凭据和输入绑定。运行中的发布观察只读取有界元数据，按档位核对 Tomorrow 和 D25 各自的达标目标，保留已加载的预测器。D25 磁盘目标不符时报告 <code>d25_probability_target_mismatch</code>，与工件缺失区分。磁盘有新模型时提示重启采用。旧结构工件须重新训练，不补字段或改写历史冻结。</p>
 <p>启动维护可在同一次检查内共享 <code>InspectD25Publication</code> 读取的发布身份和训练输入绑定。<code>ReadD25Metadata</code> 不解码模型权重。服务评分加载和训练复用都要另行验读完整模型。</p>
@@ -12566,7 +12568,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>Tomorrow 输入</td>
 <td><a href="#e-training-parity">信号日 6 项</a></td>
 <td>同 V1，6 项</td>
-<td>同 V1，6 项</td>
+<td>信号日 6 项＋4 项量价特征，共 10 项</td>
 <td>信号日 6 项＋此前 <a href="#e-35-有序输入列与v5序列">60 步 × 6 通道</a>，共 366 项</td>
 </tr>
 <tr>
@@ -12601,7 +12603,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>Tomorrow 最少日历长度（交易日）</td>
 <td>301</td>
 <td>301</td>
-<td>326</td>
+<td>346</td>
 <td>142</td>
 </tr>
 <tr>
@@ -12615,7 +12617,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </table></div>
 <p>拟合窗口只统计学习权重的信号日。最少日历长度还计入预热、校准、验证、隔离、标签成熟和适用的早停窗口。两策略共享同一份行情。日历足够时，个股和行业仍须满足数据完整性及样本量要求。</p>
 <p>两策略的 V1 分别训练 Logistic。荐股核验并展示概率，缺失、非有限或超出闭区间 [0, 1] 的值不通过，0% 有效。通过原有资格及风险等硬门后，按扣除本地风险后保留两位小数的 <code>local_score</code> 降序选席，同分按代码升序。概率高低不参与 V1 选席。D25 V2/V5 使用本档达标概率百分位，V3 使用同一达标模型的全市场原始分百分位。</p>
-<p>Tomorrow 的六项信号日输入为收盘相对开盘的收益、日内高低价的对数差、收盘在高低区间的位置、成交股数的 <code>log1p</code>、创业板标记、科创板标记。V5 另外使用信号日之前的量价序列。V5 三分类模型默认训练 12 轮。D25 V5 的行业样本门为 1,250 行。资源和参数见<a href="#e-61-trainingjson现有逐叶配置">第6.1节</a>。<a href="../src/trader/recommendation/domain/market/tomorrow_probability.py" title="仓库原文件 · ../src/trader/recommendation/domain/market/tomorrow_probability.py">Tomorrow 特征定义</a></p>
+<p>Tomorrow 的六项信号日输入为收盘相对开盘的收益、日内高低价的对数差、收盘在高低区间的位置、成交股数的 <code>log1p</code>、创业板标记、科创板标记。V3 另有 20 日预热，连续读取 346 个交易日，保留 250 日拟合和 20 日早停窗口。V5 另外使用信号日之前的量价序列。V5 三分类模型默认训练 12 轮。D25 V5 的行业样本门为 1,250 行。资源和参数见<a href="#e-61-trainingjson现有逐叶配置">第6.1节</a>。<a href="../src/trader/recommendation/domain/market/tomorrow_probability.py" title="仓库原文件 · ../src/trader/recommendation/domain/market/tomorrow_probability.py">Tomorrow 特征定义</a></p>
 <p>Tomorrow V5 把六项信号日特征和 60×6 个序列值一起写入 <code>float32</code> 样本矩阵。标准化以这些值为准。网络的 <code>compute_dtype</code> 只决定后续计算精度。</p>
 <p>两策略 V5 和共用这套变换的研究只用拟合段估计标准化参数。辅助特征按列计算，历史序列按通道汇总全部 60 步。每批先在 <code>float64</code> 下计算均值和离均差平方和，再按样本数合并各批，计入批间均值差。总体标准差不超过 1e−12 的列或通道用 1 作尺度。输入矩阵保留原精度，校准、验证和推断沿用已拟合的参数。<a href="../src/trader/training/infra/tcn/transforms.py" title="仓库原文件 · ../src/trader/training/infra/tcn/transforms.py">标准化计算</a></p>
 <a id="e-training-fields"></a>
@@ -13028,7 +13030,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tr>
 </tbody>
 </table></div>
-<p><strong>Tomorrow 列序。</strong> 按 <a href="../src/trader/recommendation/domain/market/tomorrow_probability.py#L13" title="仓库原文件 · ../src/trader/recommendation/domain/market/tomorrow_probability.py">TOMORROW_FEATURE_NAMES</a> 依次为 <code>close_to_open_return</code>、<code>high_to_low_log_range</code>、<code>close_in_range</code>、<code>log_volume_shares</code>、<code>is_chinext</code>、<code>is_star</code>。含义见<a href="#e-training-profiles">四档比较</a>。最高等于最低时区间位置取 0.5。非正股数、无效价格范围或不支持的板别不能形成向量。V5 在六列后按步追加序列。</p>
+<p><strong>Tomorrow 列序。</strong> 按 <a href="../src/trader/recommendation/domain/market/tomorrow_probability.py#L13" title="仓库原文件 · ../src/trader/recommendation/domain/market/tomorrow_probability.py">TOMORROW_FEATURE_NAMES</a> 依次为 <code>close_to_open_return</code>、<code>high_to_low_log_range</code>、<code>close_in_range</code>、<code>log_volume_shares</code>、<code>is_chinext</code>、<code>is_star</code>。含义见<a href="#e-training-profiles">四档比较</a>。最高等于最低时区间位置取 0.5。非正股数、无效价格范围或不支持的板别不能形成向量。V3 按顺序追加 <code>return_1d</code>、<code>return_5d</code>、<code>volume_to_5d_average</code>、<code>volatility_20d</code>。V5 在六列后按步追加序列。</p>
 <p><strong>D25 列序。</strong> 下表按 <a href="../src/trader/training/infra/d25/v2/contracts.py" title="仓库原文件 · ../src/trader/training/infra/d25/v2/contracts.py">V2</a>、<a href="../src/trader/training/infra/d25/v3/contracts.py" title="仓库原文件 · ../src/trader/training/infra/d25/v3/contracts.py">V3</a>、<a href="../src/trader/training/infra/d25/v5/contracts.py" title="仓库原文件 · ../src/trader/training/infra/d25/v5/contracts.py">V5</a> 的<a href="../src/trader/recommendation/domain/market/feature_contracts.py#L300" title="仓库原文件 · ../src/trader/recommendation/domain/market/feature_contracts.py">特征定义</a>列出。收益和动量都是小数。以信号日 T 和 20 日窗口为例，<a href="../src/trader/recommendation/domain/market/feature_contracts.py#L242" title="仓库原文件 · ../src/trader/recommendation/domain/market/feature_contracts.py">原始动量</a>为 T−5 收盘除以 T−20 收盘再减一。1 日收益参与原始特征检查，未进入下表中的模型输入。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -13535,7 +13537,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p><code>training.json</code>、<code>features.json</code>逐叶字段要写当前值、类型、单位、范围、各档含义、解析和最终消费者、身份影响及生效时机。V5 轮数和拟合日期属于质量相关配置，不能作为纯工程参数随意缩减。</p>
 <h3 id="e-61-trainingjson现有逐叶配置">6.1 training.json现有逐叶配置</h3>
 <p><code>config/training.json</code>根对象精确包含<code>profiles</code>和<code>resources</code>：前者是四档拟合设置，后者是HDD/SSD两份作业资源策略，字段见<a href="#e-62-作业资源配置与仍待核对的常量">第6.2节</a>。本节先列<code>profiles[]</code>；它是按<code>profile</code>选择的对象数组。记<code>V1=profiles[profile=v1]</code>、<code>V2=profiles[profile=v2]</code>，其它同理；这只是文档定位写法，不是新增JSON字段。</p>
-<p><code>LoadTomorrowFitSettings</code> 读取所选档位的 Tomorrow 拟合参数。D25 V1 经 <code>LoadV1TrainingSettings → ParseV1TrainingSettings</code> 加载独立设置，D25 V2/V3/V5 经 <code>LoadD25TrainingSettings</code> 加载拟合设置与 D25 特征合同。V5 的 TCN 参数由 <code>ParseTcnParameters</code> 校验。下表列出各档共用的配置来源与主要消费者。Tomorrow V1 与 V3 均使用信号日六项输入，各自独立拟合和校准。</p>
+<p><code>LoadTomorrowFitSettings</code> 读取所选档位的 Tomorrow 拟合参数。D25 V1 经 <code>LoadV1TrainingSettings → ParseV1TrainingSettings</code> 加载独立设置，D25 V2/V3/V5 经 <code>LoadD25TrainingSettings</code> 加载拟合设置与 D25 特征合同。V5 的 TCN 参数由 <code>ParseTcnParameters</code> 校验。下表列出各档共用的配置来源与主要消费者。Tomorrow V1 使用六列，V3 使用十列，各自独立拟合和校准。V3 两个策略的树参数必须分别配置。下表数值按 Tomorrow / D25 顺序列出。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -13679,56 +13681,56 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>两策略全市场达标排序器拟合窗口</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.learning_rate</code></td>
-<td>0.05</td>
+<td>V3 <code>.tomorrow_lambdarank.learning_rate</code> / <code>.lambdarank.learning_rate</code></td>
+<td>0.05 / 0.05</td>
 <td>number，≥0.000001</td>
 <td>两策略全市场达标排序器学习率</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.max_depth</code></td>
-<td>3</td>
+<td>V3 <code>.tomorrow_lambdarank.max_depth</code> / <code>.lambdarank.max_depth</code></td>
+<td>5 / 3</td>
 <td>int，≥1</td>
 <td>两策略全市场达标排序器树深</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.num_leaves</code></td>
-<td>7</td>
+<td>V3 <code>.tomorrow_lambdarank.num_leaves</code> / <code>.lambdarank.num_leaves</code></td>
+<td>23 / 7</td>
 <td>int，≥2</td>
 <td>两策略全市场达标排序器叶数</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.minimum_leaf_rows</code></td>
-<td>20</td>
+<td>V3 <code>.tomorrow_lambdarank.minimum_leaf_rows</code> / <code>.lambdarank.minimum_leaf_rows</code></td>
+<td>20 / 20</td>
 <td>int，≥1，行</td>
 <td>两策略全市场达标排序器单叶覆盖</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.boosting_rounds</code></td>
-<td>200</td>
+<td>V3 <code>.tomorrow_lambdarank.boosting_rounds</code> / <code>.lambdarank.boosting_rounds</code></td>
+<td>200 / 200</td>
 <td>int，≥1，轮</td>
 <td>两策略全市场达标排序器最大拟合轮数</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.early_stopping_rounds</code></td>
-<td>20</td>
+<td>V3 <code>.tomorrow_lambdarank.early_stopping_rounds</code> / <code>.lambdarank.early_stopping_rounds</code></td>
+<td>50 / 20</td>
 <td>int，≥1，轮</td>
 <td>两策略全市场达标排序器独立早停区耐心</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.maximum_bins</code></td>
-<td>63</td>
+<td>V3 <code>.tomorrow_lambdarank.maximum_bins</code> / <code>.lambdarank.maximum_bins</code></td>
+<td>63 / 63</td>
 <td>int，≥2</td>
 <td>两策略全市场达标排序器分箱</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.histogram_pool_mib</code></td>
-<td>64</td>
+<td>V3 <code>.tomorrow_lambdarank.histogram_pool_mib</code> / <code>.lambdarank.histogram_pool_mib</code></td>
+<td>64 / 64</td>
 <td>int，≥1，MiB</td>
 <td>两策略全市场达标排序器直方图池</td>
 </tr>
 <tr>
-<td>V3 <code>.lambdarank.seed</code></td>
-<td>0</td>
+<td>V3 <code>.tomorrow_lambdarank.seed</code> / <code>.lambdarank.seed</code></td>
+<td>0 / 0</td>
 <td>int，≥0</td>
 <td>两策略全市场达标排序器随机种子</td>
 </tr>
@@ -14468,8 +14470,8 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <h4 id="e-六席对照">按同一口径比较 V1、V2 和 V3</h4>
 <p><strong>Tomorrow 三档共用口径。</strong> 先按过热和公司否决前的合格总体比较 20 bp 后净超额 NDCG@6，再按实际过滤和每板最多四席比较榜首、前三及六席。V1 在两个总体分别计算本地分。逐日 <code>seat_changes</code> 记录换入、换出股在两侧的入池排名、去留原因、达标结果和涨跌幅。入池排名在板限之前，换席按最终六席成员判断。</p>
 <p><code>first_exit_or_selected</code> 将每股只计入首次退出的环节或入选组。分列缺当日涨跌、过热、公司否决、特征不全、无有效预测、板限、排名落后和入选各组的命中、未知、收盘跌幅至少 5% 及缺价数。缺价与命中未知分别统计，例如确认停牌可判未中但缺可比价格。分市况统计时，30 日只供排查，达不到每类至少 40 日的要求。20／50／100 bp 分别扣费，缺完整基准时相应超额留空。日线对照不能证明历史落选股在当时能入榜、实际成交收益或生产采用。</p>
-<p><strong>Tomorrow V3 同分诊断。</strong> 用 <code>.venv/bin/python3 scripts/tools.py training models tomorrow-rank-study -- --config &quot;$PWD/config/runtime.json&quot; --resolution-sample 512</code> 在开发期比较当前生产参数、树深 5 且最多 23 叶、早停耐心 50 轮、增加四列特征及三项合用。可选 128 至 1024 只股票，按代码 SHA-256 顺序固定抽取，同一次各组共用日线、样本与三段滚动评价。参数与 <code>--signals-file</code>、<code>--challenger</code> 互斥。只输出汇总，不写模型和逐股文件。</p>
-<p>基准沿用 Tomorrow V3 的三类标签、日分组和校准。附加列取截至信号收盘的 1 日和 5 日复权涨幅、当日成交量与前 5 日均量之比、20 日涨幅标准差。缺测保留为空，不因未来是否可结算而提前剔除。按日统计不同原始分和未舍入概率的数量、最高并列数及考虑每板最多四席后的六席全同天数。按概率选前六，分列命中、总席位和未知，Brier 分数只用已知结果。保留末 200 日及隔离期。使用当前发布日线股票池，未还原当日资格与风险过滤，仅用于模型诊断。</p>
+<p><strong>Tomorrow V3 同分诊断。</strong> 用 <code>.venv/bin/python3 scripts/tools.py training models tomorrow-rank-study -- --config &quot;$PWD/config/runtime.json&quot; --resolution-sample 512</code> 在开发期比较六列参考组（深度 3、最多 7 叶、早停耐心 20 轮）、仅调整树深和叶数、仅调整早停耐心、仅增加四列特征及三项合用的当前生产配置。可选 128 至 1024 只股票，按代码 SHA-256 顺序固定抽取，同一次各组共用日线、样本与三段滚动评价。参数与 <code>--signals-file</code>、<code>--challenger</code> 互斥。只输出汇总，不写模型和逐股文件。</p>
+<p>各组沿用 Tomorrow V3 的三类标签、日分组和校准。附加列取截至信号收盘的 1 日和 5 日复权涨幅、当日成交量与前 5 日均量之比、20 日涨幅标准差。缺测保留为空，不因未来是否可结算而提前剔除。按日统计不同原始分和未舍入概率的数量、最高并列数及考虑每板最多四席后的六席全同天数。按概率选前六，分列命中、总席位和未知，Brier 分数只用已知结果。保留末 200 日及隔离期。使用当前发布日线股票池，未还原当日资格与风险过滤，仅用于模型诊断。</p>
 <p><strong>Tomorrow V3 同窗对照。</strong> 用 <code>.venv/bin/python3 scripts/tools.py training models tomorrow-rank-study -- --config &quot;$PWD/config/runtime.json&quot; --signals-file &lt;仓库外新文件.jsonl&gt;</code> 启动一次开发诊断。每次将二元 LambdaRank 与一项候选配对。共用六列输入、500 日拟合、20 日早停、20 日校准及 2025 年 3 月 27 日至 5 月 13 日的 30 个评价日，各区间隔离 5 个交易日。双方只在拟合与早停时共同剔除缺可比涨幅的样本，保留剔除计数。V3 研究矩阵的涨幅列使用双精度，避免不同涨幅在求秩前被合并。特征仍为单精度。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -24429,6 +24431,8 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 <p>Linux 分组功能回归通过 9,089 项。基础设施 324、下载 3,240、训练 1,780、HTTP／Web 82。只含本批改动的副本复跑荐股 2,913、系统 525、工具 225。公司中断、崩溃恢复等改后另验 120 项，D25 工具参数和结果等另验 16 项，均通过，不重复累加。XML 在 <code>/tmp/trader-353.7wX27yjh/</code>。沙箱内 17 项本机通信受限，基础设施组在本机复验通过。排除格式工具、无关脚本及部分诊断模块，未运行并行新增用例。未执行生产拟合、平台或发布验收。</p>
 <p>供应商组最终整组通过，未放宽时限。旧工程排期已关闭，未覆盖的类型、平台和发布条件按原证据保留。不同批次的测试数不相加。</p>
 <h2 id="g-5-已交付切片与历史证据">5. 已交付切片与历史证据</h2>
+<p><strong>阶段471／切换 Tomorrow V3 十列排序模型。</strong> <code>completed</code>，基线 <code>93642c81</code>。按用户授权采用阶段 468 组合方案，训练和在线评分共用四项量价计算，按日保留缺失位置，树参数与 D25 分开。修正混合窗口内存不足时的重复拆批。独立基线定向测试 160 项通过，联合工作区核对价格基准、回放、训练、评分及实现摘要，Ruff、mypy 通过。</p>
+<p>与阶段 470 统一训练。12 月 31 日 05:36 已重训 Tomorrow V3，新进程加载 10 列、53 棵树。12 月 30 日原 1787 个候选固定不变，按原报价与截至 29 日的日线只读复算，不同达标概率从 44 种增至 1353 种，最高并列从 15 只降至 1 只。该结果只验证区分度，未改写冻结，独立收益验收仍未完成。四档看板重启及实际加载由阶段 470 统一核验。</p>
 <p><strong>阶段469／Long 低价潜力股复核。</strong> <code>completed</code>，起始基线 <code>b4716ba7</code>。原名单和选入锚点不变。20 只低价股接入<a href="#f-long-low-price">财务与风险复核</a>、状态及四标签筛选。现有配置尚无原件补录，缺证待核，明确不符单列。</p>
 <p>独立副本用内存临时目录跑通 328 项定向测试。硬盘上 2 项既有资格写盘测试曾超过 5 秒，上游 <code>24ca3c42</code> 同样复现。Ruff、mypy、Node 与 Chrome 模拟数据检查通过。未重启默认服务，未核验真实运行快照，未发布。</p>
 <p><strong>阶段468／Tomorrow V3 同分与前六命中对照。</strong> <code>completed</code>，基线 <code>4cd53988</code>。新增只读同分诊断，修正原脚本的资格记录遮蔽日线读取方法。12 月 30 日 1787 个候选逐股复算一致，最高 15 只输入各异，12 棵树相同路径只检查开收盘涨幅、振幅和收盘位置。定向测试 20 项、Ruff 和 mypy 通过。按授权重启默认看板，六份模型标识前缀不变，Chrome 实看三档标题均含算法名。</p>

@@ -22,6 +22,7 @@ from tests.helpers.shared.configuration import RuntimeSettingsFixture
 from tests.training.study_settings import StudySettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.v3.tomorrow_features import BuildV3Signals
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
@@ -81,18 +82,13 @@ def test_resolution_folds_use_disjoint_evaluation_dates_and_leave_terminal_label
         resolution.ResolutionSplits(calendar[-500:], plan, 250)
 
 
-def test_resolution_features_exclude_future_and_keep_incomplete_rows() -> None:
-    prices = np.repeat(np.arange(1., 23.)[:, None], 2, axis=1)
-    volumes = np.full_like(prices, 2.)
-    prices[10, 1] = np.nan
-    volumes[20, 0] = 8.
-    volumes[15:20, 1] = 0.
-    indices = np.array([1, 0])
-    features = resolution.SignalFeatures(prices, volumes, 20, indices)
-    np.testing.assert_allclose(features[1, :3], (21 / 20 - 1, 21 / 16 - 1, 4))
-    assert np.isnan(features[0, 2:]).all()
-    prices[21] = volumes[21] = 1e9
-    np.testing.assert_array_equal(resolution.SignalFeatures(prices, volumes, 20, indices), features)
+def test_resolution_uses_the_same_signal_window_and_units_as_the_production_ranker() -> None:
+    prices = tuple(float(i) for i in range(1, 21))
+    changes = np.diff(np.arange(1., 22.)) / np.arange(1., 21.)
+    signals = BuildV3Signals(prices, (2.,) * 5, 21., 8.)
+    assert signals == pytest.approx((21 / 20 - 1, 21 / 16 - 1, 4., changes.std()))
+    gaps = BuildV3Signals(prices[:10] + (None,) + prices[11:], (0.,) * 5, 21., 8.)
+    assert gaps[:2] == signals[:2] and gaps[2:] == (None, None)
 
 
 def test_resolution_matches_features_by_code_and_does_not_select_by_next_day_availability() -> None:
@@ -117,6 +113,7 @@ def test_resolution_matches_features_by_code_and_does_not_select_by_next_day_ava
     base, expanded = resolution._read_samples(source, codes, dates, plan, lambda: None)
     assert base.offsets == expanded.offsets == (0, 2)
     np.testing.assert_array_equal(expanded.codes, [1, 600002])
+    assert isinstance(base.features, np.ndarray) and isinstance(expanded.features, np.ndarray)
     np.testing.assert_array_equal(base.features, expanded.features[:, :6])
     np.testing.assert_array_equal(expanded.labels, [np.nan, 2.])
     np.testing.assert_allclose(expanded.features[:, 6], [0., .1])

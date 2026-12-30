@@ -91,6 +91,7 @@ def BuildAlignedHistoryBars(
                 adjustment=PriceAdjustment.QFQ,
                 source="published_history",
                 session_kind=HistorySessionKind(point.kind),
+                qfq_reconstructed=side is not None and side.reconstructed_from is not None,
             )
         )
         if point.kind == "estimated":

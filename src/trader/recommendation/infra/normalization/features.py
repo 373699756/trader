@@ -28,6 +28,7 @@ from trader.recommendation.domain.market.history_alignment import ModelHistoryQu
 from trader.recommendation.domain.market.history_metrics import (
     DailyBar,
     HistoryContext,
+    HistorySessionKind,
     RequireQfqHistory,
 )
 from trader.recommendation.domain.market.models import (
@@ -57,6 +58,7 @@ from trader.recommendation.domain.market.tail import (
     TailSignalEvidence,
     TailSignalPolicy,
 )
+from trader.recommendation.domain.market.v3.tomorrow_features import V3_PRIOR_SESSIONS, V3_SIGNAL_KEYS, BuildV3Signals
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.risk.downside import DeriveEntrySetupValues
 from trader.recommendation.infra.normalization.factor_history import (
@@ -184,6 +186,7 @@ class FeatureBuilder:
             strategy.long_research,
             strategy.feature_component_weights,
             model_momentum_horizons=horizons,
+            v3_tomorrow_signals=strategy.scoring_profile == "v3",
             cache=cache,
         )
 
@@ -196,6 +199,7 @@ class FeatureBuilder:
         feature_component_weights: FeatureComponentWeightPolicy,
         *,
         model_momentum_horizons: tuple[int, ...] = (20, 40, 60),
+        v3_tomorrow_signals: bool = False,
         cache: BoundedCache[object] | None = None,
     ) -> None:
         if (
@@ -210,6 +214,7 @@ class FeatureBuilder:
         self._long_research_policy = long_research_policy
         self._feature_component_weights = feature_component_weights
         self._model_momentum_horizons = tuple(model_momentum_horizons)
+        self._v3_tomorrow_signals = v3_tomorrow_signals
         self._anchor_horizons = tuple(dict.fromkeys((1, 3, 5, *model_momentum_horizons)))
         self._cache = cache
         self._base_policy_identity = ContentHash(feature_component_weights)
@@ -269,6 +274,7 @@ class FeatureBuilder:
         history_price_bases = options.get("history_price_bases") or {}
         check_budget = options.get("check_budget")
         raw: dict[str, dict[str, float | None]] = {}
+        v3_signals: dict[str, tuple[float | None, ...]] = {}
         basis_failures: set[str] = set()
         parsed_dates: dict[str, date] = {}
         collected_at = options.get("collected_at") if options.get("preview_context") is None else None
@@ -305,6 +311,14 @@ class FeatureBuilder:
             context: HistoryContext | None
             if scale is None:
                 basis_failures.add(quote.code)
+            elif self._v3_tomorrow_signals and basis is not None:
+                v3_signals[quote.code] = _v3_signals(
+                    quote,
+                    original_bars,
+                    original_context,
+                    basis,
+                    scale,
+                )
             inputs = None
             if round_factors is not None:
                 inputs = RoundFactorInputs(
@@ -396,6 +410,10 @@ class FeatureBuilder:
                 )
             )
             company_context = observation.company_context
+            # Keep model-only inputs out of the shared factor cache, cross section
+            # and missing-field penalties. Replay stores these values unchanged.
+            if quote.code in v3_signals:
+                values.update(zip(V3_SIGNAL_KEYS, v3_signals[quote.code], strict=True))
             financial_scores = None
             if company_context is not None:
                 financial_scores = DeriveD25FinancialScores(
@@ -467,7 +485,7 @@ class FeatureBuilder:
                 values=values,
                 missing_fields=tuple(sorted({
                     *(name for name in feature.missing_fields if name not in values),
-                    *(name for name, value in values.items() if value is None),
+                    *(name for name, value in values.items() if value is None and name not in V3_SIGNAL_KEYS),
                 })),
                 evidence=(
                     BuildStructuredEvidence(feature.quote, values, feature.observed_at),
@@ -665,6 +683,32 @@ class FeatureBuilder:
             "low_crowding_score": None if limit_proximity is None else 100.0 * (1.0 - limit_proximity),
             "limit_proximity": limit_proximity,
         }
+
+
+def _v3_signals(
+    quote: MarketQuote,
+    bars: tuple[DailyBar, ...],
+    context: HistoryContext | None,
+    basis: HistoryPriceBasis,
+    scale: float,
+) -> tuple[float | None, ...]:
+    day = basis.market_trade_date.isoformat()
+    prior = tuple(bar for bar in bars if bar.trade_date < day)[-V3_PRIOR_SESSIONS:]
+    if prior and prior[-1].trade_date != basis.previous_trade_date.isoformat():
+        prior = ()
+    # Keep calendar gaps in place. Reconstructing a price does not invalidate
+    # the independently observed raw volume for that same trading session.
+    closes = tuple(bar.close if bar.has_observed_qfq_close else None for bar in prior)
+    # The 20 retained bars can include D. Only the matching context can supply
+    # the omitted D-20 close, and a carried valuation must remain missing.
+    if (
+        len(closes) == V3_PRIOR_SESSIONS - 1 and bars[-1].trade_date == day
+        and context is not None and context.latest_trade_date == day
+        and V3_PRIOR_SESSIONS not in context.unobserved_close_offsets
+    ):
+        closes = (context.anchor_price(V3_PRIOR_SESSIONS, day), *closes)
+    volumes = tuple(bar.volume if bar.session_kind is HistorySessionKind.TRADING else None for bar in prior[-5:])
+    return BuildV3Signals(closes, volumes, quote.price / scale if quote.price is not None else None, quote.volume)
 
 
 def _basis_closes(

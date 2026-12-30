@@ -45,6 +45,15 @@ class DailyBar:
     adjustment: PriceAdjustment
     source: str
     session_kind: HistorySessionKind = HistorySessionKind.TRADING
+    qfq_reconstructed: bool = False
+
+    @property
+    def has_observed_qfq_close(self) -> bool:
+        return (
+            self.adjustment is PriceAdjustment.QFQ
+            and self.session_kind is HistorySessionKind.TRADING
+            and not self.qfq_reconstructed
+        )
 
     def __post_init__(self) -> None:
         if not isinstance(self.adjustment, PriceAdjustment):
@@ -97,6 +106,7 @@ class HistoryContext:
     latest_trade_date: str
     sample_count: int
     return_anchors: tuple[tuple[int, float], ...]
+    unobserved_close_offsets: tuple[int, ...]
 
     def return_pct(self, days: int, current_price: float | None, observation_date: str) -> float | None:
         start = self.anchor_price(days, observation_date)
@@ -149,6 +159,7 @@ def BuildHistoryContext(
         latest_trade_date=ordered[-1].trade_date if ordered else "",
         sample_count=len(ordered),
         return_anchors=anchors,
+        unobserved_close_offsets=tuple(offset for offset, _ in anchors if not ordered[-offset - 1].has_observed_qfq_close),
     )
 
 

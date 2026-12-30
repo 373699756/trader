@@ -51,7 +51,7 @@ from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, Tom
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
 from trader.training.infra.tomorrow.v1.model import LogisticTomorrowModel, TomorrowLogisticScores
 from trader.training.infra.tomorrow.v2.model import LoadTomorrowClassifier
-from trader.training.infra.tomorrow.v3.model import LoadTomorrowRanker
+from trader.training.infra.tomorrow.v3.model import V3_FEATURE_NAMES, LoadTomorrowRanker
 from trader.training.infra.tomorrow.v5.model import LoadTomorrowNetwork, TomorrowTcnModel
 
 if TYPE_CHECKING:
@@ -91,6 +91,8 @@ class TomorrowTrainingContract:
 
 
 def TomorrowFeatureNames(profile: ScoringProfileId) -> tuple[str, ...]:
+    if profile == "v3":
+        return V3_FEATURE_NAMES
     return TOMORROW_SEQUENCE_FEATURE_NAMES if profile == "v5" else TOMORROW_FEATURE_NAMES
 
 
@@ -170,8 +172,10 @@ class LoadedTomorrowProbabilityModel:
         if not rows:
             return ()
         width = len(TomorrowFeatureNames(self.model.profile))
+        required = len(TOMORROW_FEATURE_NAMES) if self.model.profile == "v3" else width
         if any(
-            len(features) != width or not all(math.isfinite(value) for value in features)
+            len(features) != width or not all(math.isfinite(value) for value in features[:required])
+            or any(math.isinf(value) for value in features[required:])
             for features in rows
         ):
             raise ValueError("tomorrow_prediction_features_invalid")

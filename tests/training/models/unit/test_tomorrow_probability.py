@@ -192,7 +192,8 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     next(profile for profile in config["profiles"] if profile["profile"] == "v1").update(
         calibration_dates=12, l2_penalty=13.,
     )
-    next(profile for profile in config["profiles"] if profile["profile"] == "v3")["lambdarank"]["boosting_rounds"] = 9
+    v3 = next(profile for profile in config["profiles"] if profile["profile"] == "v3")
+    v3["tomorrow_lambdarank"]["boosting_rounds"] = 9
     penalties = []
     rank_groups = []
 
@@ -218,7 +219,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     )
     fitted = TrainTomorrowProbability(history, tmp_path, reuse_sequence_steps=True, **arguments)
     assert len(reads) == 2
-    assert reads[0] == dates[-326:]
+    assert reads[0] == dates[-346:]
     assert tuple(head.profile for head in fitted) == SCORING_PROFILE_IDS
     assert tuple(head.result.algorithm for head in fitted) == (
         "multinomial_logistic", "lightgbm_multiclass", "lambdarank", "tcn_multiclass",
@@ -306,6 +307,12 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         if head.profile == "v3":
             assert loaded.model.logistic is None and loaded.booster is not None
             assert loaded.booster.dump_model()["objective"].startswith("lambdarank")
+            assert len(loaded.booster.feature_name()) == 10
+            assert tuple(loaded.booster.feature_name()) == TomorrowFeatureNames("v3")
+            assert loaded.predict_probability((0.,) * 6 + (float("nan"),) * 4) >= 0
+            for invalid in ((0.,) * 6, (float("nan"),) + (0.,) * 9, (0.,) * 9 + (float("inf"),)):
+                with pytest.raises(ValueError, match="tomorrow_prediction_features_invalid"):
+                    loaded.predict_probability(invalid)
             for partition in (diagnostic, loaded.model):
                 assert len(partition.early_stopping_dates) == 20
                 assert partition.fitting_dates[-1] < partition.early_stopping_dates[0]
@@ -340,7 +347,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         assert scan.sample_progress is not None
         assert scan.sample_progress.completed_days == scan.sample_progress.total_days == days
         assert scan.sample_progress.processed_rows == days * len(codes)
-        assert scan.sample_progress.warmup_rows == (61 * len(codes) if head.profile == "v5" else 0)
+        assert scan.sample_progress.warmup_rows == (61 if head.profile == "v5" else 20) * len(codes)
         prefix = [
             event.sample_progress for event in events
             if event.sample_progress is not None and event.sample_progress.alignment is not None
@@ -525,7 +532,7 @@ def test_tomorrow_reuse_precedes_backup_check_but_admission_follows_it(
     for directory in (destination, backup):
         directory.mkdir(parents=True)
         (directory / "model.json").write_bytes(directory.name.encode())
-    dates = tuple(date(2023, 1, 2) + timedelta(days=index) for index in range(326))
+    dates = tuple(date(2023, 1, 2) + timedelta(days=index) for index in range(346))
     history = Mock(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     current = Mock(identity="c" * 64)
     current.model.history_snapshot_hash = history.snapshot_hash
@@ -558,7 +565,7 @@ def test_tomorrow_reuse_precedes_backup_check_but_admission_follows_it(
 
 def test_training_respects_memory_admission_and_cancellation(tmp_path: Path) -> None:
     first = date(2023, 1, 2)
-    dates = tuple(first + timedelta(days=index) for index in range(326))
+    dates = tuple(first + timedelta(days=index) for index in range(346))
     # Reserve/check must run before touching the reader or publishing the model.
     history = SimpleNamespace(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     budget = TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu)
@@ -630,7 +637,32 @@ def test_short_input_blocks_before_scanning_and_hard_capacity_isolated(tmp_path)
     history.open_dates = dates[-300:]
     scans.clear()
     heads = TrainTomorrowProbability(history, tmp_path, profiles=("v1", "v3"), **resources)
-    for head, required in zip(heads, (301, 326), strict=True):
+    for head, required in zip(heads, (301, 346), strict=True):
         assert head.result.failure == "tomorrow_insufficient_training_dates" and not scans
         assert (head.result.window_shortfall.required_days, head.result.window_shortfall.available_days) == (required, 300)
         assert not (tmp_path / head.profile / "tomorrow" / "model.json").exists()
+
+
+def test_mixed_width_samples_split_when_only_the_combined_matrix_exceeds_budget(tmp_path):
+    dates = tuple(date(2023, 1, 1) + timedelta(days=n) for n in range(800))
+    scans = []
+
+    def rows(selected):
+        scans.append(selected)
+        yield from ()
+
+    config = json.loads((_ROOT / "config/training.json").read_text(encoding="utf-8"))
+    next(profile for profile in config["profiles"] if profile["profile"] == "v1")["fit_dates"] = 500
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/training.json").write_text(json.dumps(config), encoding="utf-8")
+    history = SimpleNamespace(
+        open_dates=dates, source_cutoff=dates[-1], universe_count=2, snapshot_hash="a" * 64, iter_training_rows=rows,
+    )
+    heads = TrainTomorrowProbability(
+        history, tmp_path, profiles=("v1", "v3"), project_root=tmp_path,
+        prediction_targets=LoadPredictionTargets(_ROOT / "config/strategy.json"),
+        cancelled=lambda: False, cpu_budget=TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu),
+        memory=TrainingMemoryBudget(420_000), clock=lambda: _TRAINED_AT,
+    )
+    assert scans == [dates[-551:], dates[-346:]]
+    assert all(head.result.failure == "tomorrow_insufficient_training_dates" for head in heads)

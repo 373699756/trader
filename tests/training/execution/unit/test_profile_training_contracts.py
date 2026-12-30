@@ -124,6 +124,40 @@ def test_daily_study_uses_profile_windows_and_rejects_changed_fitting_inputs(tmp
         LoadResearchSettings(config)
 
 
+def test_v3_ranker_parameters_are_required_and_independent_by_strategy(tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "features.json").write_bytes((PROJECT_ROOT / "config/features.json").read_bytes())
+    document = json.loads((PROJECT_ROOT / "config/training.json").read_text(encoding="utf-8"))
+    v3 = next(profile for profile in document["profiles"] if profile["profile"] == "v3")
+    path = config / "training.json"
+    tomorrow = LoadTomorrowFitSettings(PROJECT_ROOT, "v3")
+    d25 = LoadD25TrainingSettings(PROJECT_ROOT, "v3")
+    ranker = tomorrow.ranker
+    assert (ranker.max_depth, ranker.num_leaves, ranker.early_stopping_rounds) == (5, 23, 50)
+    assert isinstance(d25.fitting, LightGBMFittingParameters)
+    assert (d25.fitting.max_depth, d25.fitting.num_leaves, d25.fitting.early_stopping_rounds) == (3, 7, 20)
+
+    v3["tomorrow_lambdarank"]["seed"] = 19
+    path.write_text(json.dumps(document), encoding="utf-8")
+    changed = LoadTomorrowFitSettings(tmp_path, "v3")
+    assert changed.ranker.seed == 19 and changed.fitting_identity != tomorrow.fitting_identity
+    assert LoadD25TrainingSettings(tmp_path, "v3") == d25
+    v3["lambdarank"]["seed"] = 31
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert LoadD25TrainingSettings(tmp_path, "v3").fitting.seed == 31
+    assert LoadTomorrowFitSettings(tmp_path, "v3") == changed
+
+    del v3["tomorrow_lambdarank"]["early_stopping_rounds"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"tomorrow_lambdarank\.early_stopping_rounds is required"):
+        LoadTomorrowFitSettings(tmp_path, "v3")
+    del v3["tomorrow_lambdarank"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="tomorrow_lambdarank is required"):
+        LoadTomorrowFitSettings(tmp_path, "v3")
+
+
 def test_v2_fit_lengths_are_independent_and_bounded(tmp_path: Path) -> None:
     config = tmp_path / "config"
     config.mkdir()

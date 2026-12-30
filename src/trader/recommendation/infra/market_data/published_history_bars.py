@@ -75,6 +75,7 @@ def ProjectPublishedDailyBar(cell: PublishedHistoryCell, adjustment: PriceAdjust
         turnover_rate=raw.turnover,
         adjustment=adjustment,
         source="baostock",
+        qfq_reconstructed=side.reconstructed_from is not None,
         session_kind=(
             HistorySessionKind.SUSPENDED
             if cell.status == "supplier_marked_suspended"

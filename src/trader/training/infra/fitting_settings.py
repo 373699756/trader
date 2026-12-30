@@ -66,6 +66,9 @@ def ParseIndustryFittingSettings(
         fields = {key}
         if profile_id == "v3":
             common_keys.remove("minimum_industry_training_rows")
+            fields.add("tomorrow_lambdarank")
+            if strategy is Strategy.TOMORROW:
+                key = "tomorrow_lambdarank"
         else:
             fields.add("d25_fit_dates")
             fields.update(V2_WINDOW_FIELDS)

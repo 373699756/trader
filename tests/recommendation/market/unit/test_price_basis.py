@@ -1,7 +1,9 @@
 """Raw quotes and frozen adjusted history require an observed paired price coordinate."""
 
+import math
 from dataclasses import replace
 from datetime import date, timedelta
+from statistics import pstdev
 from unittest.mock import Mock
 
 import pytest
@@ -22,12 +24,21 @@ from tests.helpers.recommendation.publication.shared_history_projection import B
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryWindow
 from trader.infra.cache import BoundedLruCache
 from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
+from trader.recommendation.application.ports.scoring import TomorrowNativeInput
+from trader.recommendation.application.runtime.round_inputs import RoundFactors
+from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
+from trader.recommendation.domain.market.history_metrics import (
+    BuildHistoryContext,
+    DailyBar,
+    HistorySessionKind,
+    PriceAdjustment,
+)
 from trader.recommendation.domain.market.price_basis import (
     HistoryPriceAnchor,
     HistoryPriceBasis,
     ResolveHistoryPriceScale,
 )
+from trader.recommendation.domain.market.v3.tomorrow_features import V3_SIGNAL_KEYS
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.aligned_history_bars import BuildAlignedHistoryBars
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache, QuoteCacheDependencies
@@ -35,6 +46,8 @@ from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.normalization.history_price_basis import RebaseHistoryPrices
+from trader.recommendation.infra.persistence.replay_native import DecodeReplayNative, EncodeReplayNative
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 
 def _builder(cache=None):
@@ -215,7 +228,7 @@ def test_reconstructed_price_keeps_the_history_bar_but_cannot_anchor_a_live_quot
     observed = BuildAlignedHistoryBars(replace(window, cells=(first, last)), days)
     rebuilt = replace(last, qfq=replace(qfq, reconstructed_from=days[-1]))
     aligned = BuildAlignedHistoryBars(replace(window, cells=(first, rebuilt)), days)
-    assert aligned.bars == observed.bars
+    assert aligned.bars == (*observed.bars[:-1], replace(observed.bars[-1], qfq_reconstructed=True))
     assert [anchor.trade_date for anchor in observed.price_anchors] == list(days)
     assert [anchor.trade_date for anchor in aligned.price_anchors] == [days[0]]
     quote = replace(BuildMarketQuote(), source_time=NOW, previous_close=raw.close_price)
@@ -285,3 +298,117 @@ def test_equal_price_with_changed_previous_close_cannot_reuse_cached_factors():
         assert restored == first
     finally:
         cache.stop()
+
+
+@pytest.fixture
+def v3_builder():
+    settings = LoadStrategySettings("config/strategy.json", scoring_profile="v3")
+    cache = BoundedLruCache(LoadRuntimeSettings("config/runtime.json").market_data.cache_policy, wall_clock=lambda: AFTERNOON)
+    try:
+        yield FeatureBuilder.from_settings(settings, (20, 40, 60), cache)
+    finally:
+        cache.stop()
+
+
+def test_v3_intraday_uses_verified_qfq_and_preserves_own_signals_when_sharing_raw_factors(v3_builder):
+    bars = list(_bars())
+    bars[-5] = replace(bars[-5], close=9)
+    quote = replace(
+        BuildMarketQuote(), source_time=AFTERNOON, received_time=AFTERNOON,
+        price=21, previous_close=20, open_price=20.5, high=21.5, low=20, volume=2_000_000,
+    )
+    shared = RoundFactors()
+    options = {
+        "history_price_bases": {quote.code: BuildHistoryPriceBasis(20, 10)},
+        "history_summaries": {quote.code: BuildHistoryContext(tuple(bars))},
+        "round_factors": shared,
+    }
+    histories = {quote.code: tuple(bars[-20:])}
+    other, = _builder().build((quote,), histories, AFTERNOON, **options)
+    feature, = v3_builder.build((quote,), histories, AFTERNOON, **options)
+    assert set(feature.values) - set(other.values) == set(V3_SIGNAL_KEYS)
+    assert feature.missing_fields == other.missing_fields
+    assert feature.values["return_5d"] == other.values["return_5d"] == pytest.approx(100 * (10.5 / 9 - 1))
+    row = V3_TOMORROW_PLAN.build_features(feature)
+    assert row is not None and len(row) == 10
+    assert row[6:] == pytest.approx((0.05, 10.5 / 9 - 1, 2.0, pstdev([0.0] * 17 + [-0.1, 1 / 9, 0.05])))
+    missing = V3_TOMORROW_PLAN.build_features(other)
+    assert missing is not None and missing[:6] == row[:6] and all(math.isnan(x) for x in missing[6:])
+    short, = v3_builder.build(
+        (quote,),
+        {quote.code: tuple(bars[-4:])},
+        AFTERNOON,
+        history_price_bases=options["history_price_bases"],
+        intraday_minutes={quote.code: BuildTailMinuteBars()},
+    )
+    assert set(V3_SIGNAL_KEYS).isdisjoint(short.missing_fields)
+    partial = V3_TOMORROW_PLAN.build_features(short)
+    assert partial is not None and partial[:7] == row[:7] and all(math.isnan(x) for x in partial[7:])
+
+
+@pytest.mark.parametrize("preview", (False, True))
+def test_v3_ex_rights_close_uses_twenty_prior_sessions_even_with_signal_bar_already_published(preview, v3_builder):
+    bars = list(_bars())
+    bars[-20] = replace(bars[-20], close=8)
+    day = AFTERNOON.date()
+    closing = AFTERNOON.replace(hour=15, minute=0)
+    observed = closing + timedelta(days=2) if preview else closing
+    context = PreviewContext("v3-preview", day, observed) if preview else None
+    quote = replace(
+        BuildMarketQuote(), source_time=closing, received_time=closing, price=10.5,
+        previous_close=10, open_price=10, high=10.6, low=9.9, volume=2_000_000,
+    )
+    basis = HistoryPriceBasis(day, day - timedelta(days=1), (
+        HistoryPriceAnchor(day - timedelta(days=1), 20, 10), HistoryPriceAnchor(day, 10.5, 10.5),
+    ), "v3-fixture")
+    bars.append(replace(bars[-1], trade_date=day.isoformat(), close=10.5, volume=50_000_000))
+
+    def build(value):
+        return v3_builder.build(
+            (value,),
+            {quote.code: tuple(bars[-20:])},
+            observed,
+            history_price_bases={quote.code: basis},
+            history_summaries={quote.code: BuildHistoryContext(tuple(bars))},
+            preview_context=context,
+        )[0]
+
+    assert V3_TOMORROW_PLAN.build_features(build(replace(quote, source_time=AFTERNOON))) is None
+    row = V3_TOMORROW_PLAN.build_features(build(quote))
+    assert row is not None
+    assert row[6:] == pytest.approx((0.05, 0.05, 2.0, pstdev([0.25, 0.05] + [0.0] * 18)))
+    bars[-21] = replace(bars[-21], session_kind=HistorySessionKind.ESTIMATED)
+    gap = V3_TOMORROW_PLAN.build_features(build(quote))
+    assert gap is not None and gap[:9] == row[:9] and math.isnan(gap[9])
+
+
+@pytest.mark.parametrize("kind", (HistorySessionKind.SUSPENDED, HistorySessionKind.ESTIMATED, HistorySessionKind.TRADING))
+def test_v3_freeze_replay_preserves_observation_gaps_and_independent_raw_volume(kind, v3_builder):
+    bars = list(_bars()[-20:])
+    rebuilt = kind is HistorySessionKind.TRADING
+    bars[-5] = replace(bars[-5], session_kind=kind, qfq_reconstructed=rebuilt)
+    quote = replace(
+        BuildMarketQuote(), source_time=AFTERNOON, received_time=AFTERNOON, price=10, previous_close=10,
+        open_price=10, high=10.1, low=9.9, volume=2_000_000,
+    )
+    feature, = v3_builder.build(
+        (quote,), {quote.code: tuple(bars)}, AFTERNOON, history_price_bases={quote.code: BuildHistoryPriceBasis(10, 10)}
+    )
+    native = TomorrowNativeInput(
+        trade_date=AFTERNOON.date(),
+        phase="final_review",
+        data_version="fixture",
+        config_version="fixture",
+        evaluated_at=AFTERNOON,
+        market_features=(feature,),
+        requested_codes=(quote.code,),
+        candidate_features=(feature,),
+        preselect_max_age_seconds=30,
+        score_max_age_seconds=30,
+    )
+    replay = DecodeReplayNative(EncodeReplayNative(native))
+    for saved in (*replay.market_features, *replay.candidate_features):
+        assert tuple(saved.values[key] for key in V3_SIGNAL_KEYS) == (0.0, None, 2.0 if rebuilt else None, None)
+        row = V3_TOMORROW_PLAN.build_features(saved)
+        assert row is not None and row[6] == 0.0 and math.isnan(row[7]) and math.isnan(row[9])
+        assert (row[8] == 2.0) if rebuilt else math.isnan(row[8])
