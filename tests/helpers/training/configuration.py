@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
-from trader.training.infra.tcn.settings import TcnComputeDtype, TcnFittingParameters
+from trader.training.infra.tra.settings import TraComputeDtype, TraFittingParameters
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -28,7 +28,7 @@ class _V1Changes(TypedDict, total=False):
     l2_penalty: float
 
 
-class _TcnChanges(TypedDict, total=False):
+class _TraChanges(TypedDict, total=False):
     minimum_industry_training_rows: int
     learning_rate: float
     weight_decay: float
@@ -37,8 +37,13 @@ class _TcnChanges(TypedDict, total=False):
     epochs: int
     seed: int
     hidden_channels: int
-    compute_dtype: TcnComputeDtype
+    compute_dtype: TraComputeDtype
     compute_threads: int
+    experts: int
+    temperature: float
+    transport_weight: float
+    transport_epsilon: float
+    transport_iterations: int
 
 
 @lru_cache(maxsize=1)
@@ -47,9 +52,9 @@ def _v1_settings() -> V1TrainingSettings:
 
 
 @lru_cache(maxsize=1)
-def _tcn_settings() -> TcnFittingParameters:
+def _tra_settings() -> TraFittingParameters:
     settings = LoadD25TrainingSettings(PROJECT_ROOT, "v5").fitting
-    assert isinstance(settings, TcnFittingParameters)
+    assert isinstance(settings, TraFittingParameters)
     return settings
 
 
@@ -59,7 +64,7 @@ def V1TrainingSettingsFixture(
     return replace(settings if settings is not None else _v1_settings(), **changes)
 
 
-def TcnFittingParametersFixture(
-    *, settings: TcnFittingParameters | None = None, **changes: Unpack[_TcnChanges],
-) -> TcnFittingParameters:
-    return replace(settings if settings is not None else _tcn_settings(), **changes)
+def TraFittingParametersFixture(
+    *, settings: TraFittingParameters | None = None, **changes: Unpack[_TraChanges],
+) -> TraFittingParameters:
+    return replace(settings if settings is not None else _tra_settings(), **changes)

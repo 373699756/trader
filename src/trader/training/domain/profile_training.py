@@ -28,7 +28,7 @@ class ProfileTrainingHead:
 @dataclass(frozen=True)
 class ProfileTrainingSource:
     profile_id: ScoringProfileId
-    algorithm: Literal["lightgbm", "lambdarank", "tcn"]
+    algorithm: Literal["lightgbm", "lambdarank", "tra"]
     calendar: tuple[date, ...]
     source_cutoff: date
     snapshot_hash: str
@@ -50,7 +50,7 @@ class ProfileTrainingSource:
             tuple((head.strategy, head.maturity_sessions) for head in self.heads)
             != ((Strategy.D25, 5),)
             or self.target.strategy is not Strategy.D25
-            or (self.profile_id, self.algorithm) not in {("v2", "lightgbm"), ("v3", "lambdarank"), ("v5", "tcn")}
+            or (self.profile_id, self.algorithm) not in {("v2", "lightgbm"), ("v3", "lambdarank"), ("v5", "tra")}
             or (self.profile_id != "v3" and (
                 type(self.minimum_industry_training_rows) is not int or self.minimum_industry_training_rows < 1
             ))
@@ -83,7 +83,7 @@ def BuildProfileDiagnosticPlan(
     source_cutoff: date,
     fit_sessions: int,
     history_sessions: int,
-    algorithm: Literal["lightgbm", "lambdarank", "tcn"],
+    algorithm: Literal["lightgbm", "lambdarank", "tra"],
     v2_window: V2EvaluationWindow | None = None,
 ) -> ProductionDiagnosticDatePlan:
     if (algorithm == "lightgbm") != (v2_window is not None):

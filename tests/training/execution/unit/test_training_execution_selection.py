@@ -73,7 +73,7 @@ def test_component_parser_uses_one_fixed_order(text, expected):
 
 
 @pytest.mark.parametrize("value", (
-    "", " ", "resources,", ",resources", "resources,,normalized_tcn", "unknown",
+    "", " ", "resources,", ",resources", "resources,,normalized_tra", "unknown",
     "baseline", "combined", "Resources", "resources,resources", "resources, resources", None, 17,
 ))
 def test_component_parser_rejects_empty_unknown_and_duplicate_inputs(value):
@@ -119,7 +119,7 @@ def test_selected_enables_only_the_requested_winners(tmp_path, monkeypatch, comp
 @pytest.mark.parametrize(("execution", "components", "fanout"), (
     ("selected", (), "baseline"),
     ("selected", ("resources", "resources"), "baseline"),
-    ("selected", ("normalized_tcn", "resources"), "baseline"),
+    ("selected", ("normalized_tra", "resources"), "baseline"),
     ("selected", ("unknown",), "baseline"),
     ("selected", (" resources",), "baseline"),
     ("selected", ["resources"], "baseline"),

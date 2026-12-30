@@ -68,8 +68,8 @@ from trader.training.infra.history.history_training_input import SQLiteHistoryTr
 from trader.training.infra.implementation_identity import PrepareLaneTrainingImplementation
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
-from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput, TomorrowHistoryReads, TomorrowTrainerPort
+from trader.training.infra.tra.settings import TraFittingParameters
 from trader.training.infra.training_attempts import WriteTrainingAttempt
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
@@ -538,11 +538,11 @@ class _TrainingTaskFactory:
         d25_target = self.prediction_targets.for_profile(profile, Strategy.D25)
         settings = LoadD25TrainingSettings(selection.runtime.project_root, profile)
         contract = StandardD25Profile(profile, history_sessions=settings.history_sessions)
-        if isinstance(settings.fitting, TcnFittingParameters):
+        if isinstance(settings.fitting, TraFittingParameters):
             # Load the optional native library before capturing job-wide thread limits.
-            from trader.training.infra.tcn.network import PreserveTcnRuntime
+            from trader.training.infra.tra.network import PreserveTraRuntime
 
-            self.resources.enter_context(PreserveTcnRuntime())
+            self.resources.enter_context(PreserveTraRuntime())
             logging.getLogger(__name__).warning(
                 "V5训练配置 | 拟合日 %s | 隐藏通道 %s | 精度 %s | 线程 %s | 轮数 %s",
                 settings.fit_dates,
@@ -565,7 +565,7 @@ class _TrainingTaskFactory:
                 industry_snapshot=self.history.snapshot.industry_snapshot,
                 memory_admission=self.measurements.memory_admission(profile, selection.memory_admission),
                 cpu_admission=self.measurements.cpu_admission(profile, selection.cpu_budget),
-                compute_threads=settings.fitting.compute_threads if isinstance(settings.fitting, TcnFittingParameters)
+                compute_threads=settings.fitting.compute_threads if isinstance(settings.fitting, TraFittingParameters)
                 else selection.cpu_budget.profile_threads.for_profile(profile),
                 execution_options=selection.execution_options,
                 memory_capacity_bytes=selection.memory_capacity_bytes,

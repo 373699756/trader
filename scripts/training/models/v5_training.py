@@ -1,4 +1,4 @@
-"""Synthetic V5 CPU probes. Use the explicit train v5 command for real-history fitting."""
+"""Synthetic TRA-LR CPU probes and isolated V5 industry fitting on a bounded history export."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import EmitReport
+from scripts.training.output_paths import RequireIndependentOutput
 from trader.bootstrap import ExecuteHistorySync
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
@@ -45,11 +46,9 @@ from trader.training.application.resources import TrainingSampleSettings
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
 from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
-
-# 40 securities cannot clear the 1,250-row gate in a 30-session window.
 _EXPORT_SECURITIES = 64
 
 
@@ -109,7 +108,7 @@ def _probe(
 ) -> dict[str, object]:
     import resource
 
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime
+    from trader.training.infra.tra.network import ConfigureTraRuntime
 
     source, work = source.resolve(), work.resolve()
     if work.is_relative_to(project) or work == source or work.is_relative_to(source) or source.is_relative_to(work):
@@ -143,8 +142,8 @@ def _probe(
     settings = LoadD25TrainingSettings(project, "v5")
     profile = StandardD25Profile("v5")
     target = LoadPredictionTargets(strategy_path).for_profile("v5", Strategy.D25)
-    if not isinstance(settings.fitting, TcnFittingParameters):
-        raise ValueError("V5 diagnostic requires TCN parameters")
+    if not isinstance(settings.fitting, TraFittingParameters):
+        raise ValueError("V5 diagnostic requires TRA parameters")
     fitting = settings.fitting
     work.mkdir(parents=True)
     history_root = work / "history"
@@ -178,7 +177,7 @@ def _probe(
     if exported.snapshot_hash is None:
         raise ValueError("V5 isolated source export did not publish")
     export_seconds = time.monotonic() - export_started
-    ConfigureTcnRuntime(training=True, compute_threads=fitting.compute_threads)
+    ConfigureTraRuntime(training=True, compute_threads=fitting.compute_threads)
     started = time.monotonic()
     result = RunProfileTraining(
         ProfileTrainingRequest(
@@ -240,13 +239,12 @@ def Main() -> int:
     synthetic.add_argument("--tomorrow-fit-checkout", type=Path)
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     args = parser.parse_args()
-    if not args.kernel_probe and args.tomorrow_fit_checkout is None:
-        from trader.recommendation.domain.scoring.profile_selection import ParseTrainingProfiles
-
-        try:
-            ParseTrainingProfiles("v5")
-        except ValueError as exc:
-            parser.error(str(exc))
+    if args.kernel_probe and (args.history_root is not None or args.work_root is not None):
+        parser.error("synthetic TRA-LR probing accepts no history or work directories")
+    if not args.kernel_probe and args.tomorrow_fit_checkout is None and (
+        args.history_root is None or args.work_root is None
+    ):
+        parser.error("V5 isolated training requires --history-root and --work-root")
     if args.tomorrow_fit_checkout is None:
         from trader.bootstrap import BuildSQLitePolicy
         from trader.infra.settings import LoadRuntimeSettings
@@ -265,10 +263,15 @@ def Main() -> int:
         elif args.kernel_probe:
             from scripts.training.models.v5_kernels import ProbeV5Kernels
 
-            report = ProbeV5Kernels()
+            fitting = LoadD25TrainingSettings(runtime.project_root, "v5").fitting
+            if not isinstance(fitting, TraFittingParameters):
+                raise ValueError("V5 diagnostic requires TRA parameters")
+            report = ProbeV5Kernels(fitting)
         else:
-            if args.history_root is None or args.work_root is None:
-                raise ValueError("V5 training probe requires history and output directories")
+            for protected in (TOOL_ROOT, runtime.project_root, runtime.data_paths.root):
+                RequireIndependentOutput(args.history_root, protected)
+                RequireIndependentOutput(args.work_root, protected)
+            RequireIndependentOutput(args.work_root, args.history_root)
             report = _probe(
                 args.history_root, args.work_root, project=runtime.project_root, strategy_path=runtime.strategy_config_path,
                 sample_settings=sample_settings, sqlite_policy=sqlite_policy,

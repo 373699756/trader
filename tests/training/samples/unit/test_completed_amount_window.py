@@ -42,7 +42,7 @@ def test_training_amount_excludes_signal_and_keeps_signal_price(profile: Trained
             )
             for point in points
         )
-        if profile.algorithm == "tcn" else None
+        if profile.algorithm == "tra" else None
     )
     sample = _pending_sample(row, deque(points), len(days) - 1, frozenset(days), profile, sequence)
     bars = tuple(

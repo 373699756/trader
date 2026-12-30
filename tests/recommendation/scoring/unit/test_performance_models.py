@@ -37,11 +37,11 @@ def test_model_scenarios_execute_complete_dual_heads_and_preserve_reuse_semantic
         assert d25.predictor_calls == 0 and d25.cache_hits == 1
     else:
         assert all(head.predictor_calls > 0 for head in reused.heads)
-    # These fixture predictors are intentionally not reported as native LightGBM/TCN calls.
+    # These fixture predictors are intentionally not reported as native LightGBM/TRA calls.
     assert all(
         not any(
             dict(head.native_calls)[name]
-            for name in ("lightgbm_predict_calls", "tcn_predict_calls")
+            for name in ("lightgbm_predict_calls", "tra_predict_calls")
         )
         for head in fresh.heads
     )

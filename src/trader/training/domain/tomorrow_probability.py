@@ -8,7 +8,7 @@ from typing import Literal
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.domain.tcn_checkpoints import MAX_TCN_EPOCHS, TcnCheckpointEpochs
+from trader.training.domain.tra_checkpoints import MAX_TRA_EPOCHS, TraCheckpointEpochs
 
 
 def _valid_errors(downside_brier: float, neutral_brier: float, brier: float, log_loss: float) -> bool:
@@ -34,7 +34,7 @@ class TomorrowEpochAssessment:
 
     def __post_init__(self) -> None:
         if (
-            type(self.epoch) is not int or not 1 <= self.epoch <= MAX_TCN_EPOCHS
+            type(self.epoch) is not int or not 1 <= self.epoch <= MAX_TRA_EPOCHS
             or not _valid_errors(self.downside_brier, self.neutral_brier, self.brier, self.log_loss)
             or any(type(count) is not int for count in (self.hits, self.seats, self.unsettled))
             or min(self.hits, self.unsettled) < 0 or self.hits + self.unsettled > self.seats
@@ -87,7 +87,7 @@ class TomorrowDiagnosticAssessment:
         if self.checkpoints:
             last = self.checkpoints[-1]
             if (
-                tuple(item.epoch for item in self.checkpoints) != TcnCheckpointEpochs(last.epoch)
+                tuple(item.epoch for item in self.checkpoints) != TraCheckpointEpochs(last.epoch)
                 or (last.downside_brier, last.neutral_brier, last.brier, last.log_loss)
                 != (self.downside_brier, self.neutral_brier, self.brier, self.log_loss)
                 or (last.hits, last.seats, last.unsettled) != (self.hits, self.seats, self.unsettled)

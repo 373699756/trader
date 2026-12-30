@@ -1,4 +1,4 @@
-"""Bounded V5 synthetic compute and sample preparation without real-data fitting."""
+"""Synthetic TRA-LR compute checks and isolated V5 sample comparison or reload diagnostics."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import statistics
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import cast
@@ -26,7 +26,6 @@ from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
 from trader.infra.settings.parser import Integer, ProfileMapping, ReadJsonObject, RequireExactKeys, RequireMapping
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.recommendation.domain.scoring.profile_selection import ParseTrainingProfiles
 from trader.training.application.resources import TrainingSampleSettings
 from trader.training.application.training_progress import TrainingFitDetail
 from trader.training.domain.evaluation.baseline import MeanRankIc, PopulationSpearman
@@ -36,46 +35,50 @@ from trader.training.infra.d25.calibration import (
     HasD25ProbabilityLabels,
 )
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
-from trader.training.infra.d25.v5.probability import DecodeD25Tcn, EncodeD25Tcn, FitD25Tcn
+from trader.training.infra.d25.v5.probability import DecodeD25Tra, EncodeD25Tra, FitD25Tra
 from trader.training.infra.probability_calibration import CalibratedOutcomes
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingIndustryCounts
 from trader.training.infra.sample_schema import SampleFormatId
-from trader.training.infra.tcn.configuration import ParseTcnParameters, TcnConfigurationDocument
-from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
+from trader.training.infra.tra.configuration import ParseTraParameters, TraConfigurationDocument
+from trader.training.infra.tra.settings import TraFittingParameters
 
 
-def ProbeLiteKernels() -> dict[str, object]:
+def ProbeLiteKernels(parameters: TraFittingParameters) -> dict[str, object]:
     import torch
 
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
+    from trader.training.infra.tra.network import ConfigureTraRuntime, PreserveTraRuntime, TraNetwork
 
     available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
-    cases = [(width, threads) for width in (8, 4) for threads in (1, 2, 4) if threads <= available]
+    widths = sorted({parameters.hidden_channels, 8, 4}, reverse=True)
+    cases = [(width, threads) for width in widths for threads in (1, 2, 4) if threads <= available]
     measurements: dict[str, list[float]] = {f"channels_{width}_threads_{threads}": [] for width, threads in cases}
     for repetition in range(5):
-        for width, threads in cases if repetition % 2 else reversed(cases):
-            ConfigureTcnRuntime(training=True, compute_threads=threads)
-            torch.manual_seed(repetition)
-            values = torch.randn(256, len(V5_D25_HEAD.feature_manifest.names), dtype=torch.float64)
-            labels = torch.randint(3, (256,))
-            model = TcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, 0.1, TcnArchitecture(width, "float32"))
-            optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.0001)
-            for step in range(7):
-                if step == 2:
-                    started = time.perf_counter()
-                optimizer.zero_grad(set_to_none=True)
-                # Include the production batch dtype conversions in measured work.
-                loss = torch.nn.functional.cross_entropy(
-                    model(values.to(model.compute_dtype)), labels,
+        with PreserveTraRuntime(), torch.random.fork_rng(devices=[]):
+            for width, threads in cases if repetition % 2 else reversed(cases):
+                options = replace(parameters, hidden_channels=width, compute_threads=threads)
+                ConfigureTraRuntime(training=True, compute_threads=threads)
+                torch.manual_seed(options.seed + repetition)
+                values = torch.randn(options.batch_size, len(V5_D25_HEAD.feature_manifest.names), dtype=torch.float64)
+                labels = torch.randint(3, (options.batch_size,))
+                model = TraNetwork(V5_SAMPLE_LAYOUT.auxiliary, options.dropout, options.architecture)
+                optimizer = torch.optim.AdamW(
+                    model.parameters(), lr=options.learning_rate, weight_decay=options.weight_decay,
                 )
-                loss.backward()
-                optimizer.step()
-            measurements[f"channels_{width}_threads_{threads}"].append((time.perf_counter() - started) / 5)
+                for step in range(7):
+                    if step == 2:
+                        started = time.perf_counter()
+                    optimizer.zero_grad(set_to_none=True)
+                    loss = model.training_loss(values.to(model.compute_dtype), labels, options)
+                    loss.backward()
+                    optimizer.step()
+                measurements[f"channels_{width}_threads_{threads}"].append((time.perf_counter() - started) / 5)
     return {
         "seconds_per_batch": measurements,
         "median_seconds_per_batch": {name: statistics.median(values) for name, values in measurements.items()},
         "quality_evidence": False,
-        "batch_size": 256,
+        "batch_size": parameters.batch_size,
+        "experts": parameters.experts,
+        "dtype": parameters.compute_dtype,
         "torch_version": torch.__version__,
     }
 
@@ -191,17 +194,21 @@ def _sample_evidence(source: Path) -> dict[str, object]:
     return {"sample_manifest": projection, "quality_input": provenance}
 
 
-def _parameters(path: Path) -> tuple[int, TcnFittingParameters]:
+def _parameters(path: Path) -> tuple[int, TraFittingParameters]:
     from trader.training.infra.resource_settings import ReadTrainingConfiguration
 
     document = ReadTrainingConfiguration(path)
     profile = ProfileMapping(document.get("profiles"), "v5", "training.profiles")
-    RequireExactKeys(profile, {"fit_dates", "minimum_industry_training_rows", "tcn"}, "training.v5")
-    parameters = ParseTcnParameters(
-        RequireMapping(profile, "tcn"), Integer(profile, "minimum_industry_training_rows", minimum=1)
+    RequireExactKeys(profile, {"fit_dates", "minimum_industry_training_rows", "tra"}, "training.v5")
+    parameters = ParseTraParameters(
+        RequireMapping(profile, "tra"), Integer(profile, "minimum_industry_training_rows", minimum=1)
     )
-    if parameters.epochs != 12:
-        raise ValueError("V5 D25 diagnostics require exactly 12 epochs")
+    configured = TOOL_ROOT / "config" / "training.json"
+    if path.resolve() != configured.resolve():
+        active = ProfileMapping(ReadTrainingConfiguration(configured).get("profiles"), "v5", "training.profiles")
+        epochs = Integer(RequireMapping(active, "tra"), "epochs", minimum=1)
+        if parameters.epochs != epochs:
+            raise ValueError(f"V5 D25 diagnostics require exactly {epochs} epochs")
     return Integer(profile, "fit_dates", minimum=30), parameters
 
 
@@ -233,13 +240,13 @@ def _quality(
     source: Path,
     work: Path,
     deadline: float,
-    baseline: tuple[int, TcnFittingParameters],
-    candidate: tuple[int, TcnFittingParameters], *, sqlite_policy: SQLiteIoPolicy,
+    baseline: tuple[int, TraFittingParameters],
+    candidate: tuple[int, TraFittingParameters], *, sqlite_policy: SQLiteIoPolicy,
     sample_settings: TrainingSampleSettings,
 ) -> dict[str, object]:
     if baseline[0] != candidate[0] or baseline[1].minimum_industry_training_rows != candidate[1].minimum_industry_training_rows:
         raise ValueError("V5 compute comparison requires identical fit dates and industry thresholds")
-    from trader.training.infra.tcn.network import PreserveTcnRuntime
+    from trader.training.infra.tra.network import PreserveTraRuntime
 
     prepared = time.monotonic()
     paths = _prepare(source, work, deadline, baseline[0], sqlite_policy=sqlite_policy)
@@ -253,7 +260,7 @@ def _quality(
             split_hashes.append(connection.run("SELECT split_hash FROM sample_contract WHERE singleton=1").require_one()[0].hex())
     feature_names = V5_D25_HEAD.feature_manifest.names
     with (
-        PreserveTcnRuntime(),
+        PreserveTraRuntime(),
         SQLiteTrainingSampleIndex(
             paths[0], feature_names, prepared_split_hash=split_hashes[0], sequence_layout=V5_SAMPLE_LAYOUT, sqlite_policy=sqlite_policy,
             sample_settings=sample_settings,
@@ -320,7 +327,7 @@ class _FitCancelledError(InterruptedError):
     """Explicit diagnostic cancellation at a completed training batch."""
 
 
-def _eligible_industries(counts: dict[str, TrainingIndustryCounts], options: TcnFittingParameters) -> list[str]:
+def _eligible_industries(counts: dict[str, TrainingIndustryCounts], options: TraFittingParameters) -> list[str]:
     return sorted(
         (
             name for name, count in counts.items()
@@ -333,14 +340,14 @@ def _eligible_industries(counts: dict[str, TrainingIndustryCounts], options: Tcn
 def _fit_validate_event(
     samples: SQLiteTrainingSampleIndex,
     counts: TrainingIndustryCounts,
-    options: TcnFittingParameters,
+    options: TraFittingParameters,
     timer: _FitTimer,
     progress: Callable[[TrainingFitDetail], None],
     *,
     reload_path: Path | None = None,
 ) -> dict[str, object]:
     """Fit on training rows only and score a held-out industry after calibration."""
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
+    from trader.training.infra.tra.network import ConfigureTraRuntime, TraNetwork
 
     def check() -> None:
         _check(timer.deadline)
@@ -354,7 +361,7 @@ def _fit_validate_event(
         if not HasD25ProbabilityLabels(training.labels):
             raise ValueError("V5 industry training lacks one of the three return classes")
         positives = int(np.count_nonzero(training.labels == 2))
-        model, logits = FitD25Tcn(training, options, options.compute_threads, check, report=report)
+        model, logits = FitD25Tra(training, options, options.compute_threads, check, report=report)
     timer.switch("calibration")
     calibration_scores = np.empty((counts.calibration, 3))
     calibration_labels = np.empty(counts.calibration)
@@ -371,15 +378,15 @@ def _fit_validate_event(
     timer.switch("reload_and_validation")
     reloaded = None
     if reload_path is not None:
-        AtomicWriteJson(reload_path, {"model": EncodeD25Tcn(model), "calibration": asdict(calibration)}, indent=2)
+        AtomicWriteJson(reload_path, {"model": EncodeD25Tra(model), "calibration": asdict(calibration)}, indent=2)
         raw = ReadJsonObject(reload_path)
-        loaded = DecodeD25Tcn(raw["model"], len(V5_D25_HEAD.feature_manifest.names))
+        loaded = DecodeD25Tra(raw["model"], len(V5_D25_HEAD.feature_manifest.names))
         if loaded != model or raw["calibration"] != asdict(calibration):
             raise ValueError("V5 lifecycle tensors, normalization or calibration changed during reload")
-        reloaded = TcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, loaded.dropout, loaded.architecture)
+        reloaded = TraNetwork(V5_SAMPLE_LAYOUT.auxiliary, loaded.dropout, loaded.architecture)
         reloaded.load_tensors(loaded.tensors)
         reloaded.eval()
-    ConfigureTcnRuntime(training=False)
+    ConfigureTraRuntime(training=False)
     scores = np.empty((counts.validation, 3))
     labels = np.empty(counts.validation)
     dates: list[date] = []
@@ -420,14 +427,14 @@ def _largest(
     source: Path,
     work: Path,
     deadline: float,
-    configuration: tuple[int, TcnFittingParameters],
+    configuration: tuple[int, TraFittingParameters],
     *,
     sqlite_policy: SQLiteIoPolicy,
     sample_settings: TrainingSampleSettings,
     cancel_after_batches: int | None = None,
 ) -> dict[str, object]:
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-    from trader.training.infra.tcn.network import PreserveTcnRuntime
+    from trader.training.infra.tra.network import PreserveTraRuntime
 
     paths = _prepare(source, work, deadline, configuration[0], sqlite_policy=sqlite_policy)
     source_stamps = _sample_signature(source)
@@ -438,7 +445,7 @@ def _largest(
     options = configuration[1]
     heads: list[dict[str, object]] = []
     try:
-        with PreserveTcnRuntime(), SQLiteTrainingSampleIndex(
+        with PreserveTraRuntime(), SQLiteTrainingSampleIndex(
             paths[1], V5_D25_HEAD.feature_manifest.names, prepared_split_hash=split_hash,
             sequence_layout=V5_SAMPLE_LAYOUT, sqlite_policy=sqlite_policy,
             sample_settings=sample_settings,
@@ -509,13 +516,11 @@ def Main() -> int:
     parser.add_argument("--reference-config", type=Path)
     parser.add_argument("--runtime-config", type=Path)
     parser.add_argument("--quality-only", action="store_true")
-    parser.add_argument("--largest-only", action="store_true", help="V5 仅允许单独显式执行 train v5")
+    parser.add_argument("--largest-only", action="store_true", help="fit and reload the largest eligible V5 industry")
     parser.add_argument("--cancel-after-batches", type=int, help="largest-only cancellation exercise per head")
     parser.add_argument("--prepare-samples", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
-    if args.quality_only or args.largest_only or args.sample_root is not None and not args.prepare_only:
-        ParseTrainingProfiles("v5")
     from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     from trader.training.infra.resource_settings import LoadTrainingResourceSettings
@@ -525,6 +530,10 @@ def Main() -> int:
         raise ValueError("V5 largest-only cannot run a quality comparison or prepare-only")
     if args.cancel_after_batches is not None and (not args.largest_only or args.cancel_after_batches < 1):
         raise ValueError("V5 cancellation requires largest-only and a positive batch count")
+    if args.quality_only and args.prepare_only:
+        raise ValueError("V5 quality-only and prepare-only are mutually exclusive")
+    if args.sample_root is not None and args.candidate_config is None:
+        raise ValueError("--sample-root requires --candidate-config")
     if args.prepare_only and not args.prepare_samples:
         raise ValueError("V5 prepare-only requires explicit prepare-samples")
     if args.prepare_samples and args.sample_root is None:
@@ -551,10 +560,10 @@ def Main() -> int:
         deadline = time.monotonic() + 3 * 3600
         baseline = _parameters(args.reference_config or project / "config" / "training.json")
         if not args.largest_only:
-            summary["reference_configuration"] = TcnConfigurationDocument(*baseline)
+            summary["reference_configuration"] = TraConfigurationDocument(*baseline)
         candidate = _parameters(args.candidate_config) if args.candidate_config is not None else None
         if candidate is not None:
-            summary["candidate_configuration"] = TcnConfigurationDocument(*candidate)
+            summary["candidate_configuration"] = TraConfigurationDocument(*candidate)
         AtomicWriteJson(work / "result.json", report, indent=2)
         if args.prepare_samples:
             from scripts.training.samples.v5_quality_samples import PrepareV5QualitySamples
@@ -591,7 +600,7 @@ def Main() -> int:
         elif args.quality_only or args.largest_only:
             summary["compute_probe_skipped"] = True
         else:
-            summary["compute"] = ProbeLiteKernels()
+            summary["compute"] = ProbeLiteKernels(baseline[1])
         AtomicWriteJson(work / "result.json", report, indent=2)
         if args.largest_only:
             if candidate is None:

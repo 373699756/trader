@@ -247,7 +247,7 @@ def test_selected_components_and_actual_fanout_survive_review(tmp_path: Path) ->
     assert projected["runs"] == policy["runs"]
 
 
-@pytest.mark.parametrize("components", ([], ["resources", "resources"], ["normalized_tcn", "resources"], ["unknown"]))
+@pytest.mark.parametrize("components", ([], ["resources", "resources"], ["normalized_tra", "resources"], ["unknown"]))
 def test_invalid_selected_components_cannot_seal_identity(tmp_path: Path, components: list[str]) -> None:
     payload = _payload()
     RequireBenchmarkMapping(RequireBenchmarkMapping(payload["summary"])["execution_candidate"]).update(execution="selected", components=components)

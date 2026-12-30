@@ -1,11 +1,30 @@
-"""Fit the channel and auxiliary feature transforms shared by TCN models."""
+"""Fit the channel and auxiliary feature transforms shared by TRA models."""
 
 from collections.abc import Callable, Iterable
+from typing import Protocol
 
 import numpy as np
 
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
-from trader.training.infra.sample_index import TrainingSampleMatrix
+
+
+class TraFeatureRows(Protocol):
+    """Read bounded feature slices from dense or overlapping sequence inputs."""
+
+    @property
+    def shape(self) -> tuple[int, ...]: ...
+
+    def __len__(self) -> int: ...
+
+    def __getitem__(self, item: slice, /) -> np.ndarray: ...
+
+
+class TraTrainingRows(Protocol):
+    @property
+    def features(self) -> TraFeatureRows: ...
+
+    @property
+    def labels(self) -> np.ndarray: ...
 
 
 def _merge_moments(values: np.ndarray, count: int, means: np.ndarray, centered_squares: np.ndarray) -> None:
@@ -19,7 +38,7 @@ def _merge_moments(values: np.ndarray, count: int, means: np.ndarray, centered_s
     means += delta * weight
 
 
-def FitTcnBatchTransforms(batches: Iterable[np.ndarray], auxiliary: int, heartbeat: Callable[[], None]) -> tuple[np.ndarray, np.ndarray]:
+def FitTraBatchTransforms(batches: Iterable[np.ndarray], auxiliary: int, heartbeat: Callable[[], None]) -> tuple[np.ndarray, np.ndarray]:
     channels = len(SEQUENCE_CHANNELS)
     means = np.zeros(auxiliary + channels, dtype=np.float64)
     centered_squares = np.zeros_like(means)
@@ -33,7 +52,7 @@ def FitTcnBatchTransforms(batches: Iterable[np.ndarray], auxiliary: int, heartbe
         _merge_moments(seq, rows * SEQUENCE_STEPS, means[auxiliary:], centered_squares[auxiliary:])
         rows += len(values)
     if rows == 0:
-        raise ValueError("tcn_feature_transforms_require_rows")
+        raise ValueError("tra_feature_transforms_require_rows")
     divisors = np.asarray([rows] * auxiliary + [rows * SEQUENCE_STEPS] * channels)
     scales = np.sqrt(centered_squares / divisors)
     scales = np.where(scales > 1e-12, scales, 1.0)
@@ -43,8 +62,8 @@ def FitTcnBatchTransforms(batches: Iterable[np.ndarray], auxiliary: int, heartbe
     )
 
 
-def FitTcnFeatureTransforms(
-    matrix: TrainingSampleMatrix, auxiliary: int, batch_size: int, heartbeat: Callable[[], None],
+def FitTraFeatureTransforms(
+    matrix: TraTrainingRows, auxiliary: int, batch_size: int, heartbeat: Callable[[], None],
 ) -> tuple[np.ndarray, np.ndarray]:
     batches = (matrix.features[start:start + batch_size] for start in range(0, len(matrix.labels), batch_size))
-    return FitTcnBatchTransforms(batches, auxiliary, heartbeat)
+    return FitTraBatchTransforms(batches, auxiliary, heartbeat)

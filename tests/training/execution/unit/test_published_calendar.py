@@ -13,7 +13,7 @@ import pytest
 
 from scripts.training.samples.training_read_comparison import PrepareTrainingHistory
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.configuration import TraFittingParametersFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.execution.selected_profiles import ROOT, _Progress
 from tests.helpers.training.profiles.v1.learned_rank_training import _settings
@@ -56,7 +56,7 @@ def test_four_profiles_publish_and_reuse_the_real_history_calendar(tmp_path: Pat
         if profile == "v5":
             return replace(
                 result,
-                fitting=TcnFittingParametersFixture(minimum_industry_training_rows=10),
+                fitting=TraFittingParametersFixture(minimum_industry_training_rows=10),
             )
         fitting = replace(result.fitting, boosting_rounds=3, minimum_leaf_rows=2)
         if profile == "v2":

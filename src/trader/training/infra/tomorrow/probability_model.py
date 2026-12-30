@@ -32,8 +32,8 @@ from trader.recommendation.domain.scoring.profile_identity import (
 from trader.training.domain.model_publication import ModelPublicationIdentity
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.domain.tcn_checkpoints import MAX_TCN_CHECKPOINTS
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment, TomorrowEpochAssessment
+from trader.training.domain.tra_checkpoints import MAX_TRA_CHECKPOINTS
 from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationLock,
     PublishStrategyModelFiles,
@@ -44,18 +44,18 @@ from trader.training.infra.probability_calibration import (
     DecodeProbabilityCalibration,
     EncodeProbabilityCalibration,
 )
-from trader.training.infra.tcn.settings import TCN_NETWORK_CONTRACT
-from trader.training.infra.tcn.tensors import DecodeTcnNetwork
 from trader.training.infra.tomorrow.dates import TomorrowDateWindows, TomorrowEarlyStoppingDays, TomorrowWindows
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowAlgorithm, TomorrowFitSettings
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
 from trader.training.infra.tomorrow.v1.model import LogisticTomorrowModel, TomorrowLogisticScores
 from trader.training.infra.tomorrow.v2.model import LoadTomorrowClassifier
 from trader.training.infra.tomorrow.v3.model import V3_FEATURE_NAMES, LoadTomorrowRanker
-from trader.training.infra.tomorrow.v5.model import LoadTomorrowNetwork, TomorrowTcnModel
+from trader.training.infra.tomorrow.v5.model import LoadTomorrowNetwork, TomorrowTraModel
+from trader.training.infra.tra.settings import TRA_NETWORK_CONTRACT
+from trader.training.infra.tra.tensors import DecodeTraNetwork
 
 if TYPE_CHECKING:
-    from trader.training.infra.tcn.network import TcnNetwork
+    from trader.training.infra.tra.network import TraNetwork
 
 _MAX_MODEL_BYTES = 16 * 1024 * 1024
 _MAX_METADATA_BYTES = 1024 * 1024
@@ -64,7 +64,7 @@ _METADATA_FIELDS = (
     "fitting_dates", "early_stopping_dates", "calibration_dates", "diagnostic", "fit_settings_hash",
     "source_cutoff", "trained_at", "calibration_evidence", "training_calendar",
 )
-_MODEL_FIELDS = ("logistic", "lightgbm", "tcn", "calibration")
+_MODEL_FIELDS = ("logistic", "lightgbm", "tra", "calibration")
 
 
 class TomorrowTrainingContractMismatch(ValueError):
@@ -107,7 +107,7 @@ class TomorrowProbabilityModel:
     calibration_evidence: ProbabilityCalibration
     logistic: LogisticTomorrowModel | None
     lightgbm: str | None
-    tcn: TomorrowTcnModel | None = None
+    tra: TomorrowTraModel | None = None
     fit_settings_hash: str = field(kw_only=True)
     early_stopping_dates: tuple[date, ...] = field(kw_only=True)
     diagnostic: TomorrowDiagnosticAssessment = field(kw_only=True)
@@ -126,7 +126,7 @@ class TomorrowProbabilityModel:
             or not _seat_counts_match_profile(self.profile, self.diagnostic)
             or (self.logistic is not None) != (self.profile == "v1")
             or (self.lightgbm is not None) != (self.profile in {"v2", "v3"})
-            or (self.tcn is not None) != (self.profile == "v5")
+            or (self.tra is not None) != (self.profile == "v5")
             or self.calibration_evidence.downside is None
             or self.lightgbm == ""
         ):
@@ -151,7 +151,7 @@ class LoadedTomorrowProbabilityModel:
     identity: str
     model: TomorrowProbabilityModel
     booster: lgb.Booster | None
-    network: TcnNetwork | None = None
+    network: TraNetwork | None = None
 
     @property
     def publication(self) -> ModelPublicationIdentity:
@@ -184,7 +184,7 @@ class LoadedTomorrowProbabilityModel:
         if coefficients is not None:
             scores = TomorrowLogisticScores(coefficients, matrix)
         elif self.network is not None:
-            transforms = self.model.tcn
+            transforms = self.model.tra
             assert transforms is not None
             means, scales = np.asarray(transforms.means), np.asarray(transforms.scales)
             scores = self.network.predict((matrix - means) / scales)
@@ -213,7 +213,7 @@ def _calibration_weights(calibration: ProbabilityCalibration) -> tuple[float, ..
 
 def _document(model: TomorrowProbabilityModel) -> dict[str, object]:
     logistic = model.logistic
-    tcn = model.tcn
+    tra = model.tra
     diagnostic = model.diagnostic
     return {
         "profile": model.profile,
@@ -250,12 +250,13 @@ def _document(model: TomorrowProbabilityModel) -> dict[str, object]:
             "means": logistic.means, "scales": logistic.scales,
         },
         "lightgbm": model.lightgbm,
-        "tcn": None if tcn is None else {
-            "means": tcn.means, "scales": tcn.scales,
+        "tra": None if tra is None else {
+            "means": tra.means, "scales": tra.scales,
             "network": {
-                "contract": SEQUENCE_CONTRACT, "architecture": TCN_NETWORK_CONTRACT,
-                "hidden_channels": tcn.architecture.hidden_channels, "compute_dtype": tcn.architecture.compute_dtype,
-                "dropout": tcn.dropout, "weights": tuple(asdict(tensor) for tensor in tcn.tensors),
+                "contract": SEQUENCE_CONTRACT, "architecture": TRA_NETWORK_CONTRACT,
+                "hidden_channels": tra.architecture.hidden_channels, "compute_dtype": tra.architecture.compute_dtype,
+                "experts": tra.architecture.experts,
+                "dropout": tra.dropout, "weights": tuple(asdict(tensor) for tensor in tra.tensors),
             },
         },
         "calibration": _calibration_weights(model.calibration_evidence),
@@ -276,8 +277,8 @@ def PublishTomorrowProbabilityModel(model_root: Path, model: TomorrowProbability
         raise ValueError("tomorrow_probability_artifact_too_large")
     if model.lightgbm is not None:
         _load_tree(model.lightgbm, model.profile)
-    if model.tcn is not None:
-        _decode_tcn(json.loads(model_text)["tcn"])
+    if model.tra is not None:
+        _decode_tra(json.loads(model_text)["tra"])
     PublishStrategyModelFiles(model_root / model.profile, Strategy.TOMORROW, model_text, metadata_text)
     return identity
 
@@ -329,7 +330,7 @@ def _decode_model(
             _numbers(linear["intercept"]), _matrix(linear["weights"]), _numbers(linear["means"]), _numbers(linear["scales"]),
         ),
         lightgbm=tree,
-        tcn=None if source["tcn"] is None else _decode_tcn(source["tcn"]),
+        tra=None if source["tra"] is None else _decode_tra(source["tra"]),
         fit_settings_hash=contract.fit_settings_hash,
         early_stopping_dates=_dates(source["early_stopping_dates"]), diagnostic=diagnostic,
         windows=contract.windows, training_calendar=_dates(source["training_calendar"]),
@@ -337,7 +338,7 @@ def _decode_model(
     )
     return LoadedTomorrowProbabilityModel(
         identity, model, None if tree is None else _load_tree(tree, profile),
-        None if model.tcn is None else LoadTomorrowNetwork(model.tcn),
+        None if model.tra is None else LoadTomorrowNetwork(model.tra),
     )
 
 
@@ -487,11 +488,11 @@ def _load_tree(tree: str, profile: ScoringProfileId) -> lgb.Booster:
     return LoadTomorrowRanker(tree) if profile == "v3" else LoadTomorrowClassifier(tree)
 
 
-def _decode_tcn(value: object) -> TomorrowTcnModel:
+def _decode_tra(value: object) -> TomorrowTraModel:
     if not isinstance(value, dict) or set(value) != {"means", "scales", "network"}:
-        raise ValueError("tomorrow_probability_tcn_payload_invalid")
-    dropout, tensors, architecture = DecodeTcnNetwork(value["network"], len(TOMORROW_FEATURE_NAMES))
-    return TomorrowTcnModel(_numbers(value["means"]), _numbers(value["scales"]), dropout, tensors, architecture)
+        raise ValueError("tomorrow_probability_tra_payload_invalid")
+    dropout, tensors, architecture = DecodeTraNetwork(value["network"], len(TOMORROW_FEATURE_NAMES))
+    return TomorrowTraModel(_numbers(value["means"]), _numbers(value["scales"]), dropout, tensors, architecture)
 
 
 def _valid_hash(value: str) -> bool:
@@ -545,7 +546,7 @@ def _trained_at(value: object) -> datetime:
 
 
 def DecodeTomorrowCheckpoints(value: object) -> tuple[TomorrowEpochAssessment, ...]:
-    if not isinstance(value, list) or len(value) > MAX_TCN_CHECKPOINTS:
+    if not isinstance(value, list) or len(value) > MAX_TRA_CHECKPOINTS:
         raise ValueError("tomorrow_epoch_assessment_invalid")
     required = {item.name for item in fields(TomorrowEpochAssessment)}
     checkpoints = []

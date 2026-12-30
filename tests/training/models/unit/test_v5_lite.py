@@ -10,7 +10,7 @@ from scripts.training.models.v5_lite import QualityPassed, _prepare
 from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
-from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.configuration import TraFittingParametersFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.infra.atomic_files.json import AtomicWriteJson
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
@@ -22,19 +22,19 @@ def test_v5_sample_diagnostic_reads_current_training_defaults():
     from scripts.training.models.v5_lite import TOOL_ROOT, _parameters
 
     fit_dates, parameters = _parameters(TOOL_ROOT / "config/training.json")
-    assert (fit_dates, parameters.epochs) == (30, 12)
+    assert (fit_dates, parameters.epochs, parameters.experts) == (250, 10, 3)
 
 
-@pytest.mark.parametrize("epochs", (10, 18, 30))
+@pytest.mark.parametrize("epochs", (12, 18, 30))
 def test_lite_comparison_rejects_a_retired_epoch_count_before_loading_samples(tmp_path, epochs):
     from scripts.training.models.v5_lite import TOOL_ROOT, _parameters
 
     config = json.loads((TOOL_ROOT / "config/training.json").read_text(encoding="utf-8"))
     profile, = (item for item in config["profiles"] if item["profile"] == "v5")
-    profile["tcn"]["epochs"] = epochs
+    profile["tra"]["epochs"] = epochs
     path = tmp_path / "training.json"
     AtomicWriteJson(path, config)
-    with pytest.raises(ValueError, match="12 epochs"):
+    with pytest.raises(ValueError, match="10 epochs"):
         _parameters(path)
 
 
@@ -134,7 +134,7 @@ def test_parameter_comparison_rejects_changed_sample_scope_before_copy(tmp_path)
     from dataclasses import replace
 
     from scripts.training.models.v5_lite import _quality
-    parameters = TcnFittingParametersFixture(minimum_industry_training_rows=5000)
+    parameters = TraFittingParametersFixture(minimum_industry_training_rows=5000)
     for candidate in ((250, parameters), (61, replace(parameters, minimum_industry_training_rows=10000))):
         with pytest.raises(ValueError, match="identical fit dates"):
             _quality(tmp_path / "absent", tmp_path, time.monotonic() + 10, (61, parameters), candidate, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
@@ -148,7 +148,8 @@ def test_compute_only_or_interrupted_probe_cannot_claim_quality_passed(tmp_path,
     work = tmp_path / "probe"
     monkeypatch.setattr("sys.argv", ["v5_lite", "--work-root", str(work)])
 
-    def compute():
+    def compute(parameters):
+        assert parameters.experts == 3
         if interrupted:
             raise KeyboardInterrupt
         return {"median_seconds_per_batch": {"fixture": 0.01}}
@@ -168,27 +169,32 @@ def test_compute_only_or_interrupted_probe_cannot_claim_quality_passed(tmp_path,
 
 @pytest.mark.parametrize("flags", (
     (), ("--quality-only",), ("--largest-only",), ("--prepare-samples",),
-    ("--prepare-samples", "--prepare-only", "--quality-only"),
 ))
-def test_v5_lite_rejects_real_fits_before_sample_preparation(tmp_path, flags):
+def test_v5_lite_routes_explicit_sample_diagnostics_without_opening_files(tmp_path, flags):
     work, samples, candidate = tmp_path / "work", tmp_path / "samples", tmp_path / "candidate.json"
-    with pytest.raises(ValueError, match="V5 仅允许单独显式执行 train v5"):
-        ParseBusinessOptions(ParseToolArguments([
-            *SelectionArguments("v5-lite"), "--training-probe-directory", str(work),
-            "--v5-sample-root", str(samples), "--v5-candidate-config", str(candidate), *flags,
-        ]))
+    options = ParseBusinessOptions(ParseToolArguments([
+        *SelectionArguments("v5-lite"), "--training-probe-directory", str(work),
+        "--v5-sample-root", str(samples), "--v5-candidate-config", str(candidate), *flags,
+    ]))
+    command, = BuildToolCommands(options)
+    assert command.argv[command.argv.index("--sample-root") + 1] == str(samples)
+    assert command.argv[command.argv.index("--candidate-config") + 1] == str(candidate)
+    assert all(flag in command.argv for flag in flags)
     assert not work.exists() and not samples.exists()
 
 
-@pytest.mark.parametrize("flags", ((), ("--quality-only",), ("--largest-only",), ("--prepare-samples",)))
-def test_v5_lite_worker_rejects_real_fitting(tmp_path, monkeypatch, flags):
+@pytest.mark.parametrize("flags", (
+    (), ("--quality-only",), ("--largest-only",), ("--prepare-samples",),
+    ("--prepare-samples", "--prepare-only", "--quality-only"),
+))
+def test_v5_lite_worker_rejects_unpaired_requests_before_writing(tmp_path, monkeypatch, flags):
     from scripts.training.models import v5_lite
 
-    work, samples, candidate = tmp_path / "work", tmp_path / "samples", tmp_path / "candidate.json"
+    work, samples = tmp_path / "work", tmp_path / "samples"
     monkeypatch.setattr("sys.argv", [
-        "v5_lite", "--work-root", str(work), "--sample-root", str(samples), "--candidate-config", str(candidate), *flags,
+        "v5_lite", "--work-root", str(work), "--sample-root", str(samples), *flags,
     ])
-    with pytest.raises(ValueError, match="V5 仅允许单独显式执行 train v5"):
+    with pytest.raises(ValueError, match="candidate-config|mutually exclusive"):
         v5_lite.Main()
     assert not work.exists() and not samples.exists()
 

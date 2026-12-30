@@ -407,7 +407,7 @@ def _profile_head(head: _HeadWorkload) -> PerformanceHeadMeasurement:
     measured = _observation(profiler.runcall(_score_head, head))
     counts = {
         "lightgbm_predict_calls": 0,
-        "tcn_predict_calls": 0,
+        "tra_predict_calls": 0,
         "model_row_builds": 0,
     }
     for entry in profiler.getstats():
@@ -417,8 +417,8 @@ def _profile_head(head: _HeadWorkload) -> PerformanceHeadMeasurement:
         filename = code.co_filename.replace("\\", "/")
         if code is Booster.predict.__code__:
             counts["lightgbm_predict_calls"] += entry.callcount
-        elif filename.endswith("/training/infra/tcn/network.py") and code.co_name == "predict":
-            counts["tcn_predict_calls"] += entry.callcount
+        elif filename.endswith("/training/infra/tra/network.py") and code.co_name == "predict":
+            counts["tra_predict_calls"] += entry.callcount
         elif filename.endswith("/local_score/model_scoring.py") and code.co_name == "_eligible_rows":
             counts["model_row_builds"] += entry.callcount
     return replace(measured, native_calls=tuple(counts.items()))

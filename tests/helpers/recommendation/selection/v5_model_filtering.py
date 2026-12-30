@@ -9,7 +9,7 @@ from trader.recommendation.application.ports.loaded_profile import ModelInput, M
 
 class SequencePredictor(TomorrowModelPredictor):
     profile_id = "v5"
-    model_id = "v5_industry_tcn"
+    model_id = "v5_industry_tra"
     predicted = 0.02
     calls = 0
 

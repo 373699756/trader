@@ -12,7 +12,7 @@ D25_MODEL_IDS: Mapping[ScoringProfileId, str] = MappingProxyType({
     "v1": "v1_d25_l2_logistic",
     "v2": "v2_d25_industry_lightgbm_binary",
     "v3": "v3_d25_lambdarank",
-    "v5": "v5_d25_industry_tcn_bce",
+    "v5": "v5_d25_industry_tra_multiclass",
 })
 WEIGHTED_EVIDENCE_SCORE_SCALE = "weighted_evidence_quality_0_100"
 LEARNED_RANK_SCORE_SCALE = "learned_rank_percentile_0_100"

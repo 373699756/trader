@@ -282,7 +282,7 @@ def Run(
         "model_call_counting": {
             "method": "separate_cprofile_probe_excluded_from_latency",
             "lightgbm_predict_calls": "lightgbm.Booster.predict only; excludes nested wrapper",
-            "tcn_predict_calls": "TcnNetwork.predict",
+            "tra_predict_calls": "TraNetwork.predict",
         },
         "operation_provenance": provenance,
         "memory": {

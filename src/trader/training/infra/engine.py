@@ -67,7 +67,7 @@ from trader.training.domain.profile_training import (
     ProfileTrainingPlan,
     ProfileTrainingSource,
 )
-from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
+from trader.training.domain.tra_checkpoints import TraCheckpointEpochs
 from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
 from trader.training.infra.d25.probability_model import (
@@ -98,7 +98,7 @@ from trader.training.infra.sample_cache import PruneEmptySampleDirectories, Samp
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.sample_schema import TrainingFeatureNames
 from trader.training.infra.sample_sequences import SEQUENCE_FORMAT, SampleSequenceLayout
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
 from trader.training.infra.training_settings import ProfileTrainingSettings
 
@@ -155,7 +155,7 @@ class ProfileTrainingRequest:
             or len(set(strategies)) != len(strategies)
             or any(contract != self.profile.head_for_strategy(contract.strategy) for contract in self.contracts)
             or (self.profile.algorithm in {"lightgbm", "lambdarank"}) != isinstance(self.settings.fitting, LightGBMFittingParameters)
-            or (self.profile.algorithm == "tcn") != isinstance(self.settings.fitting, TcnFittingParameters)
+            or (self.profile.algorithm == "tra") != isinstance(self.settings.fitting, TraFittingParameters)
             or (
                 self.d25_target.strategy is not Strategy.D25 or strategies != (Strategy.D25,)
             )
@@ -373,9 +373,9 @@ class _ProfileTrainingAdapter:
         )
         event_matrix_bytes = event_rows * (width + 1) * 8
         score_bytes = sum(item.calibration + item.validation for item in counts) * 64
-        if isinstance(request.settings.fitting, TcnFittingParameters):
+        if isinstance(request.settings.fitting, TraFittingParameters):
             # Retain one float64 logits triplet per checkpoint, plus row identity and daily ranking evidence.
-            logits_bytes = len(TcnCheckpointEpochs(request.settings.fitting.epochs)) * 3 * 8
+            logits_bytes = len(TraCheckpointEpochs(request.settings.fitting.epochs)) * 3 * 8
             score_bytes = sum(
                 item.calibration * (56 + logits_bytes) + item.validation * (440 + logits_bytes) for item in counts
             )
@@ -395,7 +395,7 @@ class _ProfileTrainingAdapter:
             ):
                 requested_threads = (
                     request.settings.fitting.compute_threads
-                    if isinstance(request.settings.fitting, TcnFittingParameters) else request.compute_threads
+                    if isinstance(request.settings.fitting, TraFittingParameters) else request.compute_threads
                 )
                 reservation = resources.enter_context(ReserveTrainingFittingResources(
                     request.cpu_admission, request.memory_admission, requested_threads,
@@ -480,7 +480,7 @@ def _sample_cache_for(
 ) -> TrainingSampleCache:
     feature_names = TrainingFeatureNames(request.profile.heads)
     feature_count = len(feature_names)
-    sequence_layout = SampleSequenceLayout(feature_count - 60 * 6, 60, 6) if request.profile.algorithm == "tcn" else None
+    sequence_layout = SampleSequenceLayout(feature_count - 60 * 6, 60, 6) if request.profile.algorithm == "tra" else None
     cache_identity = ContentHash(
         (
             LaneTrainingImplementationIdentity(Strategy.D25, request.profile.profile_id),

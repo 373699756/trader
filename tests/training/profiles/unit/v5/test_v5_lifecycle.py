@@ -14,15 +14,15 @@ import pytest
 from scripts.training.models import v5_lite
 from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.configuration import TraFittingParametersFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
+from trader.training.domain.tra_checkpoints import TraCheckpointEpochs
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
-from trader.training.infra.d25.v5.probability import FitD25Tcn
+from trader.training.infra.d25.v5.probability import FitD25Tra
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import TrainingSample, TrainingSampleMatrix
-from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn
+from trader.training.infra.tra.multiclass_fitting import FitMulticlassTra
 
 
 @pytest.mark.parametrize(
@@ -30,7 +30,7 @@ from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn
     ((1, (1,)), (6, (6,)), (10, (6, 10)), (12, (6, 12)), (18, (6, 12, 18))),
 )
 def test_v5_diagnostics_include_final_epoch_once(epochs, expected):
-    assert TcnCheckpointEpochs(epochs) == expected
+    assert TraCheckpointEpochs(epochs) == expected
 
 
 def _training_matrix():
@@ -43,32 +43,32 @@ def _training_matrix():
 @pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
 @pytest.mark.parametrize("dtype", ("float32", "float64"))
 def test_d25_v5_reuses_exact_batches_without_changing_weights(monkeypatch, dtype):
-    from trader.training.infra.tcn.network import PreserveTcnRuntime, TcnNetwork
+    from trader.training.infra.tra.network import PreserveTraRuntime, TraNetwork
 
-    parameters = TcnFittingParametersFixture(batch_size=4, compute_threads=1, compute_dtype=dtype)
+    parameters = TraFittingParametersFixture(batch_size=4, compute_threads=1, compute_dtype=dtype)
     source = _training_matrix()
     private = TrainingSampleMatrix(source.features.copy(), source.labels.copy())
     batches = []
     reused = []
-    forward = TcnNetwork.forward
+    training_loss = TraNetwork.training_loss
 
-    def record(network, values):
-        if network.training:
-            batch = values.detach().numpy()
-            batches.append((len(batch), batch.tobytes()))
-            reused.append(np.shares_memory(batch, private.features))
-        return forward(network, values)
+    def record(network, values, targets, parameters):
+        assert network.training
+        batch = values.detach().numpy()
+        batches.append((len(batch), batch.tobytes()))
+        reused.append(np.shares_memory(batch, private.features))
+        return training_loss(network, values, targets, parameters)
 
-    monkeypatch.setattr(TcnNetwork, "forward", record)
-    with PreserveTcnRuntime():
-        baseline = FitMulticlassTcn(source, parameters, 1, lambda: None)
+    monkeypatch.setattr(TraNetwork, "training_loss", record)
+    with PreserveTraRuntime():
+        baseline = FitMulticlassTra(source, parameters, 1, lambda: None)
         assert source.features.tobytes() == private.features.tobytes()
         assert source.labels.tobytes() == private.labels.tobytes()
         expected = batches.copy()
         batches.clear()
         reused.clear()
-        model, logits = FitD25Tcn(private, parameters, 1, lambda: None)
-        assert [rows for rows, _ in batches] == [4, 4, 1] * 12
+        model, logits = FitD25Tra(private, parameters, 1, lambda: None)
+        assert [rows for rows, _ in batches] == [4, 4, 1] * parameters.epochs
         assert tuple(epoch for epoch, _ in baseline.checkpoints) == (6,)
         assert batches == expected and all(reused[3:])
         assert source.labels.tobytes() == private.labels.tobytes()
@@ -80,17 +80,17 @@ def test_d25_v5_reuses_exact_batches_without_changing_weights(monkeypatch, dtype
 @pytest.mark.slow_training
 @pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
 def test_d25_v5_checks_cancellation_on_reused_batches():
-    from trader.training.infra.tcn.network import PreserveTcnRuntime
+    from trader.training.infra.tra.network import PreserveTraRuntime
 
-    parameters = TcnFittingParametersFixture(batch_size=4, compute_threads=1)
+    parameters = TraFittingParametersFixture(batch_size=4, compute_threads=1)
     progress = []
 
     def check():
         if progress and progress[-1] == (2, 1, 3):
             raise InterruptedError("cancel_after_first_reused_batch")
 
-    with PreserveTcnRuntime(), pytest.raises(InterruptedError, match="cancel_after_first_reused_batch"):
-        FitD25Tcn(_training_matrix(), parameters, 1, check, report=lambda *item: progress.append(item))
+    with PreserveTraRuntime(), pytest.raises(InterruptedError, match="cancel_after_first_reused_batch"):
+        FitD25Tra(_training_matrix(), parameters, 1, check, report=lambda *item: progress.append(item))
     assert progress[-1] == (2, 1, 3)
 
 
@@ -99,26 +99,26 @@ def test_d25_v5_checks_cancellation_on_reused_batches():
 def test_d25_v5_rejects_overlapping_labels_and_borrowed_features():
     features = _training_matrix().features
     before = features.tobytes()
-    with pytest.raises(ValueError, match="multiclass_tcn_invalid_feature_workspace"):
-        FitD25Tcn(TrainingSampleMatrix(features, features[:, 0]), TcnFittingParametersFixture(), 1, lambda: None)
-    with pytest.raises(ValueError, match="multiclass_tcn_invalid_feature_workspace"):
-        FitD25Tcn(TrainingSampleMatrix(features[:-1], np.zeros(8)), TcnFittingParametersFixture(), 1, lambda: None)
+    with pytest.raises(ValueError, match="multiclass_tra_invalid_feature_workspace"):
+        FitD25Tra(TrainingSampleMatrix(features, features[:, 0]), TraFittingParametersFixture(), 1, lambda: None)
+    with pytest.raises(ValueError, match="multiclass_tra_invalid_feature_workspace"):
+        FitD25Tra(TrainingSampleMatrix(features[:-1], np.zeros(8)), TraFittingParametersFixture(), 1, lambda: None)
     assert features.tobytes() == before
 
 
 @pytest.mark.slow_training
 @pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
 def test_d25_v5_releases_mapped_features_before_predicting():
-    from trader.training.infra.tcn.network import PreserveTcnRuntime
+    from trader.training.infra.tra.network import PreserveTraRuntime
 
     source = _training_matrix()
-    parameters = TcnFittingParametersFixture(batch_size=4, compute_threads=1)
-    with PreserveTcnRuntime():
+    parameters = TraFittingParametersFixture(batch_size=4, compute_threads=1)
+    with PreserveTraRuntime():
         with mmap.mmap(-1, source.features.nbytes) as buffer:
             mapped = np.ndarray(source.features.shape, dtype=np.float64, buffer=buffer)
             mapped[:] = source.features
-            model, logits = FitD25Tcn(TrainingSampleMatrix(mapped, source.labels), parameters, 1, lambda: None)
-        baseline = FitMulticlassTcn(source, parameters, 1, lambda: None)
+            model, logits = FitD25Tra(TrainingSampleMatrix(mapped, source.labels), parameters, 1, lambda: None)
+        baseline = FitMulticlassTra(source, parameters, 1, lambda: None)
         assert model.tensors == baseline.network.tensors()
         assert logits(source.features).tobytes() == baseline.logits(source.features).tobytes()
 
@@ -183,7 +183,7 @@ def test_largest_d25_event_fit_or_cancel_closes_mappings_and_preserves_source(tm
     deterministic = torch.are_deterministic_algorithms_enabled()
     result = v5_lite._largest(
         source, work, time.monotonic() + 60,
-        (61, TcnFittingParametersFixture(minimum_industry_training_rows=1, batch_size=4, compute_threads=1)),
+        (61, TraFittingParametersFixture(minimum_industry_training_rows=1, batch_size=4, compute_threads=1)),
         sqlite_policy=SQLitePolicyFixture(), cancel_after_batches=cancel,
         sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=1),
     )
@@ -203,7 +203,7 @@ def test_largest_d25_event_fit_or_cancel_closes_mappings_and_preserves_source(tm
         assert not tuple(work.glob("*-model.json"))
     else:
         assert len(tuple(work.glob("*-model.json"))) == 1
-        assert result["heads"][0]["actual_epochs"] == 12
+        assert result["heads"][0]["actual_epochs"] == 10
         assert 0 <= result["heads"][0]["brier"] <= 1
         assert all(head["reload_predictions_exact"] and head["model_snapshot_exact"] for head in result["heads"])
         assert all(head["predicted_rows"] == head["counts"]["validation"] == 9 for head in result["heads"])
@@ -217,7 +217,7 @@ def test_largest_entry_failure_restores_runtime_and_cleans_snapshots(tmp_path, m
     source = tmp_path / "source"
     before = _source(source)
     work = tmp_path / "work"
-    parameters = TcnFittingParametersFixture(minimum_industry_training_rows=1, compute_threads=1)
+    parameters = TraFittingParametersFixture(minimum_industry_training_rows=1, compute_threads=1)
     monkeypatch.setattr(v5_lite, "_parameters", lambda *_args, **_kwargs: (61, parameters))
     monkeypatch.setattr(v5_lite, "ProbeLiteKernels", lambda: pytest.fail("lifecycle ran performance kernels"))
     monkeypatch.setattr(v5_lite, "_quality", lambda *_args, **_kwargs: pytest.fail("lifecycle ran relative quality"))
@@ -252,7 +252,7 @@ def test_largest_entry_skips_comparison_and_compute_and_cleans_snapshots(tmp_pat
     source = tmp_path / "source"
     _source(source)
     work = tmp_path / "work"
-    parameters = TcnFittingParametersFixture(minimum_industry_training_rows=1, compute_threads=1)
+    parameters = TraFittingParametersFixture(minimum_industry_training_rows=1, compute_threads=1)
     monkeypatch.setattr(v5_lite, "_parameters", lambda *_args, **_kwargs: (61, parameters))
     monkeypatch.setattr(v5_lite, "ProbeLiteKernels", lambda: pytest.fail("lifecycle ran performance kernels"))
     monkeypatch.setattr(v5_lite, "_quality", lambda *_args, **_kwargs: pytest.fail("lifecycle ran relative quality"))

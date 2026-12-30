@@ -223,7 +223,7 @@ def _construct_samples(
             path,
             profile.heads[0].feature_manifest.names,
             sequence_layout=SampleSequenceLayout(len(profile.heads[0].feature_manifest.names) - 360, 60, 6)
-            if profile.algorithm == "tcn" else None,
+            if profile.algorithm == "tra" else None,
             sqlite_policy=sqlite_policy,
             **sample_arguments,
         ) as index:

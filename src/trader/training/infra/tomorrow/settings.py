@@ -59,6 +59,8 @@ class TomorrowFitSettings:
             effective = (
                 parameters.architecture, parameters.dropout, parameters.learning_rate, parameters.weight_decay,
                 parameters.batch_size, parameters.epochs, parameters.seed, parameters.compute_threads,
+                parameters.temperature, parameters.transport_weight, parameters.transport_epsilon,
+                parameters.transport_iterations,
             )
         return ContentHash((self.profile, TomorrowAlgorithm(self.profile), self.fit_dates, effective))
 

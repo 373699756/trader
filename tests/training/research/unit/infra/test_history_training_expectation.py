@@ -15,7 +15,7 @@ from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectationReader
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
@@ -40,7 +40,7 @@ def test_expected_contracts_keep_real_settings_and_profile_threads(profile, monk
     monkeypatch.setattr(memory, "_DEFAULT_MAX_RSS_MIB", 2049)
     assert memory._build_parser().get_default("max_rss_mib") == 2049
     assert reader.read(profile, _NOW).contracts == result.contracts
-    expected_threads = settings.fitting.compute_threads if isinstance(settings.fitting, TcnFittingParameters) else threads.for_profile(profile.profile_id)
+    expected_threads = settings.fitting.compute_threads if isinstance(settings.fitting, TraFittingParameters) else threads.for_profile(profile.profile_id)
     assert result.industry_snapshot is industry
     assert result.contracts == tuple(
         (head.strategy, BuildTrainingContractHash(profile, head, settings, compute_threads=expected_threads))

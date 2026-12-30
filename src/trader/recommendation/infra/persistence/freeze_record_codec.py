@@ -184,6 +184,7 @@ def CommittedRecordFromBytes(payload: bytes) -> CommittedFreezeRecord:
         pipeline=DecodeFreezePipeline(freeze_raw.get("pipeline")),
         is_formal=_boolean(freeze_raw, "is_formal") if "is_formal" in freeze_raw else False,
         model_use=DecodeModelUse(freeze_raw["model_use"]) if "model_use" in freeze_raw else None,
+        _from_committed_record=True,
     )
     persisted_version = _text(value, "freeze_version")
     if persisted_version != freeze.version:

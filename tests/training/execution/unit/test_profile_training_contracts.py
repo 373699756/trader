@@ -29,7 +29,7 @@ from trader.training.infra.sample_builder import (
     TrainingSampleBuildRequest,
 )
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.training_contract import BuildTrainingContractHash
 from trader.training.infra.training_settings import LoadD25TrainingSettings
@@ -69,7 +69,7 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     assert LoadTomorrowFitSettings(PROJECT_ROOT, "v2").fit_dates == 250
     assert v2.fit_dates == 500
     assert LoadTomorrowFitSettings(PROJECT_ROOT, "v3").fit_dates == v3.fit_dates == 250
-    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v5").fit_dates == v5.fit_dates == 30
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v5").fit_dates == v5.fit_dates == 250
     assert (v2.history_sessions, v2.momentum_horizons) == (36, (20, 35))
     assert v2.v2_window == V2EvaluationWindow(5, 18, 5, 18)
     assert v3.v2_window is v5.v2_window is None
@@ -77,7 +77,8 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     assert (v5.history_sessions, v5.fitting.minimum_industry_training_rows) == (61, 1250)
     assert isinstance(v2.fitting, LightGBMFittingParameters)
     assert isinstance(v3.fitting, LightGBMFittingParameters)
-    assert isinstance(v5.fitting, TcnFittingParameters)
+    assert isinstance(v5.fitting, TraFittingParameters)
+    assert (v5.fitting.epochs, v5.fitting.architecture.experts) == (10, 3)
     assert V2_D25_PROFILE.algorithm == "lightgbm"
     assert V3_D25_PROFILE.algorithm == "lambdarank"
     assert tuple((item.scenario_id, item.round_trip_return) for item in scenarios) == (

@@ -1,8 +1,8 @@
 {
   "runtime_dir": ".runtime/trader",
   "disk_medium": "hdd",
-  "default_server_profiles": "v1,v2,v3",
-  "default_training_profiles": "v1,v2,v3",
+  "default_server_profiles": "v1,v2,v3,v5",
+  "default_training_profiles": "v1,v2,v3,v5",
   "data_dir": "data",
   "strategy_config": "strategy.json",
   "long_watchlist": "long_watchlist.json"

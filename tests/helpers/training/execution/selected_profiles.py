@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.configuration import TraFittingParametersFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _settings
 from tests.helpers.training.synthetic_history import BuildTrainingHistory
@@ -57,19 +57,19 @@ def BuildFourProfileRequest(
     execution_case: str,
     monkeypatch: pytest.MonkeyPatch,
     scans: list[frozenset[date]],
-    tcn_threads: list[int],
+    tra_threads: list[int],
 ) -> SelectedTrainingRequest:
     import torch
 
-    from trader.training.infra.tcn import network
+    from trader.training.infra.tra import network
 
-    configure = network.ConfigureTcnRuntime
+    configure = network.ConfigureTraRuntime
 
-    def configure_tcn(*, training, compute_threads):
+    def configure_tra(*, training, compute_threads):
         configure(training=training, compute_threads=compute_threads)
-        tcn_threads.append(torch.get_num_threads())
+        tra_threads.append(torch.get_num_threads())
 
-    monkeypatch.setattr(network, "ConfigureTcnRuntime", configure_tcn)
+    monkeypatch.setattr(network, "ConfigureTraRuntime", configure_tra)
     history = BuildTrainingHistory(directory / "history")
     original = history.iter_training_rows
     missing_day = history.snapshot.calendar.open_dates[-10]
@@ -94,7 +94,7 @@ def BuildFourProfileRequest(
         if profile == "v5":
             return replace(
                 result,
-                fitting=TcnFittingParametersFixture(
+                fitting=TraFittingParametersFixture(
                     minimum_industry_training_rows=10,
                 ),
             )
@@ -140,9 +140,9 @@ def four_profile_seed(request: pytest.FixtureRequest, tmp_path_factory: pytest.T
     original_threads = torch.get_num_threads()
     original_deterministic = torch.are_deterministic_algorithms_enabled()
     scans: list[frozenset[date]] = []
-    tcn_threads: list[int] = []
+    tra_threads: list[int] = []
     with pytest.MonkeyPatch.context() as patches:
-        selection = BuildFourProfileRequest(directory, execution_case, patches, scans, tcn_threads)
+        selection = BuildFourProfileRequest(directory, execution_case, patches, scans, tra_threads)
         with ThreadPoolExecutor(max_workers=4) as executor:
             result = TrainSelectedProfiles(SelectedTrainingAdapter(selection, prediction_targets=LoadPredictionTargets(selection.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
         assert len(scans) == result.history_scan_passes == 1
@@ -151,7 +151,7 @@ def four_profile_seed(request: pytest.FixtureRequest, tmp_path_factory: pytest.T
         assert len(tuple(selection.paths.models.rglob("model.json"))) == 4
         assert 1 <= selection.cpu_budget.peak_reserved_threads <= (3 if execution_case == "resources" else 1)
         assert result.outcomes[0].result.probability.model_count == 1
-        assert tcn_threads == [2 if execution_case == "resources" else 1]
+        assert tra_threads == [2 if execution_case == "resources" else 1]
         assert torch.get_num_threads() == original_threads
         assert torch.are_deterministic_algorithms_enabled() == original_deterministic
         assert result.timing is not None

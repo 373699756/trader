@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from datetime import date, datetime
 from functools import cached_property
 from typing import Literal, Protocol, TypeAlias
@@ -42,6 +42,8 @@ from trader.recommendation.domain.scoring.profile_identity import (
 
 FreezeStage = Literal["local", "hybrid"]
 CommitKind = Literal["scheduled", "close_fallback"]
+# This exact identity belongs to already frozen V5 seats, never to an active scorer.
+RETIRED_V5_D25_MODEL_ID = "v5_d25_industry_tcn_bce"
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _CODE = re.compile(r"^\d{6}$")
 _IDENTITY = re.compile(r"^[a-zA-Z0-9_.:+-]{1,160}$")
@@ -300,6 +302,7 @@ class ScoredFreeze:
     is_formal: bool = field(default=False, kw_only=True)
     preview_context: PreviewContext | None = field(default=None, kw_only=True)
     model_use: ModelUse | None = field(default=None, kw_only=True)
+    _from_committed_record: InitVar[bool] = field(default=False, kw_only=True)
     version: str = field(init=False)
 
     @cached_property
@@ -309,7 +312,7 @@ class ScoredFreeze:
             _scored_payload(self, self.items, self.input_versions, self.filter_aggregates, self.degraded_reasons)
         )
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _from_committed_record: bool) -> None:
         if self.strategy not in {Strategy.TOMORROW, Strategy.D25}:
             raise ValueError("scored strategy must be tomorrow or d25")
         if self.pipeline is not None and not isinstance(
@@ -369,6 +372,10 @@ class ScoredFreeze:
                 raise ValueError("Tomorrow seats must preserve probability order")
         score_model_id = model_versions.get("score_model_id")
         profile = next((key for key, value in D25_MODEL_IDS.items() if value == score_model_id), None)
+        if score_model_id == RETIRED_V5_D25_MODEL_ID:
+            if not _from_committed_record or not self.is_formal:
+                raise ValueError("retired V5 D25 freezes are read-only")
+            profile = "v5"
         if profile is not None:
             if (
                 self.strategy is not Strategy.D25
@@ -1182,6 +1189,7 @@ def _validate_coverage_counts(population_count: int | None, rejected_count: int 
 
 
 __all__ = [
+    "RETIRED_V5_D25_MODEL_ID",
     "IsShadowFreeze",
     "IsPreviewFreeze",
 

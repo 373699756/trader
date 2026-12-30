@@ -223,7 +223,8 @@ def MeasureTomorrowV5(
     digest = hashlib.sha256()
     for column in (samples.features, samples.labels, samples.codes, samples.boards):
         digest.update(repr((column.shape, column.dtype.str)).encode())
-        digest.update(column.tobytes())
+        for start in range(0, column.shape[0], 256):
+            digest.update(column[start:start + 256].tobytes())
     digest.update(repr((samples.offsets, samples.pending_offsets, samples.missing_offsets)).encode())
     return {
         "prefix_days": prefix, "prefix_rows": prefix * stocks, "window_days": len(calendar),

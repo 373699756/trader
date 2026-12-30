@@ -279,7 +279,7 @@ def test_scoring_and_download_contracts_do_not_reintroduce_retired_behavior() ->
         assert invariant in history
     profiles = json.loads(ReadSourceText(ROOT / "config/training.json"))["profiles"]
     fit_dates = {item["profile"]: item["fit_dates"] for item in profiles}
-    assert fit_dates == {"v1": 250, "v2": 250, "v3": 250, "v5": 30}
+    assert fit_dates == {"v1": 250, "v2": 250, "v3": 250, "v5": 250}
     v2 = next(item for item in profiles if item["profile"] == "v2")
     assert v2["d25_fit_dates"] == 500
     comparison = _table("e", "项目")

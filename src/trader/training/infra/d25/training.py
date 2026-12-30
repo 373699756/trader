@@ -24,7 +24,7 @@ from trader.training.domain.d25_assessment import D25Checkpoint
 from trader.training.domain.evaluation.study_schedule import StudyCandidate
 from trader.training.domain.evaluation.study_selection import RankStudySignals, StudySignal
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
-from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
+from trader.training.domain.tra_checkpoints import TraCheckpointEpochs
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities,
     CalibrateD25Outcomes,
@@ -38,12 +38,12 @@ from trader.training.infra.d25.probability_model import (
 )
 from trader.training.infra.d25.v2.probability import FitD25LightGBM
 from trader.training.infra.d25.v3.fitting import FitV3D25Probability
-from trader.training.infra.d25.v5.probability import FitD25Tcn
+from trader.training.infra.d25.v5.probability import FitD25Tra
 from trader.training.infra.fitting_settings import LightGBMFittingParameters, ModelFittingParameters
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract
 from trader.training.infra.probability_calibration import CalibratedOutcomes, ClassMetrics
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSampleMatrix
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,8 +78,8 @@ def FitD25Probability(
     scores = np.empty((len(labels), 3))
     validation_scores = np.empty((len(validation_labels), 3))
     # Reserve only raw logits and identities, never more industry-sized matrices.
-    epochs = request.parameters.epochs if isinstance(request.parameters, TcnFittingParameters) else 0
-    snapshots = TcnCheckpointEpochs(epochs)[:-1] if request.profile == "v5" else ()
+    epochs = request.parameters.epochs if isinstance(request.parameters, TraFittingParameters) else 0
+    snapshots = TraCheckpointEpochs(epochs)[:-1] if request.profile == "v5" else ()
     earlier = {epoch: (np.empty_like(scores), np.empty_like(validation_scores)) for epoch in snapshots}
     validation_rows: list[tuple[date, str, str]] = []
     validation_dates: set[date] = set()
@@ -202,8 +202,8 @@ def _fit_industry(
 ) -> tuple[D25Model, Callable[[np.ndarray], np.ndarray]]:
     if isinstance(parameters, LightGBMFittingParameters):
         return FitD25LightGBM(training, parameters, threads, check)
-    if isinstance(parameters, TcnFittingParameters):
-        return FitD25Tcn(training, parameters, threads, check, report=report, checkpoint=checkpoint)
+    if isinstance(parameters, TraFittingParameters):
+        return FitD25Tra(training, parameters, threads, check, report=report, checkpoint=checkpoint)
     raise ValueError("d25_industry_probability_parameters_invalid")
 
 
@@ -212,7 +212,7 @@ def _checkpoint(
     probabilities: np.ndarray, check: Callable[[], None],
 ) -> D25Checkpoint:
     """Measure the labeled daily proxy only. Neither labels nor results select network weights."""
-    candidate = StudyCandidate("v5", request.binding.target, "tcn", len(request.split.fitting_dates), ())
+    candidate = StudyCandidate("v5", request.binding.target, "tra", len(request.split.fitting_dates), ())
     by_date: dict[date, list[int]] = {}
     for index, (day, _, _) in enumerate(rows):
         by_date.setdefault(day, []).append(index)

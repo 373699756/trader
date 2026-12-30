@@ -18,7 +18,6 @@ from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFIL
 from trader.recommendation.domain.scoring.profile_selection import (
     DEFAULT_PROFILES,
     ParseProfileSelection,
-    ParseTrainingProfiles,
 )
 from trader.training.application.research_commands import (
     BaselineCommand,
@@ -237,7 +236,7 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
                 "heat", root.resolve(), dates, count, features, profiles, fit=args.fit, folds=args.folds,
             )
         if args.profiles is not None:
-            profiles = ParseTrainingProfiles(args.profiles) if args.fit else ParseProfileSelection(args.profiles)
+            profiles = ParseProfileSelection(args.profiles)
         diagnostics = args.training_diagnostics
         if diagnostics is not None and not diagnostics.is_absolute():
             raise ValueError("diagnostics path must be absolute")

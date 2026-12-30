@@ -53,7 +53,7 @@ from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.sample_schema import D25_CLASS_COLUMN
 from trader.training.infra.sample_sequences import SampleSequenceReader
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
@@ -249,7 +249,7 @@ def _replay(
     observed = model.assessment
     details: dict[str, object] = {}
     if sealed is not None:
-        threads = (training.fitting.compute_threads if isinstance(training.fitting, TcnFittingParameters)
+        threads = (training.fitting.compute_threads if isinstance(training.fitting, TraFittingParameters)
                    else resources.cpu.profile_threads.for_profile(profile))
         if (
             plan.fitting_dates + plan.early_stopping_dates != model.fitting_dates

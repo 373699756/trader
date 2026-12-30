@@ -11,7 +11,7 @@ show_usage() {
     "本地 A 股研究看板" \
     "" \
     "日常使用（不做离线研究）:" \
-    "  ./run.sh                         默认启动 V1、V2、V3" \
+    "  ./run.sh                         默认启动 V1、V2、V3、V5" \
     "  ./run.sh v2                      只启动 V2" \
     "  ./run.sh v1,v2,v3,v5             同时启动四档，可在网页上切换" \
     "  ./run.sh -h                      查看本帮助" \
@@ -21,15 +21,16 @@ show_usage() {
     "  ./run.sh sync history            更新历史，自动续传" \
     "  ./run.sh sync company            更新每股最新公司字段，自动续传" \
     "  ./run.sh sync company fill       手动补采年度公告" \
-    "  ./run.sh train                   使用本地历史训练 V1、V2、V3" \
+    "  ./run.sh train                   使用本地历史训练 V1、V2、V3、V5" \
     "  ./run.sh train v1,v2             使用本地历史训练 V1、V2" \
     "  ./run.sh train v5                单独训练 V5" \
-    "  ./run.sh train tomorrow          训练 V1、V2、V3 的 Tomorrow 策略" \
-    "  ./run.sh train d25               训练 V1、V2、V3 的 D25 策略" \
+    "  ./run.sh train tomorrow          训练 V1、V2、V3、V5 的 Tomorrow 策略" \
+    "  ./run.sh train d25               训练 V1、V2、V3、V5 的 D25 策略" \
     "  ./run.sh train v3 tomorrow       只训练 V3 的 Tomorrow 策略" \
     "  ./run.sh train v2 d25            只训练 V2 的 D25 策略" \
     "" \
-    "档位以逗号分隔。V5 需显式启动，训练请单独执行 train v5。" \
+    "档位以逗号分隔。省略档位时使用配置中的默认列表。" \
+    'V5 需要 PyTorch。缺少时先激活虚拟环境，再执行 pip install -e ".[v5]"。' \
     "未完成可重跑原命令续传，仍需处理具体失败原因。"
 }
 
@@ -84,10 +85,6 @@ else
       fi
       SEEN_PROFILES+="$profile,"
     done
-    if [[ "$MODE" == "train" && "$SEEN_PROFILES" == *",v5,"* && "$PROFILE_LIST" != "v5" ]]; then
-      printf '%s\n' 'V5 仅允许单独显式执行 train v5。' >&2
-      exit 2
-    fi
   fi
 fi
 

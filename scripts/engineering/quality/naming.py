@@ -33,7 +33,7 @@ FIXED_CONTENT_FIELDS = MappingProxyType({
 VAGUE_NAMES = frozenset({"data", "obj", "manager"})
 BUILTIN_NAMES = frozenset(dir(builtins))
 _TECHNICAL_NAMES = MappingProxyType({
-    name.lower(): name for name in ("SQLite", "LightGBM", "Http", "Json", "Api", "Tcn", "Qfq")
+    name.lower(): name for name in ("SQLite", "LightGBM", "Http", "Json", "Api", "Tra", "Qfq")
 })
 # Match complete components of PascalCase names, including consecutive acronyms.
 _TECHNICAL_COMPONENT = re.compile(r"(?=[A-Z])(?i:" + "|".join(_TECHNICAL_NAMES) + r")(?=[A-Z0-9]|$)")

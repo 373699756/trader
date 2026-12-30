@@ -1,4 +1,4 @@
-"""Fit a three-class causal TCN, retaining small independent evaluation snapshots."""
+"""Fit three-class TRA experts and their router, retaining independent diagnostic snapshots."""
 
 from __future__ import annotations
 
@@ -12,23 +12,22 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
-from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
-from trader.training.infra.sample_index import TrainingSampleMatrix
-from trader.training.infra.tcn.settings import TcnFittingParameters
-from trader.training.infra.tcn.transforms import FitTcnFeatureTransforms
+from trader.training.domain.tra_checkpoints import TraCheckpointEpochs
+from trader.training.infra.tra.settings import TraFittingParameters
+from trader.training.infra.tra.transforms import FitTraFeatureTransforms, TraFeatureRows, TraTrainingRows
 
 if TYPE_CHECKING:
-    from trader.training.infra.tcn.network import TcnNetwork
+    from trader.training.infra.tra.network import TraNetwork
 
 
 @dataclass(frozen=True, slots=True)
-class FittedMulticlassTcn:
-    network: TcnNetwork
+class FittedMulticlassTra:
+    network: TraNetwork
     means: np.ndarray
     scales: np.ndarray
-    checkpoints: tuple[tuple[int, FittedMulticlassTcn], ...] = ()
+    checkpoints: tuple[tuple[int, FittedMulticlassTra], ...] = ()
 
-    def logits(self, features: np.ndarray) -> np.ndarray:
+    def logits(self, features: TraFeatureRows) -> np.ndarray:
         if len(features) == 0:
             return np.empty((0, 3), dtype=np.float64)
         return np.concatenate(tuple(
@@ -37,19 +36,25 @@ class FittedMulticlassTcn:
         ))
 
 
-def FitMulticlassTcn(
-    training: TrainingSampleMatrix, parameters: TcnFittingParameters, threads: int, check: Callable[[], None],
-    *, report: Callable[[int, int, int], None] | None = None, consume_features: bool = False,
-) -> FittedMulticlassTcn:
+def FitMulticlassTra(
+    training: TraTrainingRows,
+    parameters: TraFittingParameters,
+    threads: int,
+    check: Callable[[], None],
+    *,
+    report: Callable[[int, int, int], None] | None = None,
+    consume_features: bool = False,
+) -> FittedMulticlassTra:
     """Only opt in to consuming an exclusive, disposable float64 feature matrix."""
     import torch
-    from torch.nn.functional import cross_entropy
 
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
+    from trader.training.infra.tra.network import ConfigureTraRuntime, TraNetwork
 
-    snapshot_epochs = TcnCheckpointEpochs(parameters.epochs)[:-1]
+    snapshot_epochs = TraCheckpointEpochs(parameters.epochs)[:-1]
+    features = training.features
     if consume_features:
-        features = training.features
+        if not isinstance(features, np.ndarray):
+            raise ValueError("multiclass_tra_invalid_feature_workspace")
         whole_mapping = isinstance(features.base, mmap.mmap) and features.nbytes == len(features.base)
         if (
             features.dtype != np.float64 or features.ndim != 2 or len(features) != len(training.labels)
@@ -57,19 +62,23 @@ def FitMulticlassTcn(
             or not (features.flags.owndata or whole_mapping)
             or np.may_share_memory(features, training.labels)
         ):
-            raise ValueError("multiclass_tcn_invalid_feature_workspace")
-    if not np.array_equal(np.unique(training.labels), [0, 1, 2]):
+            raise ValueError("multiclass_tra_invalid_feature_workspace")
+    if len(features.shape) != 2:
+        raise ValueError("multiclass_tra_input_shape_invalid")
+    if training.labels.shape != (len(features),) or not np.array_equal(np.unique(training.labels), [0, 1, 2]):
         raise ValueError("multiclass_v5_labels_invalid")
-    ConfigureTcnRuntime(training=True, compute_threads=threads)
-    auxiliary_width = training.features.shape[1] - SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
-    means, scales = FitTcnFeatureTransforms(training, auxiliary_width, parameters.batch_size, check)
+    auxiliary_width = features.shape[1] - SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
+    if auxiliary_width not in (5, 6):
+        raise ValueError("multiclass_tra_input_shape_invalid")
+    ConfigureTraRuntime(training=True, compute_threads=threads)
+    means, scales = FitTraFeatureTransforms(training, auxiliary_width, parameters.batch_size, check)
     torch.manual_seed(parameters.seed)
-    network = TcnNetwork(auxiliary_width, parameters.dropout, parameters.architecture)
+    network = TraNetwork(auxiliary_width, parameters.dropout, parameters.architecture)
     optimizer = torch.optim.AdamW(network.parameters(), lr=parameters.learning_rate, weight_decay=parameters.weight_decay)
     network.train()
     prepared = None
-    checkpoints: list[tuple[int, FittedMulticlassTcn]] = []
-    if consume_features:
+    checkpoints: list[tuple[int, FittedMulticlassTra]] = []
+    if consume_features and isinstance(features, np.ndarray):
         # view(dtype) reuses the same bytes. Each normalized row fits in the
         # original row or half of it, so the prefix never reaches unread rows.
         workspace = torch.from_numpy(features).view(-1).view(network.compute_dtype)
@@ -84,14 +93,14 @@ def FitMulticlassTcn(
             if prepared is not None and epoch > 1:
                 inputs = prepared[start:end]
             else:
-                inputs = torch.from_numpy((training.features[start:end] - means) / scales).to(network.compute_dtype)
+                inputs = torch.from_numpy((features[start:end] - means) / scales).to(network.compute_dtype)
                 if prepared is not None:
                     prepared[start:end].copy_(inputs)
             targets = torch.from_numpy(training.labels[start:end].astype(np.int64))
             optimizer.zero_grad(set_to_none=True)
-            loss = cross_entropy(network(inputs), targets)
+            loss = network.training_loss(inputs, targets, parameters)
             if not torch.isfinite(loss):
-                raise ValueError("multiclass_tcn_loss_nonfinite")
+                raise ValueError("multiclass_tra_loss_nonfinite")
             loss.backward()
             optimizer.step()
             if report is not None:
@@ -100,6 +109,6 @@ def FitMulticlassTcn(
             # Never reseed, reinitialize or switch the training network to eval mode.
             snapshot = deepcopy(network)
             snapshot.eval()
-            checkpoints.append((epoch, FittedMulticlassTcn(snapshot, means, scales)))
+            checkpoints.append((epoch, FittedMulticlassTra(snapshot, means, scales)))
     network.eval()
-    return FittedMulticlassTcn(network, means, scales, tuple(checkpoints))
+    return FittedMulticlassTra(network, means, scales, tuple(checkpoints))

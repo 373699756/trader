@@ -206,7 +206,7 @@ class _SampleBuildState:
             sessions = self.profile.history_sessions + 1
             rolling = _RollingCodeState(
                 deque(maxlen=sessions),
-                sequence_points=deque(maxlen=sessions) if self.profile.algorithm == "tcn" else None,
+                sequence_points=deque(maxlen=sessions) if self.profile.algorithm == "tra" else None,
             )
             self.rolling_codes[code] = rolling
         if rolling.previous_position is not None and position != rolling.previous_position + 1:
@@ -345,7 +345,7 @@ def _pending_sample(
     if any(raw_features.missing_mask):
         return None
     sequence: tuple[float, ...] = ()
-    if profile.algorithm == "tcn":
+    if profile.algorithm == "tra":
         if sequence_points is None:
             raise ValueError("training_sequence_state_missing")
         ordered_dates = _ordered_dates(readable_dates)

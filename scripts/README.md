@@ -436,7 +436,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/models/tomorrow_selection_study.py` | 按独立拟合窗口比较选股方案 | 只读历史和公司资料，隔离拟合 | `core/catalog.py` 的 tomorrow-selection-study |
 | `training/models/study_implementation.py` | 计算研究入口、指标脚本与训练源码的联合摘要。 | 按各研究声明的顺序核对脚本，复核时重新读取 | `d25_market_recency.py`、`tomorrow_rank_study.py`、`tomorrow_rank_resolution.py`、`tomorrow_selection_study.py` |
 | `training/models/model_fingerprints.py` | Reload both strategy heads and compare model values independently of fit-only metadata. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/execution/unit/test_training_performance.py`、`training/jobs/workload_measurement.py`、`training/models/unit/test_training_model_fingerprints.py` |
-| `training/models/v5_kernels.py` | Bounded synthetic float64 comparison against a frozen Conv1d reference. | 显式有界纯计算；不读取生产模型 | `training/models/v5_training.py`、`training/profiles/unit/v5/test_network.py` |
+| `training/models/v5_kernels.py` | Synthetic TRA-LR updates, deterministic inference and tensor reload checks. | 显式有界纯计算，不读取生产模型 | `training/models/v5_training.py` |
 | `training/models/v5_lite.py` | Bounded paired V5 lightweight compute and real-sample acceptance diagnostic. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py`、`training/execution/unit/test_resource_settings.py`、`training/models/unit/test_v5_lite.py`、`training/profiles/unit/v5/test_v5_lifecycle.py` |
 | `training/models/v5_training.py` | Real bounded-industry V5 fit with read-only source and external disposable outputs. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py` |
 | `training/options.py` | Immutable inputs owned by the training diagnostic adapter. | 业务参数/类型/命令；所选动作持有副作用 | `helpers/shared/tool_cli.py`、`helpers/training/scripts/training_execution_performance.py`、`training/cli.py`、`training/commands.py`、`training/execution/unit/test_training_execution_options.py`、`training/execution/unit/test_training_execution_selection_cli.py`、`training/execution/unit/test_training_output_isolation.py`、`training/jobs/training_performance.py` |
@@ -470,7 +470,7 @@ Makefile、根 README、启用的 Python 工程规范、测试和子进程统一
 连续回放新增`--performance-scoring-candidate`，取值`baseline/prepared_reuse/v5_industry_parallel/combined`，只允许`recommendation/pipeline/latency`且明确设置replay ticks；`combined`组合本段两项，不自动启用原始因子候选。原始因子仍由独立的`--performance-factor-candidate raw_factor_reuse`显式选择，两项可以在同一冻结版本组合对照。默认生产、默认诊断均baseline。
 
 - `prepared_reuse`：完整输入和配置身份相同才复用资格及板内参考。仍由原owner排名和计算本地分，风险/执行门变化必失效；`preparation_identity_and_cache`记录哈希、等待、缓存查询和写入的成本。输出`scoring_reuse`的requests/calculations/hits/bypasses；未获预算时不缓存但保留本次结果，共用既有feature_batches字节预算。
-- `v5_industry_parallel`：诊断明确创建并关闭独立两worker预测池，不能复用已经占满的档位执行池。只并行不同的行业，保留每行业256行批次和模型独立性；按原输入顺序收集，错误/KeyboardInterrupt先取消排队任务并等自己的在途任务结束。`industry_prediction`报告完成、失败、取消、在途及峰值，在途不为0不能算完整通过。不改原生库线程数，不把fixture预测器当作原生TCN验收。
+- `v5_industry_parallel`：诊断明确创建并关闭独立两worker预测池，不能复用已经占满的档位执行池。只并行不同的行业，保留每行业256行批次和模型独立性；按原输入顺序收集，错误/KeyboardInterrupt先取消排队任务并等自己的在途任务结束。`industry_prediction`报告完成、失败、取消、在途及峰值，在途不为0不能算完整通过。不改原生库线程数，不把fixture预测器当作原生TRA验收。
 
 ```bash
 .venv/bin/python3 scripts/tools.py recommendation pipeline latency \

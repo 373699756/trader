@@ -60,7 +60,7 @@ def _shadow(strategy: Strategy, now: datetime) -> ScoredFreeze:
         input_versions=(
             *source.input_versions,
             ("score_scale", "weighted_evidence_quality_0_100"),
-            ("score_model", "v5_industry_tcn:" + "a" * 64),
+            ("score_model", "v5_industry_tra:" + "a" * 64),
             ("execution_mode", "shadow"),
             ("production_authority", "false"),
         ),
@@ -143,7 +143,7 @@ def test_v5_final_and_close_rebuild_use_model_rank_with_production_identity(
     assert versions["production_authority"] == "true"
     assert versions["execution_mode"] == "production"
     assert versions["score_scale"] == "model_prediction_percentile_0_100"
-    assert versions["score_model_id"] == "v5_industry_tcn"
+    assert versions["score_model_id"] == "v5_industry_tra"
     assert projection.score_scale == "model_prediction_percentile_0_100"
     assert any(item.final_score != item.local_score for item in projection.local.items)
     assert tuple(item.code for item in seats) == tuple(sorted((item.code for item in seats), reverse=True))

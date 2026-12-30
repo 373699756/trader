@@ -30,9 +30,11 @@ chmod +x run.sh
 .\run.ps1
 ~~~
 
-Windows CMD执行run.bat。脚本按需创建.venv并安装项目，默认同进程启动V1、V2、V3，Web默认显示V2。 V5 只在显式指定时启动，例如 `./run.sh v5`。
+Windows CMD执行run.bat。脚本按需创建.venv并安装项目，默认同进程启动 V1、V2、V3、V5，Web 默认显示 V2。可通过 `./run.sh v5` 单独启动 V5。
 
-在 `config/runtime.json` 用 `default_server_profiles` 和 `default_training_profiles` 分别设置默认启动、训练档位，按逗号分隔。命令行显式指定时优先。默认训练档位限 `v1`、`v2`、`v3`。
+在 `config/runtime.json` 用 `default_server_profiles` 和 `default_training_profiles` 分别设置默认启动、训练档位，按逗号分隔。命令行显式指定时优先。两项默认值均为 `v1,v2,v3,v5`。
+
+V5 需要 PyTorch，启动脚本只安装基础依赖。虚拟环境缺少 PyTorch 时，Linux 执行 `.venv/bin/python3 -m pip install -e ".[v5]"`，Windows 执行 `.\.venv\Scripts\python.exe -m pip install -e ".[v5]"`。
 启动可以显示缺数据状态，不会自动训练；坏模型与缺模型分别报错，不能伪造预测。
 
 ### 2.2 日常命令
@@ -43,18 +45,18 @@ Windows CMD执行run.bat。脚本按需创建.venv并安装项目，默认同进
 | 依次更新参考、完整历史和公司资料 | ./run.sh sync |
 | 只维护完整历史，不自动训练 | ./run.sh sync history |
 | 只更新公司资料 | ./run.sh sync company |
-| 训练 V1、V2、V3 各自的 Tomorrow 和 D25 | ./run.sh train |
+| 训练 V1、V2、V3、V5 各自的 Tomorrow 和 D25 | ./run.sh train |
 | 训练 V1、V3 各自的 Tomorrow 和 D25 | ./run.sh train v1,v3 |
-| 训练 Tomorrow 的三个档位 | ./run.sh train tomorrow |
-| 训练 D25 的三个档位 | ./run.sh train d25 |
+| 训练 Tomorrow 的四个档位 | ./run.sh train tomorrow |
+| 训练 D25 的四个档位 | ./run.sh train d25 |
 | 只训练 V3 的 Tomorrow 策略 | ./run.sh train v3 tomorrow |
 | 只训练 V2 的 D25 策略 | ./run.sh train v2 d25 |
 | 只启动V3 | ./run.sh v3 |
 | 同进程启动任意组合 | ./run.sh v1,v2,v3 |
 
-单独执行 `./run.sh train v5` 可训练 V5，默认 12 轮、30 个拟合交易日，可追加 `tomorrow` 或 `d25`。V5 不参加混合训练。Web 只显示已启动档位的按钮，切换视图不会停止其它档位。
+单独执行 `./run.sh train v5` 可训练 V5，默认 10 轮、250 个拟合交易日，可追加 `tomorrow` 或 `d25`。也可用 `./run.sh train v2,v5` 组合训练。Web 只显示已启动档位的按钮，切换视图不会停止其它档位。
 
-`config/download.json` 的 `history.requested_sessions` 默认为 800 个交易日，也是上限。`config/training.json` 的 `profiles[].fit_dates` 设定拟合交易日数，V1、V2、V3 默认 250 日，V5 默认 30 日。D25 V2 单独读取 V2 的 `d25_fit_dates`，默认 500 日。所有拟合窗口最多 500 日。D25 V2 的 `history_sessions` 在 `config/features.json` 设置，默认 36 日。其校准和验证在训练配置里各设 18 日，合计最多 36 日。调整特征后需要重新训练匹配的模型。
+`config/download.json` 的 `history.requested_sessions` 默认为 800 个交易日，也是上限。`config/training.json` 的 `profiles[].fit_dates` 设定拟合交易日数，四档默认 250 日。D25 V2 单独读取 V2 的 `d25_fit_dates`，默认 500 日。所有拟合窗口最多 500 日。D25 V2 的 `history_sessions` 在 `config/features.json` 设置，默认 36 日。其校准和验证在训练配置里各设 18 日，合计最多 36 日。调整特征后需要重新训练匹配的模型。
 
 Shell与PowerShell使用相同的精简命令和参数范围，Windows可将上表的`./run.sh`替换为`.\run.ps1`。训练JSON／诊断参数仍由独立`trader-cli`提供，不经启动脚本转发。
 
@@ -63,7 +65,7 @@ Shell与PowerShell使用相同的精简命令和参数范围，Windows可将上�
 首次使用建议：
 
 1. 运行`./run.sh sync`，准备参考后依次更新完整历史和公司资料。也可指定单项，待补时按原因补缺或续传。
-2. 运行 `train`，用本地已发布历史按配置训练三档，也可指定 `train v2,v3`。D25 使用本轮固定的最新有效行业映射。D25 每档以一份达标模型工件保存权重、校准和验证证据。启用当前代码前需重新训练，原双模型工件无法复用。训练会检查工件复用与日期准入，资料不足时提示手动维护。真实质量和收益独立验收，旧 Shadow 记录保持原身份。V5 需要可选 CPU 依赖，使用 10 轮方案。
+2. 运行 `train`，用本地已发布历史按配置训练四档，也可指定 `train v2,v3`。D25 使用本轮固定的最新有效行业映射。D25 每档以一份达标模型工件保存权重、校准和验证证据。启用当前代码前需重新训练，本次 TRA 切换影响两策略共八份模型的加载校验。训练会检查工件复用与日期准入，资料不足时提示手动维护。真实质量和收益独立验收，旧 Shadow 记录保持原身份。V5 使用 LSTM 和 TRA 三专家路由。
 3. 正常启动或重启服务，加载所选档位模型。
 4. 查看页面输入准备和诊断，确认是否真正达到评分条件。
 
@@ -167,7 +169,7 @@ Tushare不承担生产qfq或财务补缺；无密钥时按其职责降级，不�
 
 1. Ctrl+C开始共同最长30秒的安全关闭，再次中断可强制退出；关闭浏览器不停止服务。
 2. SIGTERM和Windows SIGBREAK使用同一正常关闭流程。
-3. 页面显示当轮最多六席和推荐、关注、回避状态。Tomorrow 和 D25 的 V1 都按扣风险后的本地分选席。L2 Logistic 只过滤缺失或无效的达标概率，0% 也有效。Tomorrow V2、V3、V5 分别使用 LightGBM 二分类、按日分组的 LambdaRank 和 TCN，按各自未舍入的达标概率选席。D25 各档只训练达标模型，V2、V5 按达标概率百分位，V3 按跨行业的 LambdaRank 原始分百分位。动作另看本地分和风险。DeepSeek 只作结构化风险否决。历史冻结及 Shadow 保持原身份，收益另验。
+3. 页面显示当轮最多六席和推荐、关注、回避状态。Tomorrow 和 D25 的 V1 都按扣风险后的本地分选席。L2 Logistic 只过滤缺失或无效的达标概率，0% 也有效。Tomorrow V2、V3、V5 分别使用 LightGBM 三分类、按日分组的 LambdaRank 和 TRA 三分类模型，按各自未舍入的达标概率选席。D25 各档只训练达标模型，V2、V5 按达标概率百分位，V3 按跨行业的 LambdaRank 原始分百分位。动作另看本地分和风险。DeepSeek 只作结构化风险否决。历史冻结及 Shadow 保持原身份，收益另验。
 4. Tomorrow/D25在15:00首次正式冻结后不被迟到结果覆盖；后续报价更新不改变名单和分数。
 5. Long为固定研究名单当前行情，不评分、不冻结。
 6. 所选各档短线结果和历史分别隔离；包含V2时由V2单一采集Long，否则由所选列表首档采集，供全部视图只读展示。

@@ -40,7 +40,7 @@ def test_v5_sequence_prediction_and_missing_input_closes_admission(application_f
     assert diagnostic.target_probability == prediction
     assert batch.score_scale == MODEL_PREDICTION_RANK_SCORE_SCALE
     assert diagnostic.signal_score == 50.0
-    assert batch.score_model_id == "v5_industry_tcn"
+    assert batch.score_model_id == "v5_industry_tra"
     assert batch.score_contract_hash
     assert batch.rank_population_version
     assert not service.is_input_eligible(base)

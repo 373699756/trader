@@ -20,7 +20,7 @@ def BuildCommands(
 
         commands = BuildTrainingBenchmarkCommands(options, python_executable)
         return tuple(replace(command, argv=WorkerArguments(command.argv)) for command in commands)
-    if options.action_identity in {"v5-training", "model-inputs"} and not options.v5_kernel_probe and options.history_root is None:
+    if options.action_identity == "model-inputs" and options.history_root is None:
         from trader.infra.settings import LoadRuntimeSettings
 
         options = replace(options, history_root=LoadRuntimeSettings(options.runtime_config).data_paths.history)

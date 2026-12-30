@@ -6,10 +6,10 @@ from typing import cast
 
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings.parser import Integer, Number, RequireExactKeys
-from trader.training.infra.tcn.settings import TcnComputeDtype, TcnFittingParameters
+from trader.training.infra.tra.settings import TraComputeDtype, TraFittingParameters
 
 
-def ParseTcnParameters(model: Mapping[str, object], minimum_rows: int) -> TcnFittingParameters:
+def ParseTraParameters(model: Mapping[str, object], minimum_rows: int) -> TraFittingParameters:
     RequireExactKeys(
         model,
         {
@@ -22,13 +22,18 @@ def ParseTcnParameters(model: Mapping[str, object], minimum_rows: int) -> TcnFit
             "hidden_channels",
             "compute_dtype",
             "compute_threads",
+            "experts",
+            "temperature",
+            "transport_weight",
+            "transport_epsilon",
+            "transport_iterations",
         },
-        "training.v5.tcn",
+        "training.v5.tra",
     )
     dtype = model["compute_dtype"]
     if not isinstance(dtype, str) or dtype not in ("float32", "float64"):
-        raise ValueError("training.v5.tcn.compute_dtype must be float32 or float64")
-    return TcnFittingParameters(
+        raise ValueError("training.v5.tra.compute_dtype must be float32 or float64")
+    return TraFittingParameters(
         minimum_rows,
         Number(model, "learning_rate", minimum=0.000001),
         Number(model, "weight_decay", minimum=0),
@@ -37,17 +42,22 @@ def ParseTcnParameters(model: Mapping[str, object], minimum_rows: int) -> TcnFit
         Integer(model, "epochs", minimum=1),
         Integer(model, "seed", minimum=0),
         Integer(model, "hidden_channels", minimum=1),
-        cast(TcnComputeDtype, dtype),
+        cast(TraComputeDtype, dtype),
         Integer(model, "compute_threads", minimum=1),
+        Integer(model, "experts", minimum=2),
+        Number(model, "temperature", minimum=0.01),
+        Number(model, "transport_weight", minimum=0),
+        Number(model, "transport_epsilon", minimum=0.01),
+        Integer(model, "transport_iterations", minimum=1),
     )
 
 
-def TcnConfigurationDocument(fit_dates: int, parameters: TcnFittingParameters) -> dict[str, object]:
+def TraConfigurationDocument(fit_dates: int, parameters: TraFittingParameters) -> dict[str, object]:
     document: dict[str, object] = {"fit_dates": fit_dates, "parameters": asdict(parameters)}
     return {**document, "content_hash": ContentHash(document)}
 
 
-def DecodeTcnConfiguration(value: object) -> tuple[int, TcnFittingParameters]:
+def DecodeTraConfiguration(value: object) -> tuple[int, TraFittingParameters]:
     if not isinstance(value, dict) or set(value) != {"fit_dates", "parameters", "content_hash"}:
         raise ValueError("V5 training configuration snapshot is invalid")
     fit_dates = Integer(value, "fit_dates", minimum=30)
@@ -57,7 +67,7 @@ def DecodeTcnConfiguration(value: object) -> tuple[int, TcnFittingParameters]:
     fields = dict(raw)
     minimum = Integer(fields, "minimum_industry_training_rows", minimum=1)
     del fields["minimum_industry_training_rows"]
-    parameters = ParseTcnParameters(fields, minimum)
-    if value != TcnConfigurationDocument(fit_dates, parameters):
+    parameters = ParseTraParameters(fields, minimum)
+    if value != TraConfigurationDocument(fit_dates, parameters):
         raise ValueError("V5 training configuration snapshot hash is invalid")
     return fit_dates, parameters

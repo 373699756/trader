@@ -1,4 +1,4 @@
-"""D25 V5 industry TCN fit with fixed-epoch diagnostics from one trajectory."""
+"""D25 V5 industry TRA fit with fixed-epoch diagnostics from one trajectory."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
@@ -9,63 +9,64 @@ from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CONTRACT
 from trader.training.infra.d25.model_fields import ParseD25ModelFields, ParseD25ModelVector
 from trader.training.infra.sample_index import TrainingSampleMatrix
-from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
-from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn
-from trader.training.infra.tcn.settings import TCN_NETWORK_CONTRACT, TcnArchitecture, TcnFittingParameters
-from trader.training.infra.tcn.tensors import DecodeTcnNetwork, TcnTensor
+from trader.training.infra.tra.manifest import SEQUENCE_FEATURE_IDS
+from trader.training.infra.tra.multiclass_fitting import FitMulticlassTra
+from trader.training.infra.tra.settings import TRA_NETWORK_CONTRACT, TraArchitecture, TraFittingParameters
+from trader.training.infra.tra.tensors import DecodeTraNetwork, TraTensor
 
-ALGORITHM = "tcn_multiclass"
+ALGORITHM = "tra_multiclass"
 
 
 @dataclass(frozen=True, slots=True)
-class D25TcnModel:
+class D25TraModel:
     means: tuple[float, ...]
     scales: tuple[float, ...]
     dropout: float
-    tensors: tuple[TcnTensor, ...]
-    architecture: TcnArchitecture
+    tensors: tuple[TraTensor, ...]
+    architecture: TraArchitecture
 
 
-def FitD25Tcn(
-    training: TrainingSampleMatrix, parameters: TcnFittingParameters, threads: int, check: Callable[[], None],
+def FitD25Tra(
+    training: TrainingSampleMatrix, parameters: TraFittingParameters, threads: int, check: Callable[[], None],
     *, report: Callable[[int, int, int], None] | None = None,
     checkpoint: Callable[[int, Callable[[np.ndarray], np.ndarray]], None] | None = None,
-) -> tuple[D25TcnModel, Callable[[np.ndarray], np.ndarray]]:
+) -> tuple[D25TraModel, Callable[[np.ndarray], np.ndarray]]:
     """Consume this industry's private training features, leaving labels intact."""
-    fitted = FitMulticlassTcn(training, parameters, threads, check, report=report, consume_features=True)
+    fitted = FitMulticlassTra(training, parameters, threads, check, report=report, consume_features=True)
     if checkpoint is not None:
         for epoch, earlier in fitted.checkpoints:
             checkpoint(epoch, earlier.logits)
     return (
-        D25TcnModel(tuple(fitted.means), tuple(fitted.scales), parameters.dropout,
+        D25TraModel(tuple(fitted.means), tuple(fitted.scales), parameters.dropout,
                     fitted.network.tensors(), parameters.architecture), fitted.logits,
     )
 
 
-def EncodeD25Tcn(model: D25TcnModel) -> dict[str, object]:
+def EncodeD25Tra(model: D25TraModel) -> dict[str, object]:
     return {
         "means": model.means, "scales": model.scales,
         "network": {
-            "contract": SEQUENCE_CONTRACT, "architecture": TCN_NETWORK_CONTRACT,
+            "contract": SEQUENCE_CONTRACT, "architecture": TRA_NETWORK_CONTRACT,
             "hidden_channels": model.architecture.hidden_channels, "compute_dtype": model.architecture.compute_dtype,
+            "experts": model.architecture.experts,
             "dropout": model.dropout, "weights": tuple(asdict(tensor) for tensor in model.tensors),
         },
     }
 
 
-def DecodeD25Tcn(value: object, width: int) -> D25TcnModel:
+def DecodeD25Tra(value: object, width: int) -> D25TraModel:
     raw = ParseD25ModelFields(value, {"means", "scales", "network"})
     means, scales = ParseD25ModelVector(raw["means"], width), ParseD25ModelVector(raw["scales"], width)
     if min(scales) <= 0:
         raise ValueError("d25_probability_transform_invalid")
-    dropout, tensors, architecture = DecodeTcnNetwork(raw["network"], width - len(SEQUENCE_FEATURE_IDS))
-    return D25TcnModel(means, scales, dropout, tensors, architecture)
+    dropout, tensors, architecture = DecodeTraNetwork(raw["network"], width - len(SEQUENCE_FEATURE_IDS))
+    return D25TraModel(means, scales, dropout, tensors, architecture)
 
 
-def LoadD25TcnScorer(model: D25TcnModel, auxiliary_width: int) -> Callable[[Sequence[ModelInput]], np.ndarray]:
-    from trader.training.infra.tcn.network import TcnNetwork
+def LoadD25TraScorer(model: D25TraModel, auxiliary_width: int) -> Callable[[Sequence[ModelInput]], np.ndarray]:
+    from trader.training.infra.tra.network import TraNetwork
 
-    network = TcnNetwork(auxiliary_width, model.dropout, model.architecture)
+    network = TraNetwork(auxiliary_width, model.dropout, model.architecture)
     network.load_tensors(model.tensors)
     network.eval()
     means, scales = np.asarray(model.means), np.asarray(model.scales)

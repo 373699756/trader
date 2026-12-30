@@ -68,9 +68,9 @@ from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.d25.v1.model import D25LogisticModel, LoadD25LogisticScorer
 from trader.training.infra.d25.v2.probability import LoadD25ClassifierScorer
 from trader.training.infra.d25.v3.probability import LoadD25RankerScorer
-from trader.training.infra.d25.v5.probability import LoadD25TcnScorer
-from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
+from trader.training.infra.d25.v5.probability import LoadD25TraScorer
 from trader.training.infra.tomorrow import probability_model as tomorrow
+from trader.training.infra.tra.manifest import SEQUENCE_FEATURE_IDS
 from trader.training.infra.training_settings import LoadRuntimeTrainingSettings
 
 
@@ -83,15 +83,15 @@ def _replay_computation(profile: ScoringProfileId) -> Iterator[None]:
     try:
         from torch.random import fork_rng
 
-        from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime
+        from trader.training.infra.tra.network import ConfigureTraRuntime, PreserveTraRuntime
     except ImportError as exc:
         raise ValueError("company_replay_tensor_dependency_missing") from exc
-    with PreserveTcnRuntime(), fork_rng(devices=[]):
-        ConfigureTcnRuntime(training=False)
+    with PreserveTraRuntime(), fork_rng(devices=[]):
+        ConfigureTraRuntime(training=False)
         yield
 
 
-class _ReplayTcnScoring(PublishedModelScoringService):
+class _ReplayTraScoring(PublishedModelScoringService):
     def score(
         self,
         strategy: Strategy,
@@ -166,7 +166,7 @@ def BuildCompanyReplayRuntime(
             tomorrow_predictor=predictor,
         )
     if profile == "v5":
-        scoring = _ReplayTcnScoring(scoring.capability)
+        scoring = _ReplayTraScoring(scoring.capability)
     check()
     status = scoring.status()
     head = status.heads.get(native.strategy) if status is not None else None
@@ -366,7 +366,7 @@ def _read_d25(
         elif isinstance(parameters, D25LogisticModel):
             scorers[industry] = LoadD25LogisticScorer(parameters)
         else:
-            scorers[industry] = LoadD25TcnScorer(parameters, len(model.features) - len(SEQUENCE_FEATURE_IDS))
+            scorers[industry] = LoadD25TraScorer(parameters, len(model.features) - len(SEQUENCE_FEATURE_IDS))
     predictor = d25._D25Predictor(model, publication.model_hash, MappingProxyType(scorers))
     evidence = ProfileEvidence(
         "historical_unavailable",

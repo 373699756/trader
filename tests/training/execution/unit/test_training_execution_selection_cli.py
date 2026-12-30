@@ -72,11 +72,11 @@ def _selected_results() -> tuple[DiagnosticResult, ...]:
 
 
 @pytest.mark.parametrize("action", ("training-alignment", "training-performance"))
-def test_training_diagnostics_default_to_enabled_profiles_and_reject_v5(tmp_path: Path, action: str) -> None:
-    assert _parse(tmp_path, action).training_profiles == ("v1", "v2", "v3")
+def test_training_diagnostics_accept_standalone_and_mixed_v5(tmp_path: Path, action: str) -> None:
+    assert _parse(tmp_path, action).training_profiles == ("v1", "v2", "v3", "v5")
     for profiles in ("v5", "v1,v5"):
-        with pytest.raises(ValueError, match="V5 仅允许单独显式执行 train v5"):
-            _parse(tmp_path, action, ("--training-profiles", profiles))
+        options = _parse(tmp_path, action, ("--training-profiles", profiles))
+        assert options.training_profiles == tuple(profiles.split(","))
     assert not (tmp_path / "work").exists()
 
 

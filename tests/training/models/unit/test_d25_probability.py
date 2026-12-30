@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.configuration import TraFittingParametersFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.history_training_due import BindDiagnosticRun
 from tests.helpers.training.profiles.v1.learned_rank_training import _History
@@ -414,12 +414,12 @@ def test_d25_models_fit_publish_recover_and_score_three_classes(
     parameters = {
         "v2": LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, None, 63, 16, 7),
         "v3": LightGBMFittingParameters(None, 0.1, 3, 7, 2, 8, 3, 63, 16, 7),
-        "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10),
+        "v5": TraFittingParametersFixture(minimum_industry_training_rows=10),
     }[profile_id]
     request = D25EventFitRequest(profile_id, contract, split, parameters, 1, BindDiagnosticRun(profile_id, binding))
     if profile_id == "v5":
         pytest.importorskip("torch")
-    from trader.training.infra.tcn.network import PreserveTcnRuntime
+    from trader.training.infra.tra.network import PreserveTraRuntime
 
     updates = []
 
@@ -448,7 +448,7 @@ def test_d25_models_fit_publish_recover_and_score_three_classes(
                            (0.0,) * width, None),
         ))
         samples.prepare_for_model_fitting(split)
-        with PreserveTcnRuntime():
+        with PreserveTraRuntime():
             if single_class:
                 with pytest.raises(D25ProbabilityCalibrationError, match="calibration_labels_insufficient"):
                     FitD25Probability(samples, request, lambda: None, progress=updates.append)
@@ -467,8 +467,8 @@ def test_d25_models_fit_publish_recover_and_score_three_classes(
         assert isinstance(model.industry_models[0][1], D25TreeModel)
         assert model.fitting_dates == (*split.fitting_dates, *split.early_stopping_dates)
     if profile_id == "v5":
-        assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 13))
-        assert tuple(c.epoch for c in model.assessment.checkpoints) == (6, 12)
+        assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 11))
+        assert tuple(c.epoch for c in model.assessment.checkpoints) == (6, 10)
         with pytest.raises(ValueError, match="d25_checkpoint_assessment_invalid"):
             replace(model.assessment, checkpoints=model.assessment.checkpoints[1:])
         assert all(c.seats == len(split.validation_dates) * 4 for c in model.assessment.checkpoints)
@@ -493,7 +493,7 @@ def test_d25_models_fit_publish_recover_and_score_three_classes(
     assert assessment.positive_rows == expected // 2
     assert assessment.labeled_rows == expected + 1 and assessment.sample_rows == assessment.labeled_rows + 1
     assert assessment.brier is not None and 0 <= assessment.brier <= 1
-    with PreserveTcnRuntime():
+    with PreserveTraRuntime():
         loaded = LoadD25ScoringProfile(root, profile_id, _TARGET)
         predictor = loaded.heads[Strategy.D25].predictor
         assert predictor.model_hash == identity == loaded.publications[0].probability_hash

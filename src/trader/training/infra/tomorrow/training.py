@@ -38,7 +38,6 @@ from trader.recommendation.domain.market.tomorrow_probability import (
 )
 from trader.recommendation.domain.market.v3.tomorrow_features import V3_PRIOR_SESSIONS
 from trader.recommendation.domain.market.v5.features import (
-    SEQUENCE_CHANNELS,
     SEQUENCE_STEPS,
     CalculatePriceVolumeStep,
     PriceVolumePoint,
@@ -84,13 +83,11 @@ from trader.training.infra.model_bundles.profile_publication import (
 )
 from trader.training.infra.probability_calibration import CalibratedOutcomes, ClassMetrics, FitOutcomeCalibration
 from trader.training.infra.ranking import DailyRankRows
-from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowDateWindows, TomorrowWindows
 from trader.training.infra.tomorrow.probability_model import (
     LoadTomorrowProbabilityModel,
     PublishTomorrowProbabilityModel,
     RecoverTomorrowProbabilityModel,
-    TomorrowFeatureNames,
     TomorrowProbabilityModel,
 )
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowFitSettings
@@ -99,14 +96,21 @@ from trader.training.infra.tomorrow.v1.model import FitTomorrowLogistic, Logisti
 from trader.training.infra.tomorrow.v2.model import FitTomorrowClassifier
 from trader.training.infra.tomorrow.v3.model import V3_FEATURE_NAMES, FitTomorrowRanker
 from trader.training.infra.tomorrow.v3.samples import V3SampleHistory
-from trader.training.infra.tomorrow.v5.model import FitTomorrowTcn, TomorrowTcnModel
-from trader.training.infra.tomorrow.v5.samples import AppendTomorrowSequencePoints, CompletedTomorrowSequence
+from trader.training.infra.tomorrow.v5.model import FitTomorrowTra, TomorrowTraModel
+from trader.training.infra.tomorrow.v5.samples import (
+    AppendTomorrowSequencePoints,
+    CompletedTomorrowSequence,
+    TomorrowSequenceRows,
+    TomorrowSequenceStore,
+)
+from trader.training.infra.tra.settings import TraFittingParameters
 
 _BOARD_SEATS = 4
 _SEATS = 6
 _BOARDS = ("main", "chinext", "star")
 _FloatArray: TypeAlias = NDArray[np.float64]
 _IntArray: TypeAlias = NDArray[np.int64]
+_Features: TypeAlias = np.ndarray | TomorrowSequenceRows
 _ProfileProgress = Callable[[ScoringProfileId, TrainingProgress], None]
 
 
@@ -138,7 +142,7 @@ class _Progress:
 
 @dataclass(frozen=True, slots=True)
 class _Samples:
-    features: np.ndarray
+    features: _Features
     labels: _FloatArray
     codes: _IntArray
     boards: _IntArray
@@ -149,6 +153,12 @@ class _Samples:
 
     def rows(self, start_day: int, end_day: int) -> slice:
         return slice(self.offsets[start_day], self.offsets[end_day])
+
+    def select(self, section: slice, observed: np.ndarray | None = None) -> _Features:
+        if isinstance(self.features, TomorrowSequenceRows):
+            return self.features.select(section, observed)
+        selected = self.features[section]
+        return selected[observed] if observed is not None else selected
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,8 +343,10 @@ def _sample_bytes(cap: int, warmup: int, universe_count: int, *, rank: bool = Fa
     if rank:
         return cap * (5 * len(V3_FEATURE_NAMES) + 15) * 8 + universe_count * 4096
     if warmup:
-        width = len(TomorrowFeatureNames("v5"))
-        return 2 * cap * (4 * width + 40) + warmup * universe_count * 160 + 64 * 1024**2
+        storage = TomorrowSequenceStore.storage_bytes(cap, universe_count)
+        # Labels, returns, codes, boards, observed auxiliary/index copies and masks.
+        # Reserve the same native runtime allowance as D25 plus the rolling bar history.
+        return storage + 96 * cap + warmup * universe_count * 160 + 512 * 1024**2
     return max(1, cap * (5 * len(TOMORROW_FEATURE_NAMES) + 15) * 8)
 
 
@@ -530,10 +542,11 @@ def _collect_samples(
         "started", "warmup" if prior_days else "generation",
         TrainingAlignmentProgress(0, prefix_total, 0) if prefix_total else None,
     )
-    columns = TomorrowFeatureNames("v5") if warmup else TOMORROW_FEATURE_NAMES
-    if rank_history is not None:
-        columns = V3_FEATURE_NAMES
-    features = np.empty((cap, len(columns)), dtype=np.float32 if warmup else np.float64)
+    columns = V3_FEATURE_NAMES if rank_history is not None else TOMORROW_FEATURE_NAMES
+    features = (
+        TomorrowSequenceStore(cap, len(calendar) - warmup - 1)
+        if warmup else np.empty((cap, len(columns)), dtype=np.float64)
+    )
     labels: _FloatArray = np.empty(cap, dtype=np.float64)
     returns = np.full(cap, np.nan, dtype=np.float64) if warmup else None
     codes: _IntArray = np.empty(cap, dtype=np.int64)
@@ -544,9 +557,8 @@ def _collect_samples(
     previous_aligned: tuple[HistoryTrainingRow, ...] = ()
     rolling: dict[str, deque[PriceVolumePoint]] = {}
     reuse = reuse_sequence_steps and warmup == SEQUENCE_STEPS + 1
-    last_window: dict[str, tuple[int, int, PriceVolumePoint]] = {}
+    last_window: dict[str, tuple[int, PriceVolumePoint]] = {}
     base_width = len(TOMORROW_FEATURE_NAMES)
-    step_width = len(SEQUENCE_CHANNELS)
     offsets = [0]
     pending_offsets = [0]
     missing_offsets = [0]
@@ -580,7 +592,7 @@ def _collect_samples(
                 # endpoint must still be the same object immediately before the new one.
                 if prior is not None and not (
                     prior[0] == day_index - 1 and points is not None and len(points) == warmup
-                    and points[-2] is prior[2] and points[-1].trade_date == sequence_dates[-1]
+                    and points[-2] is prior[1] and points[-1].trade_date == sequence_dates[-1]
                     and points[-2].trade_date < points[-1].trade_date < row.trade_date
                 ):
                     prior = None
@@ -597,17 +609,18 @@ def _collect_samples(
                 outcome = _label(row, following, target)
                 if written >= cap:
                     raise ValueError("tomorrow_history_population_exceeds_manifest")
-                if prior is not None and points is not None:
-                    step = CalculatePriceVolumeStep(points[-2], points[-1])
-                    if not all(map(math.isfinite, step)):
-                        raise ValueError("V5 sequence identity or dimensions are invalid")
-                    features[written, :base_width] = vector
-                    features[written, base_width:-step_width] = features[prior[1], base_width + step_width:]
-                    features[written, -step_width:] = step
+                if isinstance(features, TomorrowSequenceStore):
+                    if prior is not None and points is not None:
+                        values = CalculatePriceVolumeStep(points[-2], points[-1])
+                        if not all(map(math.isfinite, values)):
+                            raise ValueError("V5 sequence identity or dimensions are invalid")
+                    else:
+                        values = vector[base_width:]
+                    features.append(written, row.code, day_index - warmup - 1, vector[:base_width], values)
                 else:
                     features[written] = vector
                 if reuse and points is not None:
-                    last_window[row.code] = (day_index, written, points[-1])
+                    last_window[row.code] = (day_index, points[-1])
                 labels[written] = np.nan if outcome is None else outcome
                 pending += int(outcome is None)
                 if returns is not None and outcome is not None:
@@ -640,7 +653,8 @@ def _collect_samples(
         raise ValueError("tomorrow_history_stream_out_of_range")
     report("completed", "warmup" if prior_days and len(calendar) <= prior_days + 1 else "generation")
     return _Samples(
-        features[:written], labels[:written], codes[:written], boards[:written], tuple(offsets),
+        features.rows(written) if isinstance(features, TomorrowSequenceStore) else features[:written],
+        labels[:written], codes[:written], boards[:written], tuple(offsets),
         tuple(pending_offsets), tuple(missing_offsets), returns[:written] if returns is not None else None,
     )
 
@@ -650,10 +664,16 @@ def _require_labels(labels: _FloatArray) -> None:
         raise ValueError("tomorrow_partition_requires_three_classes")
 
 
-def _observed_rows(samples: _Samples, section: slice) -> tuple[_FloatArray, _FloatArray]:
+def _observed_rows(samples: _Samples, section: slice) -> tuple[_Features, _FloatArray]:
     labels = samples.labels[section]
     observed = np.isfinite(labels)
-    return samples.features[section][observed], labels[observed]
+    return samples.select(section, observed), labels[observed]
+
+
+def _dense(features: _Features) -> np.ndarray:
+    if not isinstance(features, np.ndarray):
+        raise ValueError("tomorrow_non_sequence_features_required")
+    return features
 
 
 def _seat_hits(
@@ -691,11 +711,11 @@ def _seat_hits(
 
 @dataclass(frozen=True, slots=True)
 class _FittedHead:
-    scores: Callable[[np.ndarray], _FloatArray]
+    scores: Callable[[_Features], _FloatArray]
     logistic: LogisticTomorrowModel | None = None
     tree: str | None = None
-    tcn: TomorrowTcnModel | None = None
-    checkpoints: tuple[tuple[int, Callable[[np.ndarray], _FloatArray]], ...] = ()
+    tra: TomorrowTraModel | None = None
+    checkpoints: tuple[tuple[int, Callable[[_Features], _FloatArray]], ...] = ()
 
 
 def _rank_rows(samples: _Samples, start: int, end: int) -> DailyRankRows:
@@ -704,7 +724,7 @@ def _rank_rows(samples: _Samples, start: int, end: int) -> DailyRankRows:
         count for day in range(start, end)
         if (count := int(np.isfinite(samples.labels[samples.rows(day, day + 1)]).sum())) > 0
     )
-    return DailyRankRows(features, labels, groups)
+    return DailyRankRows(_dense(features), labels, groups)
 
 
 def _fit_head(
@@ -717,28 +737,28 @@ def _fit_head(
         fit_rows = _rank_rows(samples, *fitting)
         early_rows = _rank_rows(samples, *early)
         tree = FitTomorrowRanker(fit_rows, early_rows, settings.ranker, check, threads)
-        return _FittedHead(lambda values: TomorrowTreeScores(tree, values), tree=tree.model_to_string())
+        return _FittedHead(lambda values: TomorrowTreeScores(tree, _dense(values)), tree=tree.model_to_string())
 
     features, labels = _observed_rows(samples, samples.rows(*fitting))
     _require_labels(labels)
     if isinstance(parameters, LightGBMFittingParameters):
-        tree = FitTomorrowClassifier(features, labels, parameters, threads, check)
-        return _FittedHead(lambda values: TomorrowTreeScores(tree, values), tree=tree.model_to_string())
+        tree = FitTomorrowClassifier(_dense(features), labels, parameters, threads, check)
+        return _FittedHead(lambda values: TomorrowTreeScores(tree, _dense(values)), tree=tree.model_to_string())
     if isinstance(parameters, V1TrainingSettings):
         if len(labels) < parameters.minimum_training_rows:
             raise ValueError("tomorrow_logistic_training_rows_insufficient")
-        linear = FitTomorrowLogistic(features, labels, parameters.l2_penalty, check)
-        return _FittedHead(lambda values: TomorrowLogisticScores(linear, values), logistic=linear)
+        linear = FitTomorrowLogistic(_dense(features), labels, parameters.l2_penalty, check)
+        return _FittedHead(lambda values: TomorrowLogisticScores(linear, _dense(values)), logistic=linear)
 
     def report(epoch: int, completed: int, total: int) -> None:
         detail = TrainingFitDetail("full_market", len(labels), "training", epoch, parameters.epochs, completed, total)
         progress.publish(TrainingProgress(stage, "running", 0, 1, strategy=Strategy.TOMORROW, fit_detail=detail))
 
-    model, fitted = FitTomorrowTcn(
+    model, fitted = FitTomorrowTra(
         features, labels, parameters, check, threads, report=report if progress.notify is not None else None,
     )
     return _FittedHead(
-        fitted.logits, tcn=model, checkpoints=tuple((epoch, head.logits) for epoch, head in fitted.checkpoints),
+        fitted.logits, tra=model, checkpoints=tuple((epoch, head.logits) for epoch, head in fitted.checkpoints),
     )
 
 
@@ -748,10 +768,10 @@ def _fit_pending(
 ) -> TomorrowProbabilityProfileResult:
     try:
         progress.stage("model_fit", "started")
-        if isinstance(request.settings.parameters, TcnFittingParameters):
-            from trader.training.infra.tcn.network import PreserveTcnRuntime
+        if isinstance(request.settings.parameters, TraFittingParameters):
+            from trader.training.infra.tra.network import PreserveTraRuntime
 
-            with PreserveTcnRuntime():
+            with PreserveTraRuntime():
                 result = _train(request, samples, signal_dates, snapshot_hash, model_root, check, threads, progress)
         else:
             result = _train(request, samples, signal_dates, snapshot_hash, model_root, check, threads, progress)
@@ -832,7 +852,7 @@ def _checkpoint_diagnostics(
     for epoch, score in fitted.checkpoints:
         check()
         evidence = FitOutcomeCalibration(score(calibration_rows), calibration_labels, check)
-        record(epoch, CalibratedOutcomes(score(samples.features[assessment]), evidence))
+        record(epoch, CalibratedOutcomes(score(samples.select(assessment)), evidence))
     record(epochs, final_probabilities)
     return tuple(checkpoints)
 
@@ -861,14 +881,14 @@ def _train(
     assessment_labels = assessment_labels_all[assessed]
     fitting_labels = samples.labels[samples.rows(*diagnosis.fitting)]
     training_rate = float(np.mean(fitting_labels[np.isfinite(fitting_labels)] == 2))
-    probabilities = CalibratedOutcomes(fitted.scores(samples.features[assessment]), diagnostic_calibration)
+    probabilities = CalibratedOutcomes(fitted.scores(samples.select(assessment)), diagnostic_calibration)
     downside_brier, neutral_brier, brier, log_loss = ClassMetrics(probabilities[assessed], assessment_labels)
     parameters = request.settings.parameters
     checkpoints = (
         _checkpoint_diagnostics(
             samples, fitted, diagnosis.calibration, assessment_begin, end, probabilities, check, epochs=parameters.epochs,
         )
-        if isinstance(parameters, TcnFittingParameters) else ()
+        if isinstance(parameters, TraFittingParameters) else ()
     )
     # Daily price samples lack the local evidence and risk inputs needed for V1 seats.
     hits, seats, unsettled = (
@@ -880,7 +900,7 @@ def _train(
         ContentHash((
             request.settings.identity, request.target, snapshot_hash, signal_dates[slice(*diagnosis.fitting)],
             signal_dates[slice(*diagnosis.early)], signal_dates[slice(*diagnosis.calibration)],
-            fitted.logistic, fitted.tree, fitted.tcn, diagnostic_calibration, checkpoints,
+            fitted.logistic, fitted.tree, fitted.tra, diagnostic_calibration, checkpoints,
         )),
         signal_dates[slice(*diagnosis.fitting)], signal_dates[slice(*diagnosis.early)],
         signal_dates[slice(*diagnosis.calibration)], signal_dates[assessment_begin:end],
@@ -902,7 +922,7 @@ def _train(
     early_dates = signal_dates[slice(*production.early)]
     model = TomorrowProbabilityModel(
         request.profile, request.target, snapshot_hash, request.settings.identity, fitted_dates, calibrated_dates,
-        calibration, fitted.logistic, fitted.tree, fitted.tcn,
+        calibration, fitted.logistic, fitted.tree, fitted.tra,
         fit_settings_hash=request.settings.fitting_identity,
         early_stopping_dates=early_dates, diagnostic=diagnostic,
         windows=dates, training_calendar=(*signal_dates[-(dates.fitting + dates.reserve):], request.source_cutoff),

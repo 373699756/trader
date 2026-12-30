@@ -27,7 +27,7 @@ from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 from trader.training.infra.sample_schema import D25_CLASS_COLUMN, TrainingSampleSchema
 from trader.training.infra.sample_sequences import SampleSequenceLayout
-from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
+from trader.training.infra.tra.manifest import SEQUENCE_FEATURE_IDS
 
 V5_SAMPLE_LAYOUT = SampleSequenceLayout(len(V5_D25_HEAD.feature_manifest.names) - len(SEQUENCE_FEATURE_IDS), 60, 6)
 

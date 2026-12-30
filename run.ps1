@@ -10,7 +10,7 @@ function Show-Usage {
 本地 A 股研究看板
 
 日常使用（不做离线研究）:
-  .\run.ps1                         默认启动 V1、V2、V3
+  .\run.ps1                         默认启动 V1、V2、V3、V5
   .\run.ps1 v2                      只启动 V2
   .\run.ps1 v1,v2,v3,v5             同时启动四档，可在网页上切换
   .\run.ps1 -h                      查看本帮助
@@ -20,15 +20,16 @@ function Show-Usage {
   .\run.ps1 sync history            更新历史，自动续传
   .\run.ps1 sync company            更新每股最新公司字段，自动续传
   .\run.ps1 sync company fill       手动补采年度公告
-  .\run.ps1 train                   使用本地历史训练 V1、V2、V3
+  .\run.ps1 train                   使用本地历史训练 V1、V2、V3、V5
   .\run.ps1 train v1,v2             使用本地历史训练 V1、V2
   .\run.ps1 train v5                单独训练 V5
-  .\run.ps1 train tomorrow          训练 V1、V2、V3 的 Tomorrow 策略
-  .\run.ps1 train d25               训练 V1、V2、V3 的 D25 策略
+  .\run.ps1 train tomorrow          训练 V1、V2、V3、V5 的 Tomorrow 策略
+  .\run.ps1 train d25               训练 V1、V2、V3、V5 的 D25 策略
   .\run.ps1 train v3 tomorrow       只训练 V3 的 Tomorrow 策略
   .\run.ps1 train v2 d25            只训练 V2 的 D25 策略
 
-档位以逗号分隔。V5 需显式启动，训练请单独执行 train v5。
+档位以逗号分隔。省略档位时使用配置中的默认列表。
+V5 需要 PyTorch。缺少时先激活虚拟环境，再执行 pip install -e ".[v5]"。
 未完成可重跑原命令续传，仍需处理具体失败原因。
 "@ | Write-Host
 }
@@ -69,10 +70,6 @@ if ($Mode -eq "sync") {
     $Profiles = $Selection.Split(",")
     if (@($Profiles | Select-Object -Unique).Count -ne $Profiles.Count) {
         [Console]::Error.WriteLine("档位不能重复。")
-        exit 2
-    }
-    if ($Mode -eq "train" -and $Profiles -ccontains "v5" -and $Profiles.Count -gt 1) {
-        [Console]::Error.WriteLine("V5 仅允许单独显式执行 train v5。")
         exit 2
     }
     $ForwardArgs = @($Selection)

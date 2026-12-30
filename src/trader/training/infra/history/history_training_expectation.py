@@ -12,7 +12,7 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.training.application.resources import TrainingProfileThreads
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
 from trader.training.infra.training_settings import ProfileTrainingSettings
 
@@ -49,7 +49,7 @@ class HistoryTrainingExpectationReader:
         if not industry.observed_at <= observed_at < industry.refresh_after:
             raise ValueError("current_industry_snapshot_expired")
         compute_threads = (
-            settings.fitting.compute_threads if isinstance(settings.fitting, TcnFittingParameters)
+            settings.fitting.compute_threads if isinstance(settings.fitting, TraFittingParameters)
             else self.load_profile_threads().for_profile(profile.profile_id)
         )
         return HistoryTrainingExpectation(

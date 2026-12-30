@@ -157,7 +157,7 @@ def test_name_categories_and_external_literals() -> None:
     ("HTTPClient", "Http"),
     ("ReadJSON", "Json"),
     ("MarketAPIPort", "Api"),
-    ("TrainTCN", "Tcn"),
+    ("TrainTRA", "Tra"),
     ("ParseQFQPrices", "Qfq"),
 ])
 def test_technical_names_are_checked_in_audit_and_rename_admission(name: str, expected: str) -> None:
@@ -171,7 +171,7 @@ def test_technical_names_respect_case_boundaries_and_published_exception_identit
     source = SourceFile("src/trader/example.py", b"""class SQLiteHttpApi: pass
 class _LightGBMJsonReader: pass
 def FitD25LightGBM(): pass
-def ReadTcnQfqInputs(): pass
+def ReadTraQfqInputs(): pass
 def Capitalize(): pass
 def _read_sqlite(): pass
 LIGHTGBM_MODEL = "Lightgbm"

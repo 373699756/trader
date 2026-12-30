@@ -33,7 +33,7 @@ from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
-from trader.training.domain.tcn_checkpoints import MAX_TCN_CHECKPOINTS
+from trader.training.domain.tra_checkpoints import MAX_TRA_CHECKPOINTS
 from trader.training.domain.training_dates import MAX_PRODUCTION_FIT_DATES
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
@@ -48,7 +48,7 @@ from trader.training.infra.d25.v2.probability import DecodeD25Classifier, LoadD2
 from trader.training.infra.d25.v3.probability import ALGORITHM as V3_ALGORITHM
 from trader.training.infra.d25.v3.probability import DecodeD25Ranker, LoadD25RankerScorer
 from trader.training.infra.d25.v5.probability import ALGORITHM as V5_ALGORITHM
-from trader.training.infra.d25.v5.probability import D25TcnModel, DecodeD25Tcn, EncodeD25Tcn, LoadD25TcnScorer
+from trader.training.infra.d25.v5.probability import D25TraModel, DecodeD25Tra, EncodeD25Tra, LoadD25TraScorer
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.fitting_settings import V2_WINDOW_FIELDS, ParseV2Window
 from trader.training.infra.learned_rank_settings import ParseV1TrainingSettings
@@ -62,7 +62,7 @@ from trader.training.infra.probability_calibration import (
     DecodeProbabilityCalibration,
     EncodeProbabilityCalibration,
 )
-from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
+from trader.training.infra.tra.manifest import SEQUENCE_FEATURE_IDS
 from trader.training.infra.training_industry_metadata import (
     ParseTrainingIndustrySnapshot,
     ProjectTrainingIndustrySnapshot,
@@ -76,7 +76,7 @@ _KEYS = {
     "training_calendar", "date_settings",
 }
 
-D25Model = D25TreeModel | D25LogisticModel | D25TcnModel
+D25Model = D25TreeModel | D25LogisticModel | D25TraModel
 
 
 class D25ProbabilityModelMissingError(FileNotFoundError):
@@ -313,9 +313,9 @@ def LoadD25ScoringProfile(
     _, publication, model = _read(model_root, profile, target, include_model=True)
     assert model is not None
     if profile == "v5":
-        from trader.training.infra.tcn.network import ConfigureTcnRuntime
+        from trader.training.infra.tra.network import ConfigureTraRuntime
 
-        ConfigureTcnRuntime(training=False)
+        ConfigureTraRuntime(training=False)
     scorers: dict[str, Callable[[Sequence[ModelInput]], np.ndarray]] = {}
     for industry, parameters in model.industry_models:
         if isinstance(parameters, D25TreeModel):
@@ -324,7 +324,7 @@ def LoadD25ScoringProfile(
         elif isinstance(parameters, D25LogisticModel):
             scorers[industry] = LoadD25LogisticScorer(parameters)
         else:
-            scorers[industry] = LoadD25TcnScorer(parameters, len(model.features) - len(SEQUENCE_FEATURE_IDS))
+            scorers[industry] = LoadD25TraScorer(parameters, len(model.features) - len(SEQUENCE_FEATURE_IDS))
     predictor = _D25Predictor(model, publication.model_hash, MappingProxyType(scorers))
     evidence = ProfileEvidence(
         "historical_unavailable", ("point_in_time_parity_unverified",), "manual_user_override",
@@ -344,7 +344,7 @@ def ReadD25ProbabilityModel(loaded_profile: LoadedScoringProfile) -> D25Probabil
 
 
 def _model_document(model: D25Model) -> dict[str, object]:
-    return EncodeD25Tcn(model) if isinstance(model, D25TcnModel) else asdict(model)
+    return EncodeD25Tra(model) if isinstance(model, D25TraModel) else asdict(model)
 
 
 def _read(
@@ -470,7 +470,7 @@ def _decode(
 
 def _decode_model(value: object, profile: ScoringProfileId, width: int) -> D25Model:
     decoders: dict[ScoringProfileId, Callable[[object, int], D25Model]] = {
-        "v1": DecodeD25Logistic, "v2": DecodeD25Classifier, "v3": DecodeD25Ranker, "v5": DecodeD25Tcn,
+        "v1": DecodeD25Logistic, "v2": DecodeD25Classifier, "v3": DecodeD25Ranker, "v5": DecodeD25Tra,
     }
     return decoders[profile](value, width)
 
@@ -507,7 +507,7 @@ def _assessment(value: object) -> D25ProbabilityAssessment:
 
 
 def DecodeD25Checkpoints(value: object) -> tuple[D25Checkpoint, ...]:
-    if not isinstance(value, list) or len(value) > MAX_TCN_CHECKPOINTS:
+    if not isinstance(value, list) or len(value) > MAX_TRA_CHECKPOINTS:
         raise ValueError("d25_checkpoint_invalid")
     checkpoints = []
     for raw in value:

@@ -40,12 +40,12 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment, TomorrowEpochAssessment
-from trader.training.infra.tcn.settings import TcnArchitecture
-from trader.training.infra.tcn.tensors import TcnTensor, TensorShapes
+from trader.training.infra.tra.settings import TraArchitecture
+from trader.training.infra.tra.tensors import TraTensor, TensorShapes
 from trader.training.infra.tomorrow.dates import TomorrowDateWindows
 from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel, TomorrowProbabilityModel
 from trader.training.infra.tomorrow.training import _collect_samples
-from trader.training.infra.tomorrow.v5.model import LoadTomorrowNetwork, TomorrowTcnModel
+from trader.training.infra.tomorrow.v5.model import LoadTomorrowNetwork, TomorrowTraModel
 
 
 class _RecordingPredictor:
@@ -129,7 +129,7 @@ def test_each_tomorrow_profile_supplies_the_model_input_contract(profile, applic
 @pytest.mark.parametrize("precision", ("float32", "float64"))
 def test_v5_tomorrow_standardizes_the_same_row_as_training(application_feature_factory, precision):
     torch = pytest.importorskip("torch")
-    from trader.training.infra.tcn.network import PreserveTcnRuntime
+    from trader.training.infra.tra.network import PreserveTraRuntime
 
     days = tuple(EVALUATED_AT.date() + timedelta(days=index - 61) for index in range(63))
     target = PredictionTarget(Strategy.TOMORROW, 500)
@@ -148,25 +148,25 @@ def test_v5_tomorrow_standardizes_the_same_row_as_training(application_feature_f
         expected_dates=days[:-2], source_identity="a" * 64,
     )
     feature = replace(feature, quote=quote, model_sequence=sequence)
-    means = tuple(samples.features[0].tolist())
+    means = tuple(samples.features[:1][0].tolist())
     assert V5_TOMORROW_PLAN.build_features(feature) == means
 
     # Centering on the training row must give a zero logit for a network with no biases.
-    architecture = TcnArchitecture(4, precision)
+    architecture = TraArchitecture(4, precision, 3)
     tensors = tuple(
-        TcnTensor(
+        TraTensor(
             name, shape,
-            (0.,) * (2 * shape[1]) + (1.,) * shape[1] if name == "output.weight"
-            else (float(name.endswith(".weight")),) * prod(shape),
+            ((0.,) * (2 * shape[1]) + (1.,) * shape[1]) * architecture.experts
+            if name == "experts.weight" else (float("weight" in name),) * prod(shape),
         )
         for name, shape in TensorShapes(len(TOMORROW_FEATURE_NAMES), architecture)
     )
-    tcn = TomorrowTcnModel(means, (0.5,) * len(means), 0., tensors, architecture)
+    tra = TomorrowTraModel(means, (0.5,) * len(means), 0., tensors, architecture)
     calibration = ProbabilityCalibration(
         "fitted", 1., 0., 1., 4, 2, 0.5, False, ProbabilityCalibration("fitted", 1., 0., 1., 2, 1, 0.5, False),
     )
     model = TomorrowProbabilityModel(
-        "v5", target, "a" * 64, "b" * 64, days[25:35], days[40:60], calibration, None, None, tcn,
+        "v5", target, "a" * 64, "b" * 64, days[25:35], days[40:60], calibration, None, None, tra,
         windows=TomorrowDateWindows(10), training_calendar=days[:61],
         fit_settings_hash="c" * 64, early_stopping_dates=(), source_cutoff=days[60], trained_at=EVALUATED_AT,
         diagnostic=TomorrowDiagnosticAssessment(
@@ -175,8 +175,8 @@ def test_v5_tomorrow_standardizes_the_same_row_as_training(application_feature_f
             tuple(TomorrowEpochAssessment(epoch, 0.25, 0.25, 0.25, 1., 1, 2, 0, 0.) for epoch in (6, 12, 18)),
         ),
     )
-    with PreserveTcnRuntime(), torch.random.fork_rng(devices=[]):
-        loaded = LoadedTomorrowProbabilityModel("e" * 64, model, None, LoadTomorrowNetwork(tcn))
+    with PreserveTraRuntime(), torch.random.fork_rng(devices=[]):
+        loaded = LoadedTomorrowProbabilityModel("e" * 64, model, None, LoadTomorrowNetwork(tra))
         base = BuildQuoteFeatures(feature)
         assert base is not None
         assert loaded.predict_probability((*base, *sequence.values)) != pytest.approx(1 / 3, abs=1e-12)

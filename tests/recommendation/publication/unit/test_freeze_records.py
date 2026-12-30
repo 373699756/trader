@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -22,6 +25,7 @@ from tests.helpers.recommendation.publication.freeze_records import (
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.http_api.response.freeze_projection import SerializeEvent, SerializeFreezeView
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.recommendation.application.d25_outcome_settlement import D25OutcomeSettlementService
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import BuildFreezeCommitted
@@ -30,7 +34,10 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
 from trader.recommendation.application.ports.freeze_records import (
     FreezeRecordConflictError,
     FreezeRecordUnavailableError,
+    InvalidFreezeRecordError,
 )
+from trader.recommendation.domain.outcomes.models import D25CloseEvidence, OutcomeTarget
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.score_ledger import ScoreAdjustmentItem, ScoreLedgerPayload
@@ -39,9 +46,93 @@ from trader.recommendation.domain.scoring.company import (
     CompanyAdjustments,
     ScoreLedgerInput,
 )
+from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, D25ScoreScale
 from trader.recommendation.infra.persistence import freeze_records as freeze_records_module
-from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.recommendation.infra.persistence.strategy_freeze_records import StrategyFreezeRecords
+
+
+def test_retired_v5_d25_identity_only_settles_original_seats_in_their_own_profile(tmp_path: Path) -> None:
+    policy = SQLitePolicyFixture()
+    path = tmp_path / "v5.sqlite3"
+    records = SQLiteFreezeRecords(path, sqlite_policy=policy)
+    owner = StrategyFreezeRecords(
+        records,
+        SQLiteFreezeRecords(tmp_path / "shared.sqlite3", sqlite_policy=policy),
+        SQLiteFreezeRecords(tmp_path / "targets.sqlite3", sqlite_policy=policy, grouped=True),
+        "v5", PredictionTarget(Strategy.TOMORROW, 500),
+    )
+    owner.initialize()
+    model = "v5_d25_industry_tcn_bce"
+    assert model not in D25_MODEL_IDS.values()
+    target = PredictionTarget(Strategy.D25, 100)
+    close = NOW.replace(hour=15, minute=0)
+    day = close.date()
+    candidate = BuildScoredFreeze(Strategy.D25)
+    item = candidate.items[0]
+    assert item.quote is not None
+    saved = replace(
+        candidate,
+        _from_committed_record=True,
+        observed_at=close, is_formal=True,
+        input_versions=(
+            ("score_scale", D25ScoreScale("v5")), ("score_model", f"{model}:{'a' * 64}"),
+            ("score_model_id", model), ("score_contract_hash", "b" * 64), ("rank_population", "seats"),
+            ("execution_mode", "production"), ("production_authority", "true"),
+            ("native", "published-input"), ("prediction_target", target.identity),
+            ("d25_close_evidence", "official-close:published-input"),
+        ),
+        items=(replace(item, quote=replace(item.quote, price=100.0, source_time=close), d25_probability=0.68),),
+    )
+    original = CommittedFreezeRecord(saved, close, "scheduled")
+    payload = CommittedRecordBytes(original)
+    digest = sha256(payload).digest()
+    with SQLiteSession(path, sqlite_policy=policy) as connection, SQLiteTransaction(connection):
+        records._insert(connection, original, payload, digest)
+
+    restored = owner.load(Strategy.D25, day)
+    assert restored == original and CommittedRecordBytes(restored) == payload
+    assert owner.list_settlement_dates(Strategy.D25, after=None, limit=1) == (day,)
+    assert owner.recent_history_hashes(Strategy.D25, limit=1) == ((day, digest),)
+    for profile in ("v1", "v2", "v3"):
+        other = replace(owner, profile=profile)
+        assert not other.list_dates(Strategy.D25)
+        assert not other.list_settlement_dates(Strategy.D25, after=None, limit=1)
+        assert not other.recent_history_hashes(Strategy.D25, limit=1)
+        for load in (other.load, other.load_history):
+            with pytest.raises(InvalidFreezeRecordError, match="different scoring profile"):
+                load(Strategy.D25, day)
+    assert not records.list_dates(Strategy.D25, owner_profile="shared")
+    with pytest.raises(ValueError, match="read-only"):
+        replace(restored.freeze, sequence=2)
+    for commit in (owner.commit, records.commit):
+        with pytest.raises(InvalidFreezeRecordError):
+            commit(restored)
+    with pytest.raises(ValueError, match="matching model"):
+        CommittedRecordFromBytes(payload.replace(f"{model}:".encode(), b"wrong:"))
+    with pytest.raises(ValueError, match="identity mismatch"):
+        CommittedRecordFromBytes(payload.replace(b"0.68", b"0.69"))
+
+    class Market:
+        def read_d25_close_evidence(
+            self, targets: Sequence[OutcomeTarget], observed_at: datetime,
+        ) -> tuple[D25CloseEvidence, ...]:
+            assert [(t.snapshot_id, t.prediction_target) for t in targets] == [(original.version, target.identity)]
+            return (D25CloseEvidence(
+                item.code, day, (day + timedelta(days=2), day + timedelta(days=3),
+                                 day + timedelta(days=6), day + timedelta(days=7)),
+                "fixture", Decimal("100"), Decimal("100"), (Decimal("101"),) * 4,
+            ),)
+
+    index = SQLiteOutcomeEvidenceIndex(tmp_path / "outcomes", owner, sqlite_policy=policy)
+    service = D25OutcomeSettlementService(Market(), index)
+    assert service.settle(close + timedelta(days=7)).settled == 1
+    assert service.settle(close + timedelta(days=7)).settled == 0
+    assert index.target_outcomes(restored)[0].label == "hit"
+    history = owner.load_history(Strategy.D25, day)
+    assert history is not None and history.record_bytes == payload
 
 
 def test_corrupt_trade_date_marks_history_directory_unavailable(tmp_path: Path) -> None:

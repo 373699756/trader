@@ -28,16 +28,10 @@ _SELECTIONS = tuple(group for size in range(1, 5) for group in combinations(SCOR
 
 
 @pytest.mark.parametrize("profiles", _SELECTIONS)
-def test_server_accepts_every_selection_but_training_rejects_mixed_v5(profiles, capsys):
+def test_server_and_training_accept_every_selection(profiles):
     argument = ",".join(profiles)
     assert ParseProfileSelection(argument) == profiles
     assert ServerParser().parse_args([argument]).profiles == profiles
-    if "v5" in profiles and len(profiles) > 1:
-        with pytest.raises(SystemExit) as rejected:
-            CliParser().parse_args(["train", argument])
-        assert rejected.value.code == 2
-        assert "V5 仅允许单独显式执行 train v5" in capsys.readouterr().err
-        return
     assert CliParser().parse_args(["train", argument]).profiles == profiles
 
 
@@ -47,7 +41,7 @@ def test_omitted_selection_defers_to_runtime_and_explicit_order_is_preserved():
     assert ParseProfileSelection("v5,v1,v2") == ("v5", "v1", "v2")
 
 
-def test_custom_runtime_defaults_are_independent_and_cannot_enable_v5_training(tmp_path, monkeypatch):
+def test_custom_runtime_defaults_are_independent_and_allow_v5_training(tmp_path, monkeypatch):
     config = BuildColdStartConfig(tmp_path)
     raw = json.loads(config.read_text(encoding="utf-8"))
     raw.update(default_server_profiles="v3", default_training_profiles="v2,v1")
@@ -66,15 +60,15 @@ def test_custom_runtime_defaults_are_independent_and_cannot_enable_v5_training(t
     assert CliMain([*args, "v3"]) == 0
     raw["default_training_profiles"] = "v1,v5"
     config.write_text(json.dumps(raw), encoding="utf-8")
-    assert CliMain(args) != 0
-    assert calls == [("v2", "v1"), ("v3",)]
+    assert CliMain(args) == 0
+    assert calls == [("v2", "v1"), ("v3",), ("v1", "v5")]
 
 
-def test_training_rejects_mixed_v5_before_preparing_resources(tmp_path, monkeypatch):
+def test_training_rejects_duplicate_v5_before_preparing_resources(tmp_path, monkeypatch):
     runtime = bootstrap.LoadRuntimeSettings(BuildColdStartConfig(tmp_path))
     monkeypatch.setattr(bootstrap, "LoadPredictionTargets", lambda *_: pytest.fail("training started"))
-    with pytest.raises(ValueError, match="V5 仅允许单独显式执行 train v5"):
-        bootstrap.ExecuteSelectedTraining(runtime, ("v2", "v5"))
+    with pytest.raises(ValueError, match="duplicates"):
+        bootstrap.ExecuteSelectedTraining(runtime, ("v5", "v5"))
 
 
 @pytest.mark.parametrize("selection", ("", "both", "v4", "v1,v1", "v2,", ",v3", "v1||v2", "v1|v2", "v1,,v5"))
@@ -245,7 +239,7 @@ def test_every_profile_combination_shares_preview_authority_without_formal_initi
     assert len(set(allocated)) == len(profiles)
 
 
-@pytest.mark.parametrize("profiles", [group for group in _SELECTIONS if "v5" not in group or group == ("v5",)])
+@pytest.mark.parametrize("profiles", _SELECTIONS)
 def test_training_selection_uses_local_history_and_runs_only_selected_profiles(
     tmp_path, monkeypatch, capsys, profiles
 ):

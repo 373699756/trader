@@ -36,6 +36,8 @@ from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.tomorrow.training import TrainTomorrowProbability, _collect_samples, _label
 from trader.training.infra.tomorrow.v1.model import FitTomorrowLogistic
 from trader.training.infra.tomorrow.v3.model import FitTomorrowRanker
+from trader.training.infra.tomorrow.v5.samples import TomorrowSequenceStore
+from trader.training.infra.tra.settings import TraFittingParameters
 
 _ROOT = Path(__file__).resolve().parents[4]
 _TARGET = PredictionTarget(Strategy.TOMORROW, 500)
@@ -78,7 +80,7 @@ def test_samples_bind_friday_features_to_monday_even_if_tuesday_reverses(next_se
 
     samples = _collect_samples(rows, days, 2, lambda: None, _TARGET)
 
-    assert samples.features[0, 0] == pytest.approx(100 / 95 - 1)
+    assert samples.features[:1][0, 0] == pytest.approx(100 / 95 - 1)
     assert samples.offsets == (0, 1, 2 if next_session == "traded" else 1)
     if next_session == "traded":
         assert samples.labels.tolist() == [2.0, 0.0]
@@ -121,7 +123,7 @@ def test_label_preserves_exact_hit_and_unknown_or_suspension() -> None:
 
 @pytest.mark.parametrize(
     ("profile", "fit_dates", "reserve"),
-    (("v1", 250, 50), ("v2", 250, 50), ("v3", 250, 75), ("v5", 30, 50)),
+    (("v1", 250, 50), ("v2", 250, 50), ("v3", 250, 75), ("v5", 250, 50)),
 )
 def test_tomorrow_default_windows_and_fit_limit(tmp_path, profile, fit_dates, reserve):
     windows = TomorrowWindows(LoadTomorrowFitSettings(_ROOT, profile))
@@ -137,6 +139,46 @@ def test_tomorrow_default_windows_and_fit_limit(tmp_path, profile, fit_dates, re
     config_path.write_text(json.dumps(document), encoding="utf-8")
     with pytest.raises(ConfigurationError, match="fit_dates must be at most 500"):
         LoadTomorrowFitSettings(tmp_path, profile)
+
+
+def test_tra_routing_and_transport_parameters_bind_tomorrow_model() -> None:
+    settings = LoadTomorrowFitSettings(_ROOT, "v5")
+    parameters = settings.parameters
+    assert isinstance(parameters, TraFittingParameters)
+    changed = (
+        replace(parameters, experts=4), replace(parameters, temperature=0.75),
+        replace(parameters, transport_weight=0.5), replace(parameters, transport_epsilon=0.2),
+        replace(parameters, transport_iterations=11),
+    )
+    assert all(replace(settings, parameters=item).fitting_identity != settings.fitting_identity for item in changed)
+
+
+def test_tomorrow_tra_batches_match_full_windows_across_sparse_stock_timelines() -> None:
+    days = 68
+    store = TomorrowSequenceStore(2 * days, days)
+    expected = []
+    for day in (0, 1, 4, 66, 67):
+        for stock in range(2):
+            auxiliary = (float(stock + day),) * 6
+            start = stock * 1000 + day * 6
+            sequence = tuple(float(i) / 7 for i in range(start, start + 360))
+            values = sequence[-6:] if day in (1, 67) else sequence
+            store.append(len(expected), str(stock), day, auxiliary, values)
+            expected.append((*auxiliary, *sequence))
+    rows = store.rows(len(expected))
+    dense = np.asarray(expected, dtype=np.float32)
+    assert not rows.windows.flags.owndata
+    assert np.concatenate((rows[:3], rows[3:9], rows[9:])).tobytes() == dense.tobytes()
+    keep = np.array([True, False, False, True, True, False])
+    assert rows.select(slice(2, 8), keep)[:].tobytes() == dense[2:8][keep].tobytes()
+    with pytest.raises(ValueError, match="tomorrow_history_population_exceeds_manifest"):
+        store.append(len(expected), "2", 67, auxiliary, sequence)
+    with pytest.raises(ValueError, match="tomorrow_sequence_step_missing"):
+        TomorrowSequenceStore(1, 1).append(0, "0", 0, auxiliary, sequence[-6:])
+    # The full V5 fitting + reserve calendar must fit HDD admission before a history scan.
+    universe = 4366
+    budget = json.loads((_ROOT / "config/training.json").read_text(encoding="utf-8"))["resources"]["hdd"]["memory"]
+    assert training._sample_bytes(300 * universe, 61, universe) < budget["maximum_bytes"]
 
 
 @pytest.mark.parametrize("opposing_slopes", [False, True])
@@ -213,7 +255,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     progress = {profile: [] for profile in SCORING_PROFILE_IDS}
     arguments = dict(
         profiles=SCORING_PROFILE_IDS, prediction_targets=targets, project_root=tmp_path,
-        cancelled=lambda: False, cpu_budget=budget, memory=TrainingMemoryBudget(120 * 1024**2),
+        cancelled=lambda: False, cpu_budget=budget, memory=TrainingMemoryBudget(1024**3),
         clock=lambda: _TRAINED_AT,
         progress=lambda profile, event: progress[profile].append(event),
     )
@@ -222,7 +264,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     assert reads[0] == dates[-346:]
     assert tuple(head.profile for head in fitted) == SCORING_PROFILE_IDS
     assert tuple(head.result.algorithm for head in fitted) == (
-        "multinomial_logistic", "lightgbm_multiclass", "lambdarank", "tcn_multiclass",
+        "multinomial_logistic", "lightgbm_multiclass", "lambdarank", "tra_multiclass",
     ), fitted
     assert penalties == [13., 13.]
     # A missing price removes the preceding label and the current row. The missing open removes one feature row.
@@ -325,7 +367,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         batch = loaded.predict_probabilities((zero, zero))
         assert len(batch) == 2 and batch[0] == batch[1] and batch[0] is not None
         prediction = batch[0]
-        # CPU convolutions can accumulate float32 products in different orders for batch sizes one and two.
+        # CPU kernels can accumulate float32 products in different orders for batch sizes one and two.
         tolerance = np.finfo(np.float32).eps if head.profile == "v5" else 1e-12
         assert prediction.target_probability == pytest.approx(loaded.predict_probability(zero), abs=tolerance)
         assert (
@@ -343,7 +385,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
             ("artifact_publish", "started"), ("artifact_publish", "completed"),
         ]
         scan = next(event for event in events if event.stage == "history_conversion" and event.state == "completed")
-        days = 142 if head.profile == "v5" else len(reads[0])
+        days = 362 if head.profile == "v5" else len(reads[0])
         assert scan.sample_progress is not None
         assert scan.sample_progress.completed_days == scan.sample_progress.total_days == days
         assert scan.sample_progress.processed_rows == days * len(codes)
@@ -354,7 +396,8 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         ]
         batches = [event for event in events if event.fit_detail is not None]
         if head.profile == "v5":
-            assert [checkpoint.epoch for checkpoint in diagnostic.checkpoints] == [6, 12]
+            assert loaded.model.tra is not None and loaded.model.tra.architecture.experts == 3
+            assert [checkpoint.epoch for checkpoint in diagnostic.checkpoints] == [6, 10]
             for point in diagnostic.checkpoints:
                 assert point.mean_return is not None and -0.06 <= point.mean_return <= 0.061
                 assert point.seats == 120 and point.unsettled == 0
@@ -366,8 +409,8 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
             assert aligned.last_date == dates[-days - 1] and aligned.processed_rows == aligned.total_days * len(codes)
             for stage in ("model_fit", "final_model_refit"):
                 updates = [event.fit_detail for event in batches if event.stage == stage]
-                assert {detail.epoch for detail in updates} == set(range(1, 13))
-                assert all(detail.total_epochs == 12 and detail.training_rows == 30 * len(codes) for detail in updates)
+                assert {detail.epoch for detail in updates} == set(range(1, 11))
+                assert all(detail.total_epochs == 10 and detail.training_rows == 250 * len(codes) for detail in updates)
                 assert updates[0].completed_batches == 0
                 assert updates[-1].completed_batches == updates[-1].total_batches > 0
         else:
@@ -478,8 +521,8 @@ def test_adjacent_v5_windows_match_complete_rebuild_across_gaps(monkeypatch, gap
     assert trial.pending_offsets == baseline.pending_offsets
     assert trial.missing_offsets == baseline.missing_offsets
     for actual, expected in zip(
-        (trial.features, trial.labels, trial.codes, trial.boards),
-        (baseline.features, baseline.labels, baseline.codes, baseline.boards), strict=True,
+        (trial.features[:], trial.labels, trial.codes, trial.boards),
+        (baseline.features[:], baseline.labels, baseline.codes, baseline.boards), strict=True,
     ):
         assert (actual.shape, actual.dtype, actual.tobytes()) == (expected.shape, expected.dtype, expected.tobytes())
 
@@ -502,7 +545,7 @@ def test_sequence_ends_on_the_previous_trading_day() -> None:
     samples = _collect_samples(rows, dates, 1, lambda: None, _TARGET, warmup=61, source_identity="a" * 64)
     assert samples.features.shape == (1, 366)
     last_close_return = TomorrowFeatureNames("v5").index("sequence_59_close_return")
-    assert samples.features[0, last_close_return] == pytest.approx(0.2)
+    assert samples.features[:1][0, last_close_return] == pytest.approx(0.2)
     assert samples.labels[0] == 2
 
 
@@ -611,7 +654,7 @@ def test_v5_gap_features_match_serving_without_changing_raw_target(missing):
     online = BuildAlignedHistoryBars(PublishedHistoryWindow("600001", tuple(cells[:61])), dates[:61])
     sequence, = _model_sequences("600001", online.bars, dates[:61], "a" * 64)
     assert samples.features.shape == (1, 366)
-    assert samples.features[0, 6:] == pytest.approx(sequence.values)
+    assert samples.features[:1][0, 6:] == pytest.approx(sequence.values)
     assert math.isnan(samples.labels[0])
 
 

@@ -81,8 +81,8 @@ def test_required_lane_sources_cover_every_specialized_module(monkeypatch):
     }),
     ("training/domain/tomorrow_probability.py", {(Strategy.TOMORROW, profile) for profile in SCORING_PROFILE_IDS}),
     ("training/infra/tomorrow/dates.py", {(Strategy.TOMORROW, profile) for profile in SCORING_PROFILE_IDS}),
-    ("training/infra/tcn/multiclass_fitting.py", {(Strategy.TOMORROW, "v5"), (Strategy.D25, "v5")}),
-    ("training/infra/tcn/transforms.py", {(Strategy.TOMORROW, "v5"), (Strategy.D25, "v5")}),
+    ("training/infra/tra/multiclass_fitting.py", {(Strategy.TOMORROW, "v5"), (Strategy.D25, "v5")}),
+    ("training/infra/tra/transforms.py", {(Strategy.TOMORROW, "v5"), (Strategy.D25, "v5")}),
     ("training/infra/d25/v5/probability.py", {(Strategy.D25, "v5")}),
     ("training/infra/d25/model_document.py", {(Strategy.D25, profile) for profile in SCORING_PROFILE_IDS}),
     ("download/infra/history_reference_index.py", {

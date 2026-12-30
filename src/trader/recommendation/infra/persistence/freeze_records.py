@@ -36,7 +36,11 @@ from trader.recommendation.application.ports.freeze_records import (
     FreezeRecordUnavailableError,
     InvalidFreezeRecordError,
 )
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, IsPreviewFreeze
+from trader.recommendation.domain.publication.freeze_identity import (
+    RETIRED_V5_D25_MODEL_ID,
+    CommittedFreezeRecord,
+    IsPreviewFreeze,
+)
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, SCORING_PROFILE_IDS, ScoringProfileId
@@ -159,6 +163,8 @@ class SQLiteFreezeRecords:
             raise ValueError("history is read-only and cannot be committed")
         if IsPreviewFreeze(record.freeze):
             raise ValueError("preview freezes cannot be written to formal records")
+        if ("score_model_id", RETIRED_V5_D25_MODEL_ID) in record.freeze.input_versions:
+            raise InvalidFreezeRecordError("retired V5 D25 freezes are read-only", record.payload_hash)
         payload = CommittedRecordBytes(record)
         digest = _bounded_digest(payload)
         try:
@@ -486,7 +492,10 @@ def RequireFreezeOwner(record: CommittedFreezeRecord, profile: ScoringProfileId)
 
 def _foreign_versions(strategy: Strategy, owner: _Owner) -> tuple[str, tuple[str, ...]]:
     key, identities = _profile_versions(strategy)
-    return key, tuple(value for profile, value in identities.items() if profile != owner)
+    excluded = tuple(value for profile, value in identities.items() if profile != owner)
+    if strategy is Strategy.D25 and owner != "v5":
+        excluded += (RETIRED_V5_D25_MODEL_ID,)
+    return key, excluded
 
 
 def _owner_filter(strategy: Strategy, owner: _Owner | None) -> tuple[str, tuple[str | int, ...]]:

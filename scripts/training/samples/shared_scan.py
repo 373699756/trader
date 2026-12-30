@@ -123,7 +123,7 @@ def _d25_task(fixture: _Fixture, path: Path, profile_id: ScoringProfileId, *, re
     def build(rows: Iterator[HistoryTrainingRow]) -> int:
         with SQLiteTrainingSampleIndex(
             path, names, sqlite_policy=fixture.policy, sample_settings=samples,
-            sequence_layout=SampleSequenceLayout(len(names) - 360, 60, 6) if profile.algorithm == "tcn" else None,
+            sequence_layout=SampleSequenceLayout(len(names) - 360, 60, 6) if profile.algorithm == "tra" else None,
             prepared_split_hash=split.content_hash if reuse else None,
         ) as index:
             if reuse:
@@ -200,13 +200,14 @@ def _measure(
     started, cpu = time.perf_counter(), time.process_time()
     with MeasureSampleComponents(include_v1=True) as components, ThreadPoolExecutor(max_workers=len(tasks) + 2) as executor:
         for group in groups:
-            reader = HistorySnapshotReader(source.history_root, sqlite_policy=fixture.policy)
-            industry = snapshot.industry_snapshot if group[0].profile == "v1" else None
-
             @contextmanager
-            def read(requested: frozenset[date]) -> Iterator[Iterator[HistoryTrainingRow]]:
+            def read(
+                requested: frozenset[date], *, include_industry: bool = group[0].profile == "v1",
+            ) -> Iterator[Iterator[HistoryTrainingRow]]:
                 if requested != dates:
                     raise ValueError("shared_scan_calendar_mismatch")
+                reader = HistorySnapshotReader(source.history_root, sqlite_policy=fixture.policy)
+                industry = snapshot.industry_snapshot if include_industry else None
                 with closing(reader.iter_training_rows(
                     source.published_snapshot, calendar, snapshot.training_codes, industry_snapshot=industry,
                 )) as stream:

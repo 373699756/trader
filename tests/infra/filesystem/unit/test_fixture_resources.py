@@ -38,7 +38,7 @@ def test_explicit_business_configuration_does_not_reload_default_settings(monkey
     filters = recommendation.HardFilterPolicyFixture()
     events = download.CompanyEventPolicyFixture()
     failures = download.DownloadFailureConfigurationFixture()
-    fitting = training.TcnFittingParametersFixture()
+    fitting = training.TraFittingParametersFixture()
     ranker = training.V1TrainingSettingsFixture()
 
     def unexpected_reload():
@@ -47,14 +47,14 @@ def test_explicit_business_configuration_does_not_reload_default_settings(monkey
     monkeypatch.setattr(recommendation, "StrategySettingsFixture", unexpected_reload)
     monkeypatch.setattr(download, "StrategySettingsFixture", unexpected_reload)
     monkeypatch.setattr(download, "_failure_settings", unexpected_reload)
-    monkeypatch.setattr(training, "_tcn_settings", unexpected_reload)
+    monkeypatch.setattr(training, "_tra_settings", unexpected_reload)
     monkeypatch.setattr(training, "_v1_settings", unexpected_reload)
 
     assert recommendation.CompanyScoringPolicyFixture(policy=policy, d25_cap=0) == replace(policy, d25_cap=0)
     assert recommendation.HardFilterPolicyFixture(policy=filters) == filters
     assert download.CompanyEventPolicyFixture(policy=events) == events
     assert download.DownloadFailureConfigurationFixture(configuration=failures) == failures
-    assert training.TcnFittingParametersFixture(settings=fitting) == fitting
+    assert training.TraFittingParametersFixture(settings=fitting) == fitting
     assert training.V1TrainingSettingsFixture(settings=ranker) == ranker
 
 

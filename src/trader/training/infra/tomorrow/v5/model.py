@@ -1,4 +1,4 @@
-"""Tomorrow V5 three-class TCN and native runtime adapter."""
+"""Tomorrow V5 three-class TRA and native runtime adapter."""
 
 from __future__ import annotations
 
@@ -14,24 +14,24 @@ from trader.recommendation.domain.market.tomorrow_probability import (
     TOMORROW_FEATURE_NAMES,
     TOMORROW_SEQUENCE_FEATURE_NAMES,
 )
-from trader.training.infra.sample_index import TrainingSampleMatrix
-from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn, FittedMulticlassTcn
-from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
-from trader.training.infra.tcn.tensors import TcnTensor
+from trader.training.infra.tra.multiclass_fitting import FitMulticlassTra, FittedMulticlassTra
+from trader.training.infra.tra.settings import TraArchitecture, TraFittingParameters
+from trader.training.infra.tra.tensors import TraTensor
+from trader.training.infra.tra.transforms import TraFeatureRows
 
 if TYPE_CHECKING:
-    from trader.training.infra.tcn.network import TcnNetwork
+    from trader.training.infra.tra.network import TraNetwork
 
-ALGORITHM = "tcn_multiclass"
+ALGORITHM = "tra_multiclass"
 
 
 @dataclass(frozen=True, slots=True)
-class TomorrowTcnModel:
+class TomorrowTraModel:
     means: tuple[float, ...]
     scales: tuple[float, ...]
     dropout: float
-    tensors: tuple[TcnTensor, ...]
-    architecture: TcnArchitecture
+    tensors: tuple[TraTensor, ...]
+    architecture: TraArchitecture
 
     def __post_init__(self) -> None:
         width = len(TOMORROW_SEQUENCE_FEATURE_NAMES)
@@ -40,34 +40,40 @@ class TomorrowTcnModel:
             or not all(math.isfinite(value) for value in (*self.means, *self.scales))
             or any(value <= 0 for value in self.scales) or not 0 <= self.dropout < 1
         ):
-            raise ValueError("tomorrow_tcn_transforms_invalid")
+            raise ValueError("tomorrow_tra_transforms_invalid")
 
 
-def FitTomorrowTcn(
-    features: np.ndarray, labels: np.ndarray, parameters: TcnFittingParameters,
+@dataclass(frozen=True, slots=True)
+class _TrainingRows:
+    features: TraFeatureRows
+    labels: np.ndarray
+
+
+def FitTomorrowTra(
+    features: TraFeatureRows, labels: np.ndarray, parameters: TraFittingParameters,
     check: Callable[[], None], threads: int,
     *, report: Callable[[int, int, int], None] | None = None,
-) -> tuple[TomorrowTcnModel, FittedMulticlassTcn]:
-    fitted = FitMulticlassTcn(
-        TrainingSampleMatrix(features, labels), parameters, min(threads, parameters.compute_threads),
+) -> tuple[TomorrowTraModel, FittedMulticlassTra]:
+    fitted = FitMulticlassTra(
+        _TrainingRows(features, labels), parameters, min(threads, parameters.compute_threads),
         check, report=report,
     )
-    return TomorrowTcnModel(
+    return TomorrowTraModel(
         tuple(fitted.means), tuple(fitted.scales), parameters.dropout,
         fitted.network.tensors(), parameters.architecture,
     ), fitted
 
 
-def LoadTomorrowNetwork(model: TomorrowTcnModel) -> TcnNetwork:
+def LoadTomorrowNetwork(model: TomorrowTraModel) -> TraNetwork:
     if find_spec("torch") is None:
         raise ValueError("tomorrow_v5_tensor_dependency_unavailable")
     try:
-        from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
+        from trader.training.infra.tra.network import ConfigureTraRuntime, TraNetwork
     except ImportError as exc:
         raise ValueError("tomorrow_v5_tensor_dependency_unavailable") from exc
 
-    ConfigureTcnRuntime(training=False)
-    network = TcnNetwork(len(TOMORROW_FEATURE_NAMES), model.dropout, model.architecture)
+    ConfigureTraRuntime(training=False)
+    network = TraNetwork(len(TOMORROW_FEATURE_NAMES), model.dropout, model.architecture)
     network.load_tensors(model.tensors)
     network.eval()
     return network

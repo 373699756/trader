@@ -10,8 +10,8 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.training_dates import MAX_PRODUCTION_FIT_DATES
 from trader.training.infra.resource_settings import ReadTrainingConfiguration
-from trader.training.infra.tcn.configuration import ParseTcnParameters
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.configuration import ParseTraParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ class LightGBMFittingParameters:
     seed: int
 
 
-ModelFittingParameters = LightGBMFittingParameters | TcnFittingParameters
+ModelFittingParameters = LightGBMFittingParameters | TraFittingParameters
 V2_WINDOW_FIELDS = {"calibration_gap_dates", "calibration_dates", "embargo_dates", "validation_dates"}
 
 
@@ -103,9 +103,9 @@ def ParseIndustryFittingSettings(
         )
         fitting: ModelFittingParameters = tree
     else:
-        RequireExactKeys(profile, common_keys | {"tcn"}, "training.v5")
-        model = RequireMapping(profile, "tcn")
-        fitting = ParseTcnParameters(model, Integer(profile, "minimum_industry_training_rows", minimum=1))
+        RequireExactKeys(profile, common_keys | {"tra"}, "training.v5")
+        model = RequireMapping(profile, "tra")
+        fitting = ParseTraParameters(model, Integer(profile, "minimum_industry_training_rows", minimum=1))
     key = "d25_fit_dates" if profile_id == "v2" and strategy is Strategy.D25 else "fit_dates"
     fit_dates = Integer(profile, key, minimum=30 if profile_id == "v5" else 1, maximum=MAX_PRODUCTION_FIT_DATES)
     return fit_dates, fitting, window

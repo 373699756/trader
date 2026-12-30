@@ -21,7 +21,7 @@ from trader.infra.signal_cancellation import ManualCancellation
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
-from trader.recommendation.domain.scoring.profile_selection import ParseTrainingProfiles
+from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.training.entrypoints.research_evidence import COMMAND_SCHEMAS, AddResearchEvidenceParsers
 
@@ -34,7 +34,7 @@ def _parse_training_scope(value: str) -> tuple[ScoringProfileId, ...] | Strategy
     if value in (Strategy.TOMORROW.value, Strategy.D25.value):
         return Strategy(value)
     try:
-        return ParseTrainingProfiles(value, explicit=True)
+        return ParseProfileSelection(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
@@ -60,13 +60,13 @@ def BuildParser() -> argparse.ArgumentParser:
     )
     performance.add_argument("--output", type=Path)
     performance.add_argument("--baseline", type=Path)
-    training = subparsers.add_parser("train", help="Train V1, V2 and V3 using published local history.")
+    training = subparsers.add_parser("train", help="Train V1, V2, V3 and V5 using published local history.")
     training.add_argument(
         "profiles",
         nargs="?",
         type=_parse_training_scope,
         metavar="profiles",
-        help="Choose from v1,v2,v3 or use the configured selection. Train v5 separately with train v5.",
+        help="Choose from v1,v2,v3,v5 or use the configured selection.",
     )
     training.add_argument(
         "strategy", nargs="?", type=Strategy, choices=(Strategy.TOMORROW, Strategy.D25), metavar="{tomorrow,d25}",
@@ -346,7 +346,7 @@ def _execute_train(args: argparse.Namespace, reports: TrainingReportOutput) -> i
         output.report_notice("配置检查", "正在读取运行配置及磁盘策略", state="开始")
         try:
             runtime = LoadRuntimeSettings(_absolute_config_path(args.config))
-            profiles = ParseTrainingProfiles(runtime.default_training_profiles) if args.profiles is None else args.profiles
+            profiles = ParseProfileSelection(runtime.default_training_profiles) if args.profiles is None else args.profiles
             runtime = PrepareRuntimeDisk(runtime, choose=True, report_line=output.report_disk)
         except (OSError, RuntimeError, ValueError) as exc:
             diagnostic = CaptureTrainingError(exc)

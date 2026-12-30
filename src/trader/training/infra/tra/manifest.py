@@ -1,4 +1,4 @@
-"""Feature manifest for a complete-session TCN sequence with auxiliary inputs."""
+"""Feature manifest for a complete-session TRA sequence with auxiliary inputs."""
 
 from trader.recommendation.domain.market.feature_contracts import FeatureId, FeatureVectorManifest
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
@@ -8,7 +8,7 @@ SEQUENCE_FEATURE_IDS = tuple(
 )
 
 
-def TcnFeatureManifest(auxiliary: FeatureVectorManifest) -> FeatureVectorManifest:
+def TraFeatureManifest(auxiliary: FeatureVectorManifest) -> FeatureVectorManifest:
     return FeatureVectorManifest(
         (*auxiliary.feature_ids, *SEQUENCE_FEATURE_IDS),
         (*auxiliary.units, *(("ratio", "ratio", "ratio", "ratio", "log_shares", "log_yuan") * SEQUENCE_STEPS)),

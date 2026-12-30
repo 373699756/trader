@@ -10,7 +10,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
 TrainedTargetColumn = Literal["target_d25_class"]
-TrainedAlgorithm = Literal["lightgbm", "lambdarank", "tcn"]
+TrainedAlgorithm = Literal["lightgbm", "lambdarank", "tra"]
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,7 @@ class TrainedProfileContract:
             or len(set(self.momentum_horizons)) != len(self.momentum_horizons)
             or not set(self.market_state_momentum_horizons).issubset(self.momentum_horizons)
             or tuple(head.strategy for head in self.heads) != (Strategy.D25,)
-            or (self.profile_id, self.algorithm) not in {("v2", "lightgbm"), ("v3", "lambdarank"), ("v5", "tcn")}
+            or (self.profile_id, self.algorithm) not in {("v2", "lightgbm"), ("v3", "lambdarank"), ("v5", "tra")}
         ):
             raise ValueError("trained profile contract is invalid")
 

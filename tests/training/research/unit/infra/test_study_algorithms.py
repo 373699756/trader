@@ -321,9 +321,9 @@ def test_ranking_labels_and_pairs_respect_day_boundaries() -> None:
 def test_rank_glu_cpu_only_forward_without_fitting() -> None:
     torch = pytest.importorskip("torch")
     from trader.training.infra.research import study_networks
-    from trader.training.infra.tcn.network import PreserveTcnRuntime
+    from trader.training.infra.tra.network import PreserveTraRuntime
 
-    with PreserveTcnRuntime(), torch.random.fork_rng(devices=[]), torch.inference_mode():
+    with PreserveTraRuntime(), torch.random.fork_rng(devices=[]), torch.inference_mode():
         torch.set_num_threads(1)
         ranker = study_networks.RankGLU(6)
         assert ranker(torch.ones(4, 6)).shape == (4,)

@@ -122,18 +122,23 @@
     },
     {
       "profile": "v5",
-      "fit_dates": 30,
+      "fit_dates": 250,
       "minimum_industry_training_rows": 1250,
-      "tcn": {
+      "tra": {
         "learning_rate": 0.001,
         "weight_decay": 0.0001,
         "dropout": 0.1,
         "batch_size": 256,
-        "epochs": 12,
+        "epochs": 10,
         "seed": 0,
-        "hidden_channels": 8,
+        "hidden_channels": 16,
         "compute_dtype": "float32",
-        "compute_threads": 2
+        "compute_threads": 2,
+        "experts": 3,
+        "temperature": 1.0,
+        "transport_weight": 1.0,
+        "transport_epsilon": 0.1,
+        "transport_iterations": 10
       }
     }
   ]

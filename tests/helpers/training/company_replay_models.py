@@ -11,7 +11,7 @@ import lightgbm as lgb
 import numpy as np
 
 from tests.helpers.training.company_replay import REPLAY_CALENDAR
-from tests.helpers.training.configuration import TcnFittingParametersFixture, V1TrainingSettingsFixture
+from tests.helpers.training.configuration import TraFittingParametersFixture, V1TrainingSettingsFixture
 from tests.helpers.training.history_training_due import DiagnosticRunFixture
 from tests.helpers.training.profiles.v3.profile import TreeModelFixture
 from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
@@ -21,15 +21,15 @@ from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.domain.d25_assessment import D25Checkpoint
-from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
+from trader.training.domain.tra_checkpoints import TraCheckpointEpochs
 from trader.training.domain.tomorrow_probability import TomorrowEpochAssessment
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import D25ProbabilityModel, PublishD25Probability
 from trader.training.infra.d25.v1.model import D25LogisticModel
-from trader.training.infra.d25.v5.probability import D25TcnModel
-from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
-from trader.training.infra.tcn.tensors import TcnTensor, TensorShapes
+from trader.training.infra.d25.v5.probability import D25TraModel
+from trader.training.infra.tra.manifest import SEQUENCE_FEATURE_IDS
+from trader.training.infra.tra.tensors import TraTensor, TensorShapes
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowWindows
 from trader.training.infra.tomorrow.probability_model import (
     PublishTomorrowProbabilityModel,
@@ -38,13 +38,13 @@ from trader.training.infra.tomorrow.probability_model import (
 )
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.tomorrow.v1.model import LogisticTomorrowModel
-from trader.training.infra.tomorrow.v5.model import TomorrowTcnModel
+from trader.training.infra.tomorrow.v5.model import TomorrowTraModel
 
 
-def _tensors(width: int) -> tuple[TcnTensor, ...]:
-    architecture = TcnFittingParametersFixture().architecture
+def _tensors(width: int) -> tuple[TraTensor, ...]:
+    architecture = TraFittingParametersFixture().architecture
     return tuple(
-        TcnTensor(name, shape, (0.0,) * math.prod(shape))
+        TraTensor(name, shape, (0.0,) * math.prod(shape))
         for name, shape in TensorShapes(width - len(SEQUENCE_FEATURE_IDS), architecture)
     )
 
@@ -64,7 +64,7 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
     diagnostic = tuple(
         calendar[start:stop] for start, stop in windows.partitions(fit_end - windows.embargo, windows.calibration)
     )
-    logistic, tree, tcn = None, None, None
+    logistic, tree, tra = None, None, None
     if profile == "v1":
         logistic = LogisticTomorrowModel((0.,) * 3, ((0.,) * 3,) * 6, (0.0,) * 6, (1.0,) * 6)
     elif profile == "v2":
@@ -74,12 +74,12 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
             num_boost_round=1,
         ).model_to_string()
     else:
-        params = TcnFittingParametersFixture()
+        params = TraFittingParametersFixture()
         width = len(TomorrowFeatureNames(profile))
-        tcn = TomorrowTcnModel((0.0,) * width, (1.0,) * width, params.dropout, _tensors(width), params.architecture)
+        tra = TomorrowTraModel((0.0,) * width, (1.0,) * width, params.dropout, _tensors(width), params.architecture)
     return replace(
         template, profile=profile, training_contract_hash=settings.identity, fit_settings_hash=settings.fitting_identity,
-        logistic=logistic, lightgbm=tree, tcn=tcn, windows=windows, training_calendar=calendar,
+        logistic=logistic, lightgbm=tree, tra=tra, windows=windows, training_calendar=calendar,
         fitting_dates=fit, early_stopping_dates=early, calibration_dates=calibration, source_cutoff=calendar[-1],
         trained_at=REPLAY_CALENDAR.previous_at, diagnostic=replace(
             template.diagnostic, fitting_dates=diagnostic[0], early_stopping_dates=diagnostic[1],
@@ -88,7 +88,7 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
             unsettled=None if profile == "v1" else 0,
             checkpoints=tuple(
                 TomorrowEpochAssessment(epoch, 0.24, 0.23, 0.2, 1.1, 0, 1, 0, 0.)
-                for epoch in TcnCheckpointEpochs(TcnFittingParametersFixture().epochs)
+                for epoch in TraCheckpointEpochs(TraFittingParametersFixture().epochs)
             ) if profile == "v5" else (),
         ),
     )
@@ -116,16 +116,16 @@ def _d25_model(profile: ScoringProfileId) -> D25ProbabilityModel:
     features = lane.head_for_strategy(Strategy.D25).feature_manifest.names
     industry = binding.industry_snapshot.members[0].reference.industry_id
     width = len(features)
-    params = TcnFittingParametersFixture()
-    tcn = D25TcnModel((0.0,) * width, (1.0,) * width, params.dropout, _tensors(width), params.architecture)
+    params = TraFittingParametersFixture()
+    tra = D25TraModel((0.0,) * width, (1.0,) * width, params.dropout, _tensors(width), params.architecture)
     return replace(
         template, profile=profile, binding=binding, features=features,
         fitting_dates=diagnostic.fitting_dates, calibration_dates=diagnostic.calibration_dates,
-        industry_models=((industry, tcn),),
+        industry_models=((industry, tra),),
         assessment=replace(
             template.assessment,
             checkpoints=tuple(
-                D25Checkpoint(epoch, 0.15, 0.18, 0.2, 0.9, 20, 40) for epoch in TcnCheckpointEpochs(params.epochs)
+                D25Checkpoint(epoch, 0.15, 0.18, 0.2, 0.9, 20, 40) for epoch in TraCheckpointEpochs(params.epochs)
             ),
         ),
     )

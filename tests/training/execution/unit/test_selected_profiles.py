@@ -194,13 +194,13 @@ def test_four_real_workers_one_scan_then_standard_model_or_sample_reuse(
 ):
     import torch
 
-    from trader.training.infra.tcn import network
+    from trader.training.infra.tra import network
 
     original_threads = torch.get_num_threads()
     original_deterministic = torch.are_deterministic_algorithms_enabled()
     scans: list[frozenset[date]] = []
-    tcn_threads: list[int] = []
-    request = BuildFourProfileRequest(tmp_path, four_profile_seed.execution_case, monkeypatch, scans, tcn_threads)
+    tra_threads: list[int] = []
+    request = BuildFourProfileRequest(tmp_path, four_profile_seed.execution_case, monkeypatch, scans, tra_threads)
     shutil.copytree(four_profile_seed.models, request.paths.models)
     assert ReadModelFiles(request.paths.models) == four_profile_seed.files
     before = {
@@ -240,14 +240,14 @@ def test_four_real_workers_one_scan_then_standard_model_or_sample_reuse(
     )
     assert reused.timing is not None and reused.timing.source_read_seconds == 0
     assert all(item.cpu.acquired_count == item.memory.acquired_count == 0 for item in reused.timing.profiles)
-    assert not tcn_threads
+    assert not tra_threads
     assert torch.get_num_threads() == original_threads
     assert torch.are_deterministic_algorithms_enabled() == original_deterministic
 
     def missing_dependency():
         raise ImportError("fixture missing optional torch")
 
-    monkeypatch.setattr(network, "PreserveTcnRuntime", missing_dependency)
+    monkeypatch.setattr(network, "PreserveTraRuntime", missing_dependency)
     with ThreadPoolExecutor(max_workers=4) as executor:
         partial_failure = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
     assert all(item.result.reused for item in partial_failure.outcomes[:3])

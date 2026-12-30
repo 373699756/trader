@@ -18,7 +18,7 @@ from trader.training.infra.research.study_algorithms import (
     StudyAlgorithmUnavailableError,
     StudyMatrix,
 )
-from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime
+from trader.training.infra.tra.network import ConfigureTraRuntime, PreserveTraRuntime
 
 
 class RankGLU(nn.Module):
@@ -34,8 +34,8 @@ class RankGLU(nn.Module):
 
 
 def RankGLUScores(fitting: StudyMatrix, prediction: Features, check: Check) -> Scores:
-    with PreserveTcnRuntime(), torch.random.fork_rng(devices=[]), torch.device("cpu"):
-        ConfigureTcnRuntime(training=True, compute_threads=1)
+    with PreserveTraRuntime(), torch.random.fork_rng(devices=[]), torch.device("cpu"):
+        ConfigureTraRuntime(training=True, compute_threads=1)
         torch.random.default_generator.manual_seed(0)
         return _rank_glu(fitting, prediction, check)
 

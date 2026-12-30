@@ -78,6 +78,7 @@ def test_default_runtime_config_uses_the_canonical_namespace() -> None:
     config = json.loads((ROOT / "config/runtime.json").read_text(encoding="utf-8"))
 
     assert config["runtime_dir"] == ".runtime/trader"
+    assert config["default_training_profiles"] == config["default_server_profiles"] == "v1,v2,v3,v5"
 
 
 @pytest.mark.parametrize(
@@ -91,7 +92,7 @@ def test_validate_config_reports_each_configuration_boundary(tmp_path, capsys, m
     payload = json.loads(capsys.readouterr().out)
     if missing is None:
         assert result == 0 and payload["status"] == "ok"
-        assert payload["training_fit_dates"] == {"v1": 250, "v2": 250, "v3": 250, "v5": 30}
+        assert payload["training_fit_dates"] == {"v1": 250, "v2": 250, "v3": 250, "v5": 250}
         assert payload["d25_v2_fit_dates"] == 500
     else:
         assert result == 2 and payload["failure"] == "configuration_invalid"
@@ -153,7 +154,7 @@ def test_server_module_loads_only_authorized_background_research_consumers() -> 
     assert _research_modules_loaded_by("trader.entrypoints.server") <= allowed
 
 
-def test_server_defaults_to_three_profiles_and_accepts_explicit_v5() -> None:
+def test_server_defers_to_runtime_and_accepts_explicit_v5() -> None:
     parser = build_server_parser()
 
     assert parser.parse_args(["--config", "/tmp/runtime.json", "v1"]).profiles == ("v1",)
@@ -210,7 +211,7 @@ def test_run_script_help_lists_retained_download_and_training_commands(tmp_path:
 
     assert completed.returncode == 0
     assert "日常使用（不做离线研究）:" in completed.stdout
-    assert "./run.sh                         默认启动 V1、V2、V3\n" in completed.stdout
+    assert "./run.sh                         默认启动 V1、V2、V3、V5\n" in completed.stdout
     assert "./run.sh v2                      只启动 V2" in completed.stdout
     assert "./run.sh v1,v2,v3,v5             同时启动四档，可在网页上切换" in completed.stdout
     commands = completed.stdout.split("下载与训练:\n", 1)[1].split("\n\n", 1)[0]
@@ -231,7 +232,7 @@ def test_run_script_help_lists_retained_download_and_training_commands(tmp_path:
         assert removed not in completed.stdout
     assert "--allow-partial-history" not in completed.stdout
     assert "research-r7-dossier" not in completed.stdout
-    assert "档位以逗号分隔。V5 需显式启动，训练请单独执行 train v5。" in completed.stdout
+    assert "档位以逗号分隔。省略档位时使用配置中的默认列表。" in completed.stdout
     assert "未完成可重跑原命令续传，仍需处理具体失败原因。" in completed.stdout
     assert "./run.sh serve" not in completed.stdout
     assert not missing_venv.exists()
@@ -465,6 +466,7 @@ def test_run_script_accepts_an_explicit_profile_without_a_serve_alias(
 
 @pytest.mark.parametrize("arguments", (
     ("train",), ("train", "v1"), ("train", "v1,v2"), ("train", "v2"), ("train", "v2,v3"),
+    ("train", "v1,v2,v3,v5"), ("train", "v5,v2", "tomorrow"), ("train", "v1,v5,v3", "d25"),
     ("train", "v1,v2,v3"), ("train", "v5"), ("train", "v5", "d25"), ("train", "tomorrow"), ("train", "d25"),
     ("train", "v3", "tomorrow"), ("train", "v2", "d25"), ("train", "v1,v2", "d25"),
 ))
@@ -495,29 +497,6 @@ def test_run_script_forwards_training_profiles_and_strategies(tmp_path: Path, ar
     assert completed.stdout == f"cli:--config {config} {' '.join(arguments)}\n"
 
 
-@pytest.mark.parametrize("arguments", (
-    ("v1,v5",), ("v5,v2", "tomorrow"), ("v1,v5,v3", "d25"),
-))
-def test_training_rejects_mixed_v5_before_environment_setup_or_configuration(
-    tmp_path: Path, arguments: tuple[str, ...],
-) -> None:
-    missing_venv = tmp_path / "missing-venv"
-    completed = subprocess.run(
-        ("bash", str(ROOT / "run.sh"), "train", *arguments),
-        cwd=ROOT,
-        env={**os.environ, "VENV_DIR": str(missing_venv)},
-        text=True, capture_output=True, check=False, timeout=10,
-    )
-    assert completed.returncode == 2
-    assert completed.stdout == ""
-    assert completed.stderr == "V5 仅允许单独显式执行 train v5。\n"
-    assert not missing_venv.exists()
-
-    with pytest.raises(SystemExit) as rejected:
-        Main(["--config", str(tmp_path / "missing.json"), "train", *arguments])
-    assert rejected.value.code == 2
-
-
 def test_train_cli_accepts_profile_without_strategy_switch() -> None:
     parser = BuildParser()
     assert parser.parse_args(["train", "v3"]).profiles == ("v3",)
@@ -527,12 +506,13 @@ def test_train_cli_accepts_profile_without_strategy_switch() -> None:
 
 
 @pytest.mark.parametrize(("arguments", "profiles", "strategy"), (
-    (("train",), ("v1", "v2", "v3"), None),
+    (("train",), ("v1", "v2", "v3", "v5"), None),
     (("train", "v3"), ("v3",), None),
+    (("train", "v1,v2,v3,v5"), ("v1", "v2", "v3", "v5"), None),
     (("train", "v5"), ("v5",), None),
     (("train", "v5", "d25"), ("v5",), Strategy.D25),
-    (("train", "tomorrow"), ("v1", "v2", "v3"), Strategy.TOMORROW),
-    (("train", "d25"), ("v1", "v2", "v3"), Strategy.D25),
+    (("train", "tomorrow"), ("v1", "v2", "v3", "v5"), Strategy.TOMORROW),
+    (("train", "d25"), ("v1", "v2", "v3", "v5"), Strategy.D25),
     (("train", "v3", "tomorrow"), ("v3",), Strategy.TOMORROW),
     (("train", "v1,v2", "d25"), ("v1", "v2"), Strategy.D25),
 ))
@@ -719,13 +699,12 @@ def test_powershell_help_uses_the_same_command_groups() -> None:
     assert powershell_help.replace(".\\run.ps1", "./run.sh") == shell_help
     assert "日常使用（不做离线研究）:" in powershell
     assert "下载与训练:" in powershell
-    assert ".\\run.ps1                         默认启动 V1、V2、V3\n" in powershell
+    assert ".\\run.ps1                         默认启动 V1、V2、V3、V5\n" in powershell
     assert ".\\run.ps1 v1,v2,v3,v5             同时启动四档，可在网页上切换" in powershell
     assert "research-history" not in powershell
     assert "research-screen" not in powershell
     assert "--allow-partial-history" not in powershell
-    assert "档位以逗号分隔。V5 需显式启动，训练请单独执行 train v5。" in powershell
-    assert powershell.index('$Mode -eq "train" -and $Profiles -ccontains "v5"') < powershell.index("$VenvDir =")
+    assert "档位以逗号分隔。省略档位时使用配置中的默认列表。" in powershell
     assert "& $SelectedEntryPoint --help" in powershell
     assert "$ForwardArgs = @($Selection)" in powershell
     assert "^v(1|2|3|5)(,v(1|2|3|5))*$" in powershell

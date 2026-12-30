@@ -7,10 +7,10 @@ from trader.recommendation.domain.market.feature_contracts import (
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract, TrainedProfileContract
-from trader.training.infra.tcn.manifest import TcnFeatureManifest
+from trader.training.infra.tra.manifest import TraFeatureManifest
 
 _MOMENTUM_HORIZONS = (20, 40, 60)
-_D25_SEQUENCE_MANIFEST = TcnFeatureManifest(D25_MODEL_FEATURE_MANIFEST)
+_D25_SEQUENCE_MANIFEST = TraFeatureManifest(D25_MODEL_FEATURE_MANIFEST)
 
 V5_D25_HEAD = TrainedHeadContract(
     Strategy.D25,
@@ -24,5 +24,5 @@ V5_D25_HEAD = TrainedHeadContract(
 )
 V5_D25_PROFILE = TrainedProfileContract(
     "v5", "v5", max(_MOMENTUM_HORIZONS) + 1, TOMORROW_RAW_ALPHA_FEATURE_MANIFEST,
-    _MOMENTUM_HORIZONS, (), (V5_D25_HEAD,), "tcn",
+    _MOMENTUM_HORIZONS, (), (V5_D25_HEAD,), "tra",
 )

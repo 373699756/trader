@@ -17,7 +17,7 @@ from scripts.training.resources.execution_selection import (
     ParseExecutionComponents,
 )
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES, ParseTrainingProfiles
+from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ class TrainingOptions:
     baseline_checkout: Path | None = None
     v5_sample_root: Path | None = None
     v5_candidate_config: Path | None = None
-    training_profiles: tuple[ScoringProfileId, ...] = DEFAULT_PROFILES
+    training_profiles: tuple[ScoringProfileId, ...] = ()
     training_signal_date: date | None = None
     product_checkout: Path | None = None
     published_history_read_only: bool = False
@@ -57,13 +57,13 @@ class TrainingOptions:
 
     def __post_init__(self) -> None:
         if self.action_identity in {"training-alignment", "training-performance"}:
-            ParseTrainingProfiles(",".join(self.training_profiles))
-        if self.action_identity == "v5-training" and not self.v5_kernel_probe:
-            ParseTrainingProfiles("v5")
-        if self.action_identity == "v5-lite" and (
-            self.quality_only or self.largest_only or self.v5_sample_root is not None and not self.prepare_only
-        ):
-            ParseTrainingProfiles("v5")
+            if self.training_profiles:
+                ParseProfileSelection(",".join(self.training_profiles))
+            else:
+                from trader.infra.settings import LoadRuntimeSettings
+
+                configured = LoadRuntimeSettings(self.runtime_config).default_training_profiles
+                object.__setattr__(self, "training_profiles", ParseProfileSelection(configured))
         if not isinstance(self.execution_components, tuple) or any(
             not isinstance(component, str) for component in self.execution_components
         ):

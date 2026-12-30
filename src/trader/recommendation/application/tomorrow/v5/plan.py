@@ -35,7 +35,7 @@ def _features(feature: FeatureSnapshot) -> tuple[float, ...] | None:
     values = BuildTomorrowSequenceFeatures(base, sequence, signal_date=signal_date)
     if values is None:
         return None
-    # Training rounds the entire raw row to float32 before standardization, independently of TCN compute precision.
+    # Training rounds the entire raw row to float32 before standardization, independently of TRA compute precision.
     try:
         return _FLOAT32_ROW.unpack(_FLOAT32_ROW.pack(*values))
     except OverflowError:

@@ -172,18 +172,18 @@ def test_entry_selects_checkout_before_loading_its_sqlite_policy(
     assert module.Main() == 0
 
 
-def test_direct_worker_rejects_mixed_v5_before_config_or_training(tmp_path, monkeypatch, capsys):
+def test_direct_worker_rejects_duplicate_profile_before_config_or_training(tmp_path, monkeypatch, capsys):
     from scripts.training.jobs import training_alignment as module
 
     monkeypatch.setattr(sys, "argv", [
         "probe", "--history-root", str(tmp_path / "history"), "--work-root", str(tmp_path / "output"),
-        "--profiles", "v1,v5",
+        "--profiles", "v5,v5",
     ])
     monkeypatch.setattr(module, "_select_product", lambda _checkout: Path(__file__).resolve().parents[4])
     monkeypatch.setattr("trader.infra.settings.LoadRuntimeSettings", lambda _: pytest.fail("config read"))
     monkeypatch.setattr(module, "_probe", lambda *_args, **_kwargs: pytest.fail("fitting started"))
     assert module.Main() == 1
-    assert "V5 仅允许单独显式执行 train v5" in capsys.readouterr().out
+    assert "ValueError" in capsys.readouterr().out
     assert not (tmp_path / "output").exists()
 
 

@@ -13,7 +13,7 @@ from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POL
 from trader.training.infra.fitting_settings import FittingParameterDocument
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract, TrainedProfileContract
-from trader.training.infra.tcn.settings import TcnFittingParameters
+from trader.training.infra.tra.settings import TraFittingParameters
 from trader.training.infra.training_settings import ProfileTrainingSettings
 
 
@@ -37,7 +37,7 @@ def BuildTrainingContractHash(
             "algorithm": profile.algorithm,
             "strategy_head": contract.strategy.value,
             "compute_threads": fitting.compute_threads
-            if isinstance(fitting, TcnFittingParameters)
+            if isinstance(fitting, TraFittingParameters)
             else compute_threads,
             "training_input_scope": "complete_manifest",
             "feature_manifest_hash": contract.feature_manifest.content_hash,

@@ -1,15 +1,25 @@
-"""Frozen Conv1d reference for float64 outputs, dropout and gradients."""
+"""TRA-LR hard routing, tensor contracts and isolated fitting probes."""
 
 from importlib.util import find_spec
 
+import numpy as np
 import pytest
 
-from trader.training.infra.tcn.settings import TcnArchitecture
+from trader.recommendation.domain.market.v5.features import SEQUENCE_CONTRACT
+from trader.training.infra.tra.settings import (
+    TRA_NETWORK_CONTRACT,
+    TraArchitecture,
+    TraComputeDtype,
+    TraFittingParameters,
+)
+from trader.training.infra.tra.tensors import DecodeTraNetwork, DecodeTraTensors, TensorShapes
 
 pytestmark = pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
 
 
-def test_tomorrow_fit_probe_isolates_overlapping_windows_and_restores_torch(monkeypatch, capsys):
+def test_tomorrow_fit_probe_isolates_overlapping_windows_and_restores_torch(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
     import json
     import os
     import sys
@@ -21,6 +31,7 @@ def test_tomorrow_fit_probe_isolates_overlapping_windows_and_restores_torch(monk
 
     checkout = v5_training.TOOL_ROOT
     settings = LoadTomorrowFitSettings(checkout, "v5")
+    assert isinstance(settings.parameters, TraFittingParameters)
     available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
     if available < settings.parameters.compute_threads:
         pytest.skip("insufficient CPUs for configured Tomorrow V5 training")
@@ -30,14 +41,16 @@ def test_tomorrow_fit_probe_isolates_overlapping_windows_and_restores_torch(monk
     assert torch.get_num_threads() == threads and torch.equal(torch.get_rng_state(), rng)
     summary = json.loads(capsys.readouterr().out)["summary"]
     assert summary["history_reads"] == 0 and not summary["production_authority"]
-    assert summary["epochs"] == 12 and summary["observed_rows_per_fit"] == 11 * settings.fit_dates
+    assert summary["epochs"] == settings.parameters.epochs and summary["observed_rows_per_fit"] == 11 * settings.fit_dates
     assert summary["fitting_hash"] == settings.fitting_identity
     for field in ("model_sha256", "scores_sha256"):
         assert len(summary["model_fit"][field]) == len(summary["final_model_refit"][field]) == 64
         assert summary["model_fit"][field] != summary["final_model_refit"][field]
 
 
-def test_tomorrow_fit_probe_rejects_wrong_checkout_without_loading_its_configuration(monkeypatch, capsys):
+def test_tomorrow_fit_probe_rejects_wrong_checkout_without_loading_its_configuration(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
     import json
     import sys
 
@@ -48,68 +61,77 @@ def test_tomorrow_fit_probe_rejects_wrong_checkout_without_loading_its_configura
     assert json.loads(capsys.readouterr().out) == {"status": "failed", "summary": {"failure": "ValueError"}}
 
 
-@pytest.mark.parametrize("batch,auxiliary", ((1, 5), (17, 5), (1, 6), (17, 6), (256, 6)))
-@pytest.mark.parametrize("training", (False, True), ids=("inference", "dropout"))
-def test_float64_network_matches_reference_outputs_input_and_parameter_gradients(batch, auxiliary, training):
+@pytest.mark.parametrize("auxiliary", (5, 6), ids=("d25", "tomorrow"))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_tra_selects_one_expert_per_stock_without_sampling_or_other_batch_members(
+    auxiliary: int, dtype: TraComputeDtype,
+) -> None:
     import torch
 
-    from scripts.training.models.v5_kernels import ReferenceTcnNetwork
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
+    from trader.training.infra.tra.network import ConfigureTraRuntime, PreserveTraRuntime, TraNetwork
 
-    ConfigureTcnRuntime(training=True)
-    torch.manual_seed(7)
-    candidate = TcnNetwork(auxiliary, 0.1, TcnArchitecture(16, "float64"))
-    reference = ReferenceTcnNetwork(auxiliary, 0.1, TcnArchitecture(16, "float64"))
-    reference.load_state_dict(candidate.state_dict())
-    candidate.train(training)
-    reference.train(training)
-    values = torch.randn(batch, auxiliary + 360, dtype=torch.float64, requires_grad=True)
-    copied = values.detach().clone().requires_grad_()
-    torch.manual_seed(11)
-    expected = reference(values)
-    expected.square().mean().backward()
-    torch.manual_seed(11)
-    actual = candidate(copied)
-    actual.square().mean().backward()
-    torch.testing.assert_close(actual, expected, rtol=1e-10, atol=1e-12)
-    torch.testing.assert_close(copied.grad, values.grad, rtol=1e-10, atol=1e-12)
-    for (name, parameter), (old_name, old_parameter) in zip(
-        candidate.named_parameters(), reference.named_parameters(), strict=True
-    ):
-        assert name == old_name and parameter.dtype == torch.float64
-        torch.testing.assert_close(parameter.grad, old_parameter.grad, rtol=1e-10, atol=1e-12)
+    with PreserveTraRuntime(), torch.random.fork_rng(devices=[]), torch.no_grad():
+        ConfigureTraRuntime(training=False)
+        network = TraNetwork(auxiliary, 0.5, TraArchitecture(8, dtype, 3))
+        network.router.weight.zero_()
+        network.router.weight[:, 8:11].copy_(torch.eye(3))
+        network.experts.weight.zero_()
+        network.experts.bias.copy_(torch.arange(9))
+        features = np.zeros((4, auxiliary + 360))
+        features[:3, :3] = np.eye(3)
+        rng = torch.get_rng_state()
+        expected = np.arange(9).reshape(3, 3)[[0, 1, 2, 0]]
+        np.testing.assert_array_equal(network.predict(features), expected)
+        np.testing.assert_array_equal(network.predict(features[::-1]), expected[::-1])
+        np.testing.assert_array_equal(network.predict(features[2:3]), expected[2:3])
+        assert torch.equal(torch.get_rng_state(), rng)
+        network.router.weight[0, 8] = torch.finfo(network.compute_dtype).max
+        features[0, 0] = 2.0
+        with pytest.raises(ValueError, match="prediction_nonfinite"):
+            network.predict(features)
 
 
 @pytest.mark.parametrize("auxiliary", (5, 6), ids=("d25", "tomorrow"))
-def test_float64_network_preserves_seeded_adam_updates_and_roundtrip(auxiliary):
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_tra_strict_codec_roundtrip_and_expert_dimension(auxiliary: int, dtype: TraComputeDtype) -> None:
     import torch
 
-    from scripts.training.models.v5_kernels import ReferenceTcnNetwork
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
+    from trader.training.infra.tra.network import ConfigureTraRuntime, PreserveTraRuntime, TraNetwork
 
-    ConfigureTcnRuntime(training=True)
-    torch.manual_seed(7)
-    candidate = TcnNetwork(auxiliary, 0.1, TcnArchitecture(16, "float64"))
-    reference = ReferenceTcnNetwork(auxiliary, 0.1, TcnArchitecture(16, "float64"))
-    reference.load_state_dict(candidate.state_dict())
-    left = torch.optim.AdamW(reference.parameters(), lr=0.001, weight_decay=0.0001)
-    right = torch.optim.AdamW(candidate.parameters(), lr=0.001, weight_decay=0.0001)
-    values = torch.randn(17, auxiliary + 360, dtype=torch.float64)
-    labels = torch.randn(17, 3, dtype=torch.float64)
-    for step in range(3):
-        for network, optimizer in ((reference, left), (candidate, right)):
-            torch.manual_seed(100 + step)
-            optimizer.zero_grad(set_to_none=True)
-            torch.square(network(values) - labels).mean().backward()
-            optimizer.step()
-        for actual, expected in zip(candidate.parameters(), reference.parameters(), strict=True):
-            torch.testing.assert_close(actual, expected, rtol=1e-9, atol=1e-11)
-    candidate.eval()
-    reference.eval()
-    restored = TcnNetwork(auxiliary, 0.1, TcnArchitecture(16, "float64"))
-    restored.load_tensors(candidate.tensors())
-    restored.eval()
-    with torch.inference_mode():
-        actual = candidate(values)
-        torch.testing.assert_close(actual, reference(values), rtol=1e-9, atol=1e-11)
-        torch.testing.assert_close(restored(values), actual, rtol=0, atol=0)
+    with PreserveTraRuntime(), torch.random.fork_rng(devices=[]):
+        ConfigureTraRuntime(training=False)
+        torch.manual_seed(7)
+        architecture = TraArchitecture(8, dtype, 3)
+        source = TraNetwork(auxiliary, 0.1, architecture)
+        tensors = source.tensors()
+        assert tuple((t.name, t.shape) for t in tensors) == TensorShapes(auxiliary, architecture)
+        weights = [{"name": t.name, "shape": list(t.shape), "values": list(t.values)} for t in tensors]
+        document = {
+            "contract": SEQUENCE_CONTRACT,
+            "architecture": TRA_NETWORK_CONTRACT,
+            "hidden_channels": 8,
+            "compute_dtype": dtype,
+            "experts": 3,
+            "dropout": 0.1,
+            "weights": weights,
+        }
+        dropout, decoded, layout = DecodeTraNetwork(document, auxiliary)
+        assert decoded == tensors and layout == architecture
+        reloaded = TraNetwork(auxiliary, dropout, layout)
+        reloaded.load_tensors(decoded)
+        features = np.random.default_rng(11).normal(size=(17, auxiliary + 360))
+        np.testing.assert_array_equal(source.predict(features), reloaded.predict(features))
+        for invalid in (True, 2, 4):
+            with pytest.raises(ValueError):
+                DecodeTraNetwork({**document, "experts": invalid}, auxiliary)
+        del document["experts"]
+        with pytest.raises(ValueError):
+            DecodeTraNetwork(document, auxiliary)
+        with pytest.raises(ValueError):
+            DecodeTraTensors([weights[0], *weights[:-1]], auxiliary, architecture)
+        with pytest.raises(ValueError):
+            DecodeTraTensors([{**weights[0], "shape": [3, 3]}, *weights[1:]], auxiliary, architecture)
+        for invalid_value in (float("nan"), float("inf"), 10**500, True):
+            bad = {**weights[0], "values": [invalid_value, *tensors[0].values[1:]]}
+            with pytest.raises(ValueError):
+                DecodeTraTensors([bad, *weights[1:]], auxiliary, architecture)

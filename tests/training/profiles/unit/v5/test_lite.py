@@ -7,20 +7,20 @@ import numpy as np
 import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from tests.helpers.training.configuration import TcnFittingParametersFixture
+from tests.helpers.training.configuration import TraFittingParametersFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from trader.training.infra.tcn.configuration import (
-    DecodeTcnConfiguration,
-    ParseTcnParameters,
-    TcnConfigurationDocument,
+from trader.training.infra.tra.configuration import (
+    DecodeTraConfiguration,
+    ParseTraParameters,
+    TraConfigurationDocument,
 )
-from trader.training.infra.tcn.settings import TcnArchitecture
-from trader.training.infra.tcn.tensors import DecodeTcnNetwork
+from trader.training.infra.tra.settings import TraArchitecture
+from trader.training.infra.tra.tensors import DecodeTraNetwork
 
 
-def TcnFittingParameters(minimum_industry_training_rows=5000, **changes):
-    return TcnFittingParametersFixture(
+def TraFittingParameters(minimum_industry_training_rows=5000, **changes):
+    return TraFittingParametersFixture(
         minimum_industry_training_rows=minimum_industry_training_rows,
         **changes,
     )
@@ -71,30 +71,37 @@ def test_recent_split_preserves_evaluation_dates_and_supplier_neutral_default_id
         ("compute_threads", True),
         ("epochs", 0),
         ("learning_rate", float("inf")),
+        ("experts", 1),
+        ("experts", True),
+        ("temperature", 0),
+        ("transport_weight", 0),
+        ("transport_epsilon", float("nan")),
+        ("transport_iterations", 0),
+        ("transport_iterations", True),
     ],
 )
 def test_invalid_configuration_is_rejected(field, value):
-    fields = asdict(TcnFittingParameters(20000))
+    fields = asdict(TraFittingParameters(20000))
     fields.pop("minimum_industry_training_rows")
     fields[field] = value
     with pytest.raises(ValueError):
-        ParseTcnParameters(fields, 20000)
+        ParseTraParameters(fields, 20000)
 
 
 def test_configuration_snapshot_roundtrip_hash_and_missing_fields():
-    parameters = TcnFittingParameters(20000)
-    document = TcnConfigurationDocument(250, parameters)
-    assert DecodeTcnConfiguration(document) == (250, parameters)
+    parameters = TraFittingParameters(20000)
+    document = TraConfigurationDocument(250, parameters)
+    assert DecodeTraConfiguration(document) == (250, parameters)
     document["fit_dates"] = 750
     with pytest.raises(ValueError, match="hash"):
-        DecodeTcnConfiguration(document)
+        DecodeTraConfiguration(document)
     fields = asdict(parameters)
     fields.pop("minimum_industry_training_rows")
-    fields.pop("compute_dtype")
-    with pytest.raises(ValueError):
-        ParseTcnParameters(fields, 20000)
+    for field in ("compute_dtype", "experts", "temperature", "transport_weight", "transport_epsilon", "transport_iterations"):
+        with pytest.raises(ValueError):
+            ParseTraParameters({name: value for name, value in fields.items() if name != field}, 20000)
     with pytest.raises(ValueError, match="retraining required"):
-        DecodeTcnNetwork({"contract": "old", "dropout": 0.1, "weights": []}, 6)
+        DecodeTraNetwork({"contract": "old", "dropout": 0.1, "weights": []}, 6)
 
 
 @pytest.mark.parametrize("channels", (4, 8, 16))
@@ -104,15 +111,15 @@ def test_configuration_snapshot_roundtrip_hash_and_missing_fields():
 def test_parameterized_network_roundtrip_uses_model_precision(channels, dtype, auxiliary):
     import torch
 
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
+    from trader.training.infra.tra.network import ConfigureTraRuntime, TraNetwork
 
-    ConfigureTcnRuntime(training=True)
-    architecture = TcnArchitecture(channels, dtype)
+    ConfigureTraRuntime(training=True)
+    architecture = TraArchitecture(channels, dtype, 3)
     torch.manual_seed(31)
-    model = TcnNetwork(auxiliary, 0.1, architecture)
+    model = TraNetwork(auxiliary, 0.1, architecture)
     features = np.random.default_rng(31).normal(size=(3, auxiliary + 360))
     predicted = model.predict(features)
-    other = TcnNetwork(auxiliary, 0.1, architecture)
+    other = TraNetwork(auxiliary, 0.1, architecture)
     other.load_tensors(model.tensors())
     np.testing.assert_array_equal(other.predict(features), predicted)
     assert predicted.dtype == np.float64
@@ -121,11 +128,11 @@ def test_parameterized_network_roundtrip_uses_model_precision(channels, dtype, a
 
 @pytest.mark.skipif(find_spec("torch") is None, reason="V5 optional CPU dependency")
 def test_runtime_rejects_threads_exceeding_cpu_affinity(monkeypatch):
-    from trader.training.infra.tcn import network
+    from trader.training.infra.tra import network
 
     monkeypatch.setattr(network.os, "sched_getaffinity", lambda _pid: {0}, raising=False)
     with pytest.raises(ValueError, match="CPU capacity"):
-        network.ConfigureTcnRuntime(training=True, compute_threads=2)
+        network.ConfigureTraRuntime(training=True, compute_threads=2)
 
 
 @pytest.mark.skipif(find_spec("torch") is None, reason="V5 optional CPU dependency")
@@ -175,6 +182,11 @@ def test_fitting_parameters_invalidate_models_but_only_fit_window_invalidates_sa
     )) == original
     for field, value in (
         ("hidden_channels", 4),
+        ("experts", 2),
+        ("temperature", 0.5),
+        ("transport_weight", 0.5),
+        ("transport_epsilon", 0.2),
+        ("transport_iterations", 5),
         ("compute_dtype", "float64" if settings.fitting.compute_dtype == "float32" else "float32"),
         ("compute_threads", 2 if settings.fitting.compute_threads == 1 else 1),
         ("epochs", 29),

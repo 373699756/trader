@@ -41,7 +41,7 @@ def LoadModelEvidence(
                 *tomorrow_model.calibration_evidence.weights,
                 ProjectLightGBMModel(tomorrow_model.lightgbm) if tomorrow_model.lightgbm is not None else
                 asdict(tomorrow_model.logistic) if tomorrow_model.logistic is not None else
-                asdict(tomorrow_model.tcn) if tomorrow_model.tcn is not None else None,
+                asdict(tomorrow_model.tra) if tomorrow_model.tra is not None else None,
             )
         target = targets.for_profile(profile, Strategy.D25)
         loaded = LoadD25ScoringProfile(model_root, profile, target)

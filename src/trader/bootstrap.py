@@ -377,7 +377,7 @@ def ExecuteSelectedTraining(
     from trader.training.entrypoints.commands import ConfigureTrainingResources
     from trader.training.infra.cpu_admission import AvailableTrainingCpus, TrainingCpuBudget
 
-    scoring_profiles = profile_selection.ParseTrainingProfiles(",".join(scoring_profiles), explicit=True)
+    scoring_profiles = profile_selection.ParseProfileSelection(",".join(scoring_profiles))
     prediction_targets = LoadPredictionTargets(runtime.strategy_config_path)
     medium = runtime.disk_medium or DiskProbe().inspect(runtime.data_paths.root).kind
     resources = LoadTrainingResourceSettings(runtime.project_root, medium)
@@ -422,14 +422,14 @@ def ExecuteSelectedTraining(
 def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | None) -> ValidatedConfiguration:
     from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
     from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchSettings
-    from trader.training.infra.tcn.settings import TcnFittingParameters
     from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+    from trader.training.infra.tra.settings import TraFittingParameters
 
     root, config_dir = runtime.project_root, runtime.config_path.parent
     download_settings.LoadIndustryRefreshSchedule(root)
     v5 = training_config.LoadD25TrainingSettings(root, "v5")
-    if not isinstance(v5.fitting, TcnFittingParameters):
-        raise ValueError("V5 training requires TCN parameters")
+    if not isinstance(v5.fitting, TraFittingParameters):
+        raise ValueError("V5 training requires TRA parameters")
     research = LoadResearchSettings(config_dir)
     return ValidatedConfiguration(
         runtime=runtime,
@@ -444,7 +444,7 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
             ("v5", v5.fit_dates),
         ),
         d25_v2_fit_dates=training_config.LoadD25TrainingSettings(root, "v2").fit_dates,
-        tcn=v5.fitting,
+        tra=v5.fitting,
         research_arm_count=len(research.ablation_arms),
         terminal_holdout_sessions=research.terminal_holdout_sessions,
         evaluation_round_trip_bps=tuple(round(item.round_trip_return * 10_000) for item in LoadEvaluationCostScenarios(config_dir)),

@@ -23,8 +23,8 @@ def test_v5_get_and_sse_expose_model_rank_without_reinterpreting_v2() -> None:
         source,
         input_versions=(
             ("score_scale", "model_prediction_percentile_0_100"),
-            ("score_model_id", "v5_industry_tcn"),
-            ("score_model", "v5_industry_tcn:" + "a" * 64),
+            ("score_model_id", "v5_industry_tra"),
+            ("score_model", "v5_industry_tra:" + "a" * 64),
             ("score_contract_hash", "b" * 64),
             ("rank_population", "model-prediction-population:" + "c" * 64),
             ("execution_mode", "production"),

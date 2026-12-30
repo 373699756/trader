@@ -146,7 +146,7 @@ def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_pa
     results = []
     for label in ("baseline", "combined"):
         path = tmp_path / (label + ".sqlite3")
-        layout = SampleSequenceLayout(5, 60, 6) if profile.algorithm == "tcn" else None
+        layout = SampleSequenceLayout(5, 60, 6) if profile.algorithm == "tra" else None
         with UseComputationCandidate(label), sample_index.SQLiteTrainingSampleIndex(
             path, profile.heads[0].feature_manifest.names, sequence_layout=layout, sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(),

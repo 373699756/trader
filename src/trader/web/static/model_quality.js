@@ -129,7 +129,7 @@
       case "v1": return "全市场多项逻辑回归（L2 正则，三分类）";
       case "v2": return row.strategy === "d25" ? "分行业 LightGBM 三分类" : "全市场 LightGBM 三分类";
       case "v3": return "全市场 LightGBM LambdaRank 排序（按交易日分组）";
-      case "v5": return (row.strategy === "d25" ? "分行业" : "全市场") + "时序卷积网络（TCN 三分类）";
+      case "v5": return (row.strategy === "d25" ? "分行业" : "全市场") + " LSTM + TRA（三分类）";
       default: return "";
     }
   }

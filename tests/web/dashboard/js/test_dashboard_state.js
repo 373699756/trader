@@ -166,7 +166,7 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
     ["v1", "全市场多项逻辑回归", "全市场多项逻辑回归"],
     ["v2", "全市场 LightGBM 三分类", "分行业 LightGBM 三分类"],
     ["v3", "全市场 LightGBM LambdaRank 排序", "全市场 LightGBM LambdaRank 排序"],
-    ["v5", "全市场时序卷积网络（TCN 三分类）", "分行业时序卷积网络（TCN 三分类）"],
+    ["v5", "全市场 LSTM + TRA（三分类）", "分行业 LSTM + TRA（三分类）"],
   ]) {
     for (const [strategy, algorithm] of [["tomorrow", tomorrow], ["d25", d25]]) {
       state.strategy = strategy;
@@ -447,8 +447,8 @@ const v5Snapshot = {
   scoring_profile: "v5",
   input_versions: {
     score_scale: "model_prediction_percentile_0_100",
-    score_model_id: "v5_industry_tcn",
-    score_model: "v5_industry_tcn:model-hash",
+    score_model_id: "v5_industry_tra",
+    score_model: "v5_industry_tra:model-hash",
     execution_mode: "production",
     production_authority: "true",
   },
