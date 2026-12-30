@@ -7,6 +7,7 @@ from math import isfinite
 
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.quote_freshness import (
+    IsProvisionalClose,
     QuoteFreshnessAgeSeconds,
     QuoteSessionTimes,
     QuoteSnapshotTime,
@@ -17,7 +18,7 @@ from trader.recommendation.domain.v8_factors import V8_STEPS
 
 def _estimate(
     series: list[V8Price], quote: MarketQuote, industry: str, financial: V8LocalFinancial,
-    observed: datetime, sessions: QuoteSessionTimes,
+    observed: datetime, sessions: QuoteSessionTimes, closing: bool,
 ) -> V8LocalSignal | None:
     price, previous = quote.price, quote.previous_close
     opening, high, low = quote.open_price, quote.high, quote.low
@@ -38,14 +39,16 @@ def _estimate(
         return None
     source = quote.source_time.astimezone(observed.tzinfo)
     minute = source.hour * 60 + source.minute
-    if minute < sessions.morning_open or minute >= 15 * 60:
+    if source.date() != observed.date() or minute < sessions.morning_open or (minute >= 15 * 60) != closing:
+        return None
+    if closing and (source > quote.received_time or IsProvisionalClose(quote, observed)):
         return None
     morning = sessions.morning_close - sessions.morning_open
     elapsed = min(morning, minute - sessions.morning_open) + max(
         0, min(minute, sessions.afternoon_close) - sessions.afternoon_open,
     )
     # Bound extrapolation at the open and exclude the lunch break.
-    expansion = (morning + sessions.afternoon_close - sessions.afternoon_open) / max(15, elapsed)
+    expansion = 1.0 if closing else (morning + sessions.afternoon_close - sessions.afternoon_open) / max(15, elapsed)
     lots = shares / 100 * expansion
     thousands = amount / 1000 * expansion
     return V8LocalSignal(
@@ -56,13 +59,15 @@ def _estimate(
     )
 
 
-def EstimateV8Intraday(
+def BuildV8LocalBars(
     history: tuple[V8Price, ...], quotes: tuple[MarketQuote, ...], industries: tuple[tuple[str, str], ...],
     *, financials: tuple[V8LocalFinancial, ...], observed: datetime, sessions: QuoteSessionTimes, max_age: float,
+    closing: bool = False, signal_codes: frozenset[str] = frozenset(),
 ) -> tuple[V8Price, ...]:
     """Join the same 67 completed sessions to a fresh point-in-time market snapshot."""
     anchor = QuoteSnapshotTime(observed, sessions=sessions)
-    if not sessions.morning_open <= observed.hour * 60 + observed.minute < 15 * 60:
+    minute = observed.hour * 60 + observed.minute
+    if minute < sessions.morning_open or (minute >= 15 * 60) != closing:
         raise ValueError("v8_intraday_window_closed")
     sectors = dict(industries)
     reports = {item.code: item for item in financials if item.code in sectors}
@@ -79,11 +84,11 @@ def EstimateV8Intraday(
         if (
             not series or len(series) != V8_WINDOW - 1 or quote.received_time > observed
             or (anchor is not None and quote.source_time < anchor)
-            or QuoteFreshnessAgeSeconds(quote.source_time, observed, sessions=sessions) > max_age
+            or (not closing and QuoteFreshnessAgeSeconds(quote.source_time, observed, sessions=sessions) > max_age)
         ):
             continue
         series.sort(key=lambda bar: bar.trade_date)
-        estimated = _estimate(series, quote, sectors[quote.code], reports[quote.code], observed, sessions)
+        estimated = _estimate(series, quote, sectors[quote.code], reports[quote.code], observed, sessions, closing)
         if estimated is None:
             continue
         if quote.code in selected:
@@ -91,11 +96,15 @@ def EstimateV8Intraday(
         result.extend(series)
         result.append(estimated)
         selected.add(quote.code)
+    # The intraday model already ranked a complete universe. Only a new inference
+    # needs the full cross-section again, never relax validation for a held seat.
+    if closing and signal_codes and signal_codes.issubset(selected):
+        return tuple(result)
     if len(selected) < V8_UNIVERSE_SIZE:
         if len(reports) < V8_UNIVERSE_SIZE:
             raise ValueError("v8_financial_coverage_short")
-        raise ValueError("v8_intraday_coverage_short")
+        raise ValueError("v8_close_coverage_short" if closing else "v8_intraday_coverage_short")
     return tuple(result)
 
 
-__all__ = ["EstimateV8Intraday"]
+__all__ = ["BuildV8LocalBars"]

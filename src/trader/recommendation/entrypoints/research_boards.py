@@ -26,6 +26,7 @@ def AddBoardParser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--strategy", choices=("tomorrow", "d25"), help="Required for V6 only.")
     parser.add_argument("--root", type=Path, help="Candidate root containing panels, weights and separate results.")
     parser.add_argument("--weights", type=Path, help="Local M-2-M checkpoint for V8 only.")
+    parser.add_argument("--full-panel", action="store_true", help="Compare the full V8 panel offline without saving.")
     parser.add_argument("--save", action="store_true", help="Persist once, never replace an existing result.")
 
 
@@ -47,13 +48,19 @@ def ExecuteBoards(args: argparse.Namespace, runtime: RuntimeSettings) -> int:
                 factors_path=engine.factors_path, sqlite_policy=engine.sqlite_policy,
             )
         if args.lane == "v6":
-            if args.strategy is None or args.weights is not None:
+            if args.strategy is None or args.weights is not None or args.full_panel:
                 raise ValueError("v6_requires_strategy_only")
             result = EncodeCanonicalValue(engine.closed_v6(Strategy(args.strategy), day, save=args.save))
         else:
             if args.strategy is not None:
                 raise ValueError("v8_daily_only")
-            result = EncodeCanonicalValue(engine.closed_v8(dates[:dates.index(day) + 1], save=args.save, weights=args.weights))
+            window = dates[:dates.index(day) + 1]
+            if args.full_panel and args.save:
+                raise ValueError("v8_comparison_read_only")
+            result = EncodeCanonicalValue(
+                engine.compare_v8_panel(window, weights=args.weights) if args.full_panel
+                else engine.closed_v8(window, save=args.save, weights=args.weights)
+            )
         print(json.dumps({"status": "closed", "lane": args.lane, "result": result}, ensure_ascii=False, sort_keys=True))
         return 0
     except (OSError, RuntimeError, ValueError, sqlite3.Error, ArithmeticError) as error:

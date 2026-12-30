@@ -50,6 +50,8 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
     if views.v6.failure:
         v6["failure"] = views.v6.failure
     if ranking is not None:
+        if views.v6.status == "closed":
+            v6.update(frozen=True, frozen_at=ranking.observed_at.isoformat())
         v6.update({
             "observed_at": ranking.observed_at.isoformat(), "common_count": ranking.common_count,
             "population_count": ranking.population_count,
@@ -62,16 +64,34 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
         v8["missing_days"] = dict(views.v8.missing_days)
     if daily is not None:
         close = datetime.combine(daily.trade_date, time(15), tzinfo=daily.generated_at.tzinfo)
+        anchors = {item.code: item for item in daily.close.anchors} if daily.close else {}
         quote_times = dict(views.v8.quote_times)
+        if daily.close is not None:
+            quote_times = {anchor.code: anchor.source_time for anchor in daily.close.anchors}
+            v8.update(
+                frozen=True, frozen_at=daily.generated_at.isoformat(),
+                signal_at=daily.close.signal_at.isoformat() if daily.close.signal_at else None,
+            )
+        markets = {}
+        for item in daily.basket.positions:
+            market = _market(
+                quotes.get(item.code), issuers.get(item.code), daily.trade_date, quote_times.get(item.code, close),
+            )
+            anchor = anchors.get(item.code)
+            if anchor and (market is None or "price" not in market):
+                market = {
+                    "name": anchor.name, "board": anchor.board, "price": item.price,
+                    "pct_change": anchor.pct_change, "source_time": anchor.source_time.isoformat(),
+                }
+            markets[item.code] = market
         v8.update({
-            "factor_source": "daily" if views.v8.status == "closed" else "local_estimate",
+            "factor_source": "daily" if views.v8.status == "closed" and daily.close is None else "local_estimate",
             "observed_at": daily.observed_at.isoformat(), "generated_at": daily.generated_at.isoformat(),
             "previous_date": daily.previous_date.isoformat() if daily.previous_date else None,
             "universe_size": daily.basket.universe_size,
             "positions": [
                 {"code": item.code, "industry": item.industry, "score": item.score, "price": item.price,
-                 "market": _market(quotes.get(item.code), issuers.get(item.code), daily.trade_date,
-                                   quote_times.get(item.code, close)),
+                 "market": markets[item.code],
                  "quote_source_time": quote_times.get(item.code, close).isoformat(),
                  "weight": item.weight, "rank": item.rank, "reason": item.reason}
                 for item in daily.basket.positions

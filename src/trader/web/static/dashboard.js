@@ -128,8 +128,9 @@
     const meta = document.querySelector('meta[name="trader-long-scoring-profile"]');
     return meta && ["v1", "v2", "v3", "v5"].includes(meta.content) ? meta.content : "v2";
   }
-  function deliveryProfile(strategy) {
-    return strategy === "long" ? state.longProfile : state.profile;
+  function deliveryProfile(strategy, date = state.date) {
+    if (strategy === "long") return state.longProfile;
+    return date && state.researchBoard ? state.researchBoard : state.profile;
   }
   function profileQuery() {
     return state.profile ? `profile=${encodeURIComponent(state.profile)}` : "";
@@ -195,8 +196,16 @@
     document.querySelectorAll(".profile-tab").forEach((button) => {
       button.addEventListener("click", () => {
         if (button.dataset.board) {
+          if (state.researchBoard === button.dataset.board) return;
           closeDrawer();
+          closeDateCalendar(false);
           state.researchBoard = button.dataset.board;
+          state.calendarDates = [];
+          state.calendarDatesAvailability = "unknown";
+          if (state.date) {
+            state.payload = null;
+            return selectStrategy(state.strategy);
+          }
           renderModelPanel();
         } else selectProfile(button.dataset.profile);
       });
@@ -223,7 +232,7 @@
     document.addEventListener("click", (event) => {
       if (!dom.datePicker.contains(event.target)) closeDateCalendar(false);
     });
-    dom.refreshButton.addEventListener("click", () => state.researchBoard
+    dom.refreshButton.addEventListener("click", () => state.researchBoard && !state.date
       ? window.TraderResearchBoards.refresh() : loadRecommendations("manual"));
     dom.tableBody.addEventListener("click", selectRow);
     dom.tableBody.addEventListener("keydown", selectRow);
@@ -291,6 +300,12 @@
     if (!profile || !available.includes(profile)) return;
     if (state.researchBoard) {
       state.researchBoard = null;
+      state.calendarDates = [];
+      state.calendarDatesAvailability = "unknown";
+      if (state.date) {
+        state.payload = null;
+        if (profile === state.profile) return selectStrategy(state.strategy);
+      }
       renderModelPanel();
     }
     if (profile === state.profile) return;
@@ -392,12 +407,9 @@
     const controller = new AbortController();
     calendarRead = controller;
     try {
-      const query = freezeProfileQuery(strategy);
+      const calendarProfile = state.researchBoard || deliveryProfile(strategy);
       const params = new URLSearchParams({ year: String(year), month: String(month).padStart(2, "0") });
-      if (query) {
-        const profile = new URLSearchParams(query).get("profile");
-        if (profile) params.set("profile", profile);
-      }
+      if (calendarProfile) params.set("profile", calendarProfile);
       const endpoint = `/api/freezes/${encodeURIComponent(strategy)}/dates?${params.toString()}`;
       const options = readOptions(controller);
       let response = await fetch(endpoint, options);
@@ -410,7 +422,7 @@
       }
       if (!response.ok) throw new Error("历史日期接口请求失败");
       if (selectionId !== state.selectionSequence || requestId !== state.calendarRequestSequence || strategy !== state.strategy) return null;
-      const profile = deliveryProfile(strategy);
+      const profile = state.researchBoard || deliveryProfile(strategy);
       if (payload.strategy !== strategy
         || profile && payload.scoring_profile !== profile || !Array.isArray(payload.dates)) {
         throw new Error("历史日期接口返回格式无效");
@@ -833,7 +845,7 @@
   }
 
   function recommendationKey(strategy, selectedDate, view) {
-    return `${deliveryProfile(strategy) || "single"}:${strategy}:${selectedDate || view}`;
+    return `${deliveryProfile(strategy, selectedDate) || "single"}:${strategy}:${selectedDate || view}`;
   }
 
   function displayableCachedPayload(key, strategy, selectedDate, view) {
@@ -847,7 +859,7 @@
 
   function cacheIdentityValid(payload, strategy, selectedDate, view) {
     if (!payload || payload.strategy !== strategy) return false;
-    const profile = deliveryProfile(strategy);
+    const profile = deliveryProfile(strategy, selectedDate);
     if (profile && payload.scoring_profile !== profile) return false;
     if (selectedDate) {
       return payload.historical === true
@@ -864,7 +876,7 @@
   }
 
   function renderModelPanel() {
-    const boardsAvailable = !state.date && state.view !== "history" && !state.releaseMismatch && state.strategy !== "long";
+    const boardsAvailable = !state.releaseMismatch && state.strategy !== "long";
     if (!boardsAvailable) state.researchBoard = null;
     const selected = state.researchBoard || state.profile;
     document.querySelectorAll(".profile-tab").forEach(button => {
@@ -873,10 +885,15 @@
       button.classList.toggle("is-active", current);
       button.setAttribute("aria-selected", String(current));
     });
-    if (dom.resultLayout) dom.resultLayout.dataset.research = state.researchBoard || "";
-    window.TraderResearchBoards?.sync(state, readOptions);
+    const liveBoard = state.date ? null : state.researchBoard;
+    if (dom.resultLayout) dom.resultLayout.dataset.research = liveBoard || "";
+    window.TraderResearchBoards?.sync({ strategy: state.strategy, researchBoard: liveBoard }, readOptions);
     window.TraderOutcomeAnalysis?.sync(state.researchBoard ? { ...state, profile: null } : state, readOptions);
     if (!dom.listModel || state.releaseMismatch) return;
+    if (state.researchBoard) {
+      dom.listModel.hidden = true;
+      return;
+    }
     if (window.TraderModelQuality) {
       window.TraderModelQuality.render(dom, state);
       return;
@@ -964,7 +981,7 @@
     const shadow = presentation.shadow;
     dom.sixSeatStatus.textContent = payload.head_availability?.status === "unavailable" ? "本轮不可用"
       : payload.status === "not_ready" && !recommendations.length ? "待评分"
-      : recommendations.length ? `${recommendations.length} / 6 只`
+      : recommendations.length ? `${recommendations.length} / ${payload.scoring_profile === "v8" ? 5 : 6} 只`
       : payload.head_availability?.status === "retained" ? "上次空榜" : "合法空榜";
     const summary = presentation.preview
       ? `测试预览${shadow ? " · Shadow 仅观察" : ""} · 推荐 ${counts.recommend} · 关注 ${counts.watch} · 回避 ${counts.avoid}`

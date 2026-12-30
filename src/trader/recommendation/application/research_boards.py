@@ -17,6 +17,24 @@ from trader.recommendation.domain.v8 import V8Basket
 
 
 @dataclass(frozen=True, slots=True)
+class V8Anchor:
+    code: str
+    name: str
+    board: str
+    source_time: datetime
+    pct_change: float
+
+
+@dataclass(frozen=True, slots=True)
+class V8Close:
+    capture_digest: str
+    signal_at: datetime | None
+    anchors: tuple[V8Anchor, ...]
+    tomorrow_target: str
+    d25_target: str
+
+
+@dataclass(frozen=True, slots=True)
 class V8Result:
     trade_date: date
     observed_at: datetime
@@ -24,6 +42,7 @@ class V8Result:
     source_hash: str
     previous_date: date | None
     basket: V8Basket
+    close: V8Close | None = None
 
 
 _T = TypeVar("_T", V6Ranking, V8Result)
@@ -113,11 +132,13 @@ class BoardQueries:
         if v8.result:
             codes.update(position.code for position in v8.result.basket.positions)
         quotes = self.snapshot(sorted(codes), now)
+        return ResearchBoards(v6, v8, quotes, self.issuers(codes, now))
+
+    def issuers(self, codes: set[str], now: datetime) -> tuple[StaticIssuer, ...]:
         reference = self._reference().reference if self._reference and codes else None
-        issuers: tuple[StaticIssuer, ...] = ()
         if reference and reference.source_time <= now:
-            issuers = tuple(item for item in reference.records if item.code in codes)
-        return ResearchBoards(v6, v8, quotes, issuers)
+            return tuple(item for item in reference.records if item.code in codes)
+        return ()
 
 
-__all__ = ["BoardQueries", "BoardView", "QuoteSnapshot", "ResearchBoards", "V8Result"]
+__all__ = ["BoardQueries", "BoardView", "QuoteSnapshot", "ResearchBoards", "V8Anchor", "V8Close", "V8Result"]

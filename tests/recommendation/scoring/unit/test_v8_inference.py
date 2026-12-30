@@ -12,7 +12,7 @@ from tests.helpers.recommendation.market_data import BuildMarketQuote
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
 from trader.recommendation.domain.v8 import V8_WINDOW, SelectV8Basket, V8Bar, V8LocalFinancial, V8Price, V8Score
 from trader.recommendation.domain.v8_factors import BuildV8Features, PrepareV8Universe, _factors
-from trader.recommendation.domain.v8_intraday import EstimateV8Intraday
+from trader.recommendation.domain.v8_intraday import BuildV8LocalBars
 from trader.recommendation.infra.v8_inference import RunV8Inference
 
 _DAY = date(2026, 12, 28)
@@ -67,10 +67,11 @@ def test_v8_local_estimate_uses_only_visible_reports_prices_and_fresh_quotes(mon
 
     report = V8LocalFinancial(last.ts_code, now - timedelta(days=15), 0.5, 5, -2.5)
 
-    def estimate(rows=history, at=now, financial=report, **updates):
-        return EstimateV8Intraday(
+    def estimate(rows=history, at=now, financial=report, closing=False, signal_codes=frozenset(), **updates):
+        return BuildV8LocalBars(
             rows, (replace(quote, **updates),), ((last.ts_code, "C"),), observed=at,
-            financials=(financial,), sessions=DEFAULT_QUOTE_SESSION_TIMES, max_age=120,
+            financials=(financial,), sessions=DEFAULT_QUOTE_SESSION_TIMES, max_age=120, closing=closing,
+            signal_codes=signal_codes,
         )
 
     estimated = estimate()
@@ -78,6 +79,21 @@ def test_v8_local_estimate_uses_only_visible_reports_prices_and_fresh_quotes(mon
     row = estimated[-1]
     assert (row.trade_date, row.vol, row.amount, row.vwap, row.turnover_rate) == (_DAY, 4000, 4000, 10, 4)
     assert row.float_market_cap == pytest.approx(10_000)
+    cutoff = now.replace(hour=15, minute=0)
+    after = cutoff + timedelta(minutes=4)
+    frozen = estimate(at=after, closing=True, source_time=cutoff, received_time=after)[-1]
+    assert (frozen.vol, frozen.amount, frozen.turnover_rate) == (2000, 2000, 2)
+    with monkeypatch.context() as scope:
+        scope.setattr("trader.recommendation.domain.v8_intraday.V8_UNIVERSE_SIZE", 1000)
+        args = dict(at=after, closing=True, source_time=cutoff, received_time=after)
+        assert estimate(signal_codes=frozenset({last.ts_code}), **args)[-1] == frozen
+        with pytest.raises(ValueError, match="v8_financial_coverage_short"):
+            estimate(signal_codes=frozenset({last.ts_code, "600002"}), **args)
+        with pytest.raises(ValueError, match="v8_financial_coverage_short"):
+            estimate(**args)
+    for stamp, received in ((now, after), (cutoff, cutoff), (after, cutoff)):
+        with pytest.raises(ValueError, match="v8_close_coverage_short"):
+            estimate(at=after, closing=True, source_time=stamp, received_time=received)
     universe = PrepareV8Universe(estimated, _DAY, frozenset({last.ts_code}))
     factors = _factors(universe)
     assert factors[0, -1, -7:] == pytest.approx([4, 4000 / 198, 20, 2, -2.5, 0, 0])

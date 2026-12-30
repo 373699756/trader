@@ -284,6 +284,7 @@ class FreezeView:
     head_gap: ScoredHeadGap | None = field(default=None, kw_only=True)
     publication_sequence: int | None = field(default=None, kw_only=True)
     model_use: ModelUse | None = field(default=None, kw_only=True)
+    board_prediction_dates: tuple[date, ...] = field(default=(), kw_only=True)
     long_groups: tuple[LongGroupDefinition, ...] = field(default=(), kw_only=True)
     read_reasons: tuple[str, ...] = field(default=(), kw_only=True)
 

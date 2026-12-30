@@ -21,9 +21,9 @@ from trader.infra.serialization.research_trace_validation import (
     Text,
 )
 from trader.infra.serialization.sealing import PublishImmutable
-from trader.recommendation.application.research_boards import V8Result
+from trader.recommendation.application.research_boards import V8Anchor, V8Close, V8Result
 from trader.recommendation.domain.market.models import Board
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import PredictionTargetSuffix
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 from trader.recommendation.domain.v6_ranking import V6_BASE_PROFILES, V6Ranking, V6Seat, V6Weights, WeightedRank
@@ -208,6 +208,31 @@ def _exit(raw: dict[str, object]) -> V8Exit:
     return V8Exit(code=_code(raw), reason=Text(raw, "reason"))
 
 
+def _close(raw: dict[str, object], day: date, positions: tuple[V8Position, ...], observed: datetime) -> V8Close:
+    digest = Text(raw, "capture_digest")
+    signal = _stamp(raw, "signal_at") if raw.get("signal_at") is not None else None
+    cutoff = datetime.combine(day, time(15), tzinfo=_SHANGHAI)
+    anchors = []
+    for item in ListValue(raw.get("anchors"), "anchors"):
+        fields = ObjectValue(item, "anchor")
+        stamp = _stamp(fields, "source_time")
+        board = Board(Text(fields, "board"))
+        if not cutoff <= stamp <= observed or stamp.date() != day or board is Board.UNSUPPORTED:
+            raise ValueError("invalid_v8_anchor")
+        anchors.append(V8Anchor(_code(fields), Text(fields, "name"), board.value, stamp, _number(fields, "pct_change")))
+    if (
+        not IsSha256Text(digest) or not positions
+        or (signal is not None and (signal.date() != day or signal >= cutoff))
+        or tuple(item.code for item in anchors) != tuple(row.code for row in positions)
+    ):
+        raise ValueError("invalid_v8_close")
+    tomorrow = ParsePredictionTargetIdentity(Text(raw, "tomorrow_target"))
+    d25 = ParsePredictionTargetIdentity(Text(raw, "d25_target"))
+    if tomorrow is None or tomorrow.strategy is not Strategy.TOMORROW or d25 is None or d25.strategy is not Strategy.D25:
+        raise ValueError("invalid_v8_targets")
+    return V8Close(digest, signal, tuple(anchors), tomorrow.identity, d25.identity)
+
+
 def _v8(content: bytes, day: date) -> V8Result:
     raw = _decode(content, V8_WEIGHT_SHA256)
     basket = ObjectValue(raw.get("basket"), "basket")
@@ -241,7 +266,8 @@ def _v8(content: bytes, day: date) -> V8Result:
             or (item.reason == "retained_top50" and item.rank > 50)
         ):
             raise ValueError("invalid_v8_position")
-    result = V8Result(day, observed_at, generated_at, source, prior, V8Basket(positions, exits, universe))
+    close = _close(ObjectValue(raw.get("close"), "close"), day, positions, observed_at)
+    result = V8Result(day, observed_at, generated_at, source, prior, V8Basket(positions, exits, universe), close)
     if raw != EncodeCanonicalValue(result):
         raise ValueError("invalid_v8_fields")
     return result
@@ -320,27 +346,32 @@ class BoardRecords:
         except OSError as exc:
             raise BoardRecordError("v8_record_unavailable") from exc
 
-    def previous_v8(self, day: date) -> V8Result | None:
-        prior: date | None = None
+    def dates(self, strategy: Strategy | None = None) -> tuple[date, ...]:
+        folder = self._root / "v6" / strategy.value if strategy is not None else self._root / "v8"
+        lane = "v6" if strategy is not None else "v8"
+        dates = []
         try:
-            for index, path in enumerate((self._root / "v8").iterdir()):
+            for index, path in enumerate(folder.iterdir()):
                 if index >= _MAX_ENTRIES:
-                    raise BoardRecordError("v8_record_scan_limit")
+                    raise BoardRecordError(f"{lane}_record_scan_limit")
                 if path.suffix != ".json":
                     continue
                 stamp = date.fromisoformat(path.stem)
                 if stamp.isoformat() != path.stem:
-                    raise BoardRecordError("v8_record_invalid")
-                if stamp < day and (prior is None or stamp > prior):
-                    prior = stamp
+                    raise BoardRecordError(f"{lane}_record_invalid")
+                dates.append(stamp)
         except FileNotFoundError:
-            return None
+            return ()
         except BoardRecordError:
             raise
         except ValueError as exc:
-            raise BoardRecordError("v8_record_invalid") from exc
+            raise BoardRecordError(f"{lane}_record_invalid") from exc
         except OSError as exc:
-            raise BoardRecordError("v8_record_unavailable") from exc
+            raise BoardRecordError(f"{lane}_record_unavailable") from exc
+        return tuple(sorted(dates, reverse=True))
+
+    def previous_v8(self, day: date) -> V8Result | None:
+        prior = next((stamp for stamp in self.dates() if stamp < day), None)
         if prior is None:
             return None
         result = self.read_v8(prior)

@@ -7,11 +7,14 @@ from datetime import date, datetime
 from math import isfinite
 from pathlib import Path
 
+from trader.download.domain.company_source_records import CompanyFinancialScoringObservation
 from trader.download.infra.market_history_inputs import MarketPrice, ReadMarketHistory
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.research import FinancialReportIsFresh, ProjectCompanyFinancialReport
 from trader.recommendation.domain.v8 import V8_WINDOW, V8LocalFinancial, V8Price
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
+from trader.training.application.research_audit import ReplayCapture
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +70,41 @@ def ReadV8LocalHistory(
     return V8LocalHistory(trade_dates, codes, history.observed_at, history.source_hash, rows)
 
 
+def _financial(
+    code: str, source: CompanyFinancialScoringObservation, as_of: datetime, maximum_age_days: int,
+) -> V8LocalFinancial | None:
+    if source.observation.financial.code != code or source.available_at > as_of:
+        return None
+    report = ProjectCompanyFinancialReport(source.observation.financial, as_of)
+    if report is None or not FinancialReportIsFresh(report, as_of, maximum_age_days=maximum_age_days):
+        return None
+    eps, book, growth = report.basic_eps, report.book_value_per_share, report.revenue_growth_pct
+    if eps is None or book is None or growth is None:
+        return None
+    if eps > 0 and book > 0 and all(isfinite(value) for value in (eps, book, growth)):
+        return V8LocalFinancial(code, source.available_at, eps, book, growth)
+    return None
+
+
+def CaptureV8Inputs(
+    capture: ReplayCapture, maximum_age_days: int, codes: frozenset[str],
+) -> tuple[tuple[MarketQuote, ...], tuple[V8LocalFinancial, ...]]:
+    native = capture.native
+    cutoff = native.evaluated_at.replace(hour=15, minute=0, second=0, microsecond=0)
+    if capture.company is None or capture.company.adopted_at > native.evaluated_at:
+        raise ValueError("v8_financial_coverage_short")
+    features = {item.quote.code: item for item in native.market_features}
+    features.update((item.quote.code, item) for item in native.candidate_features)
+    quotes, reports = [], []
+    for code in sorted(codes):
+        feature = features[code]
+        quotes.append(feature.quote)
+        scores = feature.d25_financial_scores
+        if scores is not None and (report := _financial(code, scores.source, cutoff, maximum_age_days)) is not None:
+            reports.append(report)
+    return tuple(quotes), tuple(reports)
+
+
 def ReadV8Financials(
     research: PublishedCompanyResearch, maximum_age_days: int, codes: frozenset[str], as_of: datetime,
 ) -> tuple[V8LocalFinancial, ...]:
@@ -75,14 +113,9 @@ def ReadV8Financials(
     for code, item in observations.items():
         source = item.financial_scoring_observation
         adopted = item.financial_scoring_adopted_at
-        if source is None or adopted is None or adopted > as_of or source.observation.financial.code != code:
+        if source is None or adopted is None or adopted > as_of:
             continue
-        report = ProjectCompanyFinancialReport(source.observation.financial, as_of)
-        if report is None or not FinancialReportIsFresh(report, as_of, maximum_age_days=maximum_age_days):
-            continue
-        eps, book, growth = report.basic_eps, report.book_value_per_share, report.revenue_growth_pct
-        if eps is None or book is None or growth is None:
-            continue
-        if eps > 0 and book > 0 and all(isfinite(value) for value in (eps, book, growth)):
-            results.append(V8LocalFinancial(code, source.available_at, eps, book, growth))
+        report = _financial(code, source, as_of, maximum_age_days)
+        if report is not None:
+            results.append(report)
     return tuple(results)

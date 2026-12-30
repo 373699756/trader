@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest, CanonicalText
-from trader.recommendation.application.research_boards import V8Result
+from trader.recommendation.application.research_boards import V8Anchor, V8Close, V8Result
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6Weights
@@ -37,7 +37,9 @@ def _ranking(weights: V6Weights = _WEIGHTS) -> V6Ranking:
 
 def _daily() -> V8Result:
     basket = V8Basket((V8Position("600001", "C35", 1, -0.04, 1.0, "new_entry", 15.6),), (), 1000)
-    return V8Result(_DAY, _NOW, _NOW + timedelta(seconds=1), "a" * 64, None, basket)
+    anchor = V8Anchor("600001", "样本", "main", _NOW, 2.0)
+    close = V8Close("c" * 64, None, (anchor,), _TARGET.identity, PredictionTarget(Strategy.D25, 100).identity)
+    return V8Result(_DAY, _NOW, _NOW + timedelta(seconds=1), "a" * 64, None, basket, close)
 
 
 def test_v6_first_winner_is_bound_to_strategy_day_and_prediction_target(tmp_path: Path) -> None:
@@ -130,6 +132,13 @@ def test_v8_restart_reads_last_strictly_earlier_basket_and_preserves_winner(tmp_
     records = BoardRecords(tmp_path)
     assert records.previous_v8(_DAY) is None
     daily = _daily()
+    with pytest.raises(BoardRecordError, match="v8_record_invalid"):
+        records.publish_v8(replace(daily, close=None))
+    with pytest.raises(BoardRecordError, match="v8_record_invalid"):
+        records.publish_v8(replace(daily, close=replace(daily.close, signal_at=_NOW)))
+    with pytest.raises(BoardRecordError, match="v8_record_invalid"):
+        records.publish_v8(replace(daily, close=replace(daily.close, anchors=())))
+    assert records.read_v8(_DAY) is None
     records.publish_v8(daily)
     records.publish_v8(replace(daily, source_hash="b" * 64))
     assert BoardRecords(tmp_path).read_v8(_DAY) == daily

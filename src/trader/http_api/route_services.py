@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from types import MappingProxyType
+from typing import Protocol
 
 from trader.recommendation.application.history_quotes import HistoryQuotes
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeView, UnifiedFreezeQueries
 from trader.recommendation.application.research_boards import ResearchBoards
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.model_overview import ModelOverviewRow
@@ -38,6 +40,16 @@ class UnifiedWebServices:
             raise ValueError("web scoring profile is invalid")
 
 
+class BoardHistoryReader(Protocol):
+    def dates(
+        self, profile: str, strategy: Strategy, month: tuple[int, int] | None = None,
+    ) -> tuple[date, ...]: ...
+
+    def history(
+        self, profile: str, strategy: Strategy, day: date, owner: HistoryQuotes | None,
+    ) -> FreezeView | None: ...
+
+
 @dataclass(frozen=True)
 class ProfiledWebServices:
     """Read-only profile lanes exposed by one HTTP process."""
@@ -49,6 +61,7 @@ class ProfiledWebServices:
     history_quotes: HistoryQuotes | None = None
     prediction_targets: PredictionTargets | None = None
     boards: Callable[[Strategy], ResearchBoards] | None = None
+    board_history: BoardHistoryReader | None = None
 
     def __post_init__(self) -> None:
         profiles = dict(self.profiles)

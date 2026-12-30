@@ -6,7 +6,7 @@ import re
 import sqlite3
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
@@ -18,22 +18,25 @@ from trader.infra.settings import RuntimeSettings
 from trader.infra.settings.parser import ConfigurationError
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.application.board_history import BoardHistory
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation
 from trader.recommendation.application.ports.runtime import TradingCalendarUnavailableError
-from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Result
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
+from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Anchor, V8Close, V8Result
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.v6_ranking import V6Ranking, V6Weights
 from trader.recommendation.domain.v8 import V8_UNIVERSE_SIZE, V8_WINDOW
-from trader.recommendation.domain.v8_intraday import EstimateV8Intraday
-from trader.recommendation.infra.board_records import BoardRecords
+from trader.recommendation.domain.v8_intraday import BuildV8LocalBars
+from trader.recommendation.infra.board_records import BoardRecordError, BoardRecords
+from trader.recommendation.infra.market_data.market_feature_service import MarketFeatureService
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.policy_settings import BuildCadencePolicy
+from trader.recommendation.infra.settings.models import StrategySettings
 from trader.recommendation.infra.v6_settings import LoadV6Settings, V6Settings
 from trader.recommendation.infra.v6_sources import LiveV1Industries, RankV6Observations, V6SourceReader
 from trader.recommendation.infra.v8_inference import RunV8Inference
-from trader.recommendation.infra.v8_local import ReadV8Financials, ReadV8LocalHistory, V8LocalHistory
+from trader.recommendation.infra.v8_local import CaptureV8Inputs, ReadV8Financials, ReadV8LocalHistory, V8LocalHistory
 from trader.recommendation.infra.v8_panel import ReadV8Panel
 
 _Clock = Callable[[], datetime]
@@ -58,7 +61,7 @@ class BoardEngine:
     """CLI and background runs use the same cutoff, source checks and record paths."""
 
     def __init__(
-        self, settings: RuntimeSettings, targets: PredictionTargets, policy: SQLiteIoPolicy,
+        self, settings: RuntimeSettings, strategy: StrategySettings, policy: SQLiteIoPolicy,
         now: _Clock, *, root: Path | None = None,
     ) -> None:
         self.root = root or settings.data_paths.root / "research" / "candidates"
@@ -67,7 +70,7 @@ class BoardEngine:
         self.sqlite_policy = policy
         self.now = now
         self._open = settings.pipeline.market_sessions.morning_open
-        self._targets = targets
+        self._targets = strategy.prediction_targets
         self._weights: V6Settings | None
         try:
             self._weights = LoadV6Settings(settings.config_path.parent)
@@ -77,6 +80,7 @@ class BoardEngine:
         self._sources = V6SourceReader(settings.data_paths, sqlite_policy=policy)
         self._records = BoardRecords(self.root)
         self.queries = BoardQueries(now, self._open, settings.pipeline.round_timeout_seconds)
+        self.history = BoardHistory(now, self.queries)
         self._tomorrow = _Inputs()
         self._d25 = _Inputs()
         self._wake = threading.Event()
@@ -84,12 +88,38 @@ class BoardEngine:
         self._timeout = settings.pipeline.round_timeout_seconds
         self._v8_wake = threading.Event()
         self._live_history: V8LocalHistory | None = None
-        self._research: tuple[PublishedCompanyResearch, int] | None = None
+        self._financial_age = strategy.long_research.financial_max_age_days
+        self._research: PublishedCompanyResearch | None = None
         self._last_live: BoardView[V8Result] | None = None
         self._last_version: str | None = None
 
-    def bind_research(self, research: PublishedCompanyResearch, maximum_age_days: int) -> None:
-        self._research = (research, maximum_age_days)
+    def bind_market(self, market: MarketFeatureService) -> None:
+        self.queries.bind_market(market.quotes.candidate_snapshot, market.references.static_reference)
+        self._research = market.research
+
+    def _load_history(self, strategy: Strategy | None, before: date) -> None:
+        lane = "v6" if strategy else "v8"
+        known = set(self.history.dates(lane, strategy or Strategy.TOMORROW))
+        try:
+            dates = self._records.dates(strategy)
+        except BoardRecordError:
+            return
+        for day in dates:
+            if day >= before or day in known:
+                continue
+            try:
+                if strategy is None:
+                    daily = self._records.read_v8(day)
+                    if daily is not None and daily.close is not None:
+                        self.history.install_v8(daily)
+                else:
+                    target = self._targets.for_profile("v1", strategy)
+                    ranking = self._records.read_v6(target, day)
+                    if ranking is not None:
+                        self.history.install_v6(ranking, target)
+            except BoardRecordError:
+                # A corrupt day cannot displace another day's verified record.
+                continue
 
     def _weights_for(self, target: PredictionTarget) -> V6Weights:
         if self._weights is None:
@@ -155,17 +185,76 @@ class BoardEngine:
             raise ValueError("v8_previous_session_missing")
         return prior
 
-    def closed_v8(self, dates: tuple[date, ...], *, save: bool, weights: Path | None = None) -> V8Result:
-        now = self.now()
+    def closed_v8(
+        self, dates: tuple[date, ...], *, save: bool, weights: Path | None = None,
+    ) -> V8Result:
         if not dates:
             raise ValueError("v8_calendar_missing")
-        day = dates[-1]
+        now, day = self.now(), dates[-1]
         _require_closed(day, now)
         saved = self._records.read_v8(day)
         if saved is not None:
             if saved.generated_at > now:
                 raise ValueError("v8_record_not_visible")
             return saved
+        weights = weights or self.root / "v8" / "m2alpha-m2m.pt"
+        live = self._last_live.result if self._last_live is not None and self._last_live.trade_date == day else None
+        signal_codes = frozenset(row.code for row in live.basket.positions) if live else frozenset()
+        if not signal_codes and not weights.is_file():
+            raise ValueError("v8_weights_missing")
+        if len(dates) < V8_WINDOW:
+            raise ValueError("v8_window_incomplete")
+        capture, digest, industries = self._sources.v8_close(self._targets.v1.tomorrow, day, now)
+        observed = capture.native.evaluated_at
+        if observed.date() != day or observed.hour < 15 or observed > now:
+            raise ValueError("v8_close_capture_mismatch")
+        eligible = frozenset(code for code, _ in industries)
+        quotes, financials = CaptureV8Inputs(capture, self._financial_age, eligible)
+        history = ReadV8LocalHistory(
+            self._history_root, trade_dates=dates[-V8_WINDOW:-1], as_of=now, codes=eligible,
+            sqlite_policy=self.sqlite_policy, cached=self._live_history,
+        )
+        bars = BuildV8LocalBars(
+            history.rows, quotes, industries, financials=financials, observed=observed,
+            sessions=self._sessions, max_age=self._timeout, closing=True, signal_codes=signal_codes,
+        )
+        prices = {bar.ts_code: bar.close for bar in bars if bar.trade_date == day}
+        prior = self._previous(dates, now)
+        previous = tuple(row.code for row in prior.basket.positions) if prior else ()
+        signal_at = None
+        if live and signal_codes and signal_codes.issubset(prices):
+            signal_at = live.generated_at
+            positions = tuple(replace(row, price=prices[row.code]) for row in live.basket.positions)
+            basket = replace(live.basket, positions=positions)
+        else:
+            if not weights.is_file():
+                raise ValueError("v8_weights_missing")
+            basket = RunV8Inference(weights, bars, day, eligible, previous)
+        if not basket.positions:
+            raise ValueError("v8_close_coverage_short")
+        by_code = {q.code: q for q in quotes}
+        anchors = []
+        for row in basket.positions:
+            q = by_code[row.code]
+            if q.previous_close is None or q.previous_close <= 0 or not q.name.strip():
+                raise ValueError("v8_close_capture_mismatch")
+            anchors.append(V8Anchor(q.code, q.name, q.board.value, q.source_time, (row.price / q.previous_close - 1) * 100))
+        close = V8Close(
+            digest, signal_at, tuple(anchors), self._targets.v1.tomorrow.identity, self._targets.v1.d25.identity,
+        )
+        generated = self.now()
+        if generated < now:
+            raise ValueError("v8_clock_regressed")
+        source = CanonicalDigest((history.source_hash, close, live.source_hash if signal_at and live else None, basket))
+        result = V8Result(day, observed, generated, source, prior.trade_date if prior else None, basket, close)
+        return self._records.publish_v8(result) if save else result
+
+    def compare_v8_panel(self, dates: tuple[date, ...], *, weights: Path | None = None) -> V8Result:
+        now = self.now()
+        if not dates:
+            raise ValueError("v8_calendar_missing")
+        day = dates[-1]
+        _require_closed(day, now)
         weights = weights or self.root / "v8" / "m2alpha-m2m.pt"
         if not weights.is_file():
             raise ValueError("v8_weights_missing")
@@ -191,8 +280,7 @@ class BoardEngine:
         generated = self.now()
         if generated < now:
             raise ValueError("v8_clock_regressed")
-        result = V8Result(day, panel.observed_at, generated, panel.source_hash, prior.trade_date if prior else None, basket)
-        return self._records.publish_v8(result) if save else result
+        return V8Result(day, panel.observed_at, generated, panel.source_hash, prior.trade_date if prior else None, basket)
 
     def _v6(self, strategy: Strategy, window: _Window, now: datetime) -> BoardView[V6Ranking]:
         day = window.day
@@ -206,6 +294,7 @@ class BoardEngine:
                 if window.phase == "preopen":
                     return BoardView("preopen", day)
                 result = self.closed_v6(strategy, day, save=True)
+                self.history.install_v6(result, self._targets.for_profile("v1", strategy))
             return BoardView(window.phase, day, result)
         except _FAILURES as error:
             previous = inputs.previous(day)
@@ -224,6 +313,8 @@ class BoardEngine:
         tomorrow = self._v6(Strategy.TOMORROW, window, now)
         d25 = self._v6(Strategy.D25, window, now)
         self.queries.update_v6(now.date(), tomorrow, d25)
+        for strategy in (Strategy.TOMORROW, Strategy.D25):
+            self._load_history(strategy, window.day)
 
     def _intraday(self, window: _Window, now: datetime) -> BoardView[V8Result]:
         day = window.day
@@ -247,7 +338,7 @@ class BoardEngine:
         eligible = frozenset(code for code, _ in industries)
         if len(eligible) < V8_UNIVERSE_SIZE:
             raise ValueError("v8_universe_incomplete")
-        financials = ReadV8Financials(*self._research, eligible, now)
+        financials = ReadV8Financials(self._research, self._financial_age, eligible, now)
         if len(financials) < V8_UNIVERSE_SIZE:
             raise ValueError("v8_financial_coverage_short")
         quotes = self.queries.snapshot(sorted(eligible), now)
@@ -258,7 +349,7 @@ class BoardEngine:
         self._live_history = history
         prior = self._previous(window.dates, now)
         previous = tuple(position.code for position in prior.basket.positions) if prior else ()
-        bars = EstimateV8Intraday(
+        bars = BuildV8LocalBars(
             history.rows, quotes, industries, financials=financials, observed=now,
             sessions=self._sessions, max_age=self._timeout,
         )
@@ -285,7 +376,7 @@ class BoardEngine:
             self.queries.update_v8(now.date(), BoardView("calendar_unavailable"))
             return
         view: BoardView[V8Result]
-        if window.phase != "live":
+        if window.phase == "preopen" or (self._last_live and self._last_live.trade_date != window.day):
             self._last_live = None
             self._last_version = None
             self._live_history = None
@@ -295,16 +386,21 @@ class BoardEngine:
             elif window.phase == "live":
                 view = self._intraday(window, now)
             else:
-                view = BoardView("closed", window.day, self.closed_v8(window.dates, save=True))
+                result = self.closed_v8(window.dates, save=True)
+                self.history.install_v8(result)
+                view = BoardView("closed", window.day, result)
+                self._last_live = None
+                self._live_history = None
         except _FAILURES as error:
             failure = BoardFailure(error)
             gaps = error.days if isinstance(error, V8MissingBatches) else ()
             prior = self._last_live
-            if prior is not None and prior.trade_date == window.day:
+            if window.phase == "live" and prior is not None and prior.trade_date == window.day:
                 view = BoardView("stale", window.day, prior.result, failure, gaps, prior.quote_times)
             else:
                 view = BoardView(failure, window.day, missing_days=gaps)
         self.queries.update_v8(now.date(), view)
+        self._load_history(None, window.day)
 
     def workers(self, calendar: _Calendar) -> tuple[BoardWorker, BoardWorker]:
         return (

@@ -667,8 +667,8 @@ def ExecuteResearchEvidence(
 def BuildBoardReplay(settings: RuntimeSettings, root: Path | None) -> tuple[derived_boards.BoardEngine, tuple[date, ...]]:
     policy = BuildSQLitePolicy(settings)
     reference = SQLiteReferenceIndex(settings.data_paths.reference_database, sqlite_policy=policy).read()
-    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
-    engine = derived_boards.BoardEngine(settings, targets, policy, ShanghaiClock(_utc_now).now, root=root)
+    strategy = LoadStrategySettings(settings.strategy_config_path)
+    engine = derived_boards.BoardEngine(settings, strategy, policy, ShanghaiClock(_utc_now).now, root=root)
     return engine, reference.open_dates if reference else ()
 
 
@@ -889,8 +889,9 @@ def BuildProfiledSystem(
         round_timeout_seconds=settings.pipeline.round_timeout_seconds,
         publish_batch_event=freeze_events.publish_batch,
     )
-    boards = derived_boards.BoardEngine(settings, default_strategy.prediction_targets, BuildSQLitePolicy(settings),
-                                        ShanghaiClock(_utc_now).now)
+    boards = derived_boards.BoardEngine(
+        settings, default_strategy, BuildSQLitePolicy(settings), ShanghaiClock(_utc_now).now,
+    )
     build_profile = partial(
         BuildSystem,
         config_path,
@@ -901,11 +902,7 @@ def BuildProfiledSystem(
     )
     primary = build_profile(runtime_scope=default_profile, configuration=configuration)
     shared = composition_inputs.SharedRecommendationInputs.from_primary(primary)
-    boards.bind_research(primary.market_data.research, default_strategy.long_research.financial_max_age_days)
-    boards.queries.bind_market(
-        primary.market_data.quotes.candidate_snapshot,
-        primary.market_data.references.static_reference,
-    )
+    boards.bind_market(primary.market_data)
     systems = [primary]
     for strategy in strategies:
         if strategy.scoring_profile != default_profile:
@@ -927,6 +924,7 @@ def BuildProfiledSystem(
         ShanghaiClock(_utc_now).now, calendar.open_dates,
         policy_settings.BuildCadencePolicy(settings.pipeline).sessions,
         history_settings, price_source=primary.market_data.history.frozen_price_source,
+        board_seats=boards.history.seats,
     )
     for system in systems:
         system.freeze_queries.bind_history_quotes(history_quotes, history_quotes.price_path)
@@ -943,6 +941,7 @@ def BuildProfiledSystem(
         config=primary.web_services.config,
         history_quotes=history_quotes,
         boards=boards.queries.read,
+        board_history=boards.history,
     )
     return ProfiledApplicationSystem(settings, CreateApp(services=web), tuple(systems))
 

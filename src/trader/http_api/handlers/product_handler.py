@@ -188,6 +188,12 @@ def _history(services: WebServices | None, strategy_name: str) -> RouteResponse:
     summary = request.args.getlist("include_summary")
     if summary and summary not in (["0"], ["1"]):
         return _error("invalid_include_summary", "include_summary must be 0 or 1 and supplied only once", 400)
+    profile = request.args.get("profile")
+    if profile in ("v6", "v8") and isinstance(services, ProfiledWebServices) and services.board_history:
+        view = services.board_history.history(profile, strategy, trade_date, services.history_quotes)
+        if view is None:
+            return _error("snapshot_not_found", "No frozen board for this date.", 404)
+        return _view_response(view, profile_id=profile)
     selected = _select_services(services, strategy=strategy)
     if selected is None:
         return _not_ready()
@@ -234,6 +240,14 @@ def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:
         selected_month = _strict_month(years[0], months[0])
         if selected_month is None:
             return _error("invalid_month", "year and month must use YYYY and 1–12", 400)
+    profile = request.args.get("profile")
+    if profile in ("v6", "v8") and isinstance(services, ProfiledWebServices) and services.board_history:
+        days = services.board_history.dates(profile, strategy, selected_month)
+        if selected_month is None:
+            days = days[:31]
+        response = jsonify(strategy=strategy.value, scoring_profile=profile, dates=[day.isoformat() for day in days])
+        response.headers["Cache-Control"] = "no-store"
+        return response
     selected = _select_services(services, strategy=strategy)
     if selected is None:
         return _not_ready()
@@ -403,6 +417,12 @@ def _invalid_profile_response(services: WebServices | None) -> RouteResponse | N
         return None
     profiles = tuple(services.profiles) if isinstance(services, ProfiledWebServices) else (services.profile_id,)
     if requested[0] in profiles:
+        return None
+    if (
+        requested[0] in ("v6", "v8") and isinstance(services, ProfiledWebServices) and services.board_history
+        and request.endpoint in ("product.freeze_history", "product.freeze_dates")
+        and (request.view_args or {}).get("strategy_name") in ("tomorrow", "d25")
+    ):
         return None
     return _error("invalid_profile", f"profile must be one of {', '.join(profiles)}", 400)
 

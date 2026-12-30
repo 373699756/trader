@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 
 from trader.http_api.response.model_quality import ProjectModelQuality
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import (
@@ -104,7 +104,7 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
         "projection_version": view.projection_version,
         "content_hash": view.content_hash,
         "observed_at": _time(view.observed_at),
-        **_model_use_fields(view.model_use),
+        **_model_use_fields(view.model_use, view.board_prediction_dates),
         "data_age_seconds": view.data_age_seconds,
         "stage": view.stage,
         "frozen": view.frozen,
@@ -160,14 +160,14 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
     }
 
 
-def _model_use_fields(model: ModelUse | None) -> dict[str, object]:
+def _model_use_fields(model: ModelUse | None, board_dates: tuple[date, ...] = ()) -> dict[str, object]:
     return {
         "model_hash": model.model_hash if model else None,
         "model_quality": ProjectModelQuality(asdict(model.quality)) if model else None,
         "model_adopted_at": _time(model.adopted_at) if model else None,
         **({"generated_at": _time(model.generated_at)} if model else {}),
         "quote_as_of": _time(model.quote_as_of) if model else None,
-        "prediction_dates": [day.isoformat() for day in model.prediction_dates] if model else [],
+        "prediction_dates": [day.isoformat() for day in (model.prediction_dates if model else board_dates)],
     }
 
 

@@ -36,10 +36,12 @@ from trader.recommendation.infra.persistence.freeze_trace_index import (
     ResearchTraceConflictError,
     SQLiteFreezeTraceIndex,
 )
+from trader.recommendation.infra.persistence.replay_capture import ReadReplayCapture
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
     HistoricalResearchAudit,
     MatchesResearchAuditParent,
+    ReplayCapture,
     ResearchPopulationAudit,
 )
 
@@ -358,7 +360,9 @@ class V6SourceReader:
         self._paths = paths
         self._sqlite_policy = sqlite_policy
 
-    def _read(self, profile: ScoringProfileId, target: PredictionTarget, day: date, as_of: datetime) -> _Source:
+    def _formal(
+        self, profile: ScoringProfileId, target: PredictionTarget, day: date, as_of: datetime,
+    ) -> tuple[_Source, HistoricalFreezeObservation]:
         records = SQLiteFreezeRecords(
             self._paths.recommendation(profile) / "freeze.sqlite3", sqlite_policy=self._sqlite_policy,
         )
@@ -373,22 +377,53 @@ class V6SourceReader:
             _check_event(observation.event, profile, target, day, as_of)
             _bind_formal(record, observation.event, as_of)
             local = _local_observation(observation, traces)
-            return _source(local, profile, record.freeze, record.committed_at)
+            return _source(local, profile, record.freeze, record.committed_at), local
         except (V6SourceError, InterruptedError):
             raise
         except (FreezeRecordUnavailableError, ResearchTraceConflictError, sqlite3.Error, OSError, ValueError, TypeError) as exc:
             raise V6SourceError("v6_source_unavailable") from exc
 
     def rank(self, target: PredictionTarget, trade_date: date, *, as_of: datetime, weights: V6Weights) -> V6Ranking:
-        sources = tuple(self._read(profile, target, trade_date, as_of) for profile in weights.profiles)
+        sources = tuple(self._formal(profile, target, trade_date, as_of)[0] for profile in weights.profiles)
         return _rank(sources, target, trade_date, weights)
 
     def eligible_industries(
         self, target: PredictionTarget, trade_date: date, *, as_of: datetime,
     ) -> tuple[tuple[str, str], ...]:
         """V1 hard-filter survivors include stocks that lack a model score."""
-        source = self._read("v1", target, trade_date, as_of)
+        source, _ = self._formal("v1", target, trade_date, as_of)
         return tuple((item.code, item.industry) for item in source.population if item.disposition in _ALLOWED)
+
+    def v8_close(
+        self, target: PredictionTarget, day: date, as_of: datetime,
+    ) -> tuple[ReplayCapture, str, tuple[tuple[str, str], ...]]:
+        source, local = self._formal("v1", target, day, as_of)
+        audit, digest = local.research_audit, local.replay_digest
+        if not digest or not isinstance(audit, HistoricalResearchAudit):
+            raise ValueError("v8_close_capture_missing")
+        capture = ReadReplayCapture(self._paths.research("v1"), day, digest)
+        native = capture.native
+        if (
+            native.strategy is not Strategy.TOMORROW or native.input_version != audit.input_version
+            or native.config_version != local.event.config_version or native.evaluated_at != audit.input_observed_at
+            or str(capture.sequence) != local.event.freeze_version.partition(":local:")[2].partition(":")[0]
+        ):
+            raise ValueError("v8_close_capture_mismatch")
+        features = {item.quote.code: item for item in native.market_features}
+        features.update((item.quote.code, item) for item in native.candidate_features)
+        industries = []
+        for row in source.population:
+            if row.disposition not in _ALLOWED:
+                continue
+            feature = features.get(row.code)
+            if (
+                feature is None or row.decision is None or row.data_version != feature.quote.data_version
+                or row.quote_source_time != feature.quote.source_time or row.decision.price != feature.quote.price
+                or row.decision.received_at != feature.quote.received_time or row.decision.amount != feature.quote.amount
+            ):
+                raise ValueError("v8_close_capture_mismatch")
+            industries.append((row.code, row.industry))
+        return capture, digest, tuple(industries)
 
 
 __all__ = ["LiveV1Industries", "RankV6Observations", "V6SourceReader"]

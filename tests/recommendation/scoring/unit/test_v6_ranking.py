@@ -39,7 +39,7 @@ from trader.recommendation.application.ports.static_reference import StaticRefer
 from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
-from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.models import Board, FeatureSnapshot
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.model_use import ModelUse
@@ -203,8 +203,8 @@ def test_v8_observes_v1_even_without_v6_and_never_persists_an_estimate(
     now = _NOW
     settings = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
     settings = replace(settings, data_paths=DataPaths(tmp_path), config_path=tmp_path / "runtime.json")
-    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
-    engine = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: now, root=tmp_path)
+    strategy = LoadStrategySettings(settings.strategy_config_path)
+    engine = BoardEngine(settings, strategy, settings.sqlite_policy.for_medium("ssd"), lambda: now, root=tmp_path)
     (tmp_path / "v8").mkdir()
     (tmp_path / "v8" / "m2alpha-m2m.pt").touch()
     dates = tuple(_DAY - timedelta(days=i) for i in reversed(range(105)) if (_DAY - timedelta(days=i)).weekday() < 5)
@@ -214,9 +214,9 @@ def test_v8_observes_v1_even_without_v6_and_never_persists_an_estimate(
     assert missing.status == "v8_financial_coverage_short" and not missing.missing_days
     assert not engine.factors_path.exists()
 
-    quote = replace(BuildMarketQuote("600000"), received_time=now, source_time=now)
+    quote = replace(BuildMarketQuote("600000"), received_time=now, source_time=now, board=Board.MAIN)
+    engine.bind_market(Mock())
     engine.queries.bind_market(lambda _: (quote,), lambda: StaticReferenceRead(None, "empty", False, 1))
-    engine.bind_research(Mock(), 180)
     read = Mock(return_value=V8LocalHistory(dates[-V8_WINDOW:-1], frozenset(), now, "a" * 64, ()))
     estimate = Mock(return_value=())
     seat = V8Position("600000", "C39", 1, 0.5, 1.0, "new_entry", quote.price)
@@ -225,7 +225,7 @@ def test_v8_observes_v1_even_without_v6_and_never_persists_an_estimate(
     monkeypatch.setattr(module + "V8_UNIVERSE_SIZE", 1)
     monkeypatch.setattr(module + "ReadV8Financials", Mock(return_value=(Mock(),)))
     monkeypatch.setattr(module + "ReadV8LocalHistory", read)
-    monkeypatch.setattr(module + "EstimateV8Intraday", estimate)
+    monkeypatch.setattr(module + "BuildV8LocalBars", estimate)
     monkeypatch.setattr(module + "RunV8Inference", infer)
     engine.refresh_v8(lambda: dates)
     engine.refresh_v8(lambda: dates)
@@ -247,11 +247,33 @@ def test_v8_observes_v1_even_without_v6_and_never_persists_an_estimate(
     engine.refresh_v8(lambda: dates)
     stale = engine.queries.read(Strategy.TOMORROW).v8
     assert stale.status == "stale" and stale.failure == "v8_round_expired" and stale.result == live.result
-    now = now.replace(hour=15)
+    now = now.replace(hour=15, minute=0)
     assert engine.queries.read(Strategy.TOMORROW).v8.result is None
     engine.refresh_v8(lambda: dates)
     assert engine.queries.read(Strategy.TOMORROW).v8.result is None
     assert not tuple((tmp_path / "v8").glob("*.json"))
+    # The first close attempt lacked the V1 attachment. A verified retry must
+    # keep the displayed order and use the close price, including after restart.
+    now = now.replace(hour=15, minute=5)
+    capture = Mock()
+    capture.native.evaluated_at = now
+    close_quote = replace(quote, name="样本", source_time=now, received_time=now, price=16.0, previous_close=15.0)
+    monkeypatch.setattr(V6SourceReader, "v8_close", Mock(return_value=(capture, "b" * 64, (("600000", "C39"),))))
+    monkeypatch.setattr(module + "CaptureV8Inputs", Mock(return_value=((close_quote,), (Mock(),))))
+    estimate.return_value = (Mock(trade_date=_DAY, ts_code="600000", close=16.0),)
+    saved = engine.closed_v8(dates, save=True)
+    engine.refresh_v8(lambda: dates)
+    winner = engine.queries.read(Strategy.D25).v8
+    assert winner.result == saved
+    assert winner.status == "closed" and winner.result.close.signal_at == live.result.generated_at
+    assert winner.result.basket.positions == (replace(seat, price=16.0),)
+    assert infer.call_count == 1 and estimate.call_args.kwargs["closing"]
+    assert estimate.call_args.kwargs["signal_codes"] == frozenset({"600000"})
+    restarted = BoardEngine(settings, strategy, settings.sqlite_policy.for_medium("ssd"), lambda: now, root=tmp_path)
+    restarted.refresh_v8(lambda: dates)
+    assert restarted.queries.read(Strategy.TOMORROW).v8 == winner
+    assert restarted.history.dates("v8", Strategy.D25) == (_DAY,)
+    assert infer.call_count == 1
 
 
 def test_v6_live_uses_intersection_including_unselected_stocks() -> None:
@@ -345,12 +367,12 @@ def test_v6_config_uses_algorithm_names_and_rejects_invalid_groups(tmp_path: Pat
 def test_v6_engine_binds_weights_on_start_and_waits_for_tcn_only_when_enabled(tmp_path: Path) -> None:
     settings = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
     settings = replace(settings, data_paths=DataPaths(tmp_path / "data"), config_path=tmp_path / "runtime.json")
-    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
+    strategy = LoadStrategySettings(settings.strategy_config_path)
     path = tmp_path / "v6.json"
     config = json.loads((PROJECT_ROOT / "config/v6.json").read_text(encoding="utf-8"))
     config["tomorrow"].update(local=0.75, logistic=0, lightgbm=0, lambdarank=0, tcn=0.25)
     path.write_text(json.dumps(config), encoding="utf-8")
-    engine = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: _NOW)
+    engine = BoardEngine(settings, strategy, settings.sqlite_policy.for_medium("ssd"), lambda: _NOW)
     config["tomorrow"].update(local=1, tcn=0)
     path.write_text(json.dumps(config), encoding="utf-8")
     for profile in _TOMORROW.profiles:
@@ -368,5 +390,5 @@ def test_v6_engine_binds_weights_on_start_and_waits_for_tcn_only_when_enabled(tm
     assert [(seat.code, seat.score, seat.v5_probability) for seat in result.seats] == [
         ("600000", 75, 0.0), ("600001", 25, 0.6),
     ]
-    restarted = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: _NOW)
+    restarted = BoardEngine(settings, strategy, settings.sqlite_policy.for_medium("ssd"), lambda: _NOW)
     assert not restarted.observers("v5")

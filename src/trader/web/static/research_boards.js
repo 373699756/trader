@@ -26,6 +26,8 @@
     ["starting", "等待后台首次计算"], ["preopen", "等待开盘"],
     ["calendar_unavailable", "交易日历不可用"],
     ["v8_waiting_v1", "等待 V1 明天档本轮资格审核"], ["v8_round_expired", "盘中预估已过期"],
+    ["v8_close_capture_missing", "等待 V1 收盘行情存档"], ["v8_close_capture_mismatch", "收盘行情与 V1 冻结证据不一致"],
+    ["v8_close_coverage_short", "收盘行情与量价、财报交集不足，等待补冻"],
     ["v8_intraday_coverage_short", "67 日量价、可见财报和本轮有效行情交集不足 1,000 只"],
     ["v8_financial_coverage_short", "可用的本地财报不足 1,000 只"],
     ["v8_intraday_window_closed", "盘中预估结束，等待收盘组合"],
@@ -132,7 +134,8 @@
     const stale = board.status === "stale";
     const available = stale || board.status === "live" || board.status === "closed";
     const liveLabel = active.board === "v8" ? "盘中预估" : "盘中";
-    const phase = stale ? liveLabel + "已过期" : available ? (board.status === "live" ? liveLabel : "收盘") : "";
+    const phase = stale ? liveLabel + "已过期" : board.frozen ? "已冻结"
+      : available ? (board.status === "live" ? liveLabel : "收盘") : "";
     const missing = board.missing_days;
     const gaps = missing ? [["daily", "日线补充"], ["daily_basic", "每日指标"], ["moneyflow", "真实个股资金流"]]
       .filter(([key]) => missing[key] > 0).map(([key, name]) => name + "缺 " + missing[key] + " 天").join(" · ") : "";
@@ -146,6 +149,8 @@
       ? [active.board.toUpperCase(), source, rows.length + " 席", "生成 " + stamp(board.generated_at || board.observed_at), quoteTime].filter(Boolean).join(" · ")
       : title;
     if (stale) section.append(element("p", "保留本日最近有效结果 · " + (gaps || notices.get(board.failure) || board.failure)));
+    if (board.frozen) notes.append(element("p", "冻结时间 " + stamp(board.frozen_at)
+      + (board.signal_at ? " · 盘中选席 " + stamp(board.signal_at) : "")));
     if (available) render(section, title, board);
     else section.append(table(title, [], gaps || notices.get(board.status) || "当前不可用 · " + board.status));
     return section;
@@ -225,7 +230,7 @@
   function resetNotes() {
     notes.textContent = !active ? "" : active.board === "v6"
       ? "融合榜按共同候选内的加权分位排名，分位以 100 为最高。"
-      : "明天和 D25 共用 V8 模拟组合。盘中使用前 67 日量价、本地财报和实时行情。买卖压力由价量估算，不能代表真实资金流。沿用原模型权重，替代因子的收益尚未验证。收盘后等待正式日频数据。";
+      : "明天和 D25 共用 V8 模拟组合。盘中和收盘都使用前 67 日量价、本地财报和当日行情。买卖压力由价量估算，不能代表真实资金流。收盘按实际收盘价冻结，替代因子的收益尚未验证。";
   }
 
   function sync({ strategy, researchBoard: board }, readOptions) {

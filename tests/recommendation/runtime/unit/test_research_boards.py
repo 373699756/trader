@@ -19,13 +19,18 @@ from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServic
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.shutdown import ShutdownDeadline
+from trader.recommendation.application.board_history import BoardHistory
+from trader.recommendation.application.history_quotes import HistoryQuoteMonth
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.ports.static_reference import StaticReferenceRead
-from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Result
+from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Anchor, V8Close, V8Result
+from trader.recommendation.domain.market.frozen_performance import FrozenClosePerformance
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.market.research import ResearchObservation
 from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6Weights
 from trader.recommendation.domain.v8 import V8_WINDOW, V8Basket, V8Position
@@ -181,12 +186,66 @@ def test_session_boundaries_and_http_projection() -> None:
     assert not freezes.mock_calls
 
 
+def test_board_history_shares_dates_quotes_and_target_windows_without_accessing_trained_records() -> None:
+    close = _DAY.replace(hour=15)
+    day = close.date()
+    now = close + timedelta(days=6)
+    queries = BoardQueries(lambda: now, 570, 180)
+    history = BoardHistory(lambda: now, queries)
+    tomorrow = PredictionTarget(Strategy.TOMORROW, 500)
+    d25 = PredictionTarget(Strategy.D25, 100)
+    history.install_v6(replace(_rank(), observed_at=close), tomorrow)
+    position = V8Position("600013", "C", 1, -0.2, 1.0, "new_entry", 10.0)
+    anchor = V8Anchor("600013", "样本", "main", close, 1.5)
+    receipt = V8Close("b" * 64, _DAY, (anchor,), tomorrow.identity, d25.identity)
+    snapshot = V8Result(day, close, close + timedelta(seconds=60), "a" * 64, None, V8Basket((position,), (), 1000), receipt)
+    history.install_v8(snapshot)
+    assert set(history.seats(HistoryQuoteMonth(2026, 12))) == {(day, "600012"), (day, "600013")}
+    assert not history.seats(HistoryQuoteMonth(2026, 11))
+    dates = tuple(day + timedelta(days=index) for index in range(6))
+    prices = tuple(HistoryPriceAnchor(at, price, price) for at, price in zip(dates, (10, 10.5, 10, 10, 10, 10.4), strict=True))
+    owner = Mock()
+    owner.cached_quotes.return_value = {}
+    owner.prediction_dates.side_effect = lambda strategy, day: dates[1:2] if strategy is Strategy.TOMORROW else dates[2:]
+    path = FrozenClosePerformance(
+        dates, prices, 10, quote=None, observed_at=now, snapshot_hash="a" * 64,
+    )
+    prior = HistoryPriceAnchor(day - timedelta(days=1), 12, 8)
+    owner.price_evidence.return_value = (path, (prior, *prices))
+    freezes = Mock(spec=UnifiedFreezeQueries)
+    services = ProfiledWebServices(
+        {"v2": UnifiedWebServices(freezes, UnifiedFreezeEventStream(), lambda: {})}, "v2",
+        boards=queries.read, board_history=history, history_quotes=owner,
+    )
+    client = CreateApp(services=services).test_client()
+    for strategy in ("tomorrow", "d25"):
+        url = f"/api/freezes/{strategy}/"
+        assert client.get(url + "dates?profile=v8&year=2026&month=12").get_json()["dates"] == [day.isoformat()]
+        response = client.get(url + f"history?profile=v8&date={day}")
+        raw = response.get_json()
+        assert raw["prediction_dates"] == [d.isoformat() for d in (dates[1:2] if strategy == "tomorrow" else dates[2:])]
+        assert raw["frozen"] and raw["freeze_kind"] == "close_fallback" and raw["scoring_profile"] == "v8"
+        row = raw["items"][0]
+        assert row["anchor_quote"]["price"] == 10.0 and row[strategy + "_outcome"] == "hit"
+        assert row["actual_return_pct"] == (5 if strategy == "tomorrow" else 1)
+        assert client.get(url + "current?profile=v8").status_code == 400
+    url = f"/api/freezes/tomorrow/history?profile=v6&date={day}"
+    row = client.get(url).get_json()["items"][0]
+    assert row["code"] == "600012" and row["anchor_quote"]["pct_change"] == 25.0
+    owner.price_evidence.side_effect = RuntimeError("no calendar")
+    unavailable = client.get(url).get_json()
+    assert "history_prices_unavailable" in unavailable["read_reasons"] and unavailable["frozen"]
+    assert client.get(f"/api/freezes/d25/history?profile=v6&date={day}").status_code == 404
+    assert client.get("/api/freezes/long/dates?profile=v8").status_code == 400
+    assert not freezes.mock_calls
+
+
 def test_calendar_and_missing_sources_do_not_write_or_trigger_training(tmp_path: Path) -> None:
     now = _DAY.replace(hour=9, minute=29)
     settings = LoadRuntimeSettings(_ROOT / "config/runtime.json", offline=True)
     settings = replace(settings, data_paths=DataPaths(tmp_path))
-    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
-    engine = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: now)
+    strategy = LoadStrategySettings(settings.strategy_config_path)
+    engine = BoardEngine(settings, strategy, settings.sqlite_policy.for_medium("ssd"), lambda: now)
     assert not engine.observers("v5") and len(engine.observers("v1")) == 1
     calendar = (_DAY.date(), _DAY.date() + timedelta(days=1))
 
@@ -217,8 +276,8 @@ def test_invalid_v6_config_blocks_only_new_fusion(tmp_path: Path) -> None:
     now = _DAY.replace(hour=16)
     settings = LoadRuntimeSettings(_ROOT / "config/runtime.json", offline=True)
     settings = replace(settings, data_paths=DataPaths(tmp_path / "data"), config_path=tmp_path / "runtime.json")
-    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
-    engine = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: now)
+    strategy = LoadStrategySettings(settings.strategy_config_path)
+    engine = BoardEngine(settings, strategy, settings.sqlite_policy.for_medium("ssd"), lambda: now)
     assert engine.observers("v1") and not engine.observers("v2")
     engine.refresh_v6(lambda: (now.date(),))
     engine.refresh_v8(lambda: (now.date(),))
@@ -238,10 +297,10 @@ def test_v8_reads_one_frozen_universe_and_the_same_sqlite_window(
     )
     settings = LoadRuntimeSettings(_ROOT / "config/runtime.json", offline=True)
     settings = replace(settings, data_paths=DataPaths(tmp_path / "data"))
-    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
+    strategy = LoadStrategySettings(settings.strategy_config_path)
     policy = settings.sqlite_policy.for_medium("ssd")
     root = tmp_path / "isolated" if isolated else None
-    engine = BoardEngine(settings, targets, policy, lambda: now, root=root)
+    engine = BoardEngine(settings, strategy, policy, lambda: now, root=root)
     database = (root or settings.data_paths.history) / "daily_factors.sqlite3"
     assert engine.factors_path == database and engine.sqlite_policy is policy
     assert not tuple(tmp_path.iterdir())
@@ -251,12 +310,12 @@ def test_v8_reads_one_frozen_universe_and_the_same_sqlite_window(
     eligibility = Mock(return_value=industries)
     monkeypatch.setattr(V6SourceReader, "eligible_industries", eligibility)
     with pytest.raises(ValueError, match="v8_panel_missing"):
-        engine.closed_v8(calendar, weights=weights, save=True)
+        engine.compare_v8_panel(calendar, weights=weights)
     assert not database.exists() and not engine.root.exists()
     database.parent.mkdir(parents=True)
     database.touch()
     with pytest.raises(ValueError, match="v8_window_incomplete"):
-        engine.closed_v8(calendar[-(V8_WINDOW - 1):], weights=weights, save=True)
+        engine.compare_v8_panel(calendar[-(V8_WINDOW - 1):], weights=weights)
     preflight = Mock()
     monkeypatch.setattr("trader.recommendation.infra.derived_boards.RequireV8Batches", preflight)
     eligibility.assert_not_called()
@@ -271,9 +330,9 @@ def test_v8_reads_one_frozen_universe_and_the_same_sqlite_window(
     inference = Mock(return_value=V8Basket((), (), 1000))
     monkeypatch.setattr("trader.recommendation.infra.v8_panel.ReadV8DailyPanel", read)
     monkeypatch.setattr("trader.recommendation.infra.derived_boards.RunV8Inference", inference)
-    result = engine.closed_v8(calendar, weights=weights, save=False)
+    result = engine.compare_v8_panel(calendar, weights=weights)
     assert preflight.call_args.args[1:] == (calendar[-V8_WINDOW:], now)
-    eligibility.assert_called_once_with(targets.v1.tomorrow, day, as_of=now)
+    eligibility.assert_called_once_with(strategy.prediction_targets.v1.tomorrow, day, as_of=now)
     read.assert_called_once_with(
         settings.data_paths.history, factors_path=database, sqlite_policy=policy,
         trade_dates=calendar[-V8_WINDOW:], as_of=now, industries=industries,
@@ -285,7 +344,7 @@ def test_v8_reads_one_frozen_universe_and_the_same_sqlite_window(
     assert not (engine.root / "v8").exists()
     read.return_value = (replace(receipt, observed_at=now + timedelta(seconds=1)), (row,))
     with pytest.raises(ValueError, match="v8_panel_not_visible"):
-        engine.closed_v8(calendar, weights=weights, save=True)
+        engine.compare_v8_panel(calendar, weights=weights)
     inference.assert_called_once()
     assert not (engine.root / "v8").exists()
 
