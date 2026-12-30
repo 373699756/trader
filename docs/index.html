@@ -139,6 +139,17 @@ body:has(dialog[open]) {overflow:hidden}
 #matches a:hover {background:var(--tint);text-decoration:none}
 #matches span {color:var(--ink)}
 #matches p {color:var(--muted);padding:8px 12px;font-size:14px}
+#matches small {color:var(--teal);font-size:12px}
+#matches mark {background:#ffebaf;color:#47310e;border-radius:3px}
+#matches button {margin:3px 6px 6px}
+#matches a + a {border-top:1px solid #eef3f7}
+#find-filters {display:flex;gap:8px;align-items:center;padding:12px 16px 0}
+#find-filters select {min-width:0;flex:1;border:1px solid var(--line);border-radius:7px;background:#f6f9fb;color:var(--ink);font:inherit;font-size:14px;padding:7px 5px}
+#find-filters select:last-child {flex:.8}
+@media (max-height:550px) {
+  #finder {margin-top:2vh}
+  #matches {max-height:calc(95dvh - 140px)}
+}
 #zoom {width:96vw;max-width:none;height:95dvh;max-height:none;padding:12px}
 #zoom button {display:block;margin:0 0 8px auto}
 #zoom div {height:calc(100% - 55px)}
@@ -330,7 +341,7 @@ body:has(#map-view[open]) {overflow:hidden}
 @media(max-width:760px) {
   .intro {margin-bottom:15px}
   .intro p {font-size:14px}
-  .intro a {display:none}
+  .intro nav {flex-wrap:wrap;gap:5px 14px;margin-top:8px}
   .cards {grid-template-columns:1fr}
   .deck {display:block}
   .deck small {margin:0}
@@ -1019,7 +1030,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 }
 @media (max-width:760px) {
   .intro {display:block}
-  .intro nav a:first-child {display:inline-block;margin-top:6px}
+  .intro nav {flex-wrap:wrap}
 }
 @media print {
   .trace {display:none}
@@ -1070,6 +1081,52 @@ body:has(.flow dialog[open]) {overflow:hidden}
   #lesson[open] {height:96dvh}
 }
 @media print {.plate-bar {display:none}}
+
+/* 总体目标和系统设计的互动算例 */
+#a .example, #b .example {container-type:inline-size}
+.cost-row {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:14px 0}
+.net-grid {display:grid;grid-template-columns:1.9fr 1fr;gap:22px;align-items:stretch}
+.net-line {display:grid;grid-template-columns:34px 75px 1fr 66px;align-items:center;line-height:2.05}
+.net-line > :nth-child(3) {text-align:center}
+.net-line > :last-child {text-align:right}
+.net-line > i {height:19px;position:relative;background:linear-gradient(to right,transparent calc(50% - 1px),#9fb4c7 50%,transparent calc(50% + 1px))}
+.net-line i i {position:absolute;top:4px;height:11px;border-radius:2px;background:var(--accent)}
+.net-line.loss i i {background:#bb6636}
+.net-line b {color:var(--accent)}
+.net-line.loss b {color:#a05021}
+.net-grid .example-note:last-child {margin-top:6px}
+.net-total {display:grid;gap:6px;background:#f0f6fb;padding:12px 16px;border-radius:9px;align-content:center}
+.net-total div {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:0 6px}
+.net-total b {color:var(--accent);font-size:19px}
+.net-total.loss b {color:#a05021}
+.net-total small {font-size:13px;border-top:1px solid #d7e5ef;padding-top:6px;color:#40566b}
+.sessions {display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.sessions button {font-size:13px;padding:9px 1px;background:#f5f8fb;color:#455d75;border:1px solid #dce6ef}
+.sessions b {display:block;font-size:15px}
+.sessions button:hover {border-color:var(--accent)}
+.sessions button[aria-pressed="true"] {background:var(--accent);border-color:var(--accent);color:white}
+.session-read {display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin-top:14px;overflow-wrap:anywhere}
+.session-read b {color:var(--accent)}
+@container (max-width:680px) {
+  .sessions {grid-template-columns:repeat(3,1fr)}
+  .net-grid {grid-template-columns:1fr;gap:12px}
+  .net-total {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .net-total small {grid-column:1/-1}
+}
+@container (max-width:420px) {
+  .net-line {grid-template-columns:30px 68px 1fr 62px}
+  .net-line.example-note {line-height:1.4}
+  .cost-row {gap:6px}
+  .sessions button {font-size:12px}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .net-line i i {transition:width .42s,left .42s}
+  .sessions button {transition:background .16s,color .16s}
+}
+@media print {
+  .flow .flow-stage.flow-enlarged .plot {max-height:none;overflow:visible}
+  .flow .flow-stage.flow-enlarged .plot svg {width:100%!important}
+}
 </style>
 </head>
 <body>
@@ -1093,10 +1150,10 @@ body:has(.flow dialog[open]) {overflow:hidden}
 </header>
 <main id="home" class="home">
   <div class="intro">
-    <div><h1>A 股研究看板</h1><p>从一份历史行情，追到一张冻结榜和它的到期收益。</p></div>
+    <div><h1>A 股研究看板</h1><p>从历史行情到冻结榜，分别看选股是否达标、扣完成本后能否跑赢基准。</p></div>
     <nav aria-label="首页快捷入口"><a href="#d-sources">数据源演示</a><a href="#library">分步演示</a><a href="#chapters">按章节阅读</a><a href="#guide">按问题查找</a></nav>
   </div>
-  <section class="tour" aria-label="下载、训练与荐股的资料流向">
+  <section id="tour" class="tour" aria-label="下载、训练与荐股的资料流向">
     <div class="overview">
       <div class="map-tools">
         <h2><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v8a1 1 0 0 0 1 1H14M10 6h7a1 1 0 0 1 1 1v4m-3-3 3 3 3-3"/></svg>业务流程图</h2>
@@ -1717,7 +1774,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <ol class="key-points">
 <li><strong>下载资料</strong>先弄清每条行情或公告在选股时是否已经可用。<a href="#a-3-下载要达到的效果">看资料准备</a></li>
 <li><strong>训练模型</strong>等目标日的结果明确后，再用对应样本训练各档模型。<a href="#a-4-训练要达到的效果">看训练目标</a></li>
-<li><strong>检验荐股</strong>保留当时的榜单，到期后按相同成本比较收益和风险。<a href="#a-7-怎样决定改不改">看三天算例</a></li>
+<li><strong>检验荐股</strong>按原榜核对到期命中，再用相同成本比较收益和风险。<a href="#a-7-怎样决定改不改">看三天算例</a></li>
 </ol>
 <div class="example"></div>
 <div class="content">
@@ -1801,7 +1858,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <p>短窗市场数据仅供独立诊断。训练和荐股从正式年度历史读取相应窗口。</p>
 <h3 id="a-同步检查">下载前后要查什么？</h3>
 <p>历史与公司资料的首次同步、增量、续传及年度公告补采都先核对名单和 ST 证据，再按本次资格派发个股任务。有当前或曾 ST 证据的按规则排除；状态未知的放行并保留未核实标记。续传时旧队列也要经过本次资格检查。</p>
-<p>公司资料按 <code>company_fact</code> 字段确定采集范围。能用最新结构化数值的字段按需获取，未解除的风险沿同一案件保留证据。只读最新公告可能漏掉持续风险，批量下载全年正文前须说明用途。</p>
+<p>公司资料按 <code>company_facts</code> 字段确定采集范围。能用最新结构化数值的字段按需获取，未解除的风险沿同一案件保留证据。只读最新公告可能漏掉持续风险，批量下载全年正文前须说明用途。</p>
 <p>下载设计分别说明历史、公司同步和独立短窗诊断的来源、频率、请求粒度及存储位置。正常同步还须说明已提交的断点、失败原因和恢复入口。发布检查核覆盖、缺口、行数、身份和可读性，通过后切换可用资料。</p>
 <p>下载的字段和来源、续传与新旧事实的比较规则只放在<a href="#d">下载设计</a>。</p>
 <h2 id="a-4-训练要达到的效果">4. 训练要达到的效果</h2>
@@ -1944,7 +2001,8 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <p>荐股启动须先读完已发布的永久排除凭据。首次读取失败时标记资格资料暂不可用，后台按既有观察间隔重试受影响的档位，成功后才采用本轮报价总体。成功读到空集时正常继续。</p>
 <h3 id="b-默认启动">默认启动和训练哪些档位？</h3>
 <ul>
-<li><strong>启动看板。</strong>无参数启动 <code>./run.sh</code>、<code>run.ps1</code> 或 <code>trader-server</code> 时读取 <code>config/runtime.json</code> 的 <code>default_server_profiles</code>，出厂配置运行 V1、V2、V3。显式启动仍允许 V5，保留现有工件校验、缺失降级和只读历史。</li>
+<li><strong>启动看板。</strong>在仓库根目录运行 <code>./run.sh</code> 或 <code>./run.ps1</code>。不指定档位时，读取 <code>config/runtime.json</code> 的 <code>default_server_profiles</code>，默认运行 V1、V2、V3。可显式选择 V5。</li>
+<li><strong>直接调用服务。</strong>使用 <code>.venv/bin/trader-server --config "$PWD/config/runtime.json"</code>，或在 <code>TRADER_CONFIG</code> 中指定配置文件的绝对路径。仍须校验工件，缺失时降级，历史只读。</li>
 <li><strong>准备训练。</strong><code>train</code> 只调用 <code>bootstrap.ExecuteSelectedTraining</code>，读取本地已发布资料。缺资料时提示手动执行 <code>./run.sh sync history</code>。Bash 和 PowerShell 转发到同一 CLI。</li>
 <li><strong>默认训练。</strong>省略档位时读取同文件 <code>default_training_profiles</code>，出厂配置训练 V1、V2、V3 两个策略。</li>
 <li><strong>指定策略。</strong><code>train tomorrow</code> 和 <code>train d25</code> 只训练所选策略的配置档位，也可用 <code>train v1,v3 d25</code> 限定档位。</li>
@@ -1955,7 +2013,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <p>荐股启动时无法读取某档 Tomorrow 训练实现摘要所需的源码，该档模型观察记录读取错误类别。其余档位和 D25 仍可独立加载。恢复源码后重启才能重新确认该档训练合同。</p>
 <h3 id="b-同步后生效">手动同步后何时采用新资料？</h3>
 <ul>
-<li><strong>全部同步。</strong><code>run.sh sync</code>先准备公共参考，再依次更新history和company。<code>sync history|company</code>用于单项更新。</li>
+<li><strong>同步数据。</strong><code>./run.sh sync</code> 先准备公共参考，再依次更新历史和公司资料。单项更新用 <code>./run.sh sync history</code> 或 <code>./run.sh sync company</code>。</li>
 <li><strong>公司资料。</strong>日常公司字段使用<code>sync company</code>更新至本次截止，较早年度公告仅由显式的<code>sync company fill</code>沿原材料及断点补采。单项公司同步读取本地行业发布，不触发全市场行业刷新。</li>
 <li><strong>训练入口。</strong>Shell与PowerShell启动器使用相同的精简命令范围，训练支持<code>train [档位列表] [tomorrow|d25]</code>。训练JSON／诊断文件参数在环境准备前拒绝，独立<code>trader-cli</code>继续提供这两项能力。</li>
 <li><strong>补缺范围。</strong>历史／行情手动补缺、定向范围及专属辅助字段扫描已从启动器、CLI、组合根及业务执行链删除。普通同步的自动缺价处理、断点和有界停牌复核保留。完成条件及限制以d第1章为准。</li>
@@ -2107,12 +2165,12 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <tr>
 <td>交易日09:30–11:30</td>
 <td>获取当日实时数据</td>
-<td>四档双策略按完整轮次持续计算和原子发布</td>
+<td>已启动的档位按策略计算，整轮完成后一起发布</td>
 </tr>
 <tr>
 <td>交易日11:30–13:00</td>
-<td>使用当日11:30的有效快照；冷启动缺快照时取得并核验该时点数据</td>
-<td>继续荐股，不因午休将11:30报价判为墙钟过期，不伪造来源时刻</td>
+<td>沿用当日 11:30 的有效快照。午休时首次启动且缺快照，就补取并核验该时点的数据</td>
+<td>继续计算荐股。午休期间仍显示 11:30 的报价时间，快照不会仅因午休而过期</td>
 </tr>
 <tr>
 <td>交易日13:00–15:00</td>
@@ -9204,7 +9262,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <thead><tr><th>来源与资料</th><th>目前怎样用</th><th>缺陷与处理</th></tr></thead>
 <tbody>
 <tr><td>上交所、深交所<br>证券名单</td><td>核对代码、板块、名称和上市日。当前范围为沪深主板、创业板、科创板。</td><td>不含北交所。用现有名单回看历史会漏掉已退出的股票，存在幸存者偏差。</td></tr>
-<tr><td>新浪<br>历史名称</td><td>排除明确 ST、曾 ST 和退市的股票。盘中还要再查当前报价。</td><td>更名页可能空缺或超时。未核实的保留标记并继续，不当作已查清。</td></tr>
+<tr><td>新浪<br>历史名称</td><td>用更名记录核对曾 ST，交易所名单另查当前名称。荐股时再查报价和退市证据。</td><td>更名页可能空缺或超时。未核实的保留标记并继续，不当作已查清。</td></tr>
 <tr><td>AkShare 接入新浪<br>交易日历</td><td>对齐历史日期，确定训练标签和冻结榜到期日。</td><td>日历可能未延伸至下一交易日。核对本地日历与交易所安排，不能按周一至周五推算。</td></tr>
 <tr><td>腾讯<br>日线与前复权</td><td>同股同日配对原价和前复权，训练读取已发布历史，荐股用于历史特征和到期核对。</td><td>可能缺行、变更复权基准或缺原始昨收。换基时重查整窗，双侧缺行符合条件才记推定停牌。</td></tr>
 <tr><td>BaoStock<br>历史补缺</td><td>腾讯完成后，逐股复核未解决的价格窗口。</td><td>登录受限时停止请求，留下断点。同一股票不能随意拼接两家的复权序列。</td></tr>
@@ -12418,7 +12476,13 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <h3 id="e-11-命令进度与诊断">1.1 命令进度与诊断</h3>
 <p>命令取得历史和档位锁后，先检查本次选中的策略与档位所需的源码，在读取历史之前计算本进程的实现摘要。默认先检查明日和 D25 共六个组合，单选只检查所选组合。同一进程再次启动训练也要逐文件确认可以打开读取，已缓存的摘要仍按进程固定。依赖文件缺失或不可读时立即停止，错误标识包含策略和档位。训练期间应使用固定源码和配置，更新实现后用新进程训练。</p>
 <p><code>./run.sh train</code>及直接CLI训练的stderr统一为<code>整体耗时HH:MM:SS | train·档位·策略头·阶段 HH:MM:SS | 状态 | 诊断详情</code>。环境／配置／存储／资源准备也使用同一前缀。多档位共用命令启动的单调时钟，阶段各自从首次出现计时，切换行业、轮次或批次不重置展示时间。默认stdout不打印完整结果。直接<code>trader-cli train [档位列表] [tomorrow|d25] --json</code>显式输出完整JSON结果流。省略策略时检查两个策略，省略档位时检查 V1、V2、V3。Bash <code>./run.sh train v3 tomorrow</code>和PowerShell <code>.\run.ps1 train v3 tomorrow</code>只检查所选组合的工件并按需训练。D25 使用相同语法。</p>
-<p><code>trader-cli train [档位列表] --diagnostics /tmp/train-diagnostic.json</code>将本次各档完整结果及最终汇总写入一个<code>reports</code>数组，含完整日期明细及安全异常证据；可与<code>--json</code>组合。命令读取配置和启动训练前以排他创建打开新文件，父目录须已存在；已有文件、符号链接或并发创建均拒绝覆盖。成功、失败及正常取消均关闭文件，写入或关闭失败明确报告且退出失败；强制终止或I/O失败可能留下部分文件，不能把文件存在当完成。默认仅报告资料／标签成熟截止、拟合范围、有效／所需天数及至多两个缺失日期示例。</p>
+<p>在仓库根目录执行，训练前三档并保存诊断。目标须是已有目录中的新文件。</p>
+<pre><code>.venv/bin/trader-cli --config "$PWD/config/runtime.json" train v1,v2,v3 --diagnostics /tmp/train-diagnostic.json</code></pre>
+<ul>
+<li><strong>查看明细。</strong><code>reports</code> 数组包含各档结果、日期明细、安全异常证据和最终汇总。可与 <code>--json</code> 组合。默认只列资料与标签成熟截止日、拟合范围、有效和所需天数，以及最多两个缺失日期。</li>
+<li><strong>防止覆盖。</strong>读取配置、启动训练前排他创建文件。目标已存在、是符号链接或被并发创建时，拒绝覆盖。</li>
+<li><strong>确认完成。</strong>成功、失败和正常取消都会关闭文件。写入或关闭出错时命令报告失败。强制终止或 I/O 失败可能留下部分文件，须核对退出状态和最终汇总。</li>
+</ul>
 <h4 id="e-训练中断">取消或失败后如何核对已完成的部分</h4>
 <p>正常合训在回收首个进度线程前逐档核验 D25 到期状态。核验完成后，进度线程回收、维护失败提示、逐档报告写出和执行器关闭共用原关闭期限。收到取消信号时立即开始计时，跳过尚未开始的维护核验，后续清理沿用同一期限。</p>
 <p>异常证据在捕获处冻结为具名对象，保留至多8层原因（显式cause优先，其次未抑制context）及每层末16个产品源码位置，投影相对路径、函数、行号、异常类型、单个规范错误标识及OS errno；不输出任意异常文本、绝对路径、局部变量或外部载荷。任务失败保留最后阶段／头／已知行业，拟合转换为blocked、发布后通知／清理、维护和关闭失败分别说明，不能因交付失败改写已发布结果。</p>
@@ -24601,7 +24665,11 @@ git log --follow --oneline -- docs/g_施工进度.md
 <a href="#home">文档首页 →</a></footer>
 </article></section>
 <dialog id="finder" aria-label="全文搜索">
-<form method="dialog"><input type="search" placeholder="搜索全部章节、配置项或需求编号" aria-label="搜索全部章节" autofocus><button>关闭</button></form>
+<form method="dialog"><input type="search" placeholder="搜索关键词、图解或需求编号" aria-label="搜索全部章节" autofocus><button>关闭</button></form>
+<div id="find-filters">
+  <select id="find-scope" aria-label="限定章节"><option value="">全部章节</option></select>
+  <select id="find-kind" aria-label="限定内容类型"><option value="">全部类型</option><option value="标题">标题</option><option value="图解">图解</option><option value="表格">表格</option><option value="正文">正文</option></select>
+</div>
 <div id="matches"></div>
 </dialog>
 <dialog id="zoom" aria-label="查看插图">
@@ -24629,6 +24697,7 @@ git log --follow --oneline -- docs/g_施工进度.md
 </dialog>
 <script>
 // 自动演示只在图进入视野时启动一次。手动操作、离开章节或切到后台后不再自启。
+const searchableSteps = [];
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 function observePlayback(element, play, stop) {
   let initial = Boolean(play) && !motionPreference.matches;
@@ -24641,7 +24710,7 @@ function observePlayback(element, play, stop) {
   window.addEventListener("pagehide",stop);
   window.addEventListener("hashchange",stop);
   motionPreference.addEventListener("change",interrupt);
-  if (!("IntersectionObserver" in window)) return;
+  if (!("IntersectionObserver" in window)) return manual;
   const view = new IntersectionObserver(([entry]) => {
     if (entry.intersectionRatio < 0.08 && !element.closest("dialog[open]")) stop();
     if (initial && entry.intersectionRatio >= .76 && !document.hidden && !document.querySelector("dialog[open]")) {
@@ -24650,6 +24719,7 @@ function observePlayback(element, play, stop) {
     }
   },{threshold:[0,.08,.76]});
   view.observe(element);
+  return manual;
 }
 
 // 只演示数据去向。每条路径在第三步分开，避免把补缺与正式采用混成一个结论。
@@ -24659,14 +24729,14 @@ function observePlayback(element, play, stop) {
       ["腾讯日线","原价与前复权","同一只股票按交易日取两套价格。新下载最多取 800 个交易日。"],
       ["配对检查","日期、价格、基准","核对价格是否合法、复权基准是否变化。双侧都缺行时，还得区分停牌和漏数。"],
       ["发布历史","按日保留修订","核对完整性后发布。训练和荐股读取指定的历史快照。"],
-      ["训练与荐股","样本、特征、结算","Tomorrow 比较下一交易日，D25 核对第 2 至第 5 个交易日。到期收益按原冻结榜另算。"],
+      ["训练与荐股","样本、特征、结算","Tomorrow 比较下一交易日，D25 核对第 2 至第 5 个交易日。按原冻结榜核对达标，成本后收益另验。"],
       ["整窗补缺","BaoStock 复核","若腾讯复查仍缺价，按股票核对整段行情。不能单挑一天拼到另一个复权基准上。"],
-      ["缺证待定","保留原快照","补缺仍失败就保留断点。推定停牌不等于已确认停牌，缺少必要价格的标签不能算作未命中。"]],
+      ["缺证待定","记录缺口再补","单股补缺失败时，已核实的数据可照常发布，缺口留待重试。推定停牌不能当作确认停牌，缺少必要价格的标签暂不判定。"]],
     ["名单与 ST","d-下载名单","哪些股票进入历史名单？","查不到曾 ST 记录会直接淘汰吗？",
       ["沪深交易所","证券名单","先核代码、板块、上市日和当前名称。现有名单不能还原历史上每一天的股票池。"],
       ["新浪更名页","逐股核查","当前或历史名称有明确 ST 证据时排除。无可靠记录时把状态保留为未核实。"],
-      ["资格检查","剔除已知风险","排除已有 ST 和退市证据的证券，历史同步另应用配置黑名单。"],
-      ["历史与荐股","按名单取数","用通过筛选的股票规划日期缺口。盘中还会用实际报价复核名称和交易状态。"],
+      ["下载筛选","排除明确 ST","排除当前 ST 或有曾 ST 证据的证券，历史同步另查配置黑名单。"],
+      ["历史与荐股","按名单取数","按筛选后的名单规划行情补缺。荐股另核当前报价、退市证据和其他交易资格。"],
       ["状态未知","保留未核实标记","未取得有效更名记录时，不能断言从未 ST，也不能单凭未知把股票排除。"],
       ["继续核查","其他规则照常","未知本身不阻塞。黑名单、当前报价、财务风险和评分资格仍独立判断。"]],
     ["行业","d-行业与训练","D25 用哪一天的行业分组？","行业映射缺失，两种训练都会停吗？",
@@ -24772,7 +24842,18 @@ function observePlayback(element, play, stop) {
   play.onclick = run;
   select(0,false);
   panel.hidden = false;
-  observePlayback(panel,run,stop);
+  const manual = observePlayback(panel,run,stop);
+  paths.forEach(([label,,normal,fail,...steps],p) => {
+    steps.forEach((step,i) => {
+      const failed = i >= 4;
+      const question = i === 0 ? normal : i === 4 ? fail : "";
+      searchableSteps.push({
+        el:document.getElementById("d-sources"), book:panel.closest(".book"), type:"图解",
+        section:label + (failed ? " · 异常" : " · 取数"), text:question + step.join(" "),
+        open() { manual(); select(p,failed); show(failed ? i-2 : i); }
+      });
+    });
+  });
 })();
 
 window.chapters = Array.from(document.querySelectorAll(".book"), book => ({
@@ -24991,7 +25072,6 @@ window.chapters = Array.from(document.querySelectorAll(".book"), book => ({
       path = route;
       picker.selectedIndex = paths.indexOf(route);
       show(step);
-      fitDiagram();
     }
 
     // 点选分支时，优先沿当前路线继续。同一节点可能在重试前后出现两次。
@@ -25039,7 +25119,6 @@ window.chapters = Array.from(document.querySelectorAll(".book"), book => ({
       if (timer) return pause();
       document.dispatchEvent(new Event("diagramstart"));
       if (index === path.ids.length - 1) show(0);
-      fitDiagram();
       pausePlayback = pause;
       play.textContent = "暂停";
       stage.classList.add("flow-playing");
@@ -25057,13 +25136,20 @@ window.chapters = Array.from(document.querySelectorAll(".book"), book => ({
       expand.focus({ preventScroll: true });
       fitDiagram();
     };
-    dialog.onclose = () => {
+    function restore() {
+      if (dialog.open || !dialog.contains(stage)) return;
       figure.prepend(stage);
       figure.style.removeProperty("min-height");
       expand.textContent = "全屏";
-      expand.focus({ preventScroll: true });
       fitDiagram();
-    };
+    }
+    function closeDiagram() {
+      if (dialog.open) dialog.close();
+      restore();
+    }
+    dialog.onclose = restore;
+    window.addEventListener("hashchange",closeDiagram);
+    window.addEventListener("beforeprint",closeDiagram);
     // 默认展示整图。仅在读者主动放大时，视窗随当前节点移动。
     window.addEventListener("resize",fitDiagram);
     window.addEventListener("readbook",fitDiagram);
@@ -25079,7 +25165,7 @@ window.chapters = Array.from(document.querySelectorAll(".book"), book => ({
   });
 })();
 
-// Read the published tables on this page. Only the date example uses simulated inputs.
+// 示例直接读取本页表格。收益与日期算例使用合成数据。
 for (const panel of document.querySelectorAll(".example")) {
 
   function reveal(element) {
@@ -25087,6 +25173,87 @@ for (const panel of document.querySelectorAll(".example")) {
       element.animate([{ opacity: 0.45, transform: "translateY(3px)" }, { opacity: 1, transform: "none" }],
         { duration: 180, easing: "ease-out" });
     }
+  }
+
+  function returnsExample() {
+    // 以基点为单位的合成输入。假设基价相同，入选股可成交，结算证据齐全。
+    const changes = [550,500,-250,-400];
+    const benchmark = 50;
+    const seats = 6;
+    const signed = value => (value > 0 ? "+" : "") + Number(value.toFixed(2));
+    panel.innerHTML = `
+      <div class="example-head">
+        <strong>命中两席，扣成本后能跑赢吗？</strong>
+        <a href="#a-7-怎样决定改不改">比较两套方案 ↓</a>
+      </div>
+      <div class="example-note">Tomorrow 合成算例 · 4 席可交易，2 席空仓。次日涨幅达到 5% 就命中，等权基准涨 0.5%。</div>
+      <div class="cost-row">买卖总成本
+        <div class="switches" role="group" aria-label="每席完整买卖成本">
+          ${[20,50,100].map(bp=>`<button type="button" value="${bp}">${bp} bp</button>`).join("")}
+        </div>
+        <span class="example-note">100 bp = 1%</span>
+      </div>
+      <div class="net-grid">
+        <div>
+          <div class="net-line example-note"><span>席位</span><span>次日涨幅</span><span>相对基准扣成本后</span><span>净超额</span></div>
+          ${changes.map((bp,i)=>`<div class="net-line"><span>0${i+1}</span><span>${signed(bp/100)}%${bp>=500?" ✓":""}</span>
+            <i aria-hidden="true"><i></i></i><b></b></div>`).join("")}
+          <div class="example-note">✓ 达标　空席贡献为零，缺少结算证据的席位仍待定。</div>
+        </div>
+        <div class="net-total" role="status"></div>
+      </div>`;
+    const costs = [...panel.querySelectorAll("button")];
+    const lines = panel.querySelectorAll(".net-line:not(.example-note)");
+    const total = panel.querySelector(".net-total");
+    function draw(option) {
+      const cost = Number(option.value);
+      costs.forEach(button => button.setAttribute("aria-pressed",button === option));
+      let sum = 0;
+      changes.forEach((bp,i) => {
+        const net = bp - benchmark - cost;
+        sum += net;
+        const line = lines[i];
+        line.querySelector("b").textContent = signed(net) + " bp";
+        line.classList.toggle("loss",net < 0);
+        const bar = line.querySelector("i i");
+        bar.style.left = 50 + Math.min(net,0)/12 + "%";
+        bar.style.width = Math.abs(net)/12 + "%";
+      });
+      total.innerHTML = `<div>固定六席均值<b>${signed(sum/seats)} bp</b></div>
+        <div>入选四席均值<b>${signed(sum/changes.length)} bp</b></div>
+        <small>合计 ${signed(sum)} bp，分别除以 6 和 4。</small>`;
+      total.classList.toggle("loss",sum < 0);
+      reveal(total);
+    }
+    costs.forEach(option => option.onclick = () => draw(option));
+    draw(costs[0]);
+  }
+
+  function sessions() {
+    const table = [...document.querySelectorAll("#b .content table")].find(
+      item => item.tHead?.rows[0].cells[0].textContent.trim() === "日期与时段"
+    );
+    const periods = [...table.tBodies[0].rows].map(row => [...row.cells].map(cell=>cell.textContent.trim()));
+    const names = ["盘前","上午","午休","下午","收盘后","休市日"];
+    panel.innerHTML = `
+      <div class="example-head">
+        <strong>这个时段，看板用的是哪份行情？</strong>
+        <span class="example-note">上海时间 · 默认设置</span>
+        <a href="#b-采集时段">核对配置与边界 ↓</a>
+      </div>
+      <div class="sessions" role="group" aria-label="切换时段">
+        ${periods.map(([time],i)=>`<button type="button"><b>${names[i]}</b>${time.replace(/^交易日/,"")}</button>`).join("")}
+      </div>
+      <div class="session-read" role="status"><b>行情</b><span></span><b>看板</b><span></span></div>`;
+    const buttons = [...panel.querySelectorAll("button")];
+    const read = panel.querySelector(".session-read");
+    function change(i) {
+      buttons.forEach((button,n) => button.setAttribute("aria-pressed",n === i));
+      read.querySelectorAll("span").forEach((line,n) => line.textContent = periods[i][n+1]);
+      reveal(read);
+    }
+    buttons.forEach((button,i) => button.onclick = () => change(i));
+    change(2);
   }
 
   function selection() {
@@ -25299,6 +25466,8 @@ for (const panel of document.querySelectorAll(".example")) {
   }
 
   switch (panel.closest(".book").id) {
+    case "a": returnsExample(); break;
+    case "b": sessions(); break;
     case "c": selection(); break;
     case "e": dates(); break;
     case "h": requirements(); break;
@@ -25323,7 +25492,7 @@ for (const panel of document.querySelectorAll(".example")) {
     publish: [851,192,"整批发布","rank","同步交付结果","M4 14v6h16v-6M12 3v12M6 9l6-6 6 6"],
     web: [1093,192,"只读看板","display","查看当前批次","M3 4h18v13H3zm4 9 3-4 3 2 4-4m-5 10v4m-4 0h8"],
     freeze: [851,58,"15:00 冻结","settle","保留正式榜","M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0zm9-5v5l4 2"],
-    outcome: [1093,58,"到期核对","settle","比较成本后收益","M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 5 2 2 4-4"]
+    outcome: [1093,58,"到期核对","settle","按原榜核对达标","M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 5 2 2 4-4"]
   };
   const normal = {
     history: ["下载","准备历史行情","d","3.",
@@ -25337,7 +25506,7 @@ for (const panel of document.querySelectorAll(".example")) {
       "供训练|读取已发布的日线和日历，D25 另取当前行业映射。",
       "供荐股|读取当时可见的历史行情、行业与公司事实。"],
     train: ["训练","等结果确定后再训练","e","3.3 ",
-      "取特征|只用信号日当时能看到的资料。",
+      "取特征|价量按信号时点截断。D25 训练用当前行业回看，点时复验须另查当时的行业。",
       "定标签|Tomorrow 等到下一交易日，D25 等到第五个交易日。",
       "防泄漏|未来价格只用于判定标签。"],
     model: ["交接","核对每一组模型","e","7.1 ",
@@ -25368,10 +25537,10 @@ for (const panel of document.querySelectorAll(".example")) {
     freeze: ["留证","保留当日首份正式榜","c","12.",
       "15:00|按策略和档位分别冻结，已有正式榜不覆盖。",
       "收盘后|只有缺榜且满足补冻条件时才能补一次，并标明来源。"],
-    outcome: ["验收","按相同日期和成本比较","c","15.5 ",
-      "算收益|等目标日价格和凭据齐全，按原榜固定六席扣除成本。",
-      "比基准|与同日合格、可交易股票的等权收益比较。",
-      "比方案|用相同条件核算相对原方案多赚或少赚多少。"]
+    outcome: ["到期","原榜命中与收益分开核对","c","15.5 ",
+      "看门槛|按原榜目标核对。默认 Tomorrow 次日涨幅 ≥ 5%，D25 第 2 至 5 日相对基日的涨幅均值 ≥ 1%。",
+      "等证据|未到期或必要价格缺失时先待定，不能直接记为未命中。",
+      "另验收益|用同日可交易股票作基准，比较固定六席扣成本后的净超额。"]
   };
   const cases = {
     interrupted: {
@@ -25586,7 +25755,23 @@ for (const panel of document.querySelectorAll(".example")) {
   };
   byId("next").onclick = () => { pause(); show(index + 1); };
   byId("back").onclick = () => { pause(); show(index - 1); };
-  observePlayback(map, () => byId("play").click(), pause);
+  const manual = observePlayback(map, () => byId("play").click(), pause);
+  for (const option of byId("case").options) {
+    const steps = option.value === "normal" ? normal : cases[option.value];
+    for (const [key,[part,title,,, ...points]] of Object.entries(steps)) {
+      const label = stages[key][2];
+      searchableSteps.push({
+        el:byId("tour"), book:byId("home"), type:"图解", section:option.text + " · " + label,
+        text:[part,title,...points].join(" ").replaceAll("|"," "),
+        open() {
+          manual();
+          byId("case").value = option.value;
+          scenario();
+          show(sequence.indexOf(key));
+        }
+      });
+    }
+  }
   compact.addEventListener("change",sizeMap);
   phone.addEventListener("change",sizeMap);
   sizeMap();
@@ -25641,6 +25826,9 @@ for (const panel of document.querySelectorAll(".example")) {
       nav.scrollTop = selected.offsetTop - nav.clientHeight / 3;
     }
   }
+  let pendingStep, restoreY;
+  history.scrollRestoration = "manual";
+  window.addEventListener("popstate",event => { restoreY = event.state?.readerY; });
   function navigate() {
     let id;
     try { id = decodeURIComponent(location.hash.slice(1)); }
@@ -25664,6 +25852,11 @@ for (const panel of document.querySelectorAll(".example")) {
       toc = [...book.querySelectorAll("aside a")].map(link => ({
         link, target:document.getElementById(link.getAttribute("href").slice(1))
       }));
+      const filter = book.querySelector(".toc-filter");
+      if (filter?.value) {
+        filter.value = "";
+        filter.dispatchEvent(new Event("input"));
+      }
 
       if (/^[RDTS]\d\d$/.test(id)) {
         const [group,code] = book.querySelectorAll(".example select");
@@ -25689,7 +25882,14 @@ for (const panel of document.querySelectorAll(".example")) {
         }
       }
     } else window.scrollTo(0,0);
+    if (Number.isFinite(restoreY)) window.scrollTo(0,restoreY);
+    restoreY = undefined;
     updatePosition();
+    const result = pendingStep;
+    pendingStep = null;
+    if (result?.open && result.el === target) {
+      requestAnimationFrame(() => { if (!page.hidden && target.matches(":target")) result.open(); });
+    }
   }
   window.addEventListener("hashchange",navigate);
   window.addEventListener("scroll",updatePosition,{passive:true});
@@ -25698,7 +25898,10 @@ for (const panel of document.querySelectorAll(".example")) {
   };
   document.addEventListener("click",event => {
     const link = event.target.closest("a[href^='#']");
-    if (link && link.hash === location.hash) {
+    if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (link.hash !== location.hash) {
+      history.replaceState({readerY:scrollY},"");
+    } else {
       event.preventDefault();
       navigate();
     }
@@ -25707,32 +25910,91 @@ for (const panel of document.querySelectorAll(".example")) {
   const finder = $("#finder");
   const query = finder.querySelector("input");
   const results = $("#matches");
+  const scope = $("#find-scope");
+  const kind = $("#find-kind");
   const index = [];
-  for (const book of [...books, $("#guide")]) {
-    const name = book.querySelector("h1")?.textContent || "文档导航";
+  // 讲解标题和检索词直接取自内嵌原图，保留完整问句。
+  for (const img of document.querySelectorAll(".content img")) {
+    img.dataset.caption = img.alt;
+    if (!img.src.startsWith("data:image/svg+xml;base64,")) continue;
+    const bytes = Uint8Array.from(atob(img.src.split(",")[1]),c => c.charCodeAt(0));
+    const svg = new DOMParser().parseFromString(new TextDecoder().decode(bytes),"image/svg+xml");
+    img.dataset.caption = svg.querySelector("title")?.textContent || img.alt;
+  }
+  const sections = [...books, $("#guide")];
+  const nameOf = book => book.id === "home" ? "首页流程" : book.querySelector("h1")?.textContent || "文档导航";
+  scope.add(new Option("首页流程","home"));
+  for (const book of sections) {
+    const name = nameOf(book);
+    scope.add(new Option(name,book.id));
     let section = name;
     for (const el of book.querySelectorAll("h1, .content :is(h2,h3,h4,h5,p,tr,li,pre,figure,summary)")) {
       const heading = el.matches("h1,h2,h3,h4,h5");
-      const text = (el.querySelector("img")?.alt || el.textContent).replace(/\s+/g," ").trim();
+      const img = el.querySelector("img");
+      const text = (img ? img.dataset.caption + " " + img.alt : el.textContent).replace(/\s+/g," ").trim();
       if (heading) section = text;
       if (!el.id) el.id = "match-" + index.length;
-      index.push({el, name, section, text, lower:text.toLowerCase(), heading});
+      const type = heading ? "标题" : img || el.matches("figure") ? "图解" : el.matches("tr") ? "表格" : "正文";
+      index.push({el,book,section,text,type});
     }
   }
+  for (const book of books) {
+    for (const el of book.querySelectorAll(".key-points li, .example-head strong")) {
+      if (!el.id) el.id = "match-" + index.length;
+      index.push({el,book,section:"篇首要点",text:el.textContent,type:el.matches("strong")?"图解":"正文"});
+    }
+  }
+  let catalog;
   function search() {
+    // 图解在正文后初始化。首次打开搜索时一并收录所有分支和讲解。
+    catalog ??= index.concat(searchableSteps).map(row => ({
+      ...row, name:nameOf(row.book), lower:row.text.toLowerCase()
+    }));
     const term = query.value.trim().toLowerCase();
-    const found = term ? index.filter(row => row.lower.includes(term)) : [];
-    found.sort((a,b) => Number(b.el.id.toLowerCase() === term) - Number(a.el.id.toLowerCase() === term) ||
-      Number(b.heading) - Number(a.heading));
+    const matching = term ? catalog.filter(row => row.lower.includes(term)) : [];
+    function countOptions(select,rows,field) {
+      const counts = new Map();
+      for (const row of rows) {
+        const value = field(row);
+        counts.set(value,(counts.get(value) || 0) + 1);
+      }
+      for (const option of select.options) {
+        option.dataset.name ??= option.text;
+        const count = option.value ? counts.get(option.value) || 0 : rows.length;
+        option.text = option.dataset.name + (term ? " (" + count + ")" : "");
+      }
+    }
+    const inScope = row => !scope.value || row.book.id === scope.value;
+    const inKind = row => !kind.value || row.type === kind.value;
+    countOptions(scope,matching.filter(inKind),row => row.book.id);
+    countOptions(kind,matching.filter(inScope),row => row.type);
+    const found = matching.filter(row => inScope(row) && inKind(row));
+    const rank = row => row.el.id.toLowerCase() === term ? 0 : row.type === "标题" ? 1 : row.open ? 2 : 3;
+    found.sort((a,b) => rank(a)-rank(b));
     results.replaceChildren();
     const label = document.createElement("p");
-    label.textContent = term ? "共 " + found.length + " 处匹配" : "可搜索正文、表格和图中节点，例如「冻结」「T+5」「R07」。";
+    label.textContent = term ? "共 " + found.length + " 处匹配" : "搜索正文、表格和图中步骤。试试这些关键词";
+    if (term && !found.length) {
+      label.textContent = matching.length ? "当前范围没有匹配。扩大范围可找到 " + matching.length + " 处。" : "没有匹配。试试更短的关键词。";
+    }
     results.append(label);
+    function shortcut(title,action) {
+      const button = document.createElement("button");
+      button.textContent = title;
+      button.onclick = () => { action(); search(); query.focus(); };
+      results.append(button);
+    }
+    if (!term) {
+      for (const word of ["冻结","T+5","R07","股票和日历","质押"]) shortcut(word,() => {query.value = word;});
+    } else if (!found.length && matching.length) {
+      shortcut("查看全部匹配",() => {scope.value = kind.value = "";});
+    }
     const show = start => {
       for (const row of found.slice(start,start+40)) {
         const entry = document.createElement("a");
         entry.href = "#" + row.el.id;
-        entry.textContent = row.name === row.section ? row.name : row.name + " · " + row.section;
+        const trail = document.createElement("small");
+        trail.textContent = [row.name,row.type,row.section !== row.name && row.type !== "标题" ? row.section : ""].filter(Boolean).join(" · ");
         const snippet = document.createElement("span");
         const pos = row.lower.indexOf(term);
         const end = pos + term.length;
@@ -25740,8 +26002,12 @@ for (const panel of document.querySelectorAll(".example")) {
         highlight.textContent = row.text.slice(pos,end);
         snippet.append((pos > 28 ? "…" : "") + row.text.slice(Math.max(0,pos-28),pos),highlight,
           row.text.slice(end,end+65) + (row.text.length > end+65 ? "…" : ""));
-        entry.append(snippet);
-        entry.onclick = () => finder.close();
+        entry.append(trail,snippet);
+        entry.onclick = event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          finder.close();
+          pendingStep = row;
+        };
         results.append(entry);
       }
       if (found.length > start+40) {
@@ -25758,9 +26024,9 @@ for (const panel of document.querySelectorAll(".example")) {
     document.dispatchEvent(new Event("diagramstart"));
     finder.showModal();
     query.select();
-    search();
+    if (!results.childElementCount) search();
   };
-  query.oninput = search;
+  scope.onchange = kind.onchange = query.oninput = search;
   query.onkeydown = event => {
     if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
@@ -25779,7 +26045,7 @@ for (const panel of document.querySelectorAll(".example")) {
     for (const img of document.querySelectorAll(".content img")) {
       img.tabIndex = 0;
       img.setAttribute("role","button");
-      img.title = "放大查看";
+      img.title = img.dataset.caption + " · 放大查看";
       img.onclick = () => {
         document.dispatchEvent(new Event("diagramstart"));
         selected = img;
@@ -25960,11 +26226,11 @@ for (const panel of document.querySelectorAll(".example")) {
       run.textContent = "暂停";
       timer = setInterval(() => displayStep(index+1),4700);
     }
-    function openLesson(img) {
+    function openLesson(img,position) {
       document.dispatchEvent(new Event("diagramstart"));
       selected = img;
       steps = diagrams.get(img);
-      part(".lesson-tools b").textContent = img.alt.split(/[。；，·]/)[0].slice(0,24);
+      part(".lesson-tools b").textContent = img.dataset.caption;
       part(".lesson-mini img").src = img.src;
       const region = part("image");
       for (const key of ["width","height"]) region.setAttribute(key,img.getAttribute(key));
@@ -25978,10 +26244,10 @@ for (const panel of document.querySelectorAll(".example")) {
         button.onclick = () => { pause(); displayStep(i); };
         return button;
       }));
-      displayStep(0);
+      displayStep(position ?? 0);
       lesson.showModal();
       run.focus({preventScroll:true});
-      if (!motionPreference.matches) play();
+      if (position === undefined && !motionPreference.matches) play();
     }
     run.onclick = play;
     part(".prev").onclick = () => { pause(); displayStep(index-1); };
@@ -26008,6 +26274,13 @@ for (const panel of document.querySelectorAll(".example")) {
       const key = img.id || (img.src === $("#diagram-feature-parity").src ? "diagram-feature-parity" : "");
       if (!sections[key]) continue;
       diagrams.set(img,sections[key]);
+      sections[key].forEach(([,,,,title,description],i) => {
+        searchableSteps.push({
+          el:img.parentElement, book:img.closest(".book"), type:"图解",
+          section:img.dataset.caption + " · 第 " + (i+1) + " 步",
+          text:title + "　" + description, open:() => openLesson(img,i)
+        });
+      });
       const bar = document.createElement("div");
       bar.className = "plate-bar";
       const launch = document.createElement("button");
@@ -26350,15 +26623,14 @@ for (const panel of document.querySelectorAll(".example")) {
         info.hidden = groups.some(group=>!group.hidden);
         nav.scrollTop=0;
       }
-      filter.oninput = filterToc;
-      nav.addEventListener("click",event => {
-        if (event.target.closest("a") && filter.value) {
-          filter.value = "";
-          filterToc();
+      filter.oninput = () => {
+        filterToc();
+        if (!filter.value.trim()) {
           selected?.removeAttribute("aria-current");
           selected = null;
+          updatePosition();
         }
-      });
+      };
     }
   }
   for (const strong of document.querySelectorAll("#g .content p > strong:first-child")) {
