@@ -430,10 +430,11 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/models/tomorrow_failure_analysis.py` | 复核对照组的漏选和大跌 | 内存统计 | `tomorrow_selection_metrics.py` |
 | `training/models/tomorrow_loss_weight.py` | V2 拟合时对亏损样本加权 | 校验信号输入，生成研究权重 | `tomorrow_selection_study.py`、`tomorrow_selection_metrics.py` |
 | `training/models/tomorrow_rank_metrics.py` | 比较换席、首次排除与同分 | 内存聚合 | `tomorrow_rank_study.py`、`tomorrow_selection_study.py`、`tomorrow_selection_metrics.py`、`tomorrow_failure_analysis.py` |
-| `training/models/tomorrow_rank_study.py` | V3 排序目标对照 | 只读历史、公司资料，隔离拟合，可写外部信号文件 | `core/catalog.py` 的 tomorrow-rank-study |
+| `training/models/tomorrow_rank_study.py` | V3 排序目标对照或同分诊断 | 只读历史，目标对照另读公司资料并写外部信号文件 | `core/catalog.py` 的 tomorrow-rank-study |
+| `training/models/tomorrow_rank_resolution.py` | 比较 V3 树容量、早停和行情特征对同分及命中的影响 | 只读开发期日线，单线程隔离拟合，返回汇总 | `tomorrow_rank_study.py` 的 --resolution-sample |
 | `training/models/tomorrow_selection_metrics.py` | 按日配对 V1/V2 的选股决策 | 内存统计 | `tomorrow_selection_study.py` |
 | `training/models/tomorrow_selection_study.py` | 按独立拟合窗口比较选股方案 | 只读历史和公司资料，隔离拟合 | `core/catalog.py` 的 tomorrow-selection-study |
-| `training/models/study_implementation.py` | 计算研究入口、指标脚本与训练源码的联合摘要。 | 按各研究声明的顺序核对脚本，复核时重新读取 | `d25_market_recency.py`、`tomorrow_rank_study.py`、`tomorrow_selection_study.py` |
+| `training/models/study_implementation.py` | 计算研究入口、指标脚本与训练源码的联合摘要。 | 按各研究声明的顺序核对脚本，复核时重新读取 | `d25_market_recency.py`、`tomorrow_rank_study.py`、`tomorrow_rank_resolution.py`、`tomorrow_selection_study.py` |
 | `training/models/model_fingerprints.py` | Reload both strategy heads and compare model values independently of fit-only metadata. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/execution/unit/test_training_performance.py`、`training/jobs/workload_measurement.py`、`training/models/unit/test_training_model_fingerprints.py` |
 | `training/models/v5_kernels.py` | Bounded synthetic float64 comparison against a frozen Conv1d reference. | 显式有界纯计算；不读取生产模型 | `training/models/v5_training.py`、`training/profiles/unit/v5/test_network.py` |
 | `training/models/v5_lite.py` | Bounded paired V5 lightweight compute and real-sample acceptance diagnostic. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py`、`training/execution/unit/test_resource_settings.py`、`training/models/unit/test_v5_lite.py`、`training/profiles/unit/v5/test_v5_lifecycle.py` |

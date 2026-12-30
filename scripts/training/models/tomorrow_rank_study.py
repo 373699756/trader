@@ -102,7 +102,7 @@ class _RankHistory(StudyHistory):
             cancel_requested=lambda: time.monotonic() >= deadline,
             company_policy=LoadCompanyScoringPolicy(runtime.strategy_config_path).events,
         )
-        self.observations: list[HistoryDayQualification] = []
+        self.qualifications: list[HistoryDayQualification] = []
         self.jobs: RankPlan | None = None
         self.admissions: list[RankAdmission] = []
         self.calibration: list[str] = []
@@ -112,9 +112,9 @@ class _RankHistory(StudyHistory):
             item = day.qualification
             if item.company_issue or not item.company_hash:
                 raise _RankRejected("tomorrow_rank_company_unverified")
-            if self.observations and self.observations[0].company_hash != item.company_hash:
+            if self.qualifications and self.qualifications[0].company_hash != item.company_hash:
                 raise _RankRejected("tomorrow_rank_company_changed")
-            self.observations.append(item)
+            self.qualifications.append(item)
             if self.jobs is not None and day.trade_date >= self.jobs.split.calibration[0]:
                 arm = self.jobs.control
                 population = day.population(arm.target.strategy)
@@ -128,7 +128,7 @@ class _RankHistory(StudyHistory):
                     self.calibration.append(CanonicalResearchHash((
                         day.trade_date, tuple((population[i].code, population[i].hit(arm.target)) for i in positions),
                     )))
-            count = len(self.observations)
+            count = len(self.qualifications)
             if count == 1 or count % 25 == 0 or count == len(dates):
                 print(f"samples {count}/{len(dates)} {day.trade_date}", file=sys.stderr, flush=True)
             yield day
@@ -283,7 +283,7 @@ def _run(
     for arm in (jobs.control, jobs.challenger):
         check()
         source.check_publication()
-        source.observations.clear()
+        source.qualifications.clear()
         source.calibration.clear()
         source.admissions.clear()
         fit = _RankFit(arm.algorithm, implementation, inputs[0] if inputs else None, split)
@@ -300,13 +300,13 @@ def _run(
             raise StudyAlgorithmUnavailableError(run.unavailable)
         rows = fit.observed
         if (
-            rows is None or len(run.receipts) != 1 or source.observations[0].company_hash != company
-            or tuple(item.trade_date for item in source.observations) != split.dates
+            rows is None or len(run.receipts) != 1 or source.qualifications[0].company_hash != company
+            or tuple(item.trade_date for item in source.qualifications) != split.dates
             or len(source.calibration) != len(split.calibration) or not fit.curve
         ):
             raise _RankRejected("tomorrow_rank_inputs_incomplete")
         manifests.append(CanonicalResearchHash((
-            tuple(source.observations), tuple(source.calibration), tuple(source.admissions),
+            tuple(source.qualifications), tuple(source.calibration), tuple(source.admissions),
         )))
         if manifests[0] != manifests[-1]:
             raise _RankRejected("tomorrow_rank_inputs_changed")
@@ -320,7 +320,7 @@ def _run(
         inputs.append(rows)
         stopping[arm.algorithm] = {"best_iteration": fit.best_iteration, "early_ndcg_at_6": fit.curve}
         runs.append(replace(run, receipts=(receipt,)))
-    coverage = AggregateHistoryQualification(tuple(source.observations[-size:]))
+    coverage = AggregateHistoryQualification(tuple(source.qualifications[-size:]))
     costs = tuple(scenario.round_trip_return for scenario in plan.cost_scenarios)
     digest = sha256()
 
@@ -363,29 +363,40 @@ def Main() -> int:
     """Write an aggregate receipt and an independent daily signal ledger."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--signals-file", type=Path, required=True)
-    parser.add_argument("--challenger", choices=_CHALLENGERS, default=_CHALLENGERS[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--signals-file", type=Path)
+    mode.add_argument("--resolution-sample", type=int, help="Fixed development sub-universe, 128 to 1024 stocks")
+    parser.add_argument("--challenger", choices=_CHALLENGERS)
     args = parser.parse_args()
+    if args.resolution_sample is not None and (
+        args.challenger is not None or not 128 <= args.resolution_sample <= 1024
+    ):
+        parser.error("--resolution-sample requires 128 to 1024 stocks and excludes --challenger")
     try:
         runtime = LoadRuntimeSettings(args.config)
-        path = ExternalPath(args.signals_file, "--signals-file")
-        if path is None or args.signals_file.expanduser().is_symlink():
-            raise _RankRejected("tomorrow_rank_output_invalid")
-        RequireIndependentOutput(path, runtime.project_root)
-        RequireIndependentOutput(path, runtime.data_paths.root)
-        with path.open("xb") as stream, ReadOnlyTrainingSource(runtime.data_paths.history), threadpool_limits(limits=1):
-            report = _run(
-                args.config,
-                runtime,
-                time.monotonic() + 10_800,
-                stream,
-                args.challenger,
-            )
+        with ReadOnlyTrainingSource(runtime.data_paths.history), threadpool_limits(limits=1):
+            deadline = time.monotonic() + 10_800
+            if args.resolution_sample is not None:
+                from scripts.training.models.tomorrow_rank_resolution import CompareRankResolution
+
+                report = CompareRankResolution(args.config, runtime, args.resolution_sample, deadline)
+            else:
+                path = ExternalPath(args.signals_file, "--signals-file")
+                if path is None or args.signals_file.expanduser().is_symlink():
+                    raise _RankRejected("tomorrow_rank_output_invalid")
+                RequireIndependentOutput(path, runtime.project_root)
+                RequireIndependentOutput(path, runtime.data_paths.root)
+                with path.open("xb") as stream:
+                    report = _run(args.config, runtime, deadline, stream, args.challenger or _CHALLENGERS[0])
     except (ValueError, RuntimeError, OSError, ImportError, MemoryError, sqlite3.Error) as exc:
         reason = type(exc).__name__
         if isinstance(exc, (_RankRejected, StudyAlgorithmUnavailableError)) or str(exc) in {
             "tomorrow_rank_timeout", "study_dates_outside_development_period", "study_daily_evidence_changed",
             "study_price_publication_changed", "study_company_publication_changed", "company_publication_unreadable",
+            "tomorrow_rank_resolution_isolation_invalid", "tomorrow_rank_resolution_history_insufficient",
+            "tomorrow_rank_resolution_sample_invalid", "tomorrow_rank_resolution_empty_day",
+            "tomorrow_rank_resolution_labels_missing", "tomorrow_rank_resolution_inputs_changed",
+            "tomorrow_rank_resolution_implementation_changed",
         }:
             reason = str(exc)
         print(json.dumps({"status": "failed", "summary": {"reason": reason}}))

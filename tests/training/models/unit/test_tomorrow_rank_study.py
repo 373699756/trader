@@ -11,14 +11,16 @@ from math import inf, nextafter
 from pathlib import Path
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from scripts.core.cli import ParseArguments
+from scripts.training.models import tomorrow_rank_resolution as resolution
 from scripts.training.models import tomorrow_rank_study as study
 from scripts.training.models.tomorrow_rank_metrics import RankAdmission, RankComparison
 from tests.helpers.shared.configuration import RuntimeSettingsFixture
 from tests.training.study_settings import StudySettingsFixture
-from trader.download.domain.history_revision import HistoryTrainingPoint
+from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
@@ -62,6 +64,90 @@ def test_same_windows_and_terminal_isolation() -> None:
         study.BuildRankPlan(_CALENDAR[:-1], LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"))
     with pytest.raises(ValueError, match="challenger_invalid"):
         study.BuildRankPlan(_CALENDAR, LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"), "lambdarank")
+
+
+def test_resolution_folds_use_disjoint_evaluation_dates_and_leave_terminal_labels_blind() -> None:
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    calendar = _CALENDAR[-800:]
+    splits = resolution.ResolutionSplits(calendar, plan, 250)
+    assert len(splits) == 3
+    assert tuple(day for split in splits for day in split.evaluation) == calendar[-265:-205]
+    for split in splits:
+        periods = split.fitting, split.early, split.calibration, split.evaluation
+        assert tuple(map(len, periods)) == (250, 20, 20, 20)
+        assert all(calendar.index(right[0]) - calendar.index(left[-1]) == 6
+                   for left, right in zip(periods[:-1], periods[1:], strict=True))
+    with pytest.raises(ValueError, match="history_insufficient"):
+        resolution.ResolutionSplits(calendar[-500:], plan, 250)
+
+
+def test_resolution_features_exclude_future_and_keep_incomplete_rows() -> None:
+    prices = np.repeat(np.arange(1., 23.)[:, None], 2, axis=1)
+    volumes = np.full_like(prices, 2.)
+    prices[10, 1] = np.nan
+    volumes[20, 0] = 8.
+    volumes[15:20, 1] = 0.
+    indices = np.array([1, 0])
+    features = resolution.SignalFeatures(prices, volumes, 20, indices)
+    np.testing.assert_allclose(features[1, :3], (21 / 20 - 1, 21 / 16 - 1, 4))
+    assert np.isnan(features[0, 2:]).all()
+    prices[21] = volumes[21] = 1e9
+    np.testing.assert_array_equal(resolution.SignalFeatures(prices, volumes, 20, indices), features)
+
+
+def test_resolution_matches_features_by_code_and_does_not_select_by_next_day_availability() -> None:
+    dates = _CALENDAR[:22]
+    codes = ("600002", "000001")
+
+    def rows() -> Generator[HistoryTrainingRow, None, None]:
+        for index, day in enumerate(dates):
+            for code in reversed(codes):
+                if index == 21 and code == "000001":
+                    continue
+                close = 10. if index < 20 or code == "000001" else 11. if index == 20 else 12.
+                point = HistoryTrainingPoint(
+                    day, close, 100., raw_open=close, raw_close_price=close, raw_high=close, raw_low=close,
+                    raw_volume=100., raw_amount=100.,
+                )
+                yield HistoryTrainingRow(code, day, "main", None, point, "complete")
+
+    source = Mock()
+    source.reader.iter_training_rows.return_value = rows()
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    base, expanded = resolution._read_samples(source, codes, dates, plan, lambda: None)
+    assert base.offsets == expanded.offsets == (0, 2)
+    np.testing.assert_array_equal(expanded.codes, [1, 600002])
+    np.testing.assert_array_equal(base.features, expanded.features[:, :6])
+    np.testing.assert_array_equal(expanded.labels, [np.nan, 2.])
+    np.testing.assert_allclose(expanded.features[:, 6], [0., .1])
+
+
+def test_resolution_counts_exact_top_ties_after_board_cap() -> None:
+    raw = np.arange(7, dtype=float)
+    probabilities = np.array([.0691] * 6 + [nextafter(.0691, 0.)])
+    boards = np.array([0, 0, 0, 0, 0, 1, 1])
+    measured = resolution.MeasureResolution(raw, probabilities, boards)
+    assert measured == resolution.ResolutionMetrics(7, 7, 2, 6, False)
+    boards[4] = 2
+    assert resolution.MeasureResolution(raw, probabilities, boards).six_equal
+
+
+def test_resolution_cli_cannot_write_signals_or_mix_challengers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    ledger = tmp_path / "ledger.jsonl"
+    arguments = ["worker", "--config", str(_CONFIG / "runtime.json"), "--resolution-sample", "512"]
+    for extra in (["--signals-file", str(ledger)], ["--challenger", "rank_xendcg"]):
+        monkeypatch.setattr(sys, "argv", arguments + extra)
+        with pytest.raises(SystemExit):
+            study.Main()
+    capsys.readouterr()
+    compare = Mock(return_value={"scope": "development_price_only_subsample"})
+    monkeypatch.setattr(resolution, "CompareRankResolution", compare)
+    monkeypatch.setattr(sys, "argv", arguments)
+    assert study.Main() == 0
+    assert compare.call_args.args[2] == 512
+    assert not ledger.exists()
 
 
 def test_public_entry_protects_the_signals_and_binds_script_sources(
