@@ -8,6 +8,7 @@ from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from trader.entrypoints.cli import BuildParser
 from trader.infra.settings.data_paths import DataPaths
 from trader.training.application.baseline_identity_audit import BaselineIdentityAuditService
+from trader.training.domain.evaluation.baseline_identity import BaselineIdentityAudit, SourceHash
 from trader.training.infra.research.baseline_identity_sources import LoadBaselineIdentityEvidence
 from trader.training.infra.tomorrow.probability_model import PublishTomorrowProbabilityModel
 
@@ -37,6 +38,31 @@ def test_baseline_audit_checks_each_section_in_the_single_document(tmp_path: Pat
     assert "strategy_document_present" in audit.unavailable
     assert "business_design_document_present" not in audit.unavailable
     assert not runtime.data_paths.root.exists()
+
+
+def test_baseline_audit_hashes_only_the_matching_design_section(tmp_path: Path) -> None:
+    runtime = replace(RuntimeSettingsFixture(), project_root=tmp_path, data_paths=DataPaths(tmp_path / "data"))
+    handbook = tmp_path / "docs/index.html"
+    handbook.parent.mkdir()
+    design = '<section id="b" class="book"><article>系统设计</article></section>'
+    scoring = '<section id="c" class="book"><article>评分设计</article></section>'
+
+    def audit(content: str) -> BaselineIdentityAudit:
+        handbook.write_bytes(content.encode("utf-8"))
+        return BaselineIdentityAuditService(LoadBaselineIdentityEvidence(runtime)).execute()
+
+    initial = audit(design + scoring)
+    updated = audit(f'<section id="f">人工审核</section>\n{design}<section id="g">施工\n进度</section>{scoring}')
+    assert initial.content_hash == updated.content_hash
+    design_claim = next(item for item in updated.claims if item.name == "business_design_document_present")
+    scoring_claim = next(item for item in updated.claims if item.name == "strategy_document_present")
+    assert design_claim.source_hash == SourceHash(design)
+    assert scoring_claim.source_hash == SourceHash(scoring)
+
+    revised = audit(design + scoring.replace("评分设计", "更新评分设计"))
+    assert design_claim in revised.claims
+    assert scoring_claim not in revised.claims
+    assert revised.content_hash != initial.content_hash
 
 
 def test_baseline_audit_requires_distinct_production_models(tmp_path: Path) -> None:

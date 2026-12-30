@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -33,33 +34,54 @@ class PackagedBaselineIdentityEvidence(BaselineIdentityEvidencePort):
 
 
 class _DocumentSections(HTMLParser):
-    def __init__(self) -> None:
+    """Hash the original section markup, independent of other tabs and their offsets."""
+
+    def __init__(self, content: str) -> None:
         super().__init__()
-        self.sections: set[str] = set()
+        self._content = content
+        self._line_starts = [0, *(match.end() for match in re.finditer("\n", content))]
+        self._opening: tuple[str, int] | None = None
+        self._digests: list[tuple[str, str]] = []
+        self.feed(content)
+        self.close()
+
+    def _offset(self) -> int:
+        line, column = self.getpos()
+        return self._line_starts[line - 1] + column
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "section":
-            self.sections.update(value for name, value in attrs if name == "id" and value)
+            section = next((value for name, value in attrs if name == "id"), None)
+            self._opening = (section, self._offset()) if section in ("b", "c") else None
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "section" and self._opening is not None:
+            section, start = self._opening
+            end = self._content.index(">", self._offset()) + 1
+            self._digests.append((section, SourceHash(self._content[start:end])))
+            self._opening = None
+
+    def digest(self, section: str) -> str | None:
+        matches = [digest for key, digest in self._digests if key == section]
+        return matches[0] if len(matches) == 1 else None
 
 
 def _document_claims(path: Path) -> tuple[BaselineIdentityClaim, ...]:
-    document = _DocumentSections()
-    digest = None
-    if path.is_file():
-        content = path.read_bytes().decode("utf-8")
-        document.feed(content)
-        document.close()
-        digest = SourceHash(content)
-    return tuple(
-        BaselineIdentityClaim(
-            name,
-            "present",
-            "present" if section in document.sections else None,
-            f"{path}#{section}",
-            digest or SourceHash(f"{path}#{section}"),
+    document = _DocumentSections(path.read_bytes().decode("utf-8")) if path.is_file() else None
+    claims: list[BaselineIdentityClaim] = []
+    for name, section in (("strategy_document_present", "c"), ("business_design_document_present", "b")):
+        digest = document.digest(section) if document is not None else None
+        source = f"{path}#{section}"
+        claims.append(
+            BaselineIdentityClaim(
+                name,
+                "present",
+                "present" if digest is not None else None,
+                source,
+                digest or SourceHash(source),
+            )
         )
-        for name, section in (("strategy_document_present", "c"), ("business_design_document_present", "b"))
-    )
+    return tuple(claims)
 
 
 def LoadBaselineIdentityEvidence(runtime: RuntimeSettings) -> PackagedBaselineIdentityEvidence:

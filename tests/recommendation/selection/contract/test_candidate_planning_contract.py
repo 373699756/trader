@@ -15,7 +15,7 @@ def _read(relative: str) -> str:
 def test_candidate_planning_contract_is_synchronized_across_authoritative_documents() -> None:
     strategy = ReadDocumentText("c")
     design = ReadDocumentText("b")
-    work = _read("docs/g_施工进度.md")
+    work = ReadDocumentText("g")
 
     compact_strategy = "".join(strategy.split())
     assert "按本轮候选代码并集刷新一次报价" in design

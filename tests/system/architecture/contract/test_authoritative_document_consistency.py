@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[4]
 DOCS = ROOT / "docs"
 PRODUCT_CODE_ROOT = ROOT / "src" / "trader"
 HANDBOOK = DOCS / "index.html"
+ARTICLES = ("a", "b", "c", "d", "e", "h", "review", "f", "g", "models")
 
 
 def _table(doc: str, title: str) -> tuple[tuple[str, ...], ...]:
@@ -135,8 +136,16 @@ class _HtmlAnchors(HTMLParser):
         super().__init__()
         self.anchors: set[str] = set()
         self.links: list[str] = []
+        self.tabs: list[tuple[str | None, str | None, str | None]] = []
+        self.panels: list[tuple[str | None, str | None]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("a", "section"):
+            attributes = dict(attrs)
+            if attributes.get("role") == "tab":
+                self.tabs.append((attributes.get("id"), attributes.get("aria-controls"), attributes.get("href")))
+            elif attributes.get("role") == "tabpanel" and "book" in (attributes.get("class") or "").split():
+                self.panels.append((attributes.get("id"), attributes.get("aria-labelledby")))
         for name, value in attrs:
             if value and (name == "id" or (tag == "a" and name == "name")):
                 self.anchors.add(value)
@@ -167,20 +176,16 @@ def test_document_anchor_extraction(content: str, expected: set[str]) -> None:
     assert _document_anchors(content) == expected
 
 
-@pytest.mark.parametrize("doc", tuple("abcdeh"))
+@pytest.mark.parametrize("doc", ARTICLES)
 def test_each_document_has_one_explicit_responsibility(doc: str) -> None:
-    assert not list(DOCS.glob(f"{doc}_*.md"))
     assert ReadDocumentHtml(doc).count("<h1 ") == 1
-    if doc in "bcde":
+    if doc in ("b", "c", "d", "e"):
         assert "唯一" in ReadDocumentText(doc)
-    assert ReadSourceText(DOCS / "README.md").count(f"](index.html#{doc})") == 1
 
 
 def test_progress_has_one_explicit_responsibility() -> None:
-    name = "g_施工进度.md"
-    content = ReadSourceText(DOCS / name)
-    assert "唯一" in content and content.startswith("# ")
-    assert ReadSourceText(DOCS / "README.md").count(f"]({name})") == 1
+    assert "唯一活动台账" in ReadDocumentText("g")
+    assert not list(DOCS.glob("*.md"))
 
 
 def test_retired_blueprints_are_removed_without_forwarding_stubs() -> None:
@@ -195,14 +200,16 @@ def test_current_document_links_resolve() -> None:
     handbook = _HtmlAnchors()
     handbook.feed(ReadSourceText(HANDBOOK))
     handbook.close()
+    assert "guide" in handbook.anchors
+    assert len(handbook.tabs) == len(handbook.panels) == len(ARTICLES)
+    for doc in ARTICLES:
+        assert (f"tab-{doc}", doc, f"#{doc}") in handbook.tabs
+        assert (doc, f"tab-{doc}") in handbook.panels
     paths = [
         HANDBOOK,
-        DOCS / "f_人工审核.md",
-        DOCS / "g_施工进度.md",
         ROOT / "AGENTS.md",
         ROOT / "README.md",
         ROOT / "scripts/README.md",
-        DOCS / "README.md",
         *(ROOT / ".agents/skills/python-engineering-guide").rglob("*.md"),
     ]
     failures = []

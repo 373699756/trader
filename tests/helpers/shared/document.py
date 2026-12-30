@@ -1,4 +1,4 @@
-"""Inspect the six articles in the offline handbook, excluding its navigation."""
+"""Inspect individual articles in the offline handbook, excluding its navigation."""
 
 from __future__ import annotations
 
@@ -17,11 +17,12 @@ _Table = tuple[_Row, ...]
 @cache
 def ReadDocumentHtml(doc: str) -> str:
     source = ReadSourceText(_HANDBOOK)
-    articles = (match[1] for match in re.finditer(r"<article\b[^>]*>(.*?)</article>", source, re.S))
-    matches = [article for article in articles if re.search(rf'<h1\b[^>]*\bid="{re.escape(doc)}-', article)]
-    assert len(matches) == 1, doc
-    article = matches[0]
-    return article[article.index("<h1"):].partition("<footer")[0]
+    panel = re.search(rf'<section\b[^>]*\sid="{re.escape(doc)}"[^>]*>(.*?)</section>', source, re.S)
+    assert panel is not None, doc
+    article = re.search(r"<article\b[^>]*>(.*?)</article>", panel[1], re.S)
+    assert article is not None, doc
+    body = article[1]
+    return body[body.index("<h1"):].partition("<footer")[0]
 
 
 class _ArticleParser(HTMLParser):
