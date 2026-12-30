@@ -73,6 +73,14 @@
     return value ? value.slice(0, 19).replace("T", " ") : "—";
   }
 
+  function portfolioMarketCells(item, row, intraday) {
+    const live = Number.isFinite(row.market?.price);
+    const origin = live ? "" : intraday ? "榜单价" : "收盘价";
+    const priceTime = live ? "行情 " + stamp(row.market.source_time) : origin + " " + stamp(row.quote_source_time);
+    const originTime = row.quote_source_time ? stamp(row.quote_source_time).slice(11) : "";
+    return window.TraderRender.marketCells(item, priceTime, origin, originTime);
+  }
+
   function researchRow(row, board, intraday) {
     const render = window.TraderRender;
     const v6 = board === "v6";
@@ -86,11 +94,9 @@
     const label = v6 ? (row.disposition === "observe_only" ? "仅观察" : "研究席位") : "模拟持仓";
     const scoreDetail = v6 ? "本地分 " + number(row.local_score) : "目标权重 " + number(row.weight * 100) + "%";
     const reason = v6 ? (row.execution_gate || "按融合分排名") : (reasons.get(row.reason) || "待核实");
-    const origin = live ? "" : v6 || intraday ? "榜单价" : "收盘价";
-    const priceTime = live ? "行情 " + stamp(market.source_time) : origin + " " + stamp(row.quote_source_time);
-    const originTime = row.quote_source_time ? stamp(row.quote_source_time).slice(11) : "";
     return `<tr><td>${render.escapeHtml(row.rank || "—")}</td>
-      <td><span class="tier-tag">${label}</span></td>${render.marketCells(item, priceTime, origin, originTime)}
+      <td><span class="tier-tag">${label}</span></td>
+      ${v6 ? render.marketCells(item) : portfolioMarketCells(item, row, intraday)}
       <td><div class="score-stack"><span>${number(row.score)}</span><span>${scoreDetail}</span></div></td>
       <td class="reason-cell"><div class="reason-stack"><span class="reason-tag">${render.escapeHtml(reason)}</span>
       <span class="review-status">风险复核：—</span></div></td></tr>`;
@@ -113,8 +119,9 @@
     notes.append(element("p", "观察时间 " + stamp(board.observed_at) + " · 共同候选 "
       + board.common_count + " / " + board.population_count + " 只"));
     for (const row of board.seats) {
+      const priceNote = Number.isFinite(row.market?.price) ? "" : " · 采用入榜时行情 " + stamp(row.quote_source_time);
       notes.append(element("p", row.code + " · 分位（本地 / V1 / V2 / V3） "
-        + [row.local_percentile, row.v1_percentile, row.v2_percentile, row.v3_percentile].map(number).join(" / ")));
+        + [row.local_percentile, row.v1_percentile, row.v2_percentile, row.v3_percentile].map(number).join(" / ") + priceNote));
     }
     section.append(table(title, board.seats, "本轮没有符合条件的席位。"));
   }

@@ -56,6 +56,9 @@ const payload = {
       disposition: "observe_only", local_percentile: 90, v1_percentile: 95,
       market: { name: "示例甲", price: 5.5, pct_change: -1.2, turnover_rate: 0.83, market_cap: 200000000 },
       v2_percentile: 96, v3_percentile: 99.5,
+    }, {
+      code: "688353", industry: "行业丙", price: 64.58, rank: 2, score: 92,
+      quote_source_time: "2026-12-28T15:00:49+08:00",
     }],
   },
   v8: {
@@ -87,6 +90,9 @@ async function run() {
   assert.match(results.textContent, /今日涨跌.*换手率.*成交额.*总市值/);
   assert.match(results.textContent, /仅观察.*示例甲.*600123.*5.50.*-1.20%.*0.83%.*2.00亿.*95.13/);
   assert.match(notes.textContent, /600123.*99.50/);
+  assert.match(results.textContent, /688353.*64\.58/);
+  assert.doesNotMatch(results.textContent, /榜单价|收盘价|15:00:49/);
+  assert.match(notes.textContent, /688353.*采用入榜时行情.*15:00:49/);
   assert.doesNotMatch(results.textContent, /000001/);
   assert.match(notes.textContent, /400 \/ 3000/);
   timer.callback();
