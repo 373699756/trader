@@ -452,15 +452,18 @@
       ? `${score} · <b>${presentation.probabilityLabel} ${probability}</b>`
       : `${score}${d25Probability ? ` · <b>达标 ${targetValue}</b>` : ""}`;
     const local = `<b>本地 ${number(scores.local_score, 2)}</b>`;
+    const distribution = hasValue(scores.downside_probability) && hasValue(scores.neutral_probability)
+      ? `<span>下跌 ${valuePercent(scores.downside_probability * 100)} · 平盘或小涨 ${valuePercent(scores.neutral_probability * 100)}</span>`
+      : "";
     const ledger = scores.ledger;
     if (!ledger) {
-      return `<div class="score-stack"><span>${primary}</span><span>${local} · 加减分暂无</span></div>`;
+      return `<div class="score-stack"><span>${primary}</span>${distribution}<span>${local} · 加减分暂无</span></div>`;
     }
     const base = number(ledger.weighted_base_score, 2);
     const bonus = scoreAdjustment(ledger.applied_bonus, "+");
     const penalty = scoreAdjustment(ledger.applied_risk_penalty, "−");
     const detail = `本地评分 ${number(scores.local_score, 2)} · 基础分 ${base} · 加分 ${bonus} · 扣分 ${penalty}`;
-    return `<div class="score-stack"><span>${primary}</span><span title="${escapeHtml(detail)}">${local} · 基础 ${base} · ${bonus} ${penalty}</span></div>`;
+    return `<div class="score-stack"><span>${primary}</span>${distribution}<span title="${escapeHtml(detail)}">${local} · 基础 ${base} · ${bonus} ${penalty}</span></div>`;
   }
 
   function marketCells(item, priceLabel = "", origin = "", originTime = "") {
@@ -800,6 +803,8 @@
       ["评分版本", hasValue(scoreVersion) ? scoreVersion : null],
       ["本地评分", valueNumber(scores.local_score, 2)],
       ["模型相对信号分", valueNumber(scores.model_signal_score, 2)],
+      ["下跌概率", hasValue(scores.downside_probability) ? valuePercent(scores.downside_probability * 100) : null],
+      ["平盘或小涨概率", hasValue(scores.neutral_probability) ? valuePercent(scores.neutral_probability * 100) : null],
       [presentation.probabilityLabel || "达标概率", !presentation.tomorrowProbability && hasValue(scores.target_probability)
         ? valuePercent(scores.target_probability * 100) : null],
       ["预测超额收益", valuePct(scores.predicted_excess_return_pct)],
@@ -810,6 +815,13 @@
       ["旧版DeepSeek风险扣分", Number(scores.deepseek_risk_penalty) > 0 ? number(scores.deepseek_risk_penalty, 2) : null],
     ];
     const scoreParts = [detailGrid(scoreValues)];
+    if (Array.isArray(scores.voters)) {
+      scoreParts.push(note(`看跌票 ${scores.downside_votes} / 3 · 下跌 / 平盘或小涨 / 达标`, "muted"));
+      scoreParts.push(detailGrid(scores.voters.map(row => [
+        row.profile.toUpperCase(), [row.downside_probability, row.neutral_probability, row.target_probability]
+          .map(value => valuePercent(value * 100)).join(" / "),
+      ])));
+    }
     if (presentation.localScore && presentation.probabilityLabel) {
       scoreParts.push(note("席位按本地评分排序，达标概率仅供参考。", "muted"));
     }

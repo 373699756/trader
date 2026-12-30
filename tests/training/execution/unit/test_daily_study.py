@@ -101,7 +101,7 @@ def test_default_cli_uses_only_development_dates_and_emits_no_individual_data(na
         assert {item["window"] for item in results if item["profile"] == "v1"} == {500, 750, 1000}
         assert len([item for item in results if item["change"] == "control"]) == 8
         assert all(item["input_audit"]["retained"] == 14 for item in results if item["change"] == "control")
-        assert all(item["epochs"] == 10 for item in results if item["profile"] == "v5")
+        assert all(item["epochs"] == 18 for item in results if item["profile"] == "v5")
         assert not any(item["algorithm"] == "tree_equal" and item["strategy"] == "d25" for item in results)
     elif name == "research-factors":
         assert report["factors"] and not report["results"]

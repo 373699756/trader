@@ -9,12 +9,14 @@ from pathlib import Path
 from pytest import MonkeyPatch
 
 from tests.helpers.recommendation.runtime.performance_fixtures import _budgets, _history_sessions, _profile
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture, ProbabilityFixture
 from trader.recommendation.application.ports.loaded_profile import (
     LoadedScoringProfile,
     ModelInput,
     ModelPrediction,
     ModelPredictorPort,
 )
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
@@ -37,7 +39,7 @@ class _Predictor:
         if self.profile_id == "v5":
             assert all(item.sequence is not None for item in inputs)
         return tuple(
-            ModelPrediction(
+            PredictionFixture(
                 item.code,
                 0.75 + sum(item.alpha_features) * 0.0001,
                 item.alpha_features[0] if self.profile_id == "v3" else None,
@@ -53,8 +55,8 @@ class _TomorrowFixturePredictor:
     def predict_probability(self, features: tuple[float, ...]) -> float:
         return 0.75
 
-    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
-        return tuple(self.predict_probability(row) for row in rows)
+    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[ReturnProbabilities, ...]:
+        return tuple(ProbabilityFixture(self.predict_probability(row)) for row in rows)
 
 
 def _install_performance_models(monkeypatch: MonkeyPatch) -> None:

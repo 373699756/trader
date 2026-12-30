@@ -30,11 +30,12 @@ def TomorrowV3ModelFixture(project_root: Path) -> TomorrowProbabilityModel:
         {"objective": "lambdarank", "min_data_in_leaf": 1, "min_data_in_bin": 1, "num_threads": 1, "verbosity": -1},
         lgb.Dataset(
             np.arange(4 * len(names), dtype=float).reshape(4, len(names)),
-            label=[0, 1, 0, 1], group=[2, 2], feature_name=list(names),
+            label=[0, 1, 0, 2], group=[2, 2], feature_name=list(names),
         ),
         num_boost_round=1,
     )
-    calibration = ProbabilityCalibration("fitted", 1.0, 0., 1.0, 2, 1, 0.5, False)
+    conditional_loss = ProbabilityCalibration("fitted", 1., 0., 1., 2, 1, 0.5, False)
+    calibration = ProbabilityCalibration("fitted", 1.0, 0., 1.0, 4, 2, 0.5, False, conditional_loss)
     return TomorrowProbabilityModel(
         "v3", PredictionTarget(Strategy.TOMORROW, 500), "a" * 64, settings.identity,
         days[production_fit_end - windows.fitting:production_fit_end], days[-PRODUCTION_CALIBRATION_DAYS:],
@@ -46,6 +47,6 @@ def TomorrowV3ModelFixture(project_root: Path) -> TomorrowProbabilityModel:
         diagnostic=TomorrowDiagnosticAssessment(
             "d" * 64, days[:windows.fitting], days[diag_early_end - windows.early:diag_early_end],
             days[diag_cal_begin:diag_cal_end], days[assess_begin:], 1, 0, 0.2, 0, 1, 0,
-            calibration, 0.25,
+            calibration, 0.25, 0.24, 0.23, 1.1,
         ),
     )

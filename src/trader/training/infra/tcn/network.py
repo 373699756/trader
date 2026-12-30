@@ -38,7 +38,7 @@ class TcnNetwork(nn.Module):
         self.blocks = nn.ModuleList(
             _ResidualBlock(6 if i == 0 else channels, channels, 2**i, dropout) for i in range(4)
         )
-        self.output = nn.Linear(channels + auxiliary_width, 1)
+        self.output = nn.Linear(channels + auxiliary_width, 3)
         self.auxiliary_width = auxiliary_width
         self.architecture = architecture
         self.compute_dtype = torch.float32 if architecture.compute_dtype == "float32" else torch.float64
@@ -49,7 +49,7 @@ class TcnNetwork(nn.Module):
         hidden = values[:, self.auxiliary_width :].reshape(-1, 60, 6).transpose(1, 2)
         for block in self.blocks:
             hidden = block(hidden)
-        return cast(torch.Tensor, self.output(torch.cat((hidden[:, :, -1], auxiliary), dim=1)).flatten())
+        return cast(torch.Tensor, self.output(torch.cat((hidden[:, :, -1], auxiliary), dim=1)))
 
     def tensors(self) -> tuple[TcnTensor, ...]:
         return tuple(

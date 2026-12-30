@@ -8,12 +8,13 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from threading import Lock
 
-from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.serialization.canonical_codec import CanonicalDigest, EncodeCanonicalValue
 from trader.recommendation.application.history_quotes import HistoryQuoteMonth, HistoryQuotes
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coverage import FreezeCoverage
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeItemView, FreezeView
 from trader.recommendation.application.research_boards import BoardQueries, V8Result
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.outcomes.models import OutcomeHorizons
 from trader.recommendation.domain.outcomes.prediction_target import (
     ComparableCloseReturn,
@@ -39,6 +40,7 @@ class _Seat:
     score: float
     local: float | None
     reason: str
+    voters: tuple[ReturnProbabilities, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +51,22 @@ class _Board:
     population: int
     seats: tuple[_Seat, ...]
     source: str
+    veto_count: int = 0
+
+
+def _ranking_digest(result: V6Ranking) -> str:
+    if result.veto_count is not None:
+        return CanonicalDigest(result)
+    # Preserve the original history identity when no vote data was collected.
+    raw = EncodeCanonicalValue(result)
+    if not isinstance(raw, dict) or not isinstance(raw["seats"], list):
+        raise ValueError("invalid_v6_ranking")
+    del raw["veto_count"]
+    for seat in raw["seats"]:
+        if not isinstance(seat, dict):
+            raise ValueError("invalid_v6_seat")
+        del seat["voter_downside"], seat["voter_neutral"]
+    return CanonicalDigest(raw)
 
 
 def _settle(item: FreezeItemView, target: PredictionTarget, prices: tuple[HistoryPriceAnchor, ...]) -> FreezeItemView:
@@ -95,9 +113,12 @@ class BoardHistory:
     def install_v6(self, result: V6Ranking, target: PredictionTarget) -> None:
         seats = tuple(_Seat(
             row.code, "", row.board, row.industry, row.rank, row.price, None, row.quote_source_time,
-            row.score, row.local_score, row.execution_gate or "v6_fusion",
+            row.score, row.local_score, row.execution_gate or "v6_fusion", row.voters,
         ) for row in result.seats)
-        board = _Board(target, result.observed_at, CanonicalDigest(result), result.common_count, seats, "fusion")
+        board = _Board(
+            target, result.observed_at, _ranking_digest(result), result.common_count,
+            seats, "fusion", result.veto_count or 0,
+        )
         with self._lock:
             self._boards.setdefault(("v6", result.strategy, result.trade_date), board)
 
@@ -170,6 +191,7 @@ class BoardHistory:
                 selection_rank=seat.rank, action="observe", action_reason=seat.reason, score_status="scored",
                 candidate_score=None, local_score=seat.local, deepseek_score=None, deepseek_risk_penalty=None,
                 final_score=seat.score, risk_codes=(), anchor_price=seat.price, anchor_source=board.source,
+                voters=seat.voters,
                 anchor_time=seat.at, anchor_daily_return_pct=change,
                 price=q.price if q else None, pct_change=q.pct_change if q else None, amount=q.amount if q else None,
                 turnover_rate=q.turnover_rate if q else None, market_cap=q.market_cap if q else None,
@@ -191,7 +213,8 @@ class BoardHistory:
             freeze_version=version, content_hash=board.digest, observed_at=board.frozen_at, data_age_seconds=None,
             stage="local", frozen=True, frozen_at=board.frozen_at, freeze_kind=kind,
             input_versions=(("prediction_target", board.target.identity), ("factor_source", board.source)),
-            coverage=FreezeCoverage(board.population, board.population, 0, len(items), 0, len(items)),
-            filter_reason_counts=(), degraded_reasons=(), items=tuple(items), board_prediction_dates=dates,
+            coverage=FreezeCoverage(board.population, board.population, board.veto_count, len(items), 0, len(items)),
+            filter_reason_counts=(("v6_downside_vote", board.veto_count),) if board.veto_count else (),
+            degraded_reasons=(), items=tuple(items), board_prediction_dates=dates,
             read_reasons=tuple(sorted(reasons)), etag=CanonicalDigest((version, dates, items, sorted(reasons))),
         )

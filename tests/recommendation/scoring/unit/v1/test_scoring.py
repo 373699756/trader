@@ -13,6 +13,7 @@ from tests.helpers.recommendation.configuration import SyntheticBoardCodes
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input, _verified_feature
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.application.d25.v1.scoring import V1ScoringService
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import (
@@ -57,7 +58,7 @@ class _Predictor:
     feature_ids = LEARNED_RANK_FEATURE_IDS
 
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
-        return tuple(ModelPrediction(item.code, 0.02) for item in inputs)
+        return tuple(PredictionFixture(item.code, 0.02) for item in inputs)
 
 
 def _service(
@@ -286,7 +287,7 @@ def test_production_rank_allows_qualified_actions_and_review_preserves_ranking(
 def test_missing_probabilities_close_selection_before_local_score(application_feature_factory) -> None:
     class MissingProbability(_Predictor):
         def predict(self, inputs):
-            return tuple(ModelPrediction(item.code, None) for item in inputs)
+            return tuple(PredictionFixture(item.code, None) for item in inputs)
 
     features = _features(application_feature_factory)
     router = ModelScoringRouter("v1", {Strategy.D25: _service(predictor=MissingProbability())})

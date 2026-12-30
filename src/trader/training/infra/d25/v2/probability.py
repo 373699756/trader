@@ -1,4 +1,4 @@
-"""D25 V2 industry LightGBM fit on the matured D25 hit event."""
+"""D25 V2 industry LightGBM fit on three classes of matured D25 returns."""
 
 from collections.abc import Callable, Sequence
 
@@ -10,7 +10,7 @@ from trader.training.infra.d25.tree import D25TreeModel, DecodeD25Tree, LoadD25T
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.sample_index import TrainingSampleMatrix
 
-ALGORITHM = "lightgbm_binary"
+ALGORITHM = "lightgbm_multiclass"
 
 
 def FitD25LightGBM(
@@ -20,7 +20,7 @@ def FitD25LightGBM(
         check()
 
     tree = lgb.train(
-        {"objective": "binary", "metric": "binary_logloss", "learning_rate": parameters.learning_rate,
+        {"objective": "multiclass", "num_class": 3, "metric": "multi_logloss", "learning_rate": parameters.learning_rate,
          "max_depth": parameters.max_depth, "num_leaves": parameters.num_leaves,
          "min_data_in_leaf": parameters.minimum_leaf_rows, "max_bin": parameters.maximum_bins,
          "histogram_pool_size": parameters.histogram_pool_mib, "seed": parameters.seed,
@@ -36,8 +36,8 @@ def FitD25LightGBM(
 
 
 def DecodeD25Classifier(value: object, width: int) -> D25TreeModel:
-    return DecodeD25Tree(value, "binary ", width)
+    return DecodeD25Tree(value, "multiclass ", width)
 
 
 def LoadD25ClassifierScorer(model: D25TreeModel, width: int) -> Callable[[Sequence[ModelInput]], np.ndarray]:
-    return LoadD25TreeScorer(model, "binary ", width)
+    return LoadD25TreeScorer(model, "multiclass ", width)

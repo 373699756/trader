@@ -50,10 +50,15 @@ const closed = { status: "closed", trade_date: "2026-12-28", observed_at: "2026-
 const payload = {
   strategy: "d25",
   v6: {
-    ...closed, population_count: 3000, common_count: 400,
+    ...closed, population_count: 3000, common_count: 400, veto_count: 23,
     seats: [{
       code: "600123", industry: "行业甲", price: 5, rank: 1, score: 95.125,
       disposition: "observe_only", local_percentile: 90, v1_percentile: 95,
+      downside_votes: 1, voters: [
+        { profile: "v1", downside_probability: 0.6, neutral_probability: 0.3, target_probability: 0.1 },
+        { profile: "v2", downside_probability: 0, neutral_probability: 0.8, target_probability: 0.2 },
+        { profile: "v3", downside_probability: 0.4, neutral_probability: 0.3, target_probability: 0.3 },
+      ],
       market: { name: "示例甲", price: 5.5, pct_change: -1.2, turnover_rate: 0.83, market_cap: 200000000 },
       v2_percentile: 96, v3_percentile: 99.5,
     }, {
@@ -90,6 +95,9 @@ async function run() {
   assert.match(results.textContent, /今日涨跌.*换手率.*成交额.*总市值/);
   assert.match(results.textContent, /仅观察.*示例甲.*600123.*5.50.*-1.20%.*0.83%.*2.00亿.*95.13/);
   assert.match(notes.textContent, /600123.*99.50/);
+  assert.match(results.textContent, /看跌 1\/3/);
+  assert.match(notes.textContent, /本次排除 23 只/);
+  assert.match(notes.textContent, /V2 0.00% \/ 80.00% \/ 20.00%/);
   assert.match(results.textContent, /688353.*64\.58/);
   assert.doesNotMatch(results.textContent, /榜单价|收盘价|15:00:49/);
   assert.match(notes.textContent, /688353.*采用入榜时行情.*15:00:49/);

@@ -46,7 +46,10 @@ class _D25Predictor(_ProductionPredictor):
 
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         return tuple(
-            replace(prediction, target_probability=0.60, rank_raw=0.2 if self.profile_id == "v3" else None)
+            replace(
+                prediction, target_probability=0.60, downside_probability=0.15, neutral_probability=0.25,
+                rank_raw=0.2 if self.profile_id == "v3" else None,
+            )
             for prediction in super().predict(inputs)
         )
 

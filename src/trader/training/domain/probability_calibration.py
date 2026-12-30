@@ -1,4 +1,6 @@
-"""Observed and effective coefficients of one binary probability calibration."""
+"""Target calibration and, for joint forecasts, loss conditional on missing the target."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
@@ -17,8 +19,15 @@ class ProbabilityCalibration:
     positive_rows: int
     mean_probability: float
     constant_scores: bool
+    downside: ProbabilityCalibration | None = None
 
     def __post_init__(self) -> None:
+        if (
+            self.downside is not None and (
+                self.downside.downside is not None or self.downside.rows != self.rows - self.positive_rows
+            )
+        ):
+            raise ValueError("conditional_loss_calibration_rows_invalid")
         if (
             not isfinite(self.intercept) or not isfinite(self.slope) or self.slope <= 0
             or (self.raw_slope is not None and not isfinite(self.raw_slope))

@@ -16,6 +16,7 @@ from tests.helpers.recommendation.scoring.tomorrow_production_model import Build
 from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from tests.helpers.recommendation.selection.v5_model_filtering import SequencePredictor
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredLocal,
     ScoredProjectionInputs,
@@ -29,7 +30,6 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.unavailable_model import UnavailableModelCapability
-from trader.recommendation.application.ports.loaded_profile import ModelPrediction
 from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
@@ -101,7 +101,7 @@ def _model_router(strategy, *, production_authority=True):
             self.calls += 1
             assert all(item.sequence is not None for item in inputs)
             return tuple(
-                ModelPrediction(item.code, 0.02 + int(item.code[-3:]) * 0.0001) for item in inputs
+                PredictionFixture(item.code, 0.02 + int(item.code[-3:]) * 0.0001) for item in inputs
             )
 
     predictor = _RankedSequencePredictor()

@@ -915,9 +915,12 @@ def _freeze_item(
 ) -> FreezeItem:
     downside = entry.downside
     reason = entry.freeze_skip_reason or entry.action_reason or "not_selected"
+    probabilities = model_diagnostics if target is not None or isinstance(model_diagnostics, TomorrowProbability) else None
     return FreezeItem(
         score_ledger=entry.score_ledger,
         tomorrow_probability=model_diagnostics.probability if isinstance(model_diagnostics, TomorrowProbability) else None,
+        downside_probability=probabilities.downside_probability if probabilities is not None else None,
+        neutral_probability=probabilities.neutral_probability if probabilities is not None else None,
         code=entry.code,
         action=entry.action,
         selected=entry.selected,

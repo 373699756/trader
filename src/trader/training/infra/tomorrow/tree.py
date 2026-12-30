@@ -13,6 +13,7 @@ def LoadTomorrowTree(tree: str, objective: str) -> lgb.Booster:
         raise ValueError("tomorrow_probability_artifact_tree_invalid") from exc
     if (
         booster.num_trees() < 1 or tuple(booster.feature_name()) != TOMORROW_FEATURE_NAMES
+        or booster.num_model_per_iteration() != (3 if objective == "multiclass " else 1)
         or not str(booster.dump_model().get("objective", "")).startswith(objective)
     ):
         raise ValueError("tomorrow_probability_artifact_tree_invalid")
@@ -20,4 +21,4 @@ def LoadTomorrowTree(tree: str, objective: str) -> lgb.Booster:
 
 
 def TomorrowTreeScores(model: lgb.Booster, values: np.ndarray) -> np.ndarray:
-    return np.asarray(model.predict(values, raw_score=True, num_threads=1), dtype=np.float64).reshape(-1)
+    return np.asarray(model.predict(values, raw_score=True, num_threads=1), dtype=np.float64)

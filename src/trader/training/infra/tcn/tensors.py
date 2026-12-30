@@ -29,7 +29,7 @@ def TensorShapes(auxiliary_width: int, architecture: TcnArchitecture) -> tuple[t
             )
         if block == 0:
             shapes.extend((("blocks.0.shortcut.weight", (width, 6, 1)), ("blocks.0.shortcut.bias", (width,))))
-    return (*shapes, ("output.weight", (1, width + auxiliary_width)), ("output.bias", (1,)))
+    return (*shapes, ("output.weight", (3, width + auxiliary_width)), ("output.bias", (3,)))
 
 
 def DecodeTcnTensors(value: object, auxiliary_width: int, architecture: TcnArchitecture) -> tuple[TcnTensor, ...]:

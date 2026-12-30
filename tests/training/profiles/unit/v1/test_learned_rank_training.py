@@ -289,7 +289,7 @@ def test_training_samples_use_prior_completed_sessions_and_explicit_missing_labe
                 )
                 assert expected is not None
                 assert tuple(x.hex() for x in features) == tuple(x.hex() for x in expected)
-            assert counts.missing_d25 == 0 and set(matrix.targets) == {0.0, 1.0}
+            assert counts.missing_d25 == 0 and set(matrix.targets) == {0.0, 1.0, 2.0}
 
 
 @pytest.mark.parametrize("industry", ("银行", "J66货币金融服务", "capco:"))

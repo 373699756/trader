@@ -25,7 +25,7 @@ from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
-from trader.training.infra.sample_schema import D25_HIT_COLUMN, TrainingSampleSchema
+from trader.training.infra.sample_schema import D25_CLASS_COLUMN, TrainingSampleSchema
 from trader.training.infra.sample_sequences import SampleSequenceLayout
 from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
 
@@ -196,7 +196,7 @@ def _read_wide_samples(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> tuple[Tr
         industry = connection.run("SELECT industry FROM samples ORDER BY trade_date,code LIMIT 1").require_one()[0]
         fields = ",".join(V5_D25_HEAD.feature_manifest.names)
         rows = connection.run(
-            f"SELECT trade_date,code,board,industry,avg_amount_20d,{fields},{D25_HIT_COLUMN} "
+            f"SELECT trade_date,code,board,industry,avg_amount_20d,{fields},{D25_CLASS_COLUMN} "
             "FROM samples INDEXED BY samples_industry_date WHERE industry=? ORDER BY trade_date,code LIMIT 4096",
             (industry,),
         )
@@ -209,8 +209,8 @@ def _read_wide_samples(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> tuple[Tr
                 if len(dates) > 500:
                     break
                 hit = row[-1]
-                if hit is not None and (type(hit) is not int or hit not in (0, 1)):
-                    raise ValueError("wide_sample_invalid_d25_hit")
+                if hit is not None and (type(hit) is not int or hit not in (0, 1, 2)):
+                    raise ValueError("wide_sample_invalid_d25_class")
                 result.append(
                     TrainingSample(
                         str(row[1]),

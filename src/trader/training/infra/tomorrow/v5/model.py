@@ -1,4 +1,4 @@
-"""Tomorrow V5 ten-epoch BCE classifier and native runtime adapter."""
+"""Tomorrow V5 three-class TCN and native runtime adapter."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ from trader.recommendation.domain.market.tomorrow_probability import (
     TOMORROW_SEQUENCE_FEATURE_NAMES,
 )
 from trader.training.infra.sample_index import TrainingSampleMatrix
-from trader.training.infra.tcn.binary_fitting import FitBinaryTcn, FittedBinaryTcn
+from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn, FittedMulticlassTcn
 from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
 from trader.training.infra.tcn.tensors import TcnTensor
 
 if TYPE_CHECKING:
     from trader.training.infra.tcn.network import TcnNetwork
 
-ALGORITHM = "tcn_bce"
+ALGORITHM = "tcn_multiclass"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,10 +47,8 @@ def FitTomorrowTcn(
     features: np.ndarray, labels: np.ndarray, parameters: TcnFittingParameters,
     check: Callable[[], None], threads: int,
     *, report: Callable[[int, int, int], None] | None = None,
-) -> tuple[TomorrowTcnModel, FittedBinaryTcn]:
-    if parameters.epochs != 10:
-        raise ValueError("tomorrow_probability_v5_requires_10_epochs")
-    fitted = FitBinaryTcn(
+) -> tuple[TomorrowTcnModel, FittedMulticlassTcn]:
+    fitted = FitMulticlassTcn(
         TrainingSampleMatrix(features, labels), parameters, min(threads, parameters.compute_threads),
         check, report=report,
     )

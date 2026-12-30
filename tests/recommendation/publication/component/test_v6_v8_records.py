@@ -26,6 +26,7 @@ def _ranking(weights: V6Weights = _WEIGHTS) -> V6Ranking:
     first = V6Candidate(
         "600123", "main", "C35", 6.2, 5e8, _NOW, 46.5, 0.1, 0.45, 0.03, 3.0, "observe_only", None,
         v5_probability=0.0 if weights.tcn else None,
+        voter_downside=(0.2, 0.3, 0.5), voter_neutral=(0.7, 0.25, 0.47),
     )
     candidates = (first, replace(first, code="600124", v5_probability=0.3)) if weights.tcn else (first,)
     return RankV6Candidates(
@@ -84,6 +85,35 @@ def test_v6_preserves_exact_order_when_float_scores_coincide(tmp_path: Path) -> 
     assert [(seat.code, seat.score) for seat in ranking.seats] == [("600124", 50.0), ("600123", 50.0)]
     assert BoardRecords(tmp_path).publish_v6(_TARGET, ranking) == ranking
     assert BoardRecords(tmp_path).read_v6(_TARGET, _DAY) == ranking
+
+
+def test_historical_v6_without_votes_stays_readable_and_cannot_be_republished(tmp_path: Path) -> None:
+    records = BoardRecords(tmp_path)
+    ranking = records.publish_v6(_TARGET, _ranking())
+    path = tmp_path / "v6/tomorrow/2026-12-28.json"
+    document = json.loads(path.read_bytes())
+    raw = document["payload"]["result"]
+    del raw["veto_count"]
+    for item in raw["seats"]:
+        del item["voter_downside"], item["voter_neutral"]
+    document["sha256"] = CanonicalDigest(document["payload"])
+    original = CanonicalText(document).encode()
+    path.write_bytes(original)
+    seat = replace(ranking.seats[0], voter_downside=(), voter_neutral=())
+    old = replace(ranking, seats=(seat,), veto_count=None)
+    assert records.read_v6(_TARGET, _DAY) == old
+    assert records.publish_v6(_TARGET, _ranking()) == old
+    assert path.read_bytes() == original
+    with pytest.raises(BoardRecordError, match="v6_record_invalid"):
+        BoardRecords(tmp_path / "new").publish_v6(_TARGET, old)
+
+
+def test_complete_veto_is_an_empty_frozen_board(tmp_path: Path) -> None:
+    records = BoardRecords(tmp_path)
+    empty = replace(_ranking(), veto_count=1, seats=())
+    assert records.publish_v6(_TARGET, empty) == empty
+    assert BoardRecords(tmp_path).read_v6(_TARGET, _DAY) == empty
+    assert records.publish_v6(_TARGET, _ranking()) == empty
 
 
 @pytest.mark.parametrize("change", ["weights", "source", "count", "probability", "percentile", "score", "disabled"])

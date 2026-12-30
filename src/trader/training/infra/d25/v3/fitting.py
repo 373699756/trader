@@ -13,14 +13,14 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.training_progress import TrainingProgress
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities,
-    CalibrateD25Probability,
+    CalibrateD25Outcomes,
     HasD25ProbabilityLabels,
     ReportD25Calibration,
 )
 from trader.training.infra.d25.probability_model import D25ProbabilityModel
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
-from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker
+from trader.training.infra.ranking import DailyRankRows, FitDailyRanker
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 
 if TYPE_CHECKING:
@@ -55,15 +55,15 @@ def FitV3D25Probability(
     ):
         if not HasD25ProbabilityLabels(fit.labels):
             raise ValueError("d25_probability_ranker_labels_insufficient")
-        tree = FitDailyBinaryRanker(
-            DailyBinaryRankRows(fit.features, fit.labels, groups),
-            DailyBinaryRankRows(early.features, early.labels, early_groups),
+        tree = FitDailyRanker(
+            DailyRankRows(fit.features, fit.labels, groups),
+            DailyRankRows(early.features, early.labels, early_groups),
             parameters,
             compute_threads=request.compute_threads,
             cancel_requested=cancelled,
         )
         training_rows = len(fit.labels)
-        training_positive_rows = int(fit.labels.sum())
+        training_positive_rows = int(np.count_nonzero(fit.labels == 2))
     if progress is not None:
         progress(TrainingProgress("event_model_fit", "completed", 1, 1, strategy=Strategy.D25))
 
@@ -78,13 +78,13 @@ def FitV3D25Probability(
     with ReportD25Calibration(progress), samples.d25_market_data(
         contract, "calibration", split.calibration_dates, check,
     ) as (calibration, _):
-        calibrated = CalibrateD25Probability("v3", predict(calibration.features), calibration.labels, check)
+        calibrated = CalibrateD25Outcomes(predict(calibration.features), calibration.labels, check)
     sample_rows, labeled_rows = samples.d25_validation_counts()
     with samples.d25_market_data(
         contract, "validation", split.validation_dates, check,
     ) as (validation, counts):
         assessment = AssessD25Probabilities(
-            predict(validation.features), validation.labels, calibrated.weights,
+            predict(validation.features), validation.labels, calibrated,
             validation_dates=split.validation_dates,
             scored_dates={day for day, count in zip(split.validation_dates, counts, strict=True) if count},
             sample_rows=sample_rows, labeled_rows=labeled_rows, training_rows=training_rows,

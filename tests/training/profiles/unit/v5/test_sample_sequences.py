@@ -106,7 +106,7 @@ def test_eviction_partial_blocks_and_large_batch_keep_exact_values(tmp_path, mon
         queries = []
         samples._connection.observe_statements(queries.append)
         batches = tuple(samples.iter_batches("industry1", contract, "training"))
-        expected = [item for item in all_samples if item.industry == "industry1" and item.d25_hit is not None]
+        expected = [item for item in all_samples if item.industry == "industry1" and item.d25_class is not None]
         np.testing.assert_array_equal(
             np.concatenate([batch.features for batch in batches]), np.asarray([item.features for item in expected])
         )

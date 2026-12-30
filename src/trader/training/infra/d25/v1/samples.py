@@ -39,7 +39,7 @@ from trader.training.application.resources import TrainingSampleSettings
 from trader.training.application.training_progress import TrainingProgressPort, TrainingSampleDiagnostics
 from trader.training.domain.v1.learned_rank import IsLearnedRankIndustryIdentity, LearnedRankDateSplit
 from trader.training.domain.v1.training_plan import LearnedRankPartitionCoverage, LearnedRankSampleCounts
-from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
+from trader.training.infra.d25.labels import D25ReturnClass, VerifiedD25Close
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
@@ -56,7 +56,7 @@ _SAMPLE_SCHEMA = SQLiteSchema(
         "CREATE TABLE samples (trade_date INTEGER NOT NULL,code TEXT NOT NULL,industry TEXT NOT NULL,"
         + ",".join(f"{name} REAL NOT NULL" for name in LEARNED_RANK_SAMPLE_COLUMNS)
         + ",zero_signs INTEGER NOT NULL CHECK(zero_signs BETWEEN 0 AND 1023),"
-        "target_d25_hit INTEGER CHECK(target_d25_hit IN (0,1)),"
+        "target_d25_class INTEGER CHECK(target_d25_class IN (0,1,2)),"
         "PRIMARY KEY(trade_date,code)) WITHOUT ROWID",
     ),
 )
@@ -187,7 +187,7 @@ class LearnedRankSampleIndex:
     def d25_validation_counts(self, dates: tuple[date, ...]) -> tuple[int, int]:
         placeholders = ",".join("?" for _ in dates)
         row = self._connection.run(
-            f"SELECT COUNT(*), COUNT(target_d25_hit) FROM samples WHERE trade_date IN ({placeholders})",
+            f"SELECT COUNT(*), COUNT(target_d25_class) FROM samples WHERE trade_date IN ({placeholders})",
             tuple(EncodeDate(day) for day in dates),
         ).require_one()
         return int(row[0]), int(row[1])
@@ -206,9 +206,9 @@ class LearnedRankSampleIndex:
                     1 << position for position, value in enumerate(item.features)
                     if value == 0.0 and math.copysign(1.0, value) < 0
                 )
-                hit = D25HitLabel(d25_target, item.signal_d25_close, item.future_d25_closes)
-                missing_d25 += hit is None
-                rows.append((trade_date, item.code, item.industry, *item.features, flags, hit))
+                label = D25ReturnClass(d25_target, item.signal_d25_close, item.future_d25_closes)
+                missing_d25 += label is None
+                rows.append((trade_date, item.code, item.industry, *item.features, flags, label))
             self._connection.run_many(
                 "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(15)) + ")", rows
             )
@@ -218,7 +218,7 @@ class LearnedRankSampleIndex:
         counts = {
             DecodeDate(day): int(total)
             for day, total in self._connection.run(
-                "SELECT trade_date, COUNT(target_d25_hit) FROM samples GROUP BY trade_date"
+                "SELECT trade_date, COUNT(target_d25_class) FROM samples GROUP BY trade_date"
             )
         }
         result: list[LearnedRankPartitionCoverage] = []
@@ -252,7 +252,7 @@ class LearnedRankSampleIndex:
         start, end = min(date_values), max(date_values)
         counts = tuple(
             (DecodeDate(row[0]), int(row[1])) for row in self._connection.run(
-                "SELECT trade_date,COUNT(target_d25_hit) FROM samples "
+                "SELECT trade_date,COUNT(target_d25_class) FROM samples "
                 "WHERE trade_date BETWEEN ? AND ? GROUP BY trade_date", (start, end),
             )
         )
@@ -270,7 +270,7 @@ class LearnedRankSampleIndex:
         width = len(LEARNED_RANK_SAMPLE_COLUMNS)
         with closing(self._connection.run(
             f"SELECT trade_date,code,industry,{','.join(LEARNED_RANK_SAMPLE_COLUMNS)},"
-            "zero_signs,target_d25_hit FROM samples WHERE trade_date BETWEEN ? AND ? "
+            "zero_signs,target_d25_class FROM samples WHERE trade_date BETWEEN ? AND ? "
             "ORDER BY trade_date,code", (start, end),
         )) as cursor:
             while batch := cursor.fetch_values(self.sample_settings.v1_batch_rows):

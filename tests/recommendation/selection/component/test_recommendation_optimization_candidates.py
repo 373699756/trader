@@ -15,6 +15,7 @@ from tests.helpers.recommendation.runtime.recommendation_boundaries import (
     BuildRecommendationFeatures,
     BuildRuntimePolicy,
 )
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.infra.cache import BoundedLruCache
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
@@ -27,7 +28,7 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     ScoredProjectionInputs,
 )
 from trader.recommendation.application.pipeline.final_selection.grouped_ranking import RankingSelectionService
-from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
+from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
 from trader.recommendation.domain.evidence.review import RiskFact
@@ -200,7 +201,7 @@ def test_industry_parallelism_is_bounded_ordered_and_drained_on_failure(failure)
         barrier.wait(2.0)
         if group[0].industry == "bank" and failure is not None:
             raise failure("injected")
-        return tuple(ModelPrediction(item.code, 0.01) for item in group)
+        return tuple(PredictionFixture(item.code, 0.01) for item in group)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         candidate = ParallelIndustryPrediction(executor)

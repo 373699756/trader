@@ -27,7 +27,7 @@ from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.domain.sample_coverage import TrainingSplitName
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities,
-    CalibrateD25Probability,
+    CalibrateD25Outcomes,
     CalibratedD25Probabilities,
     HasD25ProbabilityLabels,
 )
@@ -38,6 +38,7 @@ from trader.training.infra.history.aligned_training_rows import AlignmentReadDat
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.research_settings import LoadResearchSettings
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
+from trader.training.infra.probability_calibration import CalibratedOutcomes
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSampleBatch, TrainingSampleMatrix
 from trader.training.infra.sample_schema import TrainingFeatureNames
 from trader.training.infra.tcn.network import ConfigureTcnRuntime
@@ -89,30 +90,31 @@ def _compare(
     matrix = TrainingSampleMatrix(_features(training.features[rows], inputs), labels)
     _, logits = FitD25Tcn(matrix, options, options.compute_threads, check)
     ConfigureTcnRuntime(training=False)
-    fitted = CalibrateD25Probability("v5", logits(_features(calibration.features, inputs)), calibration.labels, check)
+    fitted = CalibrateD25Outcomes(logits(_features(calibration.features, inputs)), calibration.labels, check)
     intercept, slope = fitted.weights
-    shift = _prior_shift(float(labels.mean()), float(calibration.labels.mean()))
+    shift = _prior_shift(float(np.mean(labels == 2)), float(np.mean(calibration.labels == 2)))
     scores = logits(_features(validation.features, inputs))
     days = tuple(sorted(set(validation.trade_dates)))
     assessment = AssessD25Probabilities(
-        scores, validation.labels, fitted.weights, validation_dates=days, scored_dates=set(days),
-        sample_rows=len(scores), labeled_rows=len(scores), training_rows=len(labels), training_positive_rows=int(labels.sum()),
+        scores, validation.labels, fitted, validation_dates=days, scored_dates=set(days),
+        sample_rows=len(scores), labeled_rows=len(scores), training_rows=len(labels), training_positive_rows=int(np.count_nonzero(labels == 2)),
     )
-    probabilities = CalibratedD25Probabilities(scores, fitted.weights)
-    diagnostic = CalibratedD25Probabilities(scores, (intercept + shift, slope))
+    probabilities = CalibratedOutcomes(scores, fitted)[:, 2]
+    hit_scores = scores[:, 2] - np.logaddexp(scores[:, 0], scores[:, 1])
+    diagnostic = CalibratedD25Probabilities(hit_scores, (intercept + shift, slope))
     hits = 0
     for day in days:
         indices = [i for i, observed in enumerate(validation.trade_dates) if observed == day]
         if len(indices) < 6:
             raise ValueError("v5_comparison_daily_coverage")
         indices.sort(key=lambda i: (-probabilities[i], validation.codes[i]))
-        hits += int(validation.labels[indices[:6]].sum())
+        hits += int(np.count_nonzero(validation.labels[indices[:6]] == 2))
     return {
         "inputs": inputs, "fit_sessions": len(dates), "fit_start": dates[0].isoformat(),
-        "training_rows": len(labels), "training_rate": float(labels.mean()),
+        "training_rows": len(labels), "training_rate": float(np.mean(labels == 2)),
         "brier": assessment.brier, "baseline_brier": assessment.baseline_brier,
         "calibration_method": fitted.method, "calibration_slope": slope,
-        "training_prior_shift_brier": float(np.mean(np.square(diagnostic - validation.labels))),
+        "training_prior_shift_brier": float(np.mean(np.square(diagnostic - (validation.labels == 2)))),
         "mean_probability": float(probabilities.mean()), "daily_top_six_hits": hits,
         "daily_top_six_total": 6 * len(days),
     }
@@ -132,8 +134,9 @@ def CompareV5Windows(
 
     settings = LoadD25TrainingSettings(project, "v5")
     options = settings.fitting
-    candidates = LoadResearchSettings(strategy_path.parent).candidates_for("v5")
-    if not isinstance(options, TcnFittingParameters) or settings.fit_dates not in candidates or len(codes) > 128:
+    registered = LoadResearchSettings(strategy_path.parent).candidates_for("v5")
+    candidates = tuple(sorted({settings.fit_dates, *registered}))
+    if not isinstance(options, TcnFittingParameters) or len(codes) > 128:
         raise ValueError("v5_comparison_settings_invalid")
     profile = StandardD25Profile("v5")
     target = LoadPredictionTargets(strategy_path).for_profile("v5", Strategy.D25)
@@ -196,8 +199,8 @@ def CompareV5Windows(
             "plan_hash": plan.content_hash, "industry": industry, "code_count": len(codes), "seed": options.seed,
             "quality_accepted": False, "parameters_hash": CanonicalDigest(options),
             "source_cutoff": snapshot.source_cutoff.isoformat(), "epochs": options.epochs,
-            "calibration_rows": len(calibration.labels), "calibration_rate": float(calibration.labels.mean()),
-            "validation_rows": len(validation.labels), "validation_rate": float(validation.labels.mean()),
+            "calibration_rows": len(calibration.labels), "calibration_rate": float(np.mean(calibration.labels == 2)),
+            "validation_rows": len(validation.labels), "validation_rate": float(np.mean(validation.labels == 2)),
             "validation_start": plan.validation_dates[0].isoformat(), "validation_end": plan.validation_dates[-1].isoformat(),
             "comparisons": results, "seconds": round(time.monotonic() - started, 3),
         },

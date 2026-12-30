@@ -26,14 +26,13 @@ from trader.recommendation.domain.outcomes.prediction_target import ParsePredict
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ParseScoringProfile, ScoringProfileId
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT, ExposureContract
-from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.domain.d25_assessment import D25Checkpoint, D25ProbabilityAssessment, D25ProbabilityReceipt
 from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISMATCH, ModelPublicationIdentity
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
-from trader.training.infra.d25.calibration import CalibratedD25Probabilities
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.model_document import D25ModelDocuments, EncodeD25ModelDocuments, ReadD25ModelDocuments
 from trader.training.infra.d25.model_fields import ParseD25ModelFields, ParseD25ModelNumber
@@ -53,7 +52,11 @@ from trader.training.infra.model_bundles.profile_publication import (
     PublishStrategyModelFiles,
     RecoverStrategyPublication,
 )
-from trader.training.infra.probability_calibration import DecodeProbabilityCalibration, EncodeProbabilityCalibration
+from trader.training.infra.probability_calibration import (
+    CalibratedOutcomes,
+    DecodeProbabilityCalibration,
+    EncodeProbabilityCalibration,
+)
 from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
 from trader.training.infra.training_industry_metadata import (
     ParseTrainingIndustrySnapshot,
@@ -210,10 +213,13 @@ class _D25Predictor:
             for start in range(0, len(selected), 256):
                 batch = selected[start : start + 256]
                 scores = score_batch(batch)
-                probabilities = CalibratedD25Probabilities(scores, self.model.calibration.weights, allow_missing=True)
-                for item, score, probability in zip(batch, scores, probabilities, strict=True):
+                probabilities = CalibratedOutcomes(scores, self.model.calibration, allow_missing=True)
+                for item, score, outcome in zip(batch, scores, probabilities, strict=True):
+                    valid = np.isfinite(outcome).all()
                     predictions[item.code] = ModelPrediction(
-                        item.code, target_probability=float(probability) if 0 <= probability <= 1 else None,
+                        item.code, target_probability=float(outcome[2]) if valid else None,
+                        downside_probability=float(outcome[0]) if valid else None,
+                        neutral_probability=float(outcome[1]) if valid else None,
                         rank_raw=float(score) if self.profile_id == "v3" and np.isfinite(score) else None,
                     )
         return tuple(predictions[item.code] for item in inputs)
@@ -401,8 +407,12 @@ def _decode(
         raise D25ProbabilityModelInvalidError(D25_PROBABILITY_TARGET_MISMATCH)
     fitting, calibration = _dates(doc["fitting_dates"]), _dates(doc["calibration_dates"])
     coefficients = DecodeProbabilityCalibration(doc["calibration"])
+    if coefficients.downside is None:
+        raise ValueError("downside_calibration_required")
     trained_at = datetime.fromisoformat(_text(doc, "trained_at"))
     assessment = _assessment(doc["assessment"])
+    if bool(assessment.checkpoints) != (profile == "v5" and assessment.scored_rows > 0):
+        raise ValueError("d25_checkpoint_assessment_invalid")
     binding.check_dates(profile, fitting, calibration, assessment.validation_dates)
     if trained_at.utcoffset() != timedelta(hours=8):
         raise ValueError("d25_probability_evidence_dates_invalid")
@@ -468,4 +478,23 @@ def _assessment(value: object) -> D25ProbabilityAssessment:
         _dates(raw["validation_dates"]), () if raw["scored_dates"] == [] else _dates(raw["scored_dates"]),
         count("sample_rows"), count("labeled_rows"), count("scored_rows"), count("positive_rows"),
         count("training_rows"), count("training_positive_rows"), metric("brier"), metric("baseline_brier"),
+        metric("downside_brier"), metric("neutral_brier"), metric("log_loss"),
+        DecodeD25Checkpoints(raw["checkpoints"]),
     )
+
+
+def DecodeD25Checkpoints(value: object) -> tuple[D25Checkpoint, ...]:
+    if not isinstance(value, list) or len(value) not in (0, 3):
+        raise ValueError("d25_checkpoint_invalid")
+    checkpoints = []
+    for raw in value:
+        fields_by_name = ParseD25ModelFields(raw, {item.name for item in fields(D25Checkpoint)})
+        epoch, hits, seats = fields_by_name["epoch"], fields_by_name["hits"], fields_by_name["seats"]
+        if type(epoch) is not int or type(hits) is not int or type(seats) is not int:
+            raise ValueError("d25_checkpoint_invalid")
+        checkpoints.append(D25Checkpoint(
+            epoch, ParseD25ModelNumber(fields_by_name["downside_brier"]),
+            ParseD25ModelNumber(fields_by_name["neutral_brier"]), ParseD25ModelNumber(fields_by_name["brier"]),
+            ParseD25ModelNumber(fields_by_name["log_loss"]), hits, seats,
+        ))
+    return tuple(checkpoints)

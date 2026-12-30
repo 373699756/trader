@@ -134,7 +134,7 @@ def test_v5_zero_flow_session_has_a_real_position_in_the_sequence():
     assert len(sequence.values) == 360
 
 
-def test_d25_hit_labels_use_only_the_four_observed_closes_and_preserve_the_feature_population():
+def test_d25_class_labels_use_only_the_four_observed_closes_and_preserve_the_feature_population():
     first = _PendingSample(
         "600001", date(2026, 10, 19), 251, "main", "bank", 1000,
         (0.1, 0.1, 0.1, 0.2, 0.3, 0.4), 10.0, [10.0, 10.1, 10.1, 10.2],
@@ -143,7 +143,7 @@ def test_d25_hit_labels_use_only_the_four_observed_closes_and_preserve_the_featu
     third = replace(first, code="600003", future_d25_closes=[10.0, None, 10.1, 10.2])
     target = PredictionTarget(Strategy.D25, 100)
     samples = _finalize_sample_day((first, second, third), V3_D25_PROFILE, target)
-    assert tuple(sample.d25_hit for sample in samples) == (1, 0, None)
+    assert tuple(sample.d25_class for sample in samples) == (2, 1, None)
     complete = _finalize_sample_day(
         (first, second, replace(third, future_d25_closes=first.future_d25_closes)), V3_D25_PROFILE, target
     )

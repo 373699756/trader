@@ -14,7 +14,10 @@ from trader.training.infra.d25.probability_model import _D25Predictor
 class _ProbabilityModel:
     profile: str
     features: tuple[str, ...] = ("qfq_return_3d",)
-    calibration: ProbabilityCalibration = ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False)
+    calibration: ProbabilityCalibration = ProbabilityCalibration(
+        "fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False,
+        ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 20, 10, 0.5, False),
+    )
 
 
 @pytest.mark.parametrize("profile", ("v2", "v3"))
@@ -23,7 +26,11 @@ def test_batch_prediction_preserves_input_order_and_calibrates_the_same_raw_scor
 
     def model(rows):
         calls.append(tuple(row.code for row in rows))
-        return np.array([row.alpha_features[0] for row in rows])
+        raw = np.array([row.alpha_features[0] for row in rows])
+        if profile == "v3":
+            return raw
+        other = np.full(len(raw), np.log(0.5))
+        return np.column_stack((other, other, raw))
 
     models = {"": model} if profile == "v3" else {"bank": model, "energy": model}
     predictor = _D25Predictor(_ProbabilityModel(profile), "a" * 64, models)
@@ -37,6 +44,7 @@ def test_batch_prediction_preserves_input_order_and_calibrates_the_same_raw_scor
     for source, result in zip(inputs, actual, strict=True):
         raw = source.alpha_features[0]
         assert result.target_probability == pytest.approx(1.0 / (1.0 + np.exp(-raw)))
+        assert result.downside_probability + result.neutral_probability + result.target_probability == pytest.approx(1)
         assert result.rank_raw == (raw if profile == "v3" else None)
 
 
@@ -62,3 +70,5 @@ def test_v3_nonfinite_scores_do_not_turn_into_extreme_probabilities():
     actual = predictor.predict(tuple(ModelInput(f"60000{i}", (1.0,), "bank") for i in range(3)))
     assert tuple(row.rank_raw for row in actual) == (None, 0.0, None)
     assert tuple(row.target_probability for row in actual) == (None, 0.5, None)
+    assert tuple(row.downside_probability for row in actual) == (None, 0.25, None)
+    assert tuple(row.neutral_probability for row in actual) == (None, 0.25, None)

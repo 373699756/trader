@@ -8,6 +8,7 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from trader.recommendation.domain.market.models import Board, MarketQuote
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS, ModelPriceVolumeSequence
 
 TOMORROW_FEATURE_NAMES = (
@@ -90,6 +91,6 @@ class TomorrowProbabilityPredictorPort(Protocol):
 
     def predict_probability(self, features: tuple[float, ...]) -> float: ...
 
-    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float | None, ...]:
+    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[ReturnProbabilities | None, ...]:
         """Preserve row positions even when one probability is unavailable."""
         ...

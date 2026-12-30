@@ -43,7 +43,7 @@ def test_profile_requests_follow_selected_medium_and_defaults_stay_unchanged(tmp
         budget.profile_threads.for_profile("v5")
     fitting = next(profile for profile in document["profiles"] if profile["profile"] == "v5")["tcn"]
     assert fitting["compute_threads"] == 2
-    assert fitting["epochs"] == 10
+    assert fitting["epochs"] == 18
 
 
 @pytest.mark.parametrize("medium", ("hdd", "ssd"))

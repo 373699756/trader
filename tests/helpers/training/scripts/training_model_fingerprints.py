@@ -22,7 +22,7 @@ class _FittedModels:
 def FitFingerprintModels(profile: str) -> _FittedModels:
     import lightgbm as lgb
 
-    labels = np.tile(np.arange(2), 48)
+    labels = np.tile(np.arange(3), 32)
     width = 5 if profile == "v3" else 9
     features = np.random.default_rng(65).normal(size=(96, width))
     features[:, 0] += labels
@@ -36,7 +36,8 @@ def FitFingerprintModels(profile: str) -> _FittedModels:
     )
     booster = lgb.train(
         {
-            "objective": "lambdarank" if profile == "v3" else "binary",
+            "objective": "lambdarank" if profile == "v3" else "multiclass",
+            "num_class": 1 if profile == "v3" else 3,
             "num_threads": 2,
             "num_leaves": 5,
             "min_data_in_leaf": 2,

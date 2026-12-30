@@ -12,7 +12,9 @@
 
 正常 `train` 固定一份已发布历史，按选定档位和策略将 `model.json` 与 `metadata.json` 写入 `data/train/<档位>/<策略>/`。Tomorrow 预测下一交易日收盘相对信号日的可比涨幅是否达到本档阈值。`config/selection.json` 当前给四档都设为至少 5%。D25 预测第 2 至第 5 个交易日相对同一信号日的四个累计涨幅，取算术均值后判断是否达标，四档当前均为至少 1%。各档算法和输入见[第2章](#2-四档比较)。
 
-D25 各档只训练达标模型。样本唯一的标签列是可空的 `target_d25_hit`。四期价格凭据齐备时，均值达到本档阈值记 1，未达到记 0。训练固定模型权重后，用独立成熟日期校准，在后续日期验证同一模型和校准器。发布绑定档位、目标、特征、训练输入、配置、实现和各段日期。缺少匹配工件时，该档 D25 未就绪。
+四档按策略各训练一个三分类预测器。样本唯一的标签列是可空的 `target_d25_class`（D25），取值 0 为下跌，1 为非负但未达标，2 为达标。Tomorrow 使用相同类别顺序。比较未舍入的可比涨跌幅，等于阈值归达标，缺少价格依据或次日原始与复权价格方向冲突时保留缺失。次日确认停牌按原结算记未命中，不推断三分类标签。重建训练样本与八组模型，旧冻结保持原身份。
+
+V1、V2、V5 一次推理输出三个 logits。对达标相对其余两类的对数几率和未达标中下跌相对中间类的对数几率分别校准。V3 以 0、1、2 为相关等级，收益权重取 0、1、3，按交易日分组。用同一个原始分及其反向分分别校准上述两个事件。若达标概率为 p，未达标条件下的下跌概率为 q，按顺序输出 `(1−p)q`、`(1−p)(1−q)`、`p`。校准区间必须覆盖三类，验证另报各类 Brier 分数及三分类对数损失。
 
 Tomorrow、D25 的 V1/V2/V3/V5 各自校准。校准期须同时有命中和未命中，且原始分有限。拟合得到有限正斜率时保留系数；遇到负斜率、零斜率或非有限斜率时，分别记录原因，将斜率固定为 1，重求截距，使校准期平均预测概率与实际命中率之差不超过 1e−12。例数不足、输入无效或截距求解失败仍按原门禁处理。工件保存校准方式、原始斜率（非有限值记为空）、最终截距和斜率、校准样本数和命中数、平均预测概率，以及原始分是否全部相同。自然拟合也可能得到斜率 1，校准方式以工件记录为准。[校准计算](../src/trader/training/infra/probability_calibration.py) [校准凭据](../src/trader/training/domain/probability_calibration.py)
 
@@ -28,7 +30,7 @@ D25 评分加载在同一发布锁内取得同代 `model.json` 和 `metadata.jso
 
 启动维护可在同一次检查内共享 `InspectD25Publication` 读取的发布身份和训练输入绑定。`ReadD25Metadata` 不解码模型权重。服务评分加载和训练复用都要另行验读完整模型。
 
-Tomorrow 的最新成熟信号日取冻结日历上源截止日的前一交易日。四档分别训练诊断和生产模型，两者各有完整的 N 日拟合窗口，V1/V2/V3/V5 默认分别为 500/750/500/120 日。诊断模型按时间依次拟合、校准、评价，V3 另有 20 日早停窗口，以按日分组的 NDCG@6 选择树轮数，各区间留出隔离日。生产模型单独拟合并固定权重，以最近 20 个成熟信号日校准概率。这 20 日的标签用于校准，更早的完整 N 日用于学习权重。工件和训练回执分别记录生产窗口及受评价的诊断模型身份和窗口。生产与诊断的校准凭据各自保存。四档都报告诊断模型在独立验证期的 Brier 分数，并以诊断拟合期命中率为常数计算同批样本的基准 Brier。
+Tomorrow 的最新成熟信号日取冻结日历上源截止日的前一交易日。四档分别训练诊断和生产模型，两者各有完整的 N 日拟合窗口，V1/V2/V3/V5 默认分别为 500/750/500/30 日。诊断模型按时间依次拟合、校准、评价，V3 另有 20 日早停窗口，以按日分组的 NDCG@6 选择树轮数，各区间留出隔离日。生产模型单独拟合并固定权重，以最近 20 个成熟信号日校准概率。这 20 日的标签用于校准，更早的完整 N 日用于学习权重。工件和训练回执分别记录生产窗口及受评价的诊断模型身份和窗口。生产与诊断的校准凭据各自保存。四档都报告诊断模型在独立验证期的 Brier 分数，并以诊断拟合期命中率为常数计算同批样本的基准 Brier。
 
 Tomorrow V2/V3/V5 的日线诊断按未舍入概率和板限选席，统计席位数、命中数和待结算数。V1 只训练和验证达标概率。日线样本缺少计算本地分所需的证据，无法重现 V1 选席。工件和训练回执的 `hits`、`seats`、`unsettled` 均为 `null`，回执在 `diagnostic.seat_assessment_unavailable_reason` 中注明 `local_score_unavailable`。加载、发布观察和复用时均核对该档席位统计是否适用，不能用概率前六或零席代替缺失的验证结果。
 
@@ -42,7 +44,7 @@ Tomorrow V5 的 60 步历史序列与荐股共用交易日历、上市区间和�
 
 D25 V2/V3/V5 由 `BuildProductionDiagnosticDatePlan` 划分 N 日拟合、20 日校准及 20 日验证，另留特征预热。只有 V3 在拟合与校准之间使用 20 日早停区。V3 的相邻分区各隔离 5 个交易日。V2/V5 拟合与校准间保留 30 个交易日空档，不要求这些日期有可用样本。校准与验证间隔离 5 个交易日。V3 将各行业同日有效样本组成全市场排序组，按 NDCG@6 选取树轮数。校准和推断使用同一排序器的原始分。V1 的独立切分见[第3.6节](#36-v1独立样本)。
 
-V2 和 V5 按行业训练，至少有 20,000 行和 5,000 行有效拟合样本，且行业内须同时有命中和未命中。覆盖不足的行业跳过并保留诊断。V5 以二元交叉熵拟合 10 轮。各档校准、验证只计有模型支持的有效标签，另报样本总量、已标注和已评分行数。验证结束后直接发布这套固定权重与校准参数。研究的确认和留出日期保持原身份。
+V2 和 V5 按行业训练，至少有 20,000 行和 1,250 行有效拟合样本，且每个通过训练门的行业须覆盖三类。覆盖不足的行业跳过并保留诊断。V5 以三分类交叉熵拟合 18 轮。在同一次拟合的第 6、12、18 轮分别取权重、校准并在同一验证期统计概率误差及前六席日线代理命中。固定第 18 轮作为候选，验证结果不参与拟合或自动切换。各档校准、验证只计有模型支持的有效标签，另报样本总量、已标注和已评分行数。验证结束后直接发布这套固定权重与校准参数。研究的确认和留出日期保持原身份。
 
 CLI的`train`通过唯一组合根 `bootstrap.ExecuteSelectedTraining`独立启动，只使用本地已发布资料，不补下载。入口、训练诊断及历史消费者的核对见[第9.2节](#92-p61训练检测清单与a交接)；旧基线只作历史定位，交付状态统一见g。
 
@@ -96,15 +98,15 @@ Tomorrow 在打开历史、准备模型、构建样本、拟合、校准、验�
 
 | 项目 | V1 | V2 | V3 | V5 |
 | --- | --- | --- | --- | --- |
-| Tomorrow 达标模型 | 全市场 L2 Logistic | 全市场 LightGBM 二分类 | 全市场按日分组 LambdaRank | 全市场 TCN 二分类 |
+| Tomorrow 达标模型 | 全市场 L2 多项 Logistic | 全市场 LightGBM 三分类 | 全市场按日分组 LambdaRank | 全市场 TCN 三分类 |
 | Tomorrow 输入 | [信号日 6 项](#training-parity) | 同 V1，6 项 | 同 V1，6 项 | 信号日 6 项＋此前 [60 步 × 6 通道](#35-有序输入列与v5序列)，共 366 项 |
-| D25 达标模型 | 全市场 L2 Logistic | 分行业 LightGBM 二分类 | 全市场按日分组 LightGBM LambdaRank | 分行业 TCN 二分类 |
+| D25 达标模型 | 全市场 L2 多项 Logistic | 分行业 LightGBM 三分类 | 全市场按日分组 LightGBM LambdaRank | 分行业 TCN 三分类 |
 | D25 输入 | 前 251 个完成交易日形成的[十因子](#36-v1独立样本) | T 前 251 个完成日，[9 项](#35-有序输入列与v5序列) | T 前 61 个完成日，[5 项](#35-有序输入列与v5序列) | 5 项辅助输入＋此前 60 步 × 6 通道，共 365 项 |
-| 拟合窗口（交易日） | 500 | 750 | 500 | 120 |
+| 拟合窗口（交易日） | 500 | 750 | 500 | 30 |
 
 两策略的 V1 分别训练 Logistic。荐股核验并展示概率，缺失、非有限或超出闭区间 [0, 1] 的值不通过，0% 有效。通过原有资格及风险等硬门后，按扣除本地风险后保留两位小数的 `local_score` 降序选席，同分按代码升序。概率高低不参与 V1 选席。D25 V2/V5 使用本档达标概率百分位，V3 使用同一达标模型的全市场原始分百分位。
 
-Tomorrow 的六项信号日输入为收盘相对开盘的收益、日内高低价的对数差、收盘在高低区间的位置、成交股数的 `log1p`、创业板标记、科创板标记。V5 另外使用信号日之前的量价序列。V5 达标模型固定训练 10 轮。D25 V5 的行业样本门为 5,000 行。资源和参数见[第6.1节](#61-trainingjson现有逐叶配置)。[Tomorrow 特征定义](../src/trader/recommendation/domain/market/tomorrow_probability.py)
+Tomorrow 的六项信号日输入为收盘相对开盘的收益、日内高低价的对数差、收盘在高低区间的位置、成交股数的 `log1p`、创业板标记、科创板标记。V5 另外使用信号日之前的量价序列。V5 三分类模型固定训练 18 轮。D25 V5 的行业样本门为 1,250 行。资源和参数见[第6.1节](#61-trainingjson现有逐叶配置)。[Tomorrow 特征定义](../src/trader/recommendation/domain/market/tomorrow_probability.py)
 
 Tomorrow V5 把六项信号日特征和 60×6 个序列值一起写入 `float32` 样本矩阵。标准化以这些值为准。网络的 `compute_dtype` 只决定后续计算精度。
 
@@ -186,13 +188,13 @@ D25 的 `BuildTrainingInputHash` 以价格快照摘要、行业语义摘要和`l
 | D25 V1 | `data/train/samples/v1/` 下[临时作业目录](../src/trader/training/infra/sample_cache.py#L246)，[两张表](#36-v1独立样本) | 退出清理。模型不能复用时重新构样。中断后按[临时目录规则](#72-临时样本和拟合映射的中断恢复)处理 |
 | D25 V2/V3/V5 | `data/train/samples/<profile>/samples.sqlite3`。[共有五张表](#34-v2v3v5物理样本字典)，V5 另存序列块 | [TrainingSampleCache](../src/trader/training/infra/sample_cache.py#L45) 核对同目录 [complete.json](#71-封存样本与模型文件) 及库内合同。输入、分区、列序、维度或存储布局不符时拒绝复用 |
 
-**排查样本减少。** V2/V3/V5 先按 `sample_split_dates.trade_date` 查日期分区，再按同日、行业查 `sample_statistics`。每批保持明细的输入顺序，按日期和行业汇总，按键排序后批量累加。若三行标签分别为 `1`、`0`、`NULL`，则 `rows` 计 3，`target_d25_hit` 计 2，实际命中 1 行。命中数须回到 `samples` 统计标签为 1 的行。整组无标签时只写 `rows`。[写入统计](../src/trader/training/infra/sample_index.py#L162)与[覆盖诊断](../src/trader/training/infra/sample_index.py#L472)共用这套口径。
+**排查样本减少。** V2/V3/V5 先按 `sample_split_dates.trade_date` 查日期分区，再按同日、行业查 `sample_statistics`。每批保持明细的输入顺序，按日期和行业汇总，按键排序后批量累加。若三行标签分别为 `1`、`0`、`NULL`，则 `rows` 计 3，`target_d25_class` 计 2，实际命中 1 行。命中数须回到 `samples` 统计标签为 1 的行。整组无标签时只写 `rows`。[写入统计](../src/trader/training/infra/sample_index.py#L162)与[覆盖诊断](../src/trader/training/infra/sample_index.py#L472)共用这套口径。
 
 <a id="training-labels"></a>
 
 ### 3.3 日期与标签
 
-2000 日是整体历史目标，D25 四档的特征回看按信号日 T 之前的已完成交易日计，V1/V2 各需 251 日，V3/V5 各需 61 日，T 另计，V1/V2/V3/V5 的有效拟合窗口分别为 500/750/500/120 日。原研究切分的 200 日终端留出只适用于相应研究。新股不要求上市前有数据，不统一要求每股拥有全部历史。
+2000 日是整体历史目标，D25 四档的特征回看按信号日 T 之前的已完成交易日计，V1/V2 各需 251 日，V3/V5 各需 61 日，T 另计，V1/V2/V3/V5 的有效拟合窗口分别为 500/750/500/30 日。原研究切分的 200 日终端留出只适用于相应研究。新股不要求上市前有数据，不统一要求每股拥有全部历史。
 
 同一市场日历定位标签。已发布资料中的确认停牌、推定停牌、个股缺行和整市场缺日分别处理；可按合同用此前同源收盘作估值时保留estimated标志，量额为0不等于随意填缺失为0。异常单侧价格不能补造，不能向后借值；原始库事实不改写。
 
@@ -201,7 +203,7 @@ D25 的 `BuildTrainingInputHash` 以价格快照摘要、行业语义摘要和`l
 | 标签与成熟日 | 比较什么 | 哪些情况不能当作未命中 |
 | --- | --- | --- |
 | [Tomorrow](../src/trader/training/infra/tomorrow/training.py#L398)，T+1 | 可比收盘相对 T 的涨幅，默认至少 5%。目标日确认停牌计未命中 | 推定停牌或缺行情保留待定，待定行从拟合和校准的标签分母剔除。若次日原始昨收和收盘都有值，还要[核对两种口径的命中结论](../src/trader/recommendation/domain/outcomes/tomorrow_target.py#L31)。结论冲突或比较所用的前复权收盘有重建标记时也保留待定 |
-| [D25](../src/trader/training/infra/d25/labels.py)，T+5 | T+2、T+3、T+4、T+5 各自相对 T 的可比累计涨幅，四期算术均值默认至少 1%。结果写入 `samples.target_d25_hit` | 信号日及四个期限都要同日来源的有效原始收盘和未重建的前复权收盘。确认停牌的期限也须有这两项凭据。前收估值可参与历史特征，任一期缺证时标签为 `NULL` |
+| [D25](../src/trader/training/infra/d25/labels.py)，T+5 | T+2、T+3、T+4、T+5 各自相对 T 的可比累计涨幅，四期算术均值默认至少 1%。结果写入 `samples.target_d25_class` | 信号日及四个期限都要同日来源的有效原始收盘和未重建的前复权收盘。确认停牌的期限也须有这两项凭据。前收估值可参与历史特征，任一期缺证时标签为 `NULL` |
 
 未来价格只用来判定标签。训练的 `0/1` 不能替代[正式冻结身份](c_评分设计.md#db-freeze)、[实际结算](c_评分设计.md#db-outcomes)或[成本后收益验收](c_评分设计.md#155-独立验收与一次终端留出)。
 
@@ -240,12 +242,12 @@ Tomorrow 独立报告不足的窗口与所需、实际日期数。D25 使用 `Tr
 | `avg_amount_20d` | REAL 非空，元 | [前 20 个完成交易日均额](#training-amount)，供对数流动性暴露。写入前检查有效性 |
 | [具名特征列](#35-有序输入列与v5序列) | REAL 非空、有限数 | 按合同顺序生成，不能用 0 填必需缺失 |
 | V5 `sequence_start` | INTEGER非空，≥0，时间步 | 当前证券的60步序列在重叠块流中的起点；不是BLOB字节偏移 |
-| `target_d25_hit` | INTEGER可空，0或1 | 四个分期的可比累计涨幅均值达到本档阈值记 1，未达到记 0；缺少有效价格凭据时为空 |
+| `target_d25_class` | INTEGER可空，0、1、2 | 按四期可比涨跌幅均值分类。缺少有效价格凭据时为空 |
 | `sample_split_dates.trade_date` | INTEGER主键，日 | 分区的信号日期 |
 | `split_name` | TEXT非空，枚举 | `training/early_stopping/calibration/validation/holdout`；由split写入，不能由模型自行切行 |
 | `sample_statistics.trade_date` | INTEGER非空，日 | 同日统计，不重新读全部宽行 |
 | `industry` | TEXT非空 | 统计所属行业 |
-| `target` | TEXT非空 | `rows` 为样本行数，`target_d25_hit` 为达标标签统计 |
+| `target` | TEXT非空 | `rows` 为样本行数，`target_d25_class` 为达标标签统计 |
 | `sample_count` | INTEGER非空，行 | 有效标签数；`rows`项为样本行数 |
 | `sample_day_diagnostics.trade_date` | INTEGER主键，日 | 每日缺口归因的日期 |
 | `candidate_count` | INTEGER非空，股 | 构造当日特征总体的候选数 |
@@ -276,7 +278,7 @@ Tomorrow 独立报告不足的窗口与所需、实际日期数。D25 使用 `Tr
 
 **先核入样资格，再核列值。** D25 V2、V3 的[生产构样](../src/trader/training/infra/sample_builder.py)和[研究构样](../src/trader/training/infra/research/study_features.py)与[线上历史资格](c_评分设计.md#decision-parity)一致，分别要求 T−251 至 T−1、T−61 至 T−1，连同 T 共 252、62 行。上市晚一天或对齐后仍少一天即移出当日总体，不参与同行残差或市场均值。合法估值按对齐合同处理。最长动量锚仍是 T−250、T−60，均额仍取 T 前 20 日。
 
-**重训与复验。** 前置日数参与训练合同、切分和缓存身份，历史修订从 T−N 起计入依赖。D25 V2、V3 按新总体重新构样。V5 仍要求 T 前 61 日、训练 10 轮，因共用构样实现，[实现摘要](../src/trader/training/infra/implementation_identity.py)也会改变。三档均须使用当前合同重新构样、拟合、校准和验证，旧工件无法通过[加载校验](../src/trader/training/infra/d25/probability_model.py)。本次窗口调整不要求 D25 V1 或 Tomorrow 四档重训。复验先比较逐日成员，再核同股锚点、均额、残差和市场均值，最后独立验收选席和成本后收益。封存副本、既有发布和冻结保留原始身份，不改写历史证据、不补签、不自动发布。旧模型和旧收益不能证明新口径已通过。
+**重训与复验。** 前置日数参与训练合同、切分和缓存身份，历史修订从 T−N 起计入依赖。D25 V2、V3 按新总体重新构样。V5 仍要求 T 前 61 日、训练 18 轮，因共用构样实现，[实现摘要](../src/trader/training/infra/implementation_identity.py)也会改变。三档均须使用当前合同重新构样、拟合、校准和验证，旧工件无法通过[加载校验](../src/trader/training/infra/d25/probability_model.py)。本次窗口调整不要求 D25 V1 或 Tomorrow 四档重训。复验先比较逐日成员，再核同股锚点、均额、残差和市场均值，最后独立验收选席和成本后收益。封存副本、既有发布和冻结保留原始身份，不改写历史证据、不补签、不自动发布。旧模型和旧收益不能证明新口径已通过。
 
 <a id="d25-history-audit"></a>
 
@@ -327,7 +329,7 @@ V5 在各自的辅助输入后附上 360 个序列值。生产 Tomorrow 的前�
 
 ### 3.6 V1独立样本
 
-[D25 V1 临时库](#db-samples)按[实际建表语句](../src/trader/training/infra/d25/v1/samples.py#L49)、[十因子顺序](../src/trader/recommendation/domain/market/v1/features.py#L12)和内容身份校验，不使用数字格式编号。`sample_contract` 只有两列，分别为 `singleton INTEGER PRIMARY KEY CHECK(singleton=1)` 和 32 字节非空 `feature_hash BLOB`。`samples` 有 15 列，以 `(trade_date,code)` 为主键，`WITHOUT ROWID`，没有额外二级索引。下表除 `target_d25_hit` 外均非空。
+[D25 V1 临时库](#db-samples)按[实际建表语句](../src/trader/training/infra/d25/v1/samples.py#L49)、[十因子顺序](../src/trader/recommendation/domain/market/v1/features.py#L12)和内容身份校验，不使用数字格式编号。`sample_contract` 只有两列，分别为 `singleton INTEGER PRIMARY KEY CHECK(singleton=1)` 和 32 字节非空 `feature_hash BLOB`。`samples` 有 15 列，以 `(trade_date,code)` 为主键，`WITHOUT ROWID`，没有额外二级索引。下表除 `target_d25_class` 外均非空。
 
 | `samples`列，按实际顺序 | 类型/单位 | 含义和消费者 |
 | --- | --- | --- |
@@ -345,9 +347,9 @@ V5 在各自的辅助输入后附上 360 个序列值。生产 Tomorrow 的前�
 | `drawdown_60d` | REAL，比例 | 前一完成日收盘除以最近 60 个完成日最高收盘再减一 |
 | `log_avg_amount_20d` | REAL，对数 | [最近 20 个完成日平均金额](#training-amount)的自然对数 |
 | `zero_signs` | INTEGER，0–1023 | 上述十因子的负零位掩码，读取时恢复符号位 |
-| `target_d25_hit` | INTEGER可空，0或1 | D25 V1 全市场 L2 Logistic及达标概率校准所用二元标签 |
+| `target_d25_class` | INTEGER可空，0、1、2 | D25 V1 多项 Logistic 及校准用三分类标签 |
 
-[BuildLearnedRankSamples](../src/trader/training/infra/d25/v1/samples.py#L346) 用信号日前 251 个完成日生成十因子，以信号日收盘作为[标签锚点](#training-labels)。[LearnedRankSampleIndex.read_matrices](../src/trader/training/infra/d25/v1/samples.py#L240) 按日期和代码排序，按配置分批恢复负零符号。拟合、校准和验证只读取 `target_d25_hit` 有效的行。
+[BuildLearnedRankSamples](../src/trader/training/infra/d25/v1/samples.py#L346) 用信号日前 251 个完成日生成十因子，以信号日收盘作为[标签锚点](#training-labels)。[LearnedRankSampleIndex.read_matrices](../src/trader/training/infra/d25/v1/samples.py#L240) 按日期和代码排序，按配置分批恢复负零符号。拟合、校准和验证只读取 `target_d25_class` 有效的行。
 
 `BuildLearnedRankDateSplit` 按时间依次安排 500 日拟合、30 日间隔、20 日校准、5 日隔离和 20 日验证。只用拟合段估计标准化参数和 L2 Logistic 系数。拟合与校准先读取两份矩阵，验证单独读取。V1 临时样本库不含 `sample_split_dates`、统计表或 `complete.json`。模型不能复用时重建临时样本，跨作业封存样本复用对 V1 不适用。
 
@@ -490,7 +492,7 @@ D25 共享源扫描失败时中止本次 D25 执行，已进入拟合的缓存�
 | V1 `.validation_dates` | 20 | int，≥1，日 | 工程评价分区 |
 | V1 `.embargo_dates` | 5 | int，≥5，日 | V1 分区隔离天数，D25 用于校准与验证之间 |
 | V1 `.minimum_training_rows` | 1000 | int，≥1，行 | V1训练覆盖准入 |
-| V1 `.l2_penalty` | 10.0 | number，≥0.000001 | 两策略全市场 L2 Logistic 的惩罚参数 |
+| V1 `.l2_penalty` | 10.0 | number，≥0.000001 | 两策略全市场 L2 多项 Logistic 的惩罚参数 |
 | V2 `.fit_dates` | 750 | int，≥1，日 | 两策略 LightGBM 拟合窗口 |
 | V2 `.minimum_industry_training_rows` | 20000 | int，≥1，行 | D25 每行业训练覆盖门 |
 | V2 `.lightgbm.learning_rate` | 0.05 | number，≥0.000001 | 行业LightGBM学习率 |
@@ -511,13 +513,13 @@ D25 共享源扫描失败时中止本次 D25 执行，已进入拟合的缓存�
 | V3 `.lambdarank.maximum_bins` | 63 | int，≥2 | 两策略全市场达标排序器分箱 |
 | V3 `.lambdarank.histogram_pool_mib` | 64 | int，≥1，MiB | 两策略全市场达标排序器直方图池 |
 | V3 `.lambdarank.seed` | 0 | int，≥0 | 两策略全市场达标排序器随机种子 |
-| V5 `.fit_dates` | 120 | int，≥61，日 | 两策略 TCN 拟合窗口 |
-| V5 `.minimum_industry_training_rows` | 5000 | int，≥1，行 | D25 每行业训练覆盖门 |
+| V5 `.fit_dates` | 30 | int，≥30，日 | 两策略 TCN 拟合窗口 |
+| V5 `.minimum_industry_training_rows` | 1250 | int，≥1，行 | D25 每行业训练覆盖门 |
 | V5 `.tcn.learning_rate` | 0.001 | number，≥0.000001且≤1 | TCN优化器学习率 |
 | V5 `.tcn.weight_decay` | 0.0001 | number，0–1 | 优化器权重衰减 |
 | V5 `.tcn.dropout` | 0.1 | number，0≤值<1 | 训练dropout，工件保存网络参数 |
 | V5 `.tcn.batch_size` | 256 | int，1–256，行 | 张量批次，不是共享扫描批次 |
-| V5 `.tcn.epochs` | 10 | int，轮 | 正式 Tomorrow 和 D25 达标拟合要求恰为 10 轮 |
+| V5 `.tcn.epochs` | 18 | int，轮 | 正式 Tomorrow 和 D25 三分类拟合要求恰为 18 轮 |
 | V5 `.tcn.seed` | 0 | int，≥0 | 网络随机种子 |
 | V5 `.tcn.hidden_channels` | 8 | int，仅4/8/16 | 网络隐藏宽度，不是6个输入通道 |
 | V5 `.tcn.compute_dtype` | `float32` | string，仅float32/float64 | 拟合计算精度，不改变样本块float64编码 |
@@ -576,7 +578,7 @@ D25 共享源扫描失败时中止本次 D25 执行，已进入拟合的缓存�
 | CPU现值留1、原生基线2 | `TrainingCpuBudget`及训练启动环境/原生上下文 | 已由cpu资源段注入；普通拟合请求2仍保留独立算法合同 |
 | 每档队列2、公共批次256行 | `_TrainingFanout`发送/接收与取消清空 | 已由fanout资源段注入；不是V5张量batch_size |
 | 拟合容量最多3GiB、预留1.5GiB、宿主低水位256MiB | `FittingMemoryCapacity → TrainingMemoryBudget` | 已由memory资源段注入；实际cgroup各级上限继续收紧，约束不可核验时拒绝 |
-| `engine.py` 拟合内存预约 | V3 取全市场拟合与早停行数，V2/V5 取最大行业拟合行数。按特征和标签估算矩阵，另计每条校准与验证记录 64 字节 | V5 预留 512 MiB 加矩阵和批次数组，其余两档预留 256 MiB 加四倍矩阵。估算值与实际 RSS 分开记录 |
+| `engine.py` 拟合内存预约 | V3 取全市场拟合与早停行数，V2/V5 取最大行业拟合行数。按特征和标签估算矩阵，另计每条校准与验证记录 64 字节 | V5 预留 512 MiB 加矩阵和批次数组，校准每行 128 字节、验证每行 512 字节，其余两档预留 256 MiB 加四倍矩阵。估算值与实际 RSS 分开记录 |
 | `sample_index.py` 页缓存、mmap 和独立矩阵阈值 | 样本索引及行业拟合矩阵 | 由 `samples` 前三字段注入 |
 | V1 `samples.py` 页缓存及具名批读 | V1 临时样本及拟合、校准、验证矩阵 | `samples` 的两个 V1 字段独立注入，临时矩阵使用文件映射 |
 | `sample_sequences.py`reader缓存及writer尾部证券数 | V5重叠序列读写 | 已由samples.sequence两字段注入所有入口；256窗在途上限为批次安全边界，保留 |
@@ -733,7 +735,7 @@ D25 四档共用以下 `metadata.json` 字段。`training/infra/d25/probability_
 
 D25 的 `model.json` 唯一顶层字段为 `models`，每项依次保存行业标识和模型。V1/V3 各只有一项，以空字符串表示全市场。V2/V5 的行业标识按升序排列、唯一且属于工件固定的行业映射。缺少可用行业模型时无该行业预测。模型文件读取上限为 160 MiB，解码时核对字段、特征维度和数值合法性。
 
-V1 保存标准化变换、截距与 Logistic 系数。V2/V3 保存原生 LightGBM 模型，分别核验二分类和 LambdaRank 目标。V5 保存输入变换和 TCN 网络参数。V3 的 `rank_raw` 与校准概率来自同一个 LambdaRank 模型，校准器只负责将原始分换算为概率。
+V1 保存标准化变换、截距与 Logistic 系数。V2/V3 保存原生 LightGBM 模型，分别核验三分类和 LambdaRank 目标。V5 保存输入变换和 TCN 网络参数。V3 的 `rank_raw` 与校准概率来自同一个 LambdaRank 模型，校准器只负责将原始分换算为概率。
 
 ### 7.2 临时样本和拟合映射的中断恢复
 
@@ -773,7 +775,7 @@ P52/P55的候选由既有`sample_comparison_worker --construct-features`或完�
 分项对照沿用内部 worker，每次将 `PYTHONPATH` 指向所选冻结目录的 `src`，基线和候选分别启动。以下两项仅用于筛选，不读取正式行情或发布工件。
 
 - `scripts.training.samples.sample_comparison_worker` 单独使用 `--statistics-industries 83 --size 4399 --sessions 24`，保留上述源码、输出、介质及配置参数，去掉特征构造参数。按股票序号循环分配行业，只计 D25 V2 每日 `add_final` 样本和统计写入。封存后用明细表独立核对每日各行业总行数及非空标签数，0 也计入非空，整组缺标签时只记总数。另核整个样本库的 SHA-256。最多 6,000 股、128 个行业、64 天，行业数不能超过股票数。
-- `scripts.training.models.v5_training --tomorrow-fit-checkout <冻结目录>` 使用同一份只读合成矩阵，按所选 V5 配置划分诊断拟合与重拟合窗口。每天 12 行含 1 个缺失标签，保留 10 轮、批次顺序和末批。两次拟合分别计时，不含后续预测、校准或发布。先确认代码身份有别、拟合配置与输入摘要一致，再逐窗口对比标准化参数和权重的联合摘要及全矩阵原始预测摘要。单次成功只表示该次探针完成。
+- `scripts.training.models.v5_training --tomorrow-fit-checkout <冻结目录>` 使用同一份只读合成矩阵，按所选 V5 配置划分诊断拟合与重拟合窗口。每天 12 行含 1 个缺失标签，保留 18 轮、批次顺序和末批。两次拟合分别计时，不含后续预测、校准或发布。先确认代码身份有别、拟合配置与输入摘要一致，再逐窗口对比标准化参数和权重的联合摘要及全矩阵原始预测摘要。单次成功只表示该次探针完成。
 - `.venv/bin/python3 scripts/tools.py training v5 training --v5-window-comparison --v5-probe-directory <全新仓库外目录> --command-timeout-seconds 1800` 只读已发布历史，选当前最大行业中上市最早的至多 128 股，同日按代码排序。按研究配置取嵌套拟合窗口，共用最长窗口的局部残差样本、校准期和最近 20 个成熟验证日。在生产窗口另将序列或辅助列置零，逐组重新拟合与校准。每日前六按组内概率降序、代码升序统计。`training_prior_shift_brier` 仅估算将截距加上拟合期与校准期达标率的对数几率差后的误差，不使用验证标签计算偏移。完成状态只表示诊断跑完，不授权模型采用，也不替代全市场、完整选席和独立确认。
 
 仅在上述特征构造模式显式加`--profile-functions`，用进程CPU时钟的cProfile在四档实际样本builder调用期间启用，报告最多30项调用次数和自身/累计CPU；夹具准备、配置和摘要扫描在启用区间之外，不执行模型拟合。不保证线程隔离：解释器事件覆盖随Python运行时而异，较新运行时可记录同进程其它Python线程，进程CPU计时也包含其它线程及原生计算。已有`sys.getprofile`状态或解释器保留的profiler槽已占用时明确拒绝，避免覆盖调用者；成功、失败及取消均退出本轮profiler作用域。源码路径只给相对checkout/工具路径，运行库绝对路径省略；累计时间相互重叠且含插桩开销，始终标fixture/instrumented、性能与生产授权false。默认不开profiler；构样工具的 V3、V5 按近期窗口切分。当前 V2 拟合 750 日，含预热、隔离和各段留出共需 1,665 日。工具仍接受 1,800 至 2,000 日的特征构造夹具。
@@ -790,7 +792,7 @@ P52/P55的候选由既有`sample_comparison_worker --construct-features`或完�
 | resources | 先预约内存再预约CPU，内存等待不占拟合CPU；完成评价及暂存后，在目录发布前归还CPU，内存保留至原作用域退出 |
 | selected | `--execution-components` 当前仅接受 `resources` |
 
-CPU候选为baseline、two_plus_one及three_single。后两者仅在诊断作用域将原生线程基线设1；two_plus_one保留配置中的三档请求（默认各2）及V5 原请求（默认 2），three_single将前三档请求各设1。实际预约仍受可用CPU、协调者预留、总容量及原生floor约束，名称不保证任意机器都能同时运行相同数量任务。V5仍使用当前10轮，不缩短数据窗口、修改质量门或保留成功样本来制造收益。
+CPU候选为baseline、two_plus_one及three_single。后两者仅在诊断作用域将原生线程基线设1；two_plus_one保留配置中的三档请求（默认各2）及V5 原请求（默认 2），three_single将前三档请求各设1。实际预约仍受可用CPU、协调者预留、总容量及原生floor约束，名称不保证任意机器都能同时运行相同数量任务。V5采用18轮，不缩短数据窗口、修改质量门或保留成功样本来制造收益。
 
 `--fanout-candidate`仅用于隔离诊断：baseline保持配置，batch_double只将当前batch_rows倍增，queue_double只将当前queue_batches倍增；实验上限分别2048和8，超限拒绝，不能同时倍增两个维度。只调整fanout时保持原CPU配置。先按本机完整baseline的分段及背压证据判断是否值得试验，慢消费者问题不能用扩大队列冒充解决；报告记录实际batch_rows/queue_batches和明确选择的执行子集。
 
@@ -826,7 +828,7 @@ D25 四档在独立验证日期内计分。`assessment` 分别记录计划与实
 
 - V1、V2 共享同日原始六列和资格范围，独立拟合。V1 截取最后 500 个拟合日训练 Logistic，保持有效概率门。在同一批股上比较日线本地分代理的固定 40%／20%／40% 权重和拟合末 60 日估计的约束权重。风险扣分和代码升序规则不变。
 - V2 使用 750 个拟合日。固定达标模型及其校准结果，单独拟合和校准次日可比收盘跌幅至少 5% 的概率。跌幅标签按原精度界定，缺价不补。仅研究候选按达标概率减下跌概率排序，两项概率分列。
-- V5 两侧均用 120 个拟合日和 10 轮 TCN，原始六列和历史序列保持一致。候选只增加一列，用过热过滤前有当日涨跌值的合格股计算上涨占比（0 至 1），乘个股原始开盘至收盘涨幅（%）。
+- V5 历史对照曾用 120 个拟合日和 10 轮 TCN，原始六列和历史序列保持一致。候选只增加一列，用过热过滤前有当日涨跌值的合格股计算上涨占比（0 至 1），乘个股原始开盘至收盘涨幅（%）。
 
 **V2 波动率重排。** 同一工具指定 `--batch v2-volatility`，只跑原开发第三折 2024 年 11 月 12 日至 12 月 23 日。固定 750 个拟合日，早停预留、校准、隔离与资源约束同上。两组共用一次达标拟合与同一组未舍入概率，不另拟合下跌模型。候选只在前 20 名中调整已知波动率的股票，按信号日前 21 个连续收盘算 20 个日收益的总体标准差。低于 4% 者在前，其余在后，组内保持原序。缺值原位保留。过滤前和过滤后各取自己的前 20 名，选席时重算板限。逐日 `rank_bands` 给出原序 1–6、7–20 的结果和两侧实际入选情况，区分前 20 缺波动值与全体可排序股缺值。该段已用于后来模型拟合，仅属开发检验。
 
@@ -890,7 +892,7 @@ D25 四档在独立验证日期内计分。`assessment` 分别记录计划与实
 | V1 | 750 | 500、750、1000 | 等权、去风险、滚动权重 |
 | V2 | 1000 | 750、1000、1250 | 近期权重、CatBoost、扩展特征 |
 | V3 | 750 | 500、750、1000 | 两种排序截断、多级标签 |
-| V5 | 61 | 61、120、250 | 另比较 120 和 250 日，均为 60 步、10 轮 |
+| V5 | 61 | 61、120、250 | 另比较 120 和 250 日，均为 60 步、18 轮 |
 
 显式试验中，V1 具名交互按登记列计算，V2 双树和辅助目标限 Tomorrow，V3 可单独选择 RankGLU。`--window` 必须是所选每一档都登记的窗口。
 
@@ -952,7 +954,7 @@ V3、V5 同时替换档位和样本目录。V3 只支持封存模式。工具按
 
 在[封存复查命令](#sealed-d25-coverage)末尾加 `--listing-impact`。每档使用同批原模型及其封存副本，先核文件、内容摘要、模型绑定、验证日期和分母。验封后只分析验证分区，不重新拟合、打分、校准或做换席实验。它与 `--rank-returns` 分开运行。
 
-先在移出任何股票前，按日期、行业将 `samples` 与 `sample_statistics` 对账。`rows` 计全体，`target_d25_hit` 的统计值计标签为 0 或 1 的股日。某行业全待定时只应有 `rows`。任何一组缺失、多出或数量不符，都停止检查。
+先在移出任何股票前，按日期、行业将 `samples` 与 `sample_statistics` 对账。`rows` 计全体，`target_d25_class` 的统计值计标签为 0、1 或 2 的股日。某行业全待定时只应有 `rows`。任何一组缺失、多出或数量不符，都停止检查。
 
 1. **核成员。** 在 `checks[0].summary.listing_impact.daily` 逐日读 `before`、`after`、`removed`。V2 取 N＝251，V3 取 N＝61。上市日恰在 T−N 可保留，晚于 T−N 则与当前合同冲突。少一天时保留诊断影响量，`short_listing_rows` 非零即拒绝通过。上市更晚直接拒绝。V5 原序列已要求 61 个前置日，作为对照不再多扣一天。待定和无行业模型的行都参与计算，`uncovered` 是原总体中没有模型的行，`removed_uncovered` 是移出且无模型的行。
 2. **核价格。** 只在成员变动日取同源 T−5 与各动量期限的可比收盘。分段读取时各段独立对齐。遇到停牌或缺行且缺前值，先补读前 2 个连续交易日，仍缺再扩至前 20 日。每轮合并重叠区间，逐个起点按自身窗口对齐。20 日仅是本次检查的读取上限。不得跨未读日、上市边界或无效成交沿用旧价。看 `initial_gaps` 区分原始状态，`prefix_dates` 只计原请求之外新增的不同交易日。
@@ -1094,7 +1096,7 @@ D25 V1 检查具名列的 float64 位模式、负零、缺失标签及按日期�
 
 `scripts/training/models/v5_lite.py` 的 `--quality-only` 模式跳过内核性能探针。`--reference-config` 和 `--candidate-config` 固定拟合日数和行业行数门相同的两组 D25 配置。按达标训练行数及行业名排序，在训练覆盖合格、校准和验证均有样本的行业中选择最小、中位、最大三组。各组拟合后分别校准并验证，比较概率 RMSE（Brier 的平方根）和日均 Rank IC。候选 RMSE 不超过参考的 1.05 倍，日均 Rank IC 下降不超过 0.01，三组均通过才形成相对质量证据。失败即停，不以此授予收益或生产资格。
 
-V5 默认与后台方案均为10轮，当前 `training.json` 设定120个拟合日、每行业5000行、8通道、float32、批量256和 `compute_threads=2`。旧质量实验使用1线程。30轮恢复/参考运行已撤销，当时未启动该轮作业，旧30轮报告保留。C27 的10轮 D25 未过当时的相对质量门；10对10不能补签，也不在同一确认区继续调参。历史 HDD 诊断使用本机独立样本，SSD 保留原质量结论。介质与作业状态见 g 的最新接续记录。
+阶段457 前的 V5 默认与后台方案均为10轮，当时 `training.json` 设定120个拟合日、每行业5000行、8通道、float32、批量256和 `compute_threads=2`。旧质量实验使用1线程。30轮恢复/参考运行已撤销，当时未启动该轮作业，旧30轮报告保留。C27 的10轮 D25 未过当时的相对质量门；10对10不能补签，也不在同一确认区继续调参。历史 HDD 诊断使用本机独立样本，SSD 保留原质量结论。介质与作业状态见 g 的最新接续记录。
 
 已有诊断封存样本直接以--sample-root配合--quality-only使用，不传--prepare-samples，不从完整历史重新生成，也不改旧清单/生产者身份以迎合新实现或拟合配置。显式输入须按当前 SampleFormatId、split、源清单摘要及只读复制保护核验，报告保留原来源身份；这不授予新普通训练缓存的复用资格。双副本和缓存使用仓库外独立目录并核对实际设备/文件系统；/tmp是否tmpfs必须逐机核实，不以路径名判介质。质量结果和完整全负载性能分别记录，争用观测不当性能通过。
 

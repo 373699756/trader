@@ -33,6 +33,8 @@
     ["v8_intraday_window_closed", "盘中预估结束，等待收盘组合"],
     ["v6_waiting_sources", "等待三档同批结果"], ["v6_freeze_missing", "缺少正式冻结记录"],
     ["v6_trace_missing", "缺少同批候选明细"], ["v6_empty_common_population", "暂无共同候选"],
+    ["v6_missing_return_probabilities", "缺少三分类概率，无法进行看跌投票"],
+    ["v6_invalid_return_probabilities", "三分类概率不完整或无效，无法进行看跌投票"],
     ["v6_target_mismatch", "三档预测目标不一致"], ["v6_round_expired", "已超过评分轮次时限"],
     ["v6_market_batch_mismatch", "三档行情批次尚未对齐"], ["v6_decision_missing_or_late", "缺少当时可见的决策明细"],
     ["v8_previous_session_missing", "缺少上一个交易日组合，请按日期补齐"],
@@ -93,11 +95,12 @@
     };
     const label = v6 ? (row.disposition === "observe_only" ? "仅观察" : "研究席位") : "模拟持仓";
     const scoreDetail = v6 ? "本地分 " + number(row.local_score) : "目标权重 " + number(row.weight * 100) + "%";
+    const votes = v6 && Number.isInteger(row.downside_votes) ? " · 看跌 " + row.downside_votes + "/3" : "";
     const reason = v6 ? (row.execution_gate || "按融合分排名") : (reasons.get(row.reason) || "待核实");
     return `<tr><td>${render.escapeHtml(row.rank || "—")}</td>
       <td><span class="tier-tag">${label}</span></td>
       ${v6 ? render.marketCells(item) : portfolioMarketCells(item, row, intraday)}
-      <td><div class="score-stack"><span>${number(row.score)}</span><span>${scoreDetail}</span></div></td>
+      <td><div class="score-stack"><span>${number(row.score)}</span><span>${scoreDetail}${votes}</span></div></td>
       <td class="reason-cell"><div class="reason-stack"><span class="reason-tag">${render.escapeHtml(reason)}</span>
       <span class="review-status">风险复核：—</span></div></td></tr>`;
   }
@@ -118,10 +121,19 @@
   function ranked(section, title, board) {
     notes.append(element("p", "观察时间 " + stamp(board.observed_at) + " · 共同候选 "
       + board.common_count + " / " + board.population_count + " 只"));
+    if (Number.isInteger(board.veto_count)) {
+      notes.append(element("p", "V1、V2、V3 中至少两档的下跌概率超过 50% 时排除，本次排除 "
+        + board.veto_count + " 只。各档概率依次为下跌、平盘或小涨、达标。"));
+    }
     for (const row of board.seats) {
       const priceNote = Number.isFinite(row.market?.price) ? "" : " · 采用入榜时行情 " + stamp(row.quote_source_time);
       notes.append(element("p", row.code + " · 分位（本地 / V1 / V2 / V3） "
         + [row.local_percentile, row.v1_percentile, row.v2_percentile, row.v3_percentile].map(number).join(" / ") + priceNote));
+      if (Array.isArray(row.voters)) {
+        notes.append(element("p", row.voters.map(voter => voter.profile.toUpperCase() + " "
+          + [voter.downside_probability, voter.neutral_probability, voter.target_probability]
+            .map(value => number(value * 100) + "%").join(" / ")).join(" · ")));
+      }
     }
     section.append(table(title, board.seats, "本轮没有符合条件的席位。"));
   }

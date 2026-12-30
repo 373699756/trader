@@ -9,7 +9,7 @@ from trader.recommendation.domain.market.feature_contracts import FeatureVectorM
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
-TrainedTargetColumn = Literal["target_d25_hit"]
+TrainedTargetColumn = Literal["target_d25_class"]
 TrainedAlgorithm = Literal["lightgbm", "lambdarank", "tcn"]
 
 
@@ -22,7 +22,7 @@ class TrainedHeadContract:
     target_column: TrainedTargetColumn
     maturity_sessions: int
     runtime_anchor: Literal["15:00"]
-    label_target: Literal["d25_hit"]
+    label_target: Literal["d25_class"]
 
     @property
     def directory_name(self) -> str:

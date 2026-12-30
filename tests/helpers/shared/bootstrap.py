@@ -7,6 +7,7 @@ from pathlib import Path
 
 from tests.helpers.training.profiles.v3.profile import D25_TARGET, _publish_profile
 from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.model_publication import ModelPublicationIdentity
@@ -25,8 +26,8 @@ class TomorrowPredictor:
             "b" * 64, "c" * 64, probability_hash=identity,
         )
 
-    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
-        return (0.25,) * len(rows)
+    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[ReturnProbabilities, ...]:
+        return (ReturnProbabilities(0.35, 0.4, 0.25),) * len(rows)
 
 
 def LoadD25Fixture(root: Path, profile: ScoringProfileId) -> LoadedScoringProfile:

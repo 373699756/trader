@@ -85,7 +85,7 @@ def _validate_training_split_dates(value: TrainingDateSplit) -> None:
     if flattened != tuple(sorted(set(flattened))):
         raise ValueError("training split dates must be unique and chronological")
     recent = value.recent_fit
-    if (len(value.model_fit_dates) < 61 if recent else len(value.development_dates) < 600) or len(
+    if (len(value.model_fit_dates) < 30 if recent else len(value.development_dates) < 600) or len(
         value.confirmation_dates
     ) < 200:
         raise ValueError("training development or confirmation dates are insufficient")

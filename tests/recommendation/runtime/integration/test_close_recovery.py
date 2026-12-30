@@ -80,6 +80,7 @@ from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.domain.market.epochs import CompanyAdoption
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.outcomes.models import BenchmarkReturn
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
@@ -560,7 +561,7 @@ class _ClosePredictor:
     identity = "a" * 64
 
     def predict_probabilities(self, rows):
-        return (0.9,) * len(rows)
+        return (ReturnProbabilities(0.06, 0.04, 0.9),) * len(rows)
 
 
 @pytest.mark.parametrize("delay", (timedelta(), timedelta(microseconds=1), timedelta(hours=5)))

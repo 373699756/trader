@@ -683,7 +683,11 @@ def _score_predictions(
     signals = tuple(cast(float, item.rank_raw if use_raw_rank else item.target_probability) for item in valid)
     ranks = AverageRankPercentiles(signals, scale=100.0)
     diagnostics = {
-        item.code: ModelDiagnostics(cast(float, item.target_probability), RoundScore(rank))
+        item.code: ModelDiagnostics(
+            cast(float, item.target_probability), RoundScore(rank),
+            downside_probability=cast(float, item.downside_probability),
+            neutral_probability=cast(float, item.neutral_probability),
+        )
         for item, rank in zip(valid, ranks, strict=True)
     }
     missing = set(missing_codes) | {item.code for item in predictions if item.code not in diagnostics}

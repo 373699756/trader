@@ -62,7 +62,7 @@ def test_missing_future_label_reports_exact_partition_and_signal_day(tmp_path, m
         history_sessions=61,
         history_excludes_signal=True,
     )
-    signal = split.fitting_dates[30]
+    signal = split.fitting_dates[len(split.fitting_dates) // 2]
     absent = history.snapshot.calendar.open_dates[history.snapshot.calendar.open_dates.index(signal) + 2]
     original = history.iter_training_rows
 

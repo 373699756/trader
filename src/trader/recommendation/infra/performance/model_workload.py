@@ -32,6 +32,7 @@ from trader.recommendation.application.ports.loaded_profile import (
 )
 from trader.recommendation.application.ports.scoring import D25NativeInput, ScoredNativeInput, TomorrowNativeInput
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.market.tomorrow_probability import TomorrowProbabilityPredictorPort
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
@@ -57,7 +58,7 @@ class _MeasuredTomorrowPredictor:
     def predict_probability(self, features: tuple[float, ...]) -> float:
         return self._predictor.predict_probability(features)
 
-    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float | None, ...]:
+    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[ReturnProbabilities | None, ...]:
         if not rows:
             return self._predictor.predict_probabilities(rows)
         started = time.perf_counter()

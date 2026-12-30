@@ -31,12 +31,12 @@ from trader.training.application.training_progress import TrainingFitDetail
 from trader.training.domain.evaluation.baseline import MeanRankIc, PopulationSpearman
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities,
-    CalibrateD25Probability,
-    CalibratedD25Probabilities,
+    CalibrateD25Outcomes,
     HasD25ProbabilityLabels,
 )
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 from trader.training.infra.d25.v5.probability import DecodeD25Tcn, EncodeD25Tcn, FitD25Tcn
+from trader.training.infra.probability_calibration import CalibratedOutcomes
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingIndustryCounts
 from trader.training.infra.sample_schema import SampleFormatId
 from trader.training.infra.tcn.configuration import ParseTcnParameters, TcnConfigurationDocument
@@ -56,7 +56,7 @@ def ProbeLiteKernels() -> dict[str, object]:
             ConfigureTcnRuntime(training=True, compute_threads=threads)
             torch.manual_seed(repetition)
             values = torch.randn(256, len(V5_D25_HEAD.feature_manifest.names), dtype=torch.float64)
-            labels = torch.randint(2, (256,), dtype=torch.float64)
+            labels = torch.randint(3, (256,))
             model = TcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, 0.1, TcnArchitecture(width, "float32"))
             optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.0001)
             for step in range(7):
@@ -64,8 +64,8 @@ def ProbeLiteKernels() -> dict[str, object]:
                     started = time.perf_counter()
                 optimizer.zero_grad(set_to_none=True)
                 # Include the production batch dtype conversions in measured work.
-                loss = torch.nn.functional.binary_cross_entropy_with_logits(
-                    model(values.to(model.compute_dtype)), labels.to(model.compute_dtype),
+                loss = torch.nn.functional.cross_entropy(
+                    model(values.to(model.compute_dtype)), labels,
                 )
                 loss.backward()
                 optimizer.step()
@@ -151,7 +151,7 @@ def _prepare(source: Path, work: Path, deadline: float, fit_dates: int, *, sqlit
             days = connection.run(
                 "SELECT trade_date FROM sample_split_dates WHERE split_name='training' ORDER BY trade_date"
             ).fetchall()
-            if fit_dates < 61 or len(days) < fit_dates:
+            if fit_dates < 30 or len(days) < fit_dates:
                 raise ValueError("V5 sample cache has insufficient fitting dates")
             if len(days) > fit_dates:
                 with SQLiteTransaction(connection, immediate=True):
@@ -199,9 +199,9 @@ def _parameters(path: Path) -> tuple[int, TcnFittingParameters]:
     parameters = ParseTcnParameters(
         RequireMapping(profile, "tcn"), Integer(profile, "minimum_industry_training_rows", minimum=1)
     )
-    if parameters.epochs != 10:
-        raise ValueError("V5 D25 diagnostics require exactly 10 epochs")
-    return Integer(profile, "fit_dates", minimum=61), parameters
+    if parameters.epochs != 18:
+        raise ValueError("V5 D25 diagnostics require exactly 18 epochs")
+    return Integer(profile, "fit_dates", minimum=30), parameters
 
 
 @dataclass
@@ -351,12 +351,12 @@ def _fit_validate_event(
 
     with samples.d25_probability_training_data(counts, V5_D25_HEAD, check) as (training, _):
         if not HasD25ProbabilityLabels(training.labels):
-            raise ValueError("V5 industry training lacks one of the two event classes")
-        positives = int(training.labels.sum())
+            raise ValueError("V5 industry training lacks one of the three return classes")
+        positives = int(np.count_nonzero(training.labels == 2))
         model, logits = FitD25Tcn(training, options, options.compute_threads, check, report=report)
     timer.switch("calibration")
-    calibration_scores = np.empty(counts.calibration)
-    calibration_labels = np.empty_like(calibration_scores)
+    calibration_scores = np.empty((counts.calibration, 3))
+    calibration_labels = np.empty(counts.calibration)
     position = 0
     for batch in samples.iter_batches(counts.industry, V5_D25_HEAD, "calibration"):
         check()
@@ -366,7 +366,7 @@ def _fit_validate_event(
         position = end
     if position != counts.calibration:
         raise ValueError("V5 calibration coverage changed")
-    calibration = CalibrateD25Probability("v5", calibration_scores, calibration_labels, check)
+    calibration = CalibrateD25Outcomes(calibration_scores, calibration_labels, check)
     timer.switch("reload_and_validation")
     reloaded = None
     if reload_path is not None:
@@ -379,8 +379,8 @@ def _fit_validate_event(
         reloaded.load_tensors(loaded.tensors)
         reloaded.eval()
     ConfigureTcnRuntime(training=False)
-    scores = np.empty(counts.validation)
-    labels = np.empty_like(scores)
+    scores = np.empty((counts.validation, 3))
+    labels = np.empty(counts.validation)
     dates: list[date] = []
     for batch in samples.iter_batches(counts.industry, V5_D25_HEAD, "validation"):
         check()
@@ -395,14 +395,14 @@ def _fit_validate_event(
     if len(dates) != counts.validation or not dates:
         raise ValueError("V5 lifecycle validation coverage changed")
     assessment = AssessD25Probabilities(
-        scores, labels, calibration.weights, validation_dates=tuple(sorted(set(dates))), scored_dates=set(dates),
+        scores, labels, calibration, validation_dates=tuple(sorted(set(dates))), scored_dates=set(dates),
         sample_rows=len(dates), labeled_rows=len(dates), training_rows=counts.training, training_positive_rows=positives,
     )
     if assessment.brier is None:
         raise ValueError("V5 validation Brier score unavailable")
     daily: dict[date, list[tuple[float, float]]] = {}
-    probabilities = CalibratedD25Probabilities(scores, calibration.weights)
-    for day, probability, hit in zip(dates, probabilities, labels, strict=True):
+    probabilities = CalibratedOutcomes(scores, calibration)[:, 2]
+    for day, probability, hit in zip(dates, probabilities, labels == 2, strict=True):
         daily.setdefault(day, []).append((float(probability), float(hit)))
     return {
         "target": V5_D25_HEAD.target_column,

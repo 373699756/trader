@@ -10,6 +10,7 @@ from tests.helpers.recommendation.scoring_helpers import (
     BuildCrossSectionalScorer,
     BuildTestProfile,
 )
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.recommendation.application.pipeline.local_score.model_scoring import ProductionModelScoringService
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction, ModelPredictorPort
 from trader.recommendation.domain.market.models import FeatureSnapshot
@@ -51,7 +52,7 @@ class TomorrowModelPredictor:
 
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         return tuple(
-            ModelPrediction(
+            PredictionFixture(
                 code=item.code,
                 target_probability=0.006 + item.alpha_features[0],
                 rank_raw=item.alpha_features[0] if self.profile_id == "v3" else None,

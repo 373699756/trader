@@ -63,16 +63,16 @@ def _measure(tmp_path: Path, model: Mock, *, shortest: bool = False, late: bool 
     )
     # The unlabeled 600002 key proves the next signal's extra session.
     days = [
-        (_FIRST, "training", (("600000", 1), ("600001", 0), ("600002", None), ("600003", 1))),
-        (_SECOND, "training", (("600002", 0),)),
-        (_CALIBRATION, "calibration", (("600000", 1), ("600001", 0))),
-        (_VALIDATION, "validation", (("600000", 0), ("600001", None), ("600002", 1), ("600004", 1))),
+        (_FIRST, "training", (("600000", 2), ("600001", 0), ("600002", None), ("600003", 2))),
+        (_SECOND, "training", (("600002", 1),)),
+        (_CALIBRATION, "calibration", (("600000", 2), ("600001", 0))),
+        (_VALIDATION, "validation", (("600000", 0), ("600001", None), ("600002", 2), ("600004", 2))),
     ]
     if model.profile == "v3":
-        days.append((_EARLY, "early_stopping", (("600004", 1),)))
+        days.append((_EARLY, "early_stopping", (("600004", 2),)))
     with SQLiteSession(tmp_path / "samples.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE sample_split_dates (trade_date INTEGER, split_name TEXT)")
-        connection.run("CREATE TABLE samples (trade_date INTEGER, code TEXT, industry TEXT, target_d25_hit INTEGER)")
+        connection.run("CREATE TABLE samples (trade_date INTEGER, code TEXT, industry TEXT, target_d25_class INTEGER)")
         for day, partition, rows in days:
             connection.run("INSERT INTO sample_split_dates VALUES (?,?)", (EncodeDate(day), partition))
             connection.run_many(
@@ -123,7 +123,7 @@ def test_sparse_extra_days_are_read_as_continuous_runs_with_no_cross_gap_carry()
     days = _CALENDAR[:4]
     history = Mock()
     suspended, invalid, inferred = _Window(), _Window(), _Window()
-    pending = {(days[0], "600000"): (suspended, 1), (days[1], "600000"): (invalid, 0),
+    pending = {(days[0], "600000"): (suspended, 2), (days[1], "600000"): (invalid, 0),
                (days[3], "600000"): (inferred, None)}
     history.iter_training_rows.side_effect = [
         (HistoryTrainingRow("600000", days[0], "main", "A", HistoryTrainingPoint(days[0], 10, None),
@@ -140,13 +140,15 @@ def test_sparse_extra_days_are_read_as_continuous_runs_with_no_cross_gap_carry()
     assert inferred.lower == _Counts() and inferred.upper == _Counts(1, 0, 0)
 
 
-def test_v2_threshold_counts_labeled_rows_and_requires_both_classes() -> None:
+def test_v2_threshold_counts_labeled_rows_and_requires_all_three_classes() -> None:
     model = _model("v2")
     model.assessment = Mock(training_rows=20_000, training_positive_rows=100)
-    reduced = _Counts(20_000, 19_999, 100)
+    reduced = _Counts(20_000, 19_999, 100, 10)
+    assert not _Counts(20_000, 20_000, 100, 0).passes(20_000)
+    assert not _Counts(20_000, 20_000, 100, 19_900).passes(20_000)
     single_class = _Counts(20_000, 20_000, 20_000)
     day = _Day(_FIRST, "training", {
-        "A": _Window(_Counts(20_001, 20_000, 100), reduced, reduced),
+        "A": _Window(_Counts(20_001, 20_000, 100, 10), reduced, reduced),
         "B": _Window(single_class, single_class, single_class),
     })
     report = _coverage((day,), model, 20_000)

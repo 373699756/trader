@@ -1,4 +1,4 @@
-"""D25 V1 market-wide L2 Logistic fit on the matured D25 hit event."""
+"""D25 V1 market-wide multinomial logistic fit on matured returns."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -6,18 +6,18 @@ from dataclasses import dataclass
 import numpy as np
 
 from trader.recommendation.application.ports.loaded_profile import ModelInput
-from trader.training.infra.d25.model_fields import ParseD25ModelFields, ParseD25ModelNumber, ParseD25ModelVector
-from trader.training.infra.logistic_fitting import FitBinaryLogistic
+from trader.training.infra.d25.model_fields import ParseD25ModelFields, ParseD25ModelVector
+from trader.training.infra.logistic_fitting import FitMulticlassLogistic
 
-ALGORITHM = "l2_logistic"
+ALGORITHM = "multinomial_logistic"
 
 
 @dataclass(frozen=True, slots=True)
 class D25LogisticModel:
     means: tuple[float, ...]
     scales: tuple[float, ...]
-    intercept: float
-    weights: tuple[float, ...]
+    intercept: tuple[float, ...]
+    weights: tuple[tuple[float, ...], ...]
 
 
 def FitD25Logistic(
@@ -26,12 +26,12 @@ def FitD25Logistic(
     means = features.mean(axis=0)
     scale = features.std(axis=0)
     scales = np.where(scale > 1e-12, scale, 1.0)
-    intercept, weights = FitBinaryLogistic((features - means) / scales, labels, penalty, check)
+    intercept, weights = FitMulticlassLogistic((features - means) / scales, labels, penalty, check)
 
     def predict(features: np.ndarray) -> np.ndarray:
         return np.asarray(intercept + (features - means) / scales @ weights)
 
-    return D25LogisticModel(tuple(means), tuple(scales), intercept, tuple(weights)), predict
+    return D25LogisticModel(tuple(means), tuple(scales), tuple(intercept), tuple(map(tuple, weights))), predict
 
 
 def DecodeD25Logistic(value: object, width: int) -> D25LogisticModel:
@@ -39,7 +39,13 @@ def DecodeD25Logistic(value: object, width: int) -> D25LogisticModel:
     means, scales = ParseD25ModelVector(raw["means"], width), ParseD25ModelVector(raw["scales"], width)
     if min(scales) <= 0:
         raise ValueError("d25_probability_transform_invalid")
-    return D25LogisticModel(means, scales, ParseD25ModelNumber(raw["intercept"]), ParseD25ModelVector(raw["weights"], width))
+    weights = raw["weights"]
+    if not isinstance(weights, list) or len(weights) != width:
+        raise ValueError("d25_probability_vector_invalid")
+    return D25LogisticModel(
+        means, scales, ParseD25ModelVector(raw["intercept"], 3),
+        tuple(ParseD25ModelVector(vector, 3) for vector in weights),
+    )
 
 
 def LoadD25LogisticScorer(model: D25LogisticModel) -> Callable[[Sequence[ModelInput]], np.ndarray]:

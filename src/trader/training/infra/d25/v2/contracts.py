@@ -15,10 +15,10 @@ V2_D25_HEAD = TrainedHeadContract(
     D25_MODEL_IDS["v2"],
     V2_D25_MODEL_FEATURE_MANIFEST,
     tuple(range(len(V2_D25_MODEL_FEATURE_MANIFEST.feature_ids))),
-    "target_d25_hit",
+    "target_d25_class",
     5,
     "15:00",
-    "d25_hit",
+    "d25_class",
 )
 V2_D25_PROFILE = TrainedProfileContract(
     "v2", "v2", max(_MOMENTUM_HORIZONS) + 1, V2_RAW_ALPHA_FEATURE_MANIFEST,

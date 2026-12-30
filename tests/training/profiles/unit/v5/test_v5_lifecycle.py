@@ -21,13 +21,13 @@ from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 from trader.training.infra.d25.v5.probability import FitD25Tcn
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import TrainingSample, TrainingSampleMatrix
-from trader.training.infra.tcn.binary_fitting import FitBinaryTcn
+from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn
 
 
 def _training_matrix():
     rng = np.random.default_rng(344)
     features = rng.normal(size=(9, len(V5_D25_HEAD.feature_manifest.names)))
-    return TrainingSampleMatrix(features, (np.arange(9) % 2).astype(np.float64))
+    return TrainingSampleMatrix(features, (np.arange(9) % 3).astype(np.float64))
 
 
 @pytest.mark.slow_training
@@ -52,14 +52,14 @@ def test_d25_v5_reuses_exact_batches_without_changing_weights(monkeypatch, dtype
 
     monkeypatch.setattr(TcnNetwork, "forward", record)
     with PreserveTcnRuntime():
-        baseline = FitBinaryTcn(source, parameters, 1, lambda: None)
+        baseline = FitMulticlassTcn(source, parameters, 1, lambda: None)
         assert source.features.tobytes() == private.features.tobytes()
         assert source.labels.tobytes() == private.labels.tobytes()
         expected = batches.copy()
         batches.clear()
         reused.clear()
         model, logits = FitD25Tcn(private, parameters, 1, lambda: None)
-        assert [rows for rows, _ in batches] == [4, 4, 1] * 10
+        assert [rows for rows, _ in batches] == [4, 4, 1] * 18
         assert batches == expected and all(reused[3:])
         assert source.labels.tobytes() == private.labels.tobytes()
         assert model.tensors == baseline.network.tensors()
@@ -89,9 +89,9 @@ def test_d25_v5_checks_cancellation_on_reused_batches():
 def test_d25_v5_rejects_overlapping_labels_and_borrowed_features():
     features = _training_matrix().features
     before = features.tobytes()
-    with pytest.raises(ValueError, match="binary_probability_tcn_invalid_feature_workspace"):
+    with pytest.raises(ValueError, match="multiclass_tcn_invalid_feature_workspace"):
         FitD25Tcn(TrainingSampleMatrix(features, features[:, 0]), TcnFittingParametersFixture(), 1, lambda: None)
-    with pytest.raises(ValueError, match="binary_probability_tcn_invalid_feature_workspace"):
+    with pytest.raises(ValueError, match="multiclass_tcn_invalid_feature_workspace"):
         FitD25Tcn(TrainingSampleMatrix(features[:-1], np.zeros(8)), TcnFittingParametersFixture(), 1, lambda: None)
     assert features.tobytes() == before
 
@@ -108,7 +108,7 @@ def test_d25_v5_releases_mapped_features_before_predicting():
             mapped = np.ndarray(source.features.shape, dtype=np.float64, buffer=buffer)
             mapped[:] = source.features
             model, logits = FitD25Tcn(TrainingSampleMatrix(mapped, source.labels), parameters, 1, lambda: None)
-        baseline = FitBinaryTcn(source, parameters, 1, lambda: None)
+        baseline = FitMulticlassTcn(source, parameters, 1, lambda: None)
         assert model.tensors == baseline.network.tensors()
         assert logits(source.features).tobytes() == baseline.logits(source.features).tobytes()
 
@@ -136,7 +136,7 @@ def _source(root, fit_dates=61):
                     TrainingSample(
                         f"{stocks}{stock:05d}", day, "main", industry, 1e8,
                         tuple(rng.normal(size=len(contract.feature_manifest.names))),
-                        stock % 2,
+                        (stock + day.toordinal()) % 3,
                     )
                     for day in days for stock in range(stocks)
                 )
@@ -193,7 +193,7 @@ def test_largest_d25_event_fit_or_cancel_closes_mappings_and_preserves_source(tm
         assert not tuple(work.glob("*-model.json"))
     else:
         assert len(tuple(work.glob("*-model.json"))) == 1
-        assert result["heads"][0]["actual_epochs"] == 10
+        assert result["heads"][0]["actual_epochs"] == 18
         assert 0 <= result["heads"][0]["brier"] <= 1
         assert all(head["reload_predictions_exact"] and head["model_snapshot_exact"] for head in result["heads"])
         assert all(head["predicted_rows"] == head["counts"]["validation"] == 9 for head in result["heads"])

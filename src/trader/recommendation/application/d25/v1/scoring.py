@@ -166,7 +166,11 @@ class V1ScoringService:
         requested = frozenset(requested_codes)
         selected = tuple(item for item in predictions if item.code in requested and item.has_valid_probability)
         diagnostics = {
-            item.code: ModelDiagnostics(cast(float, item.target_probability))
+            item.code: ModelDiagnostics(
+                cast(float, item.target_probability),
+                downside_probability=cast(float, item.downside_probability),
+                neutral_probability=cast(float, item.neutral_probability),
+            )
             for item in selected
         }
         batch = ModelScoreBatch(

@@ -30,7 +30,7 @@ def test_tomorrow_fit_probe_isolates_overlapping_windows_and_restores_torch(monk
     assert torch.get_num_threads() == threads and torch.equal(torch.get_rng_state(), rng)
     summary = json.loads(capsys.readouterr().out)["summary"]
     assert summary["history_reads"] == 0 and not summary["production_authority"]
-    assert summary["epochs"] == 10 and summary["observed_rows_per_fit"] == 11 * settings.fit_dates
+    assert summary["epochs"] == 18 and summary["observed_rows_per_fit"] == 11 * settings.fit_dates
     assert summary["fitting_hash"] == settings.fitting_identity
     for field in ("model_sha256", "scores_sha256"):
         assert len(summary["model_fit"][field]) == len(summary["final_model_refit"][field]) == 64
@@ -95,7 +95,7 @@ def test_float64_network_preserves_seeded_adam_updates_and_roundtrip(auxiliary):
     left = torch.optim.AdamW(reference.parameters(), lr=0.001, weight_decay=0.0001)
     right = torch.optim.AdamW(candidate.parameters(), lr=0.001, weight_decay=0.0001)
     values = torch.randn(17, auxiliary + 360, dtype=torch.float64)
-    labels = torch.randn(17, dtype=torch.float64)
+    labels = torch.randn(17, 3, dtype=torch.float64)
     for step in range(3):
         for network, optimizer in ((reference, left), (candidate, right)):
             torch.manual_seed(100 + step)

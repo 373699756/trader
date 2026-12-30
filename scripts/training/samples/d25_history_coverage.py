@@ -15,7 +15,7 @@ from trader.training.domain.production_diagnostic_dates import ProductionDiagnos
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
-from trader.training.infra.sample_schema import D25_HIT_COLUMN
+from trader.training.infra.sample_schema import D25_CLASS_COLUMN
 
 if TYPE_CHECKING:
     from trader.training.infra.d25.probability_model import D25ProbabilityModel
@@ -30,19 +30,22 @@ class _Counts:
     rows: int = 0
     labeled: int = 0
     hits: int = 0
+    losses: int = 0
 
     def add(self, label: int | None) -> None:
         self.rows += 1
         self.labeled += label is not None
-        self.hits += label == 1
+        self.hits += label == 2
+        self.losses += label == 0
 
     def include(self, other: _Counts) -> None:
         self.rows += other.rows
         self.labeled += other.labeled
         self.hits += other.hits
+        self.losses += other.losses
 
     def passes(self, minimum: int) -> bool:
-        return self.labeled >= minimum and 0 < self.hits < self.labeled
+        return self.labeled >= minimum and self.hits > 0 and self.losses > 0 and self.hits + self.losses < self.labeled
 
     def report(self) -> dict[str, int]:
         return {"rows": self.rows, "labeled": self.labeled, "hits": self.hits}
@@ -124,10 +127,10 @@ def _read_days(
         extra = calendar[position - prior]
         groups: dict[str, _Window] = defaultdict(_Window)
         for code, industry, label in connection.run(
-            f"SELECT code,industry,{D25_HIT_COLUMN} FROM samples WHERE trade_date=? ORDER BY code",
+            f"SELECT code,industry,{D25_CLASS_COLUMN} FROM samples WHERE trade_date=? ORDER BY code",
             (EncodeDate(day),),
         ):
-            if code not in listings or industry != industries.get(code) or label not in (0, 1, None):
+            if code not in listings or industry != industries.get(code) or label not in (0, 1, 2, None):
                 raise HistoryCoverageError("sealed_sample_membership_mismatch")
             start, end = listings[code]
             if start > extra or (end is not None and day >= end):

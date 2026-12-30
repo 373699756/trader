@@ -41,12 +41,12 @@ class ReferenceTcnNetwork(TcnNetwork):
             hidden = block.dropout(functional.relu(block.first(functional.pad(hidden, (block.padding, 0)))))
             hidden = block.dropout(functional.relu(block.second(functional.pad(hidden, (block.padding, 0)))))
             hidden = functional.relu(hidden + block.shortcut(before))
-        return cast(torch.Tensor, self.output(torch.cat((hidden[:, :, -1], auxiliary), dim=1)).flatten())
+        return cast(torch.Tensor, self.output(torch.cat((hidden[:, :, -1], auxiliary), dim=1)))
 
 
 def _step(network: TcnNetwork, optimizer: torch.optim.Optimizer, values: torch.Tensor, labels: torch.Tensor) -> None:
     optimizer.zero_grad(set_to_none=True)
-    functional.binary_cross_entropy_with_logits(network(values), labels).backward()
+    functional.cross_entropy(network(values), labels).backward()
     optimizer.step()
 
 
@@ -73,7 +73,7 @@ def _peak_rss_mib() -> float | None:
 def ProbeTomorrowFitting(checkout: Path) -> dict[str, object]:
     """Exercise both fits on overlapping read-only samples, including partial batches."""
     from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_SEQUENCE_FEATURE_NAMES
-    from trader.training.infra.tcn import binary_fitting
+    from trader.training.infra.tcn import multiclass_fitting
     from trader.training.infra.tomorrow import training
     from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowWindows
     from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
@@ -83,12 +83,12 @@ def ProbeTomorrowFitting(checkout: Path) -> dict[str, object]:
     if (
         Path(training.__file__).resolve() != (source / "tomorrow/training.py").resolve()
         or Path(model.__file__).resolve() != (source / "tomorrow/v5/model.py").resolve()
-        or Path(binary_fitting.__file__).resolve() != (source / "tcn/binary_fitting.py").resolve()
+        or Path(multiclass_fitting.__file__).resolve() != (source / "tcn/multiclass_fitting.py").resolve()
     ):
         raise ValueError("tomorrow_fit_worker_wrong_checkout")
     settings = LoadTomorrowFitSettings(checkout, "v5")
     parameters = settings.parameters
-    if not isinstance(parameters, TcnFittingParameters) or parameters.epochs != 10 or not 1 <= settings.fit_dates <= 128:
+    if not isinstance(parameters, TcnFittingParameters) or parameters.epochs != 18 or not 1 <= settings.fit_dates <= 128:
         raise ValueError("tomorrow_fit_probe_settings_invalid")
     windows = TomorrowWindows(settings)
     stocks = 12
@@ -96,13 +96,13 @@ def ProbeTomorrowFitting(checkout: Path) -> dict[str, object]:
     rows = days * stocks
     rng = np.random.default_rng(344)
     features = rng.normal(size=(rows, len(TOMORROW_SEQUENCE_FEATURE_NAMES))).astype(np.float32)
-    labels = (np.arange(rows) % 3 == 0).astype(np.float64)
+    labels = (np.arange(rows) % 3).astype(np.float64)
     labels[::stocks] = np.nan
     features.flags.writeable = labels.flags.writeable = False
     offsets = tuple(range(0, rows + 1, stocks))
     samples = training._Samples(
         features, labels, np.arange(rows, dtype=np.int64) % stocks, np.zeros(rows, dtype=np.int64),
-        offsets, tuple(range(days + 1)), (0,) * (days + 1),
+        offsets, tuple(range(days + 1)), (0,) * (days + 1), None,
     )
     inputs = hashlib.sha256(features.tobytes() + labels.tobytes()).hexdigest()
 
@@ -123,7 +123,7 @@ def ProbeTomorrowFitting(checkout: Path) -> dict[str, object]:
             digest.update(np.asarray(tensor.shape, dtype="<i8").tobytes())
             digest.update(np.asarray(tensor.values, dtype="<f8").tobytes())
         scores = head.scores(features)
-        if scores.shape != (rows,) or not np.isfinite(scores).all():
+        if scores.shape != (rows, 3) or not np.isfinite(scores).all():
             raise RuntimeError("tomorrow_fit_probe_invalid_scores")
         if hashlib.sha256(features.tobytes() + labels.tobytes()).hexdigest() != inputs:
             raise RuntimeError("tomorrow_fit_probe_mutated_input")
@@ -154,7 +154,7 @@ def ProbeV5Kernels() -> dict[str, object]:
     ConfigureTcnRuntime(training=True)
     torch.manual_seed(0)
     values = torch.randn(256, len(V5_D25_HEAD.feature_manifest.names), dtype=torch.float64)
-    labels = torch.randint(2, (256,), dtype=torch.float64)
+    labels = torch.randint(3, (256,))
     candidate = TcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, 0.1, TcnArchitecture(16, "float64"))
     reference = ReferenceTcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, 0.1, TcnArchitecture(16, "float64"))
     reference.load_state_dict(candidate.state_dict())

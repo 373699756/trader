@@ -51,7 +51,7 @@ _D25_STANDARD = (
 _V1_SETTINGS = ("training/domain/v1/learned_rank.py", "training/infra/learned_rank_settings.py")
 _TCN = (
     "training/infra/price_volume.py", "recommendation/domain/market/v5/features.py",
-    "training/infra/tcn/binary_fitting.py", "training/infra/tcn/configuration.py", "training/infra/tcn/manifest.py",
+    "training/infra/tcn/multiclass_fitting.py", "training/infra/tcn/configuration.py", "training/infra/tcn/manifest.py",
     "training/infra/tcn/network.py", "training/infra/tcn/settings.py", "training/infra/tcn/tensors.py",
     "training/infra/tcn/transforms.py",
 )
@@ -103,6 +103,8 @@ def _lane_sources(root: Path, strategy: Strategy, profile: ScoringProfileId) -> 
         dependencies.append("training/infra/ranking.py")
     if profile == "v5":
         dependencies.extend(_TCN)
+        if strategy is Strategy.D25:
+            dependencies.append("training/domain/evaluation/study_selection.py")
         if strategy is Strategy.TOMORROW:
             dependencies.extend((
                 "recommendation/domain/market/history_alignment.py", "training/infra/history/aligned_training_rows.py",

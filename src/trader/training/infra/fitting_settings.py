@@ -78,4 +78,4 @@ def LoadIndustryFittingSettings(
         RequireExactKeys(profile, common_keys | {"tcn"}, "training.v5")
         model = RequireMapping(profile, "tcn")
         fitting = ParseTcnParameters(model, Integer(profile, "minimum_industry_training_rows", minimum=1))
-    return Integer(profile, "fit_dates", minimum=61 if profile_id == "v5" else 1), fitting
+    return Integer(profile, "fit_dates", minimum=30 if profile_id == "v5" else 1), fitting

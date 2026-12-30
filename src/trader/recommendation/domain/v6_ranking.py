@@ -9,6 +9,7 @@ from fractions import Fraction
 from math import lcm
 
 from trader.recommendation.domain.market.factors import AverageRankPercentiles
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities, ValidReturnProbabilities
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
@@ -17,6 +18,12 @@ V6_BASE_PROFILES: tuple[ScoringProfileId, ...] = ("v1", "v2", "v3")
 
 class V6SourceError(ValueError):
     """A ranking cannot be proved from this set of observations."""
+
+
+def CountDownsideVotes(probabilities: tuple[float, ...]) -> int:
+    if len(probabilities) != len(V6_BASE_PROFILES):
+        raise V6SourceError("v6_missing_return_probabilities")
+    return sum(value > 0.5 for value in probabilities)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +73,29 @@ class V6Candidate:
     disposition: str
     execution_gate: str | None
     v5_probability: float | None = field(default=None, kw_only=True)
+    voter_downside: tuple[float, ...] = field(default=(), kw_only=True)
+    voter_neutral: tuple[float, ...] = field(default=(), kw_only=True)
+
+    def __post_init__(self) -> None:
+        if not self.voter_downside and not self.voter_neutral:
+            return  # A historical seat may have no vote evidence.
+        if (
+            len(self.voter_downside) != 3 or len(self.voter_neutral) != 3
+            or not all(ValidReturnProbabilities(*values) for values in self._probabilities())
+        ):
+            raise V6SourceError("v6_invalid_return_probabilities")
+
+    def _probabilities(self) -> tuple[tuple[float, float, float], ...]:
+        targets = (self.v1_probability, self.v2_probability, self.v3_probability)
+        return tuple(zip(self.voter_downside, self.voter_neutral, targets, strict=True))
+
+    @property
+    def voters(self) -> tuple[ReturnProbabilities, ...]:
+        return tuple(ReturnProbabilities(*values) for values in self._probabilities()) if self.voter_downside else ()
+
+    @property
+    def downside_votes(self) -> int:
+        return CountDownsideVotes(self.voter_downside)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +120,7 @@ class V6Ranking:
     source_versions: tuple[str, ...]
     seats: tuple[V6Seat, ...]
     weights: V6Weights | None
+    veto_count: int | None = None
 
 
 def WeightedRank(coefficients: tuple[int, ...], ranks: tuple[int, ...]) -> int:
@@ -121,6 +152,13 @@ def RankV6Candidates(
         or any(item.disposition == ScoredDisposition.REJECT.value for item in candidates)
     ):
         raise V6SourceError("v6_invalid_common_population")
+    common = len(candidates)
+    candidates = tuple(item for item in candidates if item.downside_votes < 2)
+    if not candidates:
+        return V6Ranking(
+            strategy, trade_date, observed_at, population_count, common, source_counts, source_versions,
+            (), weights, veto_count=common,
+        )
     v5_values = tuple(item.v5_probability for item in candidates if item.v5_probability is not None)
     if len(v5_values) != (len(candidates) if weights.tcn > 0 else 0) or any(not 0 <= p <= 1 for p in v5_values):
         raise V6SourceError("v6_invalid_v5_probability")
@@ -164,6 +202,8 @@ def RankV6Candidates(
             v3_probability=candidate.v3_probability,
             v3_ranking_score=candidate.v3_ranking_score,
             v5_probability=candidate.v5_probability,
+            voter_downside=candidate.voter_downside,
+            voter_neutral=candidate.voter_neutral,
             disposition=candidate.disposition,
             execution_gate=candidate.execution_gate,
             rank=len(seats) + 1,
@@ -177,12 +217,12 @@ def RankV6Candidates(
         if len(seats) == 6:
             break
     return V6Ranking(
-        strategy, trade_date, observed_at, population_count, len(candidates), source_counts, source_versions,
-        tuple(seats), weights,
+        strategy, trade_date, observed_at, population_count, common, source_counts, source_versions,
+        tuple(seats), weights, veto_count=common - len(candidates),
     )
 
 
 __all__ = [
     "V6_BASE_PROFILES", "RankV6Candidates", "V6Candidate", "V6Ranking", "V6Seat", "V6SourceError",
-    "V6Weights", "WeightedRank",
+    "V6Weights", "WeightedRank", "CountDownsideVotes",
 ]

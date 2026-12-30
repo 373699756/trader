@@ -62,6 +62,7 @@ def test_zero_coverage_and_reused_models_are_explicit(tmp_path, targets):
     dates = tuple(date.fromisoformat(day) for day in assessment["validation_dates"])
     assessment.update(
         scored_dates=[], scored_rows=0, positive_rows=0, brier=None, baseline_brier=None, labeled_row_coverage=0,
+        downside_brier=None, neutral_brier=None, log_loss=None,
         unavailable_reason="validation_model_coverage_missing", uncovered_labeled_rows=220,
     )
     head["report_hash"] = ContentHash(D25ProbabilityAssessment(dates, (), 240, 220, 0, 0, 1000, 200, None, None))
@@ -90,6 +91,9 @@ def test_zero_coverage_and_reused_models_are_explicit(tmp_path, targets):
     ((-1, "tomorrow_probability", 0, "ranking_source"), "target_probability"),
     ((-1, "tomorrow_probability", 0, "target"), "next_close_gain_at_least_501_bps"),
     ((-1, "tomorrow_probability", 0, "diagnostic", "calibration_evidence", "slope"), -1),
+    ((-1, "tomorrow_probability", 1, "calibration_evidence", "downside", "rows"), 999),
+    ((-1, "tomorrow_probability", 3, "diagnostic", "checkpoints"), []),
+    ((-1, "tomorrow_probability", 3, "diagnostic", "checkpoints", 2, "brier"), 0.16),
     ((-1, "tomorrow_probability", 1, "history_snapshot_hash"), "c" * 64),
     ((-1, "tomorrow_probability", 1, "assessment_rows"), 199),
     ((-1, "tomorrow_probability", 2, "diagnostic", "model_identity"), BaselineModelIdentity("v3", Strategy.TOMORROW)),
@@ -110,6 +114,7 @@ def test_zero_coverage_and_reused_models_are_explicit(tmp_path, targets):
     ((3, "d25_target", "threshold_bps"), 100),
     ((3, "heads", 0, "probability_calibration", "rows"), True),
     ((3, "heads", 0, "probability_assessment", "labeled_row_coverage"), 1),
+    ((3, "heads", 0, "probability_assessment", "checkpoints", 2, "epoch"), 12),
     ((3, "heads", 0, "source_cutoff"), "2026-08-13"),
 ))
 def test_reject_incomplete_or_mixed_training_evidence(tmp_path, targets, location, value):

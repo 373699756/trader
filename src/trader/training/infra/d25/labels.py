@@ -4,8 +4,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from trader.download.domain.history_revision import HistoryTrainingRow
-from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, PredictionTarget
-from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
+from trader.recommendation.domain.outcomes.prediction_target import EvaluateReturnClass, PredictionTarget
 
 
 def VerifiedD25Close(row: HistoryTrainingRow) -> float | None:
@@ -19,14 +18,11 @@ def VerifiedD25Close(row: HistoryTrainingRow) -> float | None:
     return point.qfq_close_price
 
 
-def D25HitLabel(
+def D25ReturnClass(
     target: PredictionTarget, signal_close: float | None, future_closes: Sequence[float | None],
 ) -> int | None:
-    result = EvaluatePredictionTarget(
+    return EvaluateReturnClass(
         target,
         Decimal(str(signal_close)) if signal_close is not None else None,
         tuple(Decimal(str(close)) if close is not None else None for close in future_closes),
     )
-    if result is TargetOutcome.PENDING:
-        return None
-    return int(result is TargetOutcome.HIT)

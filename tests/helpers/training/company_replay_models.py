@@ -20,6 +20,8 @@ from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FE
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.training.domain.d25_assessment import D25Checkpoint
+from trader.training.domain.tomorrow_probability import TomorrowEpochAssessment
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import D25ProbabilityModel, PublishD25Probability
@@ -63,11 +65,11 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
     )
     logistic, tree, tcn = None, None, None
     if profile == "v1":
-        logistic = LogisticTomorrowModel(0.0, (0.0,) * 6, (0.0,) * 6, (1.0,) * 6)
+        logistic = LogisticTomorrowModel((0.,) * 3, ((0.,) * 3,) * 6, (0.0,) * 6, (1.0,) * 6)
     elif profile == "v2":
         tree = lgb.train(
-            {"objective": "binary", "num_threads": 1, "verbosity": -1, "min_data_in_leaf": 1},
-            lgb.Dataset(np.eye(6), label=[0, 1] * 3, feature_name=list(TOMORROW_FEATURE_NAMES)),
+            {"objective": "multiclass", "num_class": 3, "num_threads": 1, "verbosity": -1, "min_data_in_leaf": 1},
+            lgb.Dataset(np.eye(6), label=[0, 1, 2] * 2, feature_name=list(TOMORROW_FEATURE_NAMES)),
             num_boost_round=1,
         ).model_to_string()
     else:
@@ -83,6 +85,10 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
             calibration_dates=diagnostic[2], assessment_dates=calendar[fit_end:end],
             hits=None if profile == "v1" else 0, seats=None if profile == "v1" else 1,
             unsettled=None if profile == "v1" else 0,
+            checkpoints=tuple(
+                TomorrowEpochAssessment(epoch, 0.24, 0.23, 0.2, 1.1, 0, 1, 0, 0.)
+                for epoch in (6, 12, 18)
+            ) if profile == "v5" else (),
         ),
     )
 
@@ -99,7 +105,7 @@ def _d25_model(profile: ScoringProfileId) -> D25ProbabilityModel:
             template.binding, date_settings=settings, training_calendar=calendar,
             training_contract_hash=ContentHash((LEARNED_RANK_CONTRACT, settings)),
         )
-        model = D25LogisticModel((0.0,) * 10, (1.0,) * 10, 0.0, (0.0,) * 10)
+        model = D25LogisticModel((0.0,) * 10, (1.0,) * 10, (0.0,) * 3, ((0.0,) * 3,) * 10)
         return replace(
             template, profile=profile, binding=binding, features=LEARNED_RANK_FEATURE_IDS,
             fitting_dates=split.fitting, calibration_dates=split.calibration, industry_models=(("", model),),
@@ -111,6 +117,10 @@ def _d25_model(profile: ScoringProfileId) -> D25ProbabilityModel:
     return replace(
         template, profile=profile, binding=BindDiagnosticRun(profile, template.binding), features=features,
         industry_models=((template.industry_models[0][0], tcn),),
+        assessment=replace(
+            template.assessment,
+            checkpoints=tuple(D25Checkpoint(epoch, 0.15, 0.18, 0.2, 0.9, 20, 40) for epoch in (6, 12, 18)),
+        ),
     )
 
 

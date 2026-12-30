@@ -34,9 +34,10 @@ def TreeModelFixture(profile: TrainedProfileContract) -> D25ProbabilityModel:
     features = profile.head_for_strategy(Strategy.D25).feature_manifest.names
     values = np.arange(12 * len(features), dtype=np.float64).reshape(12, len(features))
     tree = lgb.train(
-        {"objective": "lambdarank" if rank else "binary", "num_threads": 1, "verbosity": -1,
+        {"objective": "lambdarank" if rank else "multiclass", "num_class": 1 if rank else 3,
+         "num_threads": 1, "verbosity": -1,
          "min_data_in_leaf": 1, "min_data_in_bin": 1, "num_leaves": 3, "seed": 3},
-        lgb.Dataset(values, label=[0, 1] * 6, group=[6, 6] if rank else None),
+        lgb.Dataset(values, label=[0, 1, 2] * 4, group=[6, 6] if rank else None),
         num_boost_round=2,
     )
     snapshot = CurrentIndustrySnapshotFixture(("600001",))
@@ -50,9 +51,12 @@ def TreeModelFixture(profile: TrainedProfileContract) -> D25ProbabilityModel:
     fitting = days[-100:-80] + (days[-75:-55] if rank else ())
     return D25ProbabilityModel(
         profile.profile_id, BindDiagnosticRun(profile.profile_id, binding), features, fitting, days[-50:-30],
-        ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False),
+        ProbabilityCalibration(
+            "fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False,
+            ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 20, 10, 0.5, False),
+        ),
         (("" if rank else snapshot.members[0].reference.industry_id, D25TreeModel(tree.model_to_string())),),
-        D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 12, 6, 0.2, 0.25),
+        D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 12, 6, 0.2, 0.25, 0.15, 0.18, 0.9),
         datetime(2026, 8, 10, tzinfo=ZoneInfo("Asia/Shanghai")),
     )
 

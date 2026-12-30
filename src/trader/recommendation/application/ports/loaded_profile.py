@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import Literal, Protocol
 
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.return_probabilities import ValidReturnProbabilities
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE_GAIN_TARGET
@@ -47,6 +48,8 @@ class ModelPrediction:
     code: str
     target_probability: float | None
     rank_raw: float | None = None
+    downside_probability: float | None = field(default=None, kw_only=True)
+    neutral_probability: float | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if len(self.code) != 6 or not self.code.isdigit():
@@ -54,7 +57,7 @@ class ModelPrediction:
 
     @property
     def has_valid_probability(self) -> bool:
-        return _valid_probability(self.target_probability)
+        return ValidReturnProbabilities(self.downside_probability, self.neutral_probability, self.target_probability)
 
     @property
     def has_valid_rank(self) -> bool:
@@ -63,10 +66,6 @@ class ModelPrediction:
             and not isinstance(self.rank_raw, bool)
             and math.isfinite(self.rank_raw)
         )
-
-
-def _valid_probability(value: float | None) -> bool:
-    return isinstance(value, (float, int)) and not isinstance(value, bool) and 0.0 <= value <= 1.0
 
 
 class ModelPredictorPort(Protocol):
@@ -95,9 +94,11 @@ class ModelPredictorPort(Protocol):
 class ModelDiagnostics:
     target_probability: float
     signal_score: float | None = None
+    downside_probability: float = field(kw_only=True)
+    neutral_probability: float = field(kw_only=True)
 
     def __post_init__(self) -> None:
-        if not _valid_probability(self.target_probability) or (
+        if not ValidReturnProbabilities(self.downside_probability, self.neutral_probability, self.target_probability) or (
             self.signal_score is not None and not 0.0 <= self.signal_score <= 100.0
         ):
             raise ValueError("model diagnostics are invalid")
@@ -107,12 +108,14 @@ class ModelDiagnostics:
 class TomorrowProbability:
     code: str
     probability: float
+    downside_probability: float = field(kw_only=True)
+    neutral_probability: float = field(kw_only=True)
 
     def __post_init__(self) -> None:
         if len(self.code) != 6 or not self.code.isdigit():
             raise ValueError("prediction code is invalid")
-        if not math.isfinite(self.probability) or not 0.0 <= self.probability <= 1.0:
-            raise ValueError("Tomorrow probability must be between zero and one")
+        if not ValidReturnProbabilities(self.downside_probability, self.neutral_probability, self.probability):
+            raise ValueError("invalid_return_probabilities")
 
     @property
     def signal_score(self) -> float:

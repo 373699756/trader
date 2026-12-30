@@ -1,4 +1,4 @@
-"""Daily binary LambdaRank fitting shared by the two V3 event models."""
+"""Daily graded LambdaRank fitting shared by the two V3 event models."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,20 +10,23 @@ from trader.training.infra.fitting_settings import LightGBMFittingParameters
 
 
 @dataclass(frozen=True, slots=True)
-class DailyBinaryRankRows:
+class DailyRankRows:
     features: np.ndarray
     labels: np.ndarray
     groups: tuple[int, ...]
 
 
-def FitDailyBinaryRanker(
-    fitting: DailyBinaryRankRows, early: DailyBinaryRankRows, settings: LightGBMFittingParameters,
+def FitDailyRanker(
+    fitting: DailyRankRows, early: DailyRankRows, settings: LightGBMFittingParameters,
     *, compute_threads: int, cancel_requested: Callable[[], bool] | None,
     feature_names: tuple[str, ...] | None = None,
 ) -> lgb.Booster:
-    def dataset(rows: DailyBinaryRankRows) -> lgb.Dataset:
-        if not rows.groups or sum(rows.groups) != len(rows.labels) or any(size < 1 for size in rows.groups):
-            raise ValueError("binary_ranker_groups_invalid")
+    def dataset(rows: DailyRankRows) -> lgb.Dataset:
+        if (
+            not rows.groups or sum(rows.groups) != len(rows.labels) or any(size < 1 for size in rows.groups)
+            or not np.isin(rows.labels, (0, 1, 2)).all()
+        ):
+            raise ValueError("ranker_groups_invalid")
         return lgb.Dataset(
             rows.features, label=rows.labels,
             weight=_daily_rank_weights(len(rows.labels), rows.groups), group=np.asarray(rows.groups, dtype=np.int32),
@@ -35,7 +38,7 @@ def FitDailyBinaryRanker(
             raise InterruptedError("learned_rank_training_cancelled")
 
     if settings.early_stopping_rounds is None:
-        raise ValueError("binary_ranker_early_stopping_required")
+        raise ValueError("ranker_early_stopping_required")
     return lgb.train(
         _ranker_parameters(settings, compute_threads), dataset(fitting), num_boost_round=settings.boosting_rounds,
         valid_sets=[dataset(early)],
@@ -48,7 +51,7 @@ def _ranker_parameters(settings: LightGBMFittingParameters, compute_threads: int
         "objective": "lambdarank",
         "metric": "ndcg",
         "ndcg_eval_at": [6],
-        "label_gain": [0, 1],
+        "label_gain": [0, 1, 3],
         "lambdarank_truncation_level": 10,
         "lambdarank_norm": False,
         "learning_rate": settings.learning_rate,

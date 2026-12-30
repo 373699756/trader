@@ -17,6 +17,7 @@ from trader.recommendation.application.ports.scoring import ScoredNativeInput
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason, QuoteStReasons
 from trader.recommendation.domain.market.epochs import CompanyAdoption
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.return_probabilities import ValidReturnProbabilities
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 
@@ -158,6 +159,8 @@ class ResearchDecisionAudit:
     target_probability: float | None
     execution_gate: str | None
     skip_reason: str | None
+    downside_probability: float | None = None
+    neutral_probability: float | None = None
 
     def __post_init__(self) -> None:
         if self.received_at.utcoffset() is None:
@@ -168,6 +171,10 @@ class ResearchDecisionAudit:
         _validate_scores(*(score for score in (self.local_score, self.ranking_score) if score is not None))
         if self.target_probability is not None and not 0 <= self.target_probability <= 1:
             raise ValueError("research probability outside [0, 1]")
+        if (self.downside_probability is not None or self.neutral_probability is not None) and not ValidReturnProbabilities(
+            self.downside_probability, self.neutral_probability, self.target_probability
+        ):
+            raise ValueError("invalid research return probabilities")
         if self.execution_gate == "" or self.skip_reason == "":
             raise ValueError("empty research decision reason")
 
@@ -604,6 +611,8 @@ def _population_audits(projection: ScoredLocalProjection) -> tuple[ResearchPopul
                     local_score=evaluation.local_score,
                     ranking_score=ranking_score,
                     target_probability=probability,
+                    downside_probability=signal.downside_probability if signal is not None else None,
+                    neutral_probability=signal.neutral_probability if signal is not None else None,
                     execution_gate=evaluation.execution_gate_reason or None,
                     skip_reason=evaluation.selection_skip_reason or None,
                 ),
@@ -722,6 +731,10 @@ def ProjectResearchPopulationRow(item: ResearchPopulationAudit) -> dict[str, obj
             "local_score": _decision_number(decision.local_score),
             "ranking_score": _decision_number(decision.ranking_score),
             "target_probability": _decision_number(decision.target_probability),
+            **({
+                "downside_probability": _decision_number(decision.downside_probability),
+                "neutral_probability": _decision_number(decision.neutral_probability),
+            } if decision.downside_probability is not None else {}),
             "execution_gate": decision.execution_gate,
             "skip_reason": decision.skip_reason,
         }

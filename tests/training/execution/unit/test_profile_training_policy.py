@@ -82,7 +82,7 @@ class _Training:
             ("calibration", plan.split.calibration_dates), ("validation", plan.split.validation_dates), ("holdout", ()),
         )
         coverage = tuple(
-            SampleCoverage("target_d25_hit", name, 999, len(days), len(days) * 2, len(days) * 2, ())
+            SampleCoverage("target_d25_class", name, 999, len(days), len(days) * 2, len(days) * 2, ())
             for name, days in partitions
         )
         if self.missing_coverage:
@@ -108,7 +108,7 @@ class _Training:
             requirement.observe(
                 requirement.required_dates[:next((
                     item.effective_dates for item in coverage
-                    if item.target == "target_d25_hit"
+                    if item.target == "target_d25_class"
                     and item.partition == ("training" if requirement.partition == "fitting" else requirement.partition)
                 ), len(requirement.required_dates))],
                 "sample_index",

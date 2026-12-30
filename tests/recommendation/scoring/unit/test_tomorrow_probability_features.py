@@ -23,6 +23,7 @@ from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v5.plan import V5_TOMORROW_PLAN
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.market.tomorrow_probability import (
     TOMORROW_FEATURE_NAMES,
     TOMORROW_SEQUENCE_FEATURE_NAMES,
@@ -38,7 +39,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
+from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment, TomorrowEpochAssessment
 from trader.training.infra.tcn.settings import TcnArchitecture
 from trader.training.infra.tcn.tensors import TcnTensor, TensorShapes
 from trader.training.infra.tomorrow.dates import TomorrowDateWindows
@@ -56,9 +57,9 @@ class _RecordingPredictor:
     def predict_probability(self, features: tuple[float, ...]) -> float:
         return 0.75
 
-    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
+    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[ReturnProbabilities, ...]:
         self.batches.append(rows)
-        return tuple(self.predict_probability(row) for row in rows)
+        return tuple(ReturnProbabilities(0.1, 0.15, self.predict_probability(row)) for row in rows)
 
 
 @pytest.mark.parametrize("invalid", (None, False, True, float("nan"), float("inf"), -0.01, 1.01))
@@ -67,7 +68,9 @@ def test_v1_tomorrow_omits_only_invalid_probabilities(application_feature_factor
     quote = replace(base.quote, open_price=10.0, high=12.0, low=9.0, price=11.0, volume=2_000_000.0)
     features = tuple(replace(base, quote=replace(quote, code=code)) for code in ("600002", "600001", "600000"))
     predictor = _RecordingPredictor()
-    monkeypatch.setattr(predictor, "predict_probabilities", lambda rows: (0.0, invalid, 1.0))
+    monkeypatch.setattr(predictor, "predict_probabilities", lambda rows: (
+        ReturnProbabilities(0.5, 0.5, 0.0), invalid, ReturnProbabilities(0.0, 0.0, 1.0),
+    ))
     target = PredictionTarget(Strategy.TOMORROW, 500)
     batch = TomorrowProbabilityCapability(V1_TOMORROW_PLAN, predictor, target).score(features)
     assert batch.missing_codes == ("600001",)
@@ -83,11 +86,11 @@ def test_tomorrow_probability_batch_errors_still_block_scoring(application_featu
     predictor = _RecordingPredictor()
     v1 = TomorrowProbabilityCapability(V1_TOMORROW_PLAN, predictor)
     monkeypatch.setattr(predictor, "predict_probabilities", lambda rows: (None,))
-    with pytest.raises(ValueError, match="probability"):
+    with pytest.raises(ValueError, match="invalid_return_probabilities"):
         TomorrowProbabilityCapability(V2_TOMORROW_PLAN, predictor).score((feature,))
     with pytest.raises(ValueError, match="wrong batch size"):
         v1.score((feature, replace(feature, quote=replace(feature.quote, code="600001"))))
-    monkeypatch.setattr(predictor, "predict_probabilities", lambda rows: (None, 0.25))
+    monkeypatch.setattr(predictor, "predict_probabilities", lambda rows: (None, ReturnProbabilities(0.5, 0.25, 0.25)))
     with pytest.raises(ValueError, match="batch identity"):
         v1.score((feature, feature))
 
@@ -148,26 +151,34 @@ def test_v5_tomorrow_standardizes_the_same_row_as_training(application_feature_f
     # Centering on the training row must give a zero logit for a network with no biases.
     architecture = TcnArchitecture(4, precision)
     tensors = tuple(
-        TcnTensor(name, shape, (float(name.endswith(".weight")),) * prod(shape))
+        TcnTensor(
+            name, shape,
+            (0.,) * (2 * shape[1]) + (1.,) * shape[1] if name == "output.weight"
+            else (float(name.endswith(".weight")),) * prod(shape),
+        )
         for name, shape in TensorShapes(len(TOMORROW_FEATURE_NAMES), architecture)
     )
     tcn = TomorrowTcnModel(means, (0.5,) * len(means), 0., tensors, architecture)
-    calibration = ProbabilityCalibration("fitted", 1., 0., 1., 2, 1, 0.5, False)
+    calibration = ProbabilityCalibration(
+        "fitted", 1., 0., 1., 4, 2, 0.5, False, ProbabilityCalibration("fitted", 1., 0., 1., 2, 1, 0.5, False),
+    )
     model = TomorrowProbabilityModel(
         "v5", target, "a" * 64, "b" * 64, days[25:35], days[40:60], calibration, None, None, tcn,
         windows=TomorrowDateWindows(10), training_calendar=days[:61],
         fit_settings_hash="c" * 64, early_stopping_dates=(), source_cutoff=days[60], trained_at=EVALUATED_AT,
         diagnostic=TomorrowDiagnosticAssessment(
             "d" * 64, days[:10], (), days[15:35], days[40:60], 2, 1, 0.25, 1, 2, 0, calibration, 0.25,
+            0.25, 0.25, 1.,
+            tuple(TomorrowEpochAssessment(epoch, 0.25, 0.25, 0.25, 1., 1, 2, 0, 0.) for epoch in (6, 12, 18)),
         ),
     )
     with PreserveTcnRuntime(), torch.random.fork_rng(devices=[]):
         loaded = LoadedTomorrowProbabilityModel("e" * 64, model, None, LoadTomorrowNetwork(tcn))
         base = BuildQuoteFeatures(feature)
         assert base is not None
-        assert loaded.predict_probability((*base, *sequence.values)) != 0.5
+        assert loaded.predict_probability((*base, *sequence.values)) != pytest.approx(1 / 3, abs=1e-12)
         result = TomorrowProbabilityCapability(V5_TOMORROW_PLAN, loaded, target).score((feature,))
-    assert result.predictions[0].probability == 0.5
+    assert result.predictions[0].probability == pytest.approx(1 / 3)
 
 
 def test_v5_projection_reuses_input_eligibility_and_checks_unsubmitted_candidates(application_feature_factory):
@@ -236,7 +247,7 @@ def test_v5_tomorrow_bounds_native_batches_and_discards_expired_results(
     current_time = 0.0
 
     class _TimedPredictor(_RecordingPredictor):
-        def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
+        def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[ReturnProbabilities, ...]:
             nonlocal current_time
             current_time += 1.0
             return super().predict_probabilities(rows)

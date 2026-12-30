@@ -33,7 +33,7 @@ def _record(day, number, features, d25):
 
 
 def _records():
-    rows = [_record(_FIRST_DAY, n, _features(n), n % 2) for n in range(4_097)]
+    rows = [_record(_FIRST_DAY, n, _features(n), n % 3) for n in range(4_097)]
     rows.extend(
         _record(_FIRST_DAY + timedelta(days=1), n, _features(5_000 + n),
                 None if n in (1, 2) else n % 2)

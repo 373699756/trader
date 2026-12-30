@@ -1,4 +1,4 @@
-"""Fit the four fixed next-close event models with bounded sample sharing."""
+"""Fit next-close return classes and evaluate held-out diagnostic predictions."""
 
 from __future__ import annotations
 
@@ -43,11 +43,10 @@ from trader.recommendation.domain.market.v5.features import (
     PriceVolumePoint,
 )
 from trader.recommendation.domain.outcomes.prediction_target import (
-    EvaluatePredictionTarget,
+    EvaluateReturnClass,
     PredictionTarget,
     PredictionTargets,
 )
-from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     TOMORROW_PROBABILITY_SCORE_SCALE,
@@ -67,6 +66,7 @@ from trader.training.application.training_progress import (
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.tomorrow_probability import (
     TomorrowDiagnosticAssessment,
+    TomorrowEpochAssessment,
     TomorrowProbabilityProfileResult,
     TomorrowProbabilityTrainingResult,
     TomorrowWindow,
@@ -81,8 +81,8 @@ from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationBusyError,
     RequireStrategyPublicationReady,
 )
-from trader.training.infra.probability_calibration import FitProbabilityCalibration
-from trader.training.infra.ranking import DailyBinaryRankRows
+from trader.training.infra.probability_calibration import CalibratedOutcomes, ClassMetrics, FitOutcomeCalibration
+from trader.training.infra.ranking import DailyRankRows
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowDateWindows, TomorrowWindows
 from trader.training.infra.tomorrow.probability_model import (
@@ -143,6 +143,7 @@ class _Samples:
     offsets: tuple[int, ...]
     pending_offsets: tuple[int, ...]
     missing_offsets: tuple[int, ...]
+    returns: _FloatArray | None
 
     def rows(self, start_day: int, end_day: int) -> slice:
         return slice(self.offsets[start_day], self.offsets[end_day])
@@ -327,7 +328,7 @@ def TrainTomorrowProbability(
 def _sample_bytes(cap: int, warmup: int, universe_count: int) -> int:
     if warmup:
         width = len(TomorrowFeatureNames("v5"))
-        return 2 * cap * (4 * width + 32) + warmup * universe_count * 160 + 64 * 1024**2
+        return 2 * cap * (4 * width + 40) + warmup * universe_count * 160 + 64 * 1024**2
     return max(1, cap * (5 * len(TOMORROW_FEATURE_NAMES) + 15) * 8)
 
 
@@ -412,20 +413,18 @@ def _failed(snapshot_hash: str, reason: str) -> TomorrowProbabilityTrainingResul
 
 def _label(
     current: HistoryTrainingRow, following: HistoryTrainingRow | None, target: PredictionTarget,
-) -> TargetOutcome:
+) -> int | None:
     left = current.point
     if following is None or left is None or left.raw_close_price is None:
-        return TargetOutcome.PENDING
-    if following.cell_status == "supplier_marked_suspended":
-        return EvaluatePredictionTarget(target, Decimal(str(left.raw_close_price)), (None,), confirmed_suspended=True)
+        return None
     right = following.point
     if (
         right is None or following.cell_status != "complete"
         or left.qfq_close_price is None or right.qfq_close_price is None
         or left.qfq_reconstruction_anchor is not None or right.qfq_reconstruction_anchor is not None
     ):
-        return TargetOutcome.PENDING
-    return EvaluatePredictionTarget(
+        return None
+    return EvaluateReturnClass(
         target, Decimal(str(left.qfq_close_price)), (Decimal(str(right.qfq_close_price)),),
         next_raw_reference=None if right.raw_preclose is None else Decimal(str(right.raw_preclose)),
         next_raw_close=None if right.raw_close_price is None else Decimal(str(right.raw_close_price)),
@@ -506,6 +505,7 @@ def _collect_samples(
     columns = TomorrowFeatureNames("v5") if warmup else TOMORROW_FEATURE_NAMES
     features = np.empty((cap, len(columns)), dtype=np.float32 if warmup else np.float64)
     labels: _FloatArray = np.empty(cap, dtype=np.float64)
+    returns = np.full(cap, np.nan, dtype=np.float64) if warmup else None
     codes: _IntArray = np.empty(cap, dtype=np.int64)
     boards: _IntArray = np.empty(cap, dtype=np.int64)
     grouped = iter(_input_days(rows, read_dates, calendar[0], bool(warmup), listing_intervals, check, on_prefix_day))
@@ -561,7 +561,8 @@ def _collect_samples(
                     if vector is None:
                         missing_features += 1
                         continue
-                outcome = _label(row, current.get(row.code), target)
+                following = current.get(row.code)
+                outcome = _label(row, following, target)
                 if written >= cap:
                     raise ValueError("tomorrow_history_population_exceeds_manifest")
                 if prior is not None and points is not None:
@@ -575,8 +576,16 @@ def _collect_samples(
                     features[written] = vector
                 if reuse and points is not None:
                     last_window[row.code] = (day_index, written, points[-1])
-                labels[written] = np.nan if outcome is TargetOutcome.PENDING else float(outcome is TargetOutcome.HIT)
-                pending += int(outcome is TargetOutcome.PENDING)
+                labels[written] = np.nan if outcome is None else outcome
+                pending += int(outcome is None)
+                if returns is not None and outcome is not None:
+                    # Only V5 compares checkpoints. Use the same verified qfq endpoints as its class label.
+                    if (
+                        following is None or following.point is None or following.point.qfq_close_price is None
+                        or point.qfq_close_price is None
+                    ):
+                        raise ValueError("tomorrow_return_evidence_missing")
+                    returns[written] = following.point.qfq_close_price / point.qfq_close_price - 1
                 codes[written] = int(row.code)
                 boards[written] = _BOARDS.index(row.board)
                 written += 1
@@ -598,13 +607,13 @@ def _collect_samples(
     report("completed", "warmup" if warmup and len(calendar) <= warmup + 1 else "generation")
     return _Samples(
         features[:written], labels[:written], codes[:written], boards[:written], tuple(offsets),
-        tuple(pending_offsets), tuple(missing_offsets),
+        tuple(pending_offsets), tuple(missing_offsets), returns[:written] if returns is not None else None,
     )
 
 
 def _require_labels(labels: _FloatArray) -> None:
-    if not len(labels) or not np.any(labels > 0) or not np.any(labels == 0):
-        raise ValueError("tomorrow_partition_requires_both_labels")
+    if not all(np.any(labels == key) for key in (0, 1, 2)):
+        raise ValueError("tomorrow_partition_requires_three_classes")
 
 
 def _observed_rows(samples: _Samples, section: slice) -> tuple[_FloatArray, _FloatArray]:
@@ -613,17 +622,14 @@ def _observed_rows(samples: _Samples, section: slice) -> tuple[_FloatArray, _Flo
     return samples.features[section][observed], labels[observed]
 
 
-def _sigmoid(scores: _FloatArray) -> _FloatArray:
-    return np.asarray(np.exp(-np.logaddexp(0.0, -scores)), dtype=np.float64)
-
-
 def _seat_hits(
     scores: _FloatArray,
     samples: _Samples,
     start_day: int,
     end_day: int,
-) -> tuple[int, int, int]:
+) -> tuple[int, int, int, float | None]:
     hits = seats = unsettled = 0
+    returns: list[float] = []
     base = samples.offsets[start_day]
     for day in range(start_day, end_day):
         section = samples.rows(day, day + 1)
@@ -638,13 +644,15 @@ def _seat_hits(
             if counts[board] == _BOARD_SEATS:
                 continue
             counts[board] += 1
-            hits += int(samples.labels[index] == 1)
+            hits += int(samples.labels[index] == 2)
             unsettled += int(not math.isfinite(samples.labels[index]))
+            if samples.returns is not None and math.isfinite(samples.returns[index]):
+                returns.append(float(samples.returns[index]))
             selected += 1
             if selected == _SEATS:
                 break
         seats += selected
-    return hits, seats, unsettled
+    return hits, seats, unsettled, math.fsum(returns) / len(returns) if returns else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -653,15 +661,16 @@ class _FittedHead:
     logistic: LogisticTomorrowModel | None = None
     tree: str | None = None
     tcn: TomorrowTcnModel | None = None
+    checkpoints: tuple[tuple[int, Callable[[np.ndarray], _FloatArray]], ...] = ()
 
 
-def _rank_rows(samples: _Samples, start: int, end: int) -> DailyBinaryRankRows:
+def _rank_rows(samples: _Samples, start: int, end: int) -> DailyRankRows:
     features, labels = _observed_rows(samples, samples.rows(start, end))
     groups = tuple(
         count for day in range(start, end)
         if (count := int(np.isfinite(samples.labels[samples.rows(day, day + 1)]).sum())) > 0
     )
-    return DailyBinaryRankRows(features, labels, groups)
+    return DailyRankRows(features, labels, groups)
 
 
 def _fit_head(
@@ -694,7 +703,9 @@ def _fit_head(
     model, fitted = FitTomorrowTcn(
         features, labels, parameters, check, threads, report=report if progress.notify is not None else None,
     )
-    return _FittedHead(fitted.logits, tcn=model)
+    return _FittedHead(
+        fitted.logits, tcn=model, checkpoints=tuple((epoch, head.logits) for epoch, head in fitted.checkpoints),
+    )
 
 
 def _fit_pending(
@@ -759,13 +770,37 @@ def _calibrate(
     calibration_rows, calibration_labels = _observed_rows(samples, samples.rows(*span))
     _require_labels(calibration_labels)
     calibration_scores = fitted.scores(calibration_rows)
-    result = FitProbabilityCalibration(calibration_scores, calibration_labels, check)
+    result = FitOutcomeCalibration(calibration_scores, calibration_labels, check)
     if result.method != "fitted":
         logging.getLogger(__name__).warning(
             "Tomorrow %s %s校准固定斜率为 1，原始斜率 %s，原因 %s，按校准期命中率重算截距",
             profile.upper(), role, result.raw_slope, result.method,
         )
     return result
+
+
+def _checkpoint_diagnostics(
+    samples: _Samples, fitted: _FittedHead, calibration: tuple[int, int], start: int, end: int,
+    final_probabilities: _FloatArray, check: Callable[[], None],
+) -> tuple[TomorrowEpochAssessment, ...]:
+    """Score fixed six-epoch checkpoints without selecting weights on assessment data."""
+    calibration_rows, calibration_labels = _observed_rows(samples, samples.rows(*calibration))
+    assessment = samples.rows(start, end)
+    labels = samples.labels[assessment]
+    observed = np.isfinite(labels)
+    checkpoints: list[TomorrowEpochAssessment] = []
+
+    def record(epoch: int, probabilities: _FloatArray) -> None:
+        errors = ClassMetrics(probabilities[observed], labels[observed])
+        seats = _seat_hits(probabilities[:, 2], samples, start, end)
+        checkpoints.append(TomorrowEpochAssessment(epoch, *errors, *seats))
+
+    for epoch, score in fitted.checkpoints:
+        check()
+        evidence = FitOutcomeCalibration(score(calibration_rows), calibration_labels, check)
+        record(epoch, CalibratedOutcomes(score(samples.features[assessment]), evidence))
+    record(18, final_probabilities)
+    return tuple(checkpoints)
 
 
 def _train(
@@ -784,7 +819,6 @@ def _train(
     progress.stage("model_fit", "completed")
     progress.stage("model_calibration", "started")
     diagnostic_calibration = _calibrate(samples, fitted, diagnosis.calibration, check, request.profile, "诊断")
-    intercept, slope = diagnostic_calibration.weights
     progress.stage("model_calibration", "completed")
     assessment = samples.rows(assessment_begin, end)
     assessment_labels_all = samples.labels[assessment]
@@ -792,11 +826,16 @@ def _train(
     assessed = np.isfinite(assessment_labels_all)
     assessment_labels = assessment_labels_all[assessed]
     fitting_labels = samples.labels[samples.rows(*diagnosis.fitting)]
-    training_rate = float(np.nanmean(fitting_labels))
-    probabilities = _sigmoid(intercept + slope * fitted.scores(samples.features[assessment]))
+    training_rate = float(np.mean(fitting_labels[np.isfinite(fitting_labels)] == 2))
+    probabilities = CalibratedOutcomes(fitted.scores(samples.features[assessment]), diagnostic_calibration)
+    downside_brier, neutral_brier, brier, log_loss = ClassMetrics(probabilities[assessed], assessment_labels)
+    checkpoints = (
+        _checkpoint_diagnostics(samples, fitted, diagnosis.calibration, assessment_begin, end, probabilities, check)
+        if request.profile == "v5" else ()
+    )
     # Daily price samples lack the local evidence and risk inputs needed for V1 seats.
     hits, seats, unsettled = (
-        _seat_hits(probabilities, samples, assessment_begin, end)
+        _seat_hits(probabilities[:, 2], samples, assessment_begin, end)[:3]
         if TomorrowScoreScale(request.profile) == TOMORROW_PROBABILITY_SCORE_SCALE
         else (None, None, None)
     )
@@ -804,13 +843,13 @@ def _train(
         ContentHash((
             request.settings.identity, request.target, snapshot_hash, signal_dates[slice(*diagnosis.fitting)],
             signal_dates[slice(*diagnosis.early)], signal_dates[slice(*diagnosis.calibration)],
-            fitted.logistic, fitted.tree, fitted.tcn, intercept, slope,
+            fitted.logistic, fitted.tree, fitted.tcn, diagnostic_calibration, checkpoints,
         )),
         signal_dates[slice(*diagnosis.fitting)], signal_dates[slice(*diagnosis.early)],
         signal_dates[slice(*diagnosis.calibration)], signal_dates[assessment_begin:end],
-        len(assessment_labels), int(assessment_labels.sum()),
-        float(np.mean(np.square(probabilities[assessed] - assessment_labels))), hits, seats, unsettled,
-        diagnostic_calibration, float(np.mean(np.square(training_rate - assessment_labels))),
+        len(assessment_labels), int(np.count_nonzero(assessment_labels == 2)), brier, hits, seats, unsettled,
+        diagnostic_calibration, float(np.mean(np.square(training_rate - (assessment_labels == 2)))),
+        downside_brier, neutral_brier, log_loss, checkpoints,
     )
     progress.stage("model_evaluation", "completed", validation_rows=len(assessment_labels_all))
     del fitted

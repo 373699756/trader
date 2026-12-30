@@ -384,14 +384,14 @@ def test_tomorrow_v5_native_batches_and_transforms_match_full_price_volume_seque
     expected = np.asarray(dense, dtype=np.float32)
     np.testing.assert_array_equal(expected[0, 12:], expected[3, 6:-6])
     native = Mock()
-    native.return_value.logits.side_effect = lambda batch: batch[:, 0].astype(np.float64)
-    monkeypatch.setattr(study_networks, "FitBinaryTcn", native)
+    native.return_value.logits.side_effect = lambda batch: np.repeat(batch[:, :1].astype(np.float64), 3, axis=1)
+    monkeypatch.setattr(study_networks, "FitMulticlassTcn", native)
     runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1)
     result = runner.run(candidate, (_SPLIT,), _LIMIT, Mock())
     assert result.unavailable is None and result.receipts[0].rows == 360
     source.days.assert_called_once_with(_SPLIT.dates, lookback=61)
     training, parameters, threads, check = native.call_args.args
-    assert parameters.epochs == 10 and threads == 1 and training.features.shape == (6, 366)
+    assert parameters.epochs == 18 and threads == 1 and training.features.shape == (6, 366)
     np.testing.assert_array_equal(training.features[:256].view(np.uint32), expected[:6].view(np.uint32))
     batches = [call.args[0] for call in native.return_value.logits.call_args_list]
     assert [len(batch) for batch in batches] == [256, 110]

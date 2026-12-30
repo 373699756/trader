@@ -33,7 +33,7 @@ from trader.training.domain.production_diagnostic_dates import (
 from trader.training.domain.sample_coverage import SampleCoverage, SampleDateGap, TrainingSplitName
 from trader.training.domain.training_dates import TrainingDateSplit
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract
-from trader.training.infra.sample_schema import D25_HIT_COLUMN, SampleFeatureHash, TrainingSampleSchema
+from trader.training.infra.sample_schema import D25_CLASS_COLUMN, SampleFeatureHash, TrainingSampleSchema
 from trader.training.infra.sample_sequences import SampleSequenceLayout, SampleSequenceReader, SampleSequenceWriter
 
 
@@ -45,7 +45,7 @@ class TrainingSample:
     industry: str
     average_amount_20d: float
     features: tuple[float, ...]
-    d25_hit: int | None
+    d25_class: int | None
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,7 @@ class TrainingSampleBatch(TrainingSampleMatrix):
     trade_dates: tuple[date, ...]
     codes: tuple[str, ...]
     industries: tuple[str, ...]
+    boards: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ class TrainingIndustryCounts:
 
 
 class SQLiteTrainingSampleIndex:
-    """Own one temporary SQLite database for a D25 hit model."""
+    """Own one temporary SQLite database for a D25 three-class model."""
 
     def __init__(
         self,
@@ -176,13 +177,13 @@ class SQLiteTrainingSampleIndex:
         for sample in values:
             key = sample.trade_date, sample.industry
             rows, labelled = counts.get(key, (0, 0))
-            counts[key] = rows + 1, labelled + (sample.d25_hit is not None)
+            counts[key] = rows + 1, labelled + (sample.d25_class is not None)
         statistics: list[tuple[int, str, str, int]] = []
         for (day, industry), (rows, labelled) in sorted(counts.items()):
             encoded_day = EncodeDate(day)
             statistics.append((encoded_day, industry, "rows", rows))
             if labelled:
-                statistics.append((encoded_day, industry, D25_HIT_COLUMN, labelled))
+                statistics.append((encoded_day, industry, D25_CLASS_COLUMN, labelled))
         if statistics:
             self._connection.run_many(
                 "INSERT INTO sample_statistics VALUES (?, ?, ?, ?) "
@@ -242,7 +243,7 @@ class SQLiteTrainingSampleIndex:
             "SELECT COALESCE(SUM(CASE WHEN s.target='rows' THEN s.sample_count END),0), "
             "COALESCE(SUM(CASE WHEN s.target=? THEN s.sample_count END),0) FROM sample_statistics s "
             "JOIN sample_split_dates d ON d.trade_date=s.trade_date WHERE d.split_name='validation' "
-            "AND s.target IN ('rows',?)", (D25_HIT_COLUMN, D25_HIT_COLUMN),
+            "AND s.target IN ('rows',?)", (D25_CLASS_COLUMN, D25_CLASS_COLUMN),
         ).require_one()
         return int(row[0]), int(row[1])
 
@@ -373,7 +374,7 @@ class SQLiteTrainingSampleIndex:
             columns = ",".join(f's."{name}"' for name in self._feature_columns(contract))
         selected = "AND s.industry=? " if industry is not None else ""
         rows = self._connection.run(
-            f"SELECT s.trade_date,s.code,s.industry,{columns},s.{target} FROM samples s "
+            f"SELECT s.trade_date,s.code,s.industry,s.board,{columns},s.{target} FROM samples s "
             "JOIN sample_split_dates d ON d.trade_date=s.trade_date "
             f"WHERE d.split_name=? {selected}AND s.{target} IS NOT NULL ORDER BY s.trade_date,s.code",
             (split_name, industry) if industry is not None else (split_name,),
@@ -400,11 +401,11 @@ class SQLiteTrainingSampleIndex:
             while batch := rows.fetch_values(batch_size):
                 codes = tuple(str(row[1]) for row in batch)
                 if decoder is None:
-                    matrix = np.asarray([row[3:] for row in batch], dtype=np.float64)
+                    matrix = np.asarray([row[4:] for row in batch], dtype=np.float64)
                     features, labels = matrix[:, :-1], matrix[:, -1]
                 else:
                     features = np.empty((len(batch), self._feature_count), dtype=np.float64)
-                    features[:, :self._column_features] = [row[3 : 3 + self._column_features] for row in batch]
+                    features[:, :self._column_features] = [row[4 : 4 + self._column_features] for row in batch]
                     decoder.read(
                         cast(tuple[tuple[str, int], ...], tuple((str(row[1]), row[-2]) for row in batch)),
                         output=features[:, self._column_features:],
@@ -417,6 +418,7 @@ class SQLiteTrainingSampleIndex:
                     self._decode_dates(cast(tuple[int, ...], tuple(row[0] for row in batch))),
                     codes,
                     tuple(str(row[2]) for row in batch),
+                    tuple(str(row[3]) for row in batch),
                 )
         finally:
             rows.close()
@@ -427,7 +429,7 @@ class SQLiteTrainingSampleIndex:
         return tuple(self._date_values[value] for value in values)
 
     def _read_industry_counts(self) -> tuple[TrainingIndustryCounts, ...]:
-        # One statistic per day and industry for the hit label, independent of unlabelled rows.
+        # One statistic per day and industry for the return class, independent of unlabelled rows.
         rows = self._connection.run(
             "SELECT industry, "
             "SUM(CASE WHEN split_name='training' THEN sample_count ELSE 0 END), "
@@ -438,7 +440,7 @@ class SQLiteTrainingSampleIndex:
             "SUM(CASE WHEN split_name='holdout' THEN sample_count ELSE 0 END) "
             "FROM sample_statistics JOIN sample_split_dates USING (trade_date) "
             "WHERE target=? AND sample_count>0 GROUP BY industry ORDER BY industry",
-            (D25_HIT_COLUMN,),
+            (D25_CLASS_COLUMN,),
         )
         return tuple(
             TrainingIndustryCounts(
@@ -528,12 +530,12 @@ class SQLiteTrainingSampleIndex:
             sample.industry,
             sample.average_amount_20d,
             *encoded_features,
-            sample.d25_hit,
+            sample.d25_class,
         )
 
 
 def _require_target_column(value: str) -> str:
-    if value != D25_HIT_COLUMN:
+    if value != D25_CLASS_COLUMN:
         raise ValueError("training target column is invalid")
     return value
 

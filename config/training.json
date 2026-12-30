@@ -106,14 +106,14 @@
     },
     {
       "profile": "v5",
-      "fit_dates": 120,
-      "minimum_industry_training_rows": 5000,
+      "fit_dates": 30,
+      "minimum_industry_training_rows": 1250,
       "tcn": {
         "learning_rate": 0.001,
         "weight_decay": 0.0001,
         "dropout": 0.1,
         "batch_size": 256,
-        "epochs": 10,
+        "epochs": 18,
         "seed": 0,
         "hidden_channels": 8,
         "compute_dtype": "float32",

@@ -11,11 +11,12 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.profile_training import HeadTrainingResult, TrainingRunResult
-from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.domain.d25_assessment import D25Checkpoint, D25ProbabilityAssessment, D25ProbabilityReceipt
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
 from trader.training.domain.tomorrow_probability import (
     TomorrowDiagnosticAssessment,
+    TomorrowEpochAssessment,
     TomorrowProbabilityProfileResult,
     TomorrowProbabilityTrainingResult,
 )
@@ -27,7 +28,8 @@ from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
 
 _TRAINED = datetime(2026, 8, 14, 18, tzinfo=ZoneInfo("Asia/Shanghai"))
 _DAYS = tuple(day for i in range(600, -1, -1) if (day := _TRAINED.date() - timedelta(days=i)).weekday() < 5)
-_DIAGNOSTIC = ProbabilityCalibration("fixed_negative", -0.25, -0.1, 1.0, 200, 40, 0.2, False)
+_LOSS = ProbabilityCalibration("fitted", 1., 0., 1., 160, 80, 0.5, False)
+_DIAGNOSTIC = ProbabilityCalibration("fixed_negative", -0.25, -0.1, 1.0, 200, 40, 0.2, False, _LOSS)
 
 
 def BaselineModelIdentity(profile: ScoringProfileId, strategy: Strategy) -> str:
@@ -41,11 +43,15 @@ def _tomorrow(profile: ScoringProfileId, target: PredictionTarget) -> dict[str, 
         ContentHash(("synthetic_diagnostic", profile)), days[-136:-75], days[-70:-50] if early else (),
         days[-45:-25], days[-20:], 200, 40, 0.14, None if profile == "v1" else 30,
         None if profile == "v1" else 120, None if profile == "v1" else 0, _DIAGNOSTIC, 0.16,
+        0.23, 0.21, 0.95,
+        tuple(TomorrowEpochAssessment(e, 0.23, 0.21, 0.14, 0.95, 30, 120, 0, 0.01)
+              for e in (6, 12, 18)) if profile == "v5" else (),
     )
     result = TomorrowProbabilityTrainingResult(
         "a" * 64, BaselineModelIdentity(profile, Strategy.TOMORROW), TomorrowAlgorithm(profile),
         diagnostic=diagnostic, fitting_dates=days[-111:-50], early_stopping_dates=days[-45:-25] if early else (),
-        calibration_dates=days[-20:], calibration_evidence=ProbabilityCalibration("fitted", 0.8, 0.0, 0.8, 200, 40, 0.2, False),
+        calibration_dates=days[-20:],
+        calibration_evidence=ProbabilityCalibration("fitted", 0.8, 0.0, 0.8, 200, 40, 0.2, False, _LOSS),
         source_cutoff=_TRAINED.date(), trained_at=_TRAINED,
     )
     return _project_tomorrow(TomorrowProbabilityProfileResult(target, profile, result))
@@ -57,7 +63,10 @@ def _d25(profile: ScoringProfileId, target: PredictionTarget) -> dict[str, objec
         history_sessions=251 if profile in {"v1", "v2"} else 61, history_excludes_signal=True,
     )
     validation = split.validation_dates
-    evidence = D25ProbabilityAssessment(validation, validation, 240, 220, 200, 40, 1000, 200, 0.14, 0.16)
+    evidence = D25ProbabilityAssessment(
+        validation, validation, 240, 220, 200, 40, 1000, 200, 0.14, 0.16, 0.23, 0.21, 0.95,
+        tuple(D25Checkpoint(e, 0.23, 0.21, 0.14, 0.95, 30, 120) for e in (6, 12, 18)) if profile == "v5" else (),
+    )
     receipt = D25ProbabilityReceipt(BaselineModelIdentity(profile, Strategy.D25), evidence, _DIAGNOSTIC, _TRAINED)
     input_hash = BuildTrainingInputHash("a" * 64, "b" * 64)
     run_id = ContentHash(("synthetic_run", profile))

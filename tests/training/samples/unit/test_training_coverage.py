@@ -10,7 +10,7 @@ from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 def test_statistics_audit_does_not_read_wide_samples_and_separates_projection(tmp_path):
     path = tmp_path / "samples.sqlite3"
     with SQLiteSession(path) as connection, SQLiteTransaction(connection):
-        connection.run("CREATE TABLE samples (trade_date INTEGER, code TEXT, target_d25_hit INTEGER)")
+        connection.run("CREATE TABLE samples (trade_date INTEGER, code TEXT, target_d25_class INTEGER)")
         connection.run("CREATE TABLE sample_contract (feature_hash BLOB)")
         connection.run("CREATE TABLE sample_split_dates (trade_date INTEGER, split_name TEXT)")
         connection.run("CREATE TABLE sample_statistics (trade_date INTEGER, target TEXT, sample_count INTEGER)")
@@ -27,13 +27,13 @@ def test_statistics_audit_does_not_read_wide_samples_and_separates_projection(tm
             ),
         )
         connection.run("INSERT INTO sample_statistics VALUES (20458, 'rows', 5)")
-        connection.run("INSERT INTO sample_statistics VALUES (20458, 'target_d25_hit', 3)")
+        connection.run("INSERT INTO sample_statistics VALUES (20458, 'target_d25_class', 3)")
         connection.run("INSERT INTO sample_day_diagnostics VALUES (20458, 5, 1, 1, 0, 0)")
         connection.run("INSERT INTO sample_day_diagnostics VALUES (20459, 5, 5, 5, 5, 5)")
     before = path.read_bytes()
     result = _audit(path, sqlite_policy=SQLitePolicyFixture())
     assert result["expected_dates"] == 3 and len(result["missing"]) == 2
-    assert result["observed_label_contract"] == "target_d25_hit"
+    assert result["observed_label_contract"] == "target_d25_class"
     assert result["projection_is_training_result"] is False
     assert result["observed_label_projection"] == [
         {

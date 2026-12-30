@@ -46,7 +46,7 @@ def test_all_profile_strategy_registrations_round_trip_without_changing_hash(
     assert decoded.control_components == (probability,)
     if profile_id == "v5":
         assert decoded.candidate_components[0].sequence_length == 60
-        assert decoded.candidate_components[0].epochs == 10
+        assert decoded.candidate_components[0].epochs == 18
 
 
 @pytest.mark.parametrize("profile_id,family", [("v2", "catboost"), ("v3", "rankglu")])

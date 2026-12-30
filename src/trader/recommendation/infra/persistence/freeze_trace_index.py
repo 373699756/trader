@@ -733,10 +733,11 @@ def _population_audit(raw: dict[str, object]) -> ResearchPopulationAudit:
 
 
 def _decision_audit(raw: dict[str, object]) -> ResearchDecisionAudit:
-    if set(raw) != {
+    fields = {
         "received_at", "price", "amount", "local_score", "ranking_score", "target_probability",
         "execution_gate", "skip_reason",
-    }:
+    }
+    if set(raw) not in (fields, fields | {"downside_probability", "neutral_probability"}):
         raise ValueError("invalid research decision fields")
     return ResearchDecisionAudit(
         received_at=datetime.fromisoformat(_text(raw, "received_at")),
@@ -745,6 +746,8 @@ def _decision_audit(raw: dict[str, object]) -> ResearchDecisionAudit:
         local_score=_optional_number(raw["local_score"]),
         ranking_score=_optional_number(raw["ranking_score"]),
         target_probability=_optional_number(raw["target_probability"]),
+        downside_probability=_optional_number(raw.get("downside_probability")),
+        neutral_probability=_optional_number(raw.get("neutral_probability")),
         execution_gate=_optional_text(raw["execution_gate"]),
         skip_reason=_optional_text(raw["skip_reason"]),
     )

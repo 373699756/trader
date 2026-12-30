@@ -243,7 +243,7 @@ def test_preflight_change_aborts_without_rebuilding_or_reading_changed_labels(tm
         assert samples.count() == 3
     if changed == "labels":
         with SQLiteSession(cache.path) as connection:
-            connection.run("UPDATE samples SET target_d25_hit=0")
+            connection.run("UPDATE samples SET target_d25_class=0")
         stamp = cache.path.stat()
         os.utime(cache.path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000_000))
     else:

@@ -373,6 +373,8 @@ class _ProfileTrainingAdapter:
         event_matrix_bytes = event_rows * (width + 1) * 8
         score_bytes = sum(item.calibration + item.validation for item in counts) * 64
         if isinstance(request.settings.fitting, TcnFittingParameters):
+            # Retain three score triplets, row identity and daily ranking evidence at 6/12/18.
+            score_bytes = sum(item.calibration * 128 + item.validation * 512 for item in counts)
             batch_arrays = request.settings.fitting.batch_size * (width + 1) * 24
             estimate = 512 * 1024**2 + event_matrix_bytes + batch_arrays + score_bytes
         else:

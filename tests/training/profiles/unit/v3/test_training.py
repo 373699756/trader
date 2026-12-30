@@ -132,7 +132,7 @@ def test_d25_backup_blocks_replacement_before_sample_cache_or_scan(
         assert result.status == "blocked" and result.failure_reasons == (reason,)
     else:
         days = (history.snapshot.label_cutoff,)
-        assessment = D25ProbabilityAssessment(days, days, 2, 2, 2, 1, 2, 1, 0.25, 0.25)
+        assessment = D25ProbabilityAssessment(days, days, 2, 2, 2, 1, 2, 1, 0.25, 0.25, 0.18, 0.18, 1.04)
         read = Mock(return_value=Mock(assessment=assessment, model_count=1, probability_hash="c" * 64))
         monkeypatch.setattr("trader.training.infra.engine.ReadD25ProbabilityReceipt", read)
         _, _, dates, reused = InspectSelectedProfile(history, request, sqlite_policy=SQLitePolicyFixture())
@@ -265,7 +265,7 @@ def test_fitting_failure_reuses_only_complete_samples_on_retry(tmp_path, monkeyp
             assert result.heads[0].failure_reasons == ("training_database_failed",)
         monkeypatch.setattr("trader.training.infra.engine.BuildTrainingSamples", lambda *_args, **_kwargs: pytest.fail("rebuilt"))
     assert len(attempts) == 2 and attempts[0] == attempts[1]
-    assert attempts[0][0] > 0 and attempts[0][1] == "target_d25_hit"
+    assert attempts[0][0] > 0 and attempts[0][1] == "target_d25_class"
 
 
 def test_training_rejects_insufficient_industry_history_before_sample_scan(
@@ -415,8 +415,8 @@ def test_training_exposure_features_do_not_change_when_peer_future_label_is_miss
     after = _finalize_sample_day(samples, V2_D25_PROFILE, PredictionTarget(Strategy.D25, 100))
 
     assert len(before) == 3 and len(after) == 3
-    assert tuple(item.d25_hit for item in after) == (1, 1, None)
-    assert all(item.d25_hit == 1 for item in before)
+    assert tuple(item.d25_class for item in after) == (2, 2, None)
+    assert all(item.d25_class == 2 for item in before)
     assert before[0].features == after[0].features
 
 

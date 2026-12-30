@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
 
@@ -11,6 +11,7 @@ import numpy as np
 
 from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.clock.utc import UtcNow
+from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.training_progress import (
@@ -19,10 +20,13 @@ from trader.training.application.training_progress import (
     TrainingProgress,
     TrainingProgressState,
 )
+from trader.training.domain.d25_assessment import D25Checkpoint
+from trader.training.domain.evaluation.study_schedule import StudyCandidate
+from trader.training.domain.evaluation.study_selection import RankStudySignals, StudySignal
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities,
-    CalibrateD25Probability,
+    CalibrateD25Outcomes,
     HasD25ProbabilityLabels,
     ReportD25Calibration,
 )
@@ -36,6 +40,7 @@ from trader.training.infra.d25.v3.fitting import FitV3D25Probability
 from trader.training.infra.d25.v5.probability import FitD25Tcn
 from trader.training.infra.fitting_settings import LightGBMFittingParameters, ModelFittingParameters
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract
+from trader.training.infra.probability_calibration import CalibratedOutcomes, ClassMetrics
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSampleMatrix
 from trader.training.infra.tcn.settings import TcnFittingParameters
 
@@ -67,13 +72,18 @@ def FitD25Probability(
     fitted_dates: set[date] = set()
     calibration_dates: set[date] = set()
     counts = samples.industry_counts(request.contract)
-    scores = np.empty(sum(item.calibration for item in counts), dtype=np.float64)
-    labels = np.empty_like(scores)
-    validation_scores = np.empty(sum(item.validation for item in counts))
-    validation_labels = np.empty_like(validation_scores)
+    labels = np.empty(sum(item.calibration for item in counts))
+    validation_labels = np.empty(sum(item.validation for item in counts))
+    scores = np.empty((len(labels), 3))
+    validation_scores = np.empty((len(validation_labels), 3))
+    # Reserve only raw logits and identities, never more industry-sized matrices.
+    snapshots = (6, 12) if request.profile == "v5" else ()
+    earlier = {epoch: (np.empty_like(scores), np.empty_like(validation_scores)) for epoch in snapshots}
+    validation_rows: list[tuple[date, str, str]] = []
     validation_dates: set[date] = set()
     validation_position = training_rows = training_positive_rows = 0
     position = skipped = 0
+    epochs = request.parameters.epochs if isinstance(request.parameters, TcnFittingParameters) else 0
 
     def report(state: TrainingProgressState, detail: TrainingFitDetail | None = None) -> None:
         if progress is not None:
@@ -90,19 +100,19 @@ def FitD25Probability(
     for count in counts:
         check()
         industry = count.industry
-        epochs = request.parameters.epochs if isinstance(request.parameters, TcnFittingParameters) else 0
         detail = TrainingFitDetail(industry, count.training, "preparation", total_epochs=epochs)
         report("running", detail)
         model_result = None
+        predictions: dict[int, Callable[[np.ndarray], np.ndarray]] = {}
         if count.training >= minimum_rows:
             with samples.d25_probability_training_data(count, request.contract, check) as (training, dates):
                 if HasD25ProbabilityLabels(training.labels):
                     model_result = _fit_industry(
                         training, request.parameters, request.compute_threads, check,
-                        partial(report_epoch, industry, count.training, epochs),
+                        partial(report_epoch, industry, count.training, epochs), predictions.__setitem__,
                     )
                     training_rows += len(training.labels)
-                    training_positive_rows += int(training.labels.sum())
+                    training_positive_rows += int(np.count_nonzero(training.labels == 2))
             # The memory reservation covers one industry. Drop the previous matrix before the next allocation.
             del training
         if model_result is None:
@@ -112,6 +122,8 @@ def FitD25Probability(
             ))
             continue
         model, logits = model_result
+        if tuple(predictions) != snapshots:
+            raise ValueError("d25_checkpoint_missing")
         calibrated_rows = 0
         for batch in samples.iter_batches(industry, request.contract, "calibration"):
             check()
@@ -119,6 +131,8 @@ def FitD25Probability(
             if end > len(scores):
                 raise ValueError("d25_probability_calibration_counts_changed")
             scores[position:end] = logits(batch.features)
+            for epoch, predict in predictions.items():
+                earlier[epoch][0][position:end] = predict(batch.features)
             labels[position:end] = batch.labels
             calibration_dates.update(batch.trade_dates)
             calibrated_rows += len(batch.labels)
@@ -131,7 +145,13 @@ def FitD25Probability(
         for batch in samples.iter_batches(industry, request.contract, "validation"):
             check()
             end = validation_position + len(batch.labels)
+            if end > len(validation_scores):
+                raise ValueError("d25_probability_validation_counts_changed")
             validation_scores[validation_position:end] = logits(batch.features)
+            if snapshots:
+                validation_rows.extend(zip(batch.trade_dates, batch.codes, batch.boards, strict=True))
+                for epoch, predict in predictions.items():
+                    earlier[epoch][1][validation_position:end] = predict(batch.features)
             validation_labels[validation_position:end] = batch.labels
             validation_dates.update(batch.trade_dates)
             validation_position = end
@@ -146,13 +166,27 @@ def FitD25Probability(
     if tuple(sorted(fitted_dates)) != request.split.fitting_dates or tuple(sorted(calibration_dates)) != request.split.calibration_dates:
         raise ValueError("d25_probability_dates_incomplete")
     with ReportD25Calibration(progress):
-        calibration = CalibrateD25Probability(request.profile, scores[:position], labels[:position], check)
+        calibration = CalibrateD25Outcomes(scores[:position], labels[:position], check)
     sample_rows, labeled_rows = samples.d25_validation_counts()
     assessment = AssessD25Probabilities(
-        validation_scores[:validation_position], validation_labels[:validation_position], calibration.weights,
+        validation_scores[:validation_position], validation_labels[:validation_position], calibration,
         validation_dates=request.split.validation_dates, scored_dates=validation_dates, sample_rows=sample_rows,
         labeled_rows=labeled_rows, training_rows=training_rows, training_positive_rows=training_positive_rows,
     )
+    if snapshots and validation_position:
+        checkpoints: list[D25Checkpoint] = []
+        for epoch, (fit_scores, held_out) in earlier.items():
+            check()
+            coefficients = CalibrateD25Outcomes(fit_scores[:position], labels[:position], check)
+            checkpoints.append(_checkpoint(
+                request, epoch, validation_rows, validation_labels[:validation_position],
+                CalibratedOutcomes(held_out[:validation_position], coefficients), check,
+            ))
+        checkpoints.append(_checkpoint(
+            request, epochs, validation_rows, validation_labels[:validation_position],
+            CalibratedOutcomes(validation_scores[:validation_position], calibration), check,
+        ))
+        assessment = replace(assessment, checkpoints=tuple(checkpoints))
     return D25ProbabilityModel(
         request.profile, request.binding, request.contract.feature_manifest.names,
         tuple(sorted(fitted_dates)), tuple(sorted(calibration_dates)),
@@ -163,9 +197,32 @@ def FitD25Probability(
 def _fit_industry(
     training: TrainingSampleMatrix, parameters: ModelFittingParameters, threads: int, check: Callable[[], None],
     report: Callable[[int, int, int], None],
+    checkpoint: Callable[[int, Callable[[np.ndarray], np.ndarray]], None],
 ) -> tuple[D25Model, Callable[[np.ndarray], np.ndarray]]:
     if isinstance(parameters, LightGBMFittingParameters):
         return FitD25LightGBM(training, parameters, threads, check)
     if isinstance(parameters, TcnFittingParameters):
-        return FitD25Tcn(training, parameters, threads, check, report=report)
+        return FitD25Tcn(training, parameters, threads, check, report=report, checkpoint=checkpoint)
     raise ValueError("d25_industry_probability_parameters_invalid")
+
+
+def _checkpoint(
+    request: D25EventFitRequest, epoch: int, rows: list[tuple[date, str, str]], labels: np.ndarray,
+    probabilities: np.ndarray, check: Callable[[], None],
+) -> D25Checkpoint:
+    """Measure the labeled daily proxy only. Neither labels nor results select network weights."""
+    candidate = StudyCandidate("v5", request.binding.target, "tcn", len(request.split.fitting_dates), ())
+    by_date: dict[date, list[int]] = {}
+    for index, (day, _, _) in enumerate(rows):
+        by_date.setdefault(day, []).append(index)
+    hits = seats = 0
+    for indices in by_date.values():
+        check()
+        signals = tuple(
+            StudySignal(rows[i][1], Board(rows[i][2]), None, float(probabilities[i, 2]), float(probabilities[i, 2]), None)
+            for i in indices
+        )
+        selected = set(RankStudySignals(candidate, signals).selected)
+        hits += sum(int(labels[i] == 2) for i in indices if rows[i][1] in selected)
+        seats += len(selected)
+    return D25Checkpoint(epoch, *ClassMetrics(probabilities, labels), hits, seats)

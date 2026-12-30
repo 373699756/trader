@@ -51,7 +51,7 @@ from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
-from trader.training.infra.sample_schema import D25_HIT_COLUMN
+from trader.training.infra.sample_schema import D25_CLASS_COLUMN
 from trader.training.infra.sample_sequences import SampleSequenceReader
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
@@ -128,7 +128,7 @@ def _score(
         columns += ",sequence_start"
     # Training iterators skip pending outcomes. Rank every covered name before settlement.
     query = (
-        f"SELECT code,industry,board,{columns},COALESCE({D25_HIT_COLUMN},-1) "
+        f"SELECT code,industry,board,{columns},COALESCE({D25_CLASS_COLUMN}=2,-1) "
         "FROM samples WHERE trade_date=? ORDER BY code"
     )
     days: list[date] = []

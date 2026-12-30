@@ -30,6 +30,7 @@ from trader.recommendation.domain.evidence.pipeline import RecommendationPipelin
 from trader.recommendation.domain.market.frozen_performance import FrozenClose, FrozenPerformance
 from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import (
@@ -225,6 +226,9 @@ class FreezeItemView:
     predicted_net_excess_pct: float | None = None
     model_disagreement_pct: float | None = None
     target_probability: float | None = None
+    downside_probability: float | None = None
+    neutral_probability: float | None = None
+    voters: tuple[ReturnProbabilities, ...] = ()
     research_components: ResearchComponentCoverage | None = None
     risk_details: tuple[FreezeRiskDisclosure, ...] = ()
     score_ledger: ScoreLedger | None = None
@@ -789,6 +793,8 @@ def _scored_item(
         predicted_net_excess_pct=model.predicted_net_excess_pct if model is not None else None,
         model_disagreement_pct=model.model_disagreement_pct if model is not None else None,
         target_probability=item.target_probability,
+        downside_probability=item.downside_probability,
+        neutral_probability=item.neutral_probability,
         classified_industry=classified_industry,
     )
 

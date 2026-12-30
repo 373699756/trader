@@ -1,4 +1,4 @@
-"""Tomorrow V2 full-market LightGBM binary classifier."""
+"""Tomorrow V2 full-market LightGBM three-class classifier."""
 
 from collections.abc import Callable
 
@@ -9,7 +9,7 @@ from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FE
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.tomorrow.tree import LoadTomorrowTree
 
-ALGORITHM = "lightgbm_binary"
+ALGORITHM = "lightgbm_multiclass"
 
 
 def FitTomorrowClassifier(
@@ -21,7 +21,7 @@ def FitTomorrowClassifier(
 
     return lgb.train(
         {
-            "objective": "binary", "learning_rate": parameters.learning_rate,
+            "objective": "multiclass", "num_class": 3, "learning_rate": parameters.learning_rate,
             "max_depth": parameters.max_depth, "num_leaves": parameters.num_leaves,
             "min_data_in_leaf": parameters.minimum_leaf_rows, "max_bin": parameters.maximum_bins,
             "histogram_pool_size": parameters.histogram_pool_mib, "num_threads": threads, "seed": parameters.seed,
@@ -34,4 +34,4 @@ def FitTomorrowClassifier(
 
 
 def LoadTomorrowClassifier(tree: str) -> lgb.Booster:
-    return LoadTomorrowTree(tree, "binary ")
+    return LoadTomorrowTree(tree, "multiclass ")

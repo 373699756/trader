@@ -13,6 +13,7 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
 )
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.scoring_helpers import BuildTestProfile
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
     FilterFeatureCandidates,
     ScoredSelectionIdentity,
@@ -22,7 +23,6 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     BuildScoredLocal,
     ScoredProjectionInputs,
 )
-from trader.recommendation.application.ports.loaded_profile import ModelPrediction
 from trader.recommendation.application.ports.scoring import D25NativeInput
 from trader.recommendation.domain.market.models import Board, ModelIndustryReference
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
@@ -58,7 +58,7 @@ class _D25Predictor:
             probability = 0.5 if self.profile_id == "v3" else index / 12
             if self.partial_probability and index in (1, 2):
                 probability = None if index == 1 else 0
-            predictions.append(ModelPrediction(
+            predictions.append(PredictionFixture(
                 item.code,
                 rank_raw=float(index) if self.profile_id == "v3" and not self.missing_rank else None,
                 target_probability=None if self.missing_probability else probability,
@@ -224,7 +224,7 @@ def test_d25_invalid_rows_do_not_affect_valid_peers_or_ranks(application_feature
         def predict(self, inputs):
             invalid = (None, float("nan"), float("inf"), True, -0.1, 1.1)
             return tuple(
-                ModelPrediction(item.code, invalid[i] if i < len(invalid) else float(i == 11), rank_raw=(
+                PredictionFixture(item.code, invalid[i] if i < len(invalid) else float(i == 11), rank_raw=(
                     float("nan") if i == 6 else float(i == 11)
                 ))
                 for item in inputs

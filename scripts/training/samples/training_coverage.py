@@ -17,7 +17,7 @@ from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOpt
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.infra.d25.labels import VerifiedD25Close
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
-from trader.training.infra.sample_schema import D25_HIT_COLUMN
+from trader.training.infra.sample_schema import D25_CLASS_COLUMN
 
 
 def _audit(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
@@ -32,7 +32,7 @@ def _require_sample_format(connection: SQLiteConnection) -> None:
     required = {"samples", "sample_contract", "sample_split_dates", "sample_statistics", "sample_day_diagnostics"}
     actual = {row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table'")}
     targets = {row[1] for row in connection.run("PRAGMA table_info(samples)") if row[1].startswith("target_")}
-    if not required.issubset(actual) or targets != {D25_HIT_COLUMN}:
+    if not required.issubset(actual) or targets != {D25_CLASS_COLUMN}:
         raise ValueError("training_sample_format_requires_rebuild")
 
 
@@ -42,7 +42,7 @@ def _audit_statistics(connection: SQLiteConnection) -> dict[str, object]:
         "COALESCE(SUM(CASE WHEN s.target='rows' THEN s.sample_count END),0),"
         "COALESCE(SUM(CASE WHEN s.target=? THEN s.sample_count END),0) "
         "FROM sample_split_dates d LEFT JOIN sample_statistics s ON s.trade_date=d.trade_date "
-        "GROUP BY d.trade_date ORDER BY d.trade_date", (D25_HIT_COLUMN,),
+        "GROUP BY d.trade_date ORDER BY d.trade_date", (D25_CLASS_COLUMN,),
     ).fetchall()
     missing = [
         {"date": DecodeDate(day).isoformat(), "partition": partition, "sample_rows": samples, "d25_rows": d25}
@@ -69,7 +69,7 @@ def _audit_statistics(connection: SQLiteConnection) -> dict[str, object]:
     return {
         "expected_dates": len(rows),
         "missing": missing,
-        "observed_label_contract": D25_HIT_COLUMN,
+        "observed_label_contract": D25_CLASS_COLUMN,
         "observed_label_projection": projected,
         "projection_is_training_result": False,
     }

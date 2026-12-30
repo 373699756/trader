@@ -102,6 +102,40 @@ def EvaluatePredictionTarget(
     return TargetOutcome.HIT if gain * 10_000 >= basis * target.threshold_bps else TargetOutcome.MISS
 
 
+def EvaluateReturnClass(
+    target: PredictionTarget,
+    signal_close: Decimal | None,
+    future_closes: tuple[Decimal | None, ...],
+    *,
+    confirmed_suspended: bool = False,
+    next_raw_reference: Decimal | None = None,
+    next_raw_close: Decimal | None = None,
+) -> int | None:
+    """Map a comparable return to loss, nonnegative miss or hit without rounding."""
+    if target.strategy is Strategy.D25:
+        ratio = _close_return_ratio(signal_close, future_closes, sessions=4)
+        if ratio is None:
+            return None
+        gain, basis = ratio
+        return 0 if gain < 0 else 1 + int(gain * 10_000 >= basis * target.threshold_bps)
+    if confirmed_suspended or len(future_closes) != 1:
+        return None
+    outcome = EvaluateTomorrowCloseGain(
+        signal_close, future_closes[0], next_raw_reference=next_raw_reference,
+        next_raw_close=next_raw_close, threshold_bps=target.threshold_bps,
+    )
+    if outcome is TargetOutcome.PENDING:
+        return None
+    if outcome is TargetOutcome.HIT:
+        return 2
+    # A disagreement about the sign also invalidates the class, even if both missed.
+    sign = EvaluateTomorrowCloseGain(
+        signal_close, future_closes[0], next_raw_reference=next_raw_reference,
+        next_raw_close=next_raw_close, threshold_bps=0,
+    )
+    return None if sign is TargetOutcome.PENDING else int(sign is TargetOutcome.HIT)
+
+
 def ComparableCloseReturn(
     signal_close: Decimal | None,
     future_closes: tuple[Decimal | None, ...],

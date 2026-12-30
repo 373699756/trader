@@ -440,16 +440,16 @@ def test_network_shapes_and_cpu_only_forward_without_fitting(monkeypatch: pytest
         x = study_networks._context("tcn_regime", matrix.features, matrix.regimes, None, _check)
         assert x.shape == (4, 363)
         np.testing.assert_array_equal(x[:, 3:], matrix.features)
-        assert study_networks._TCN.epochs == 10
+        assert study_networks._TCN.epochs == 18
         network = study_networks.MultiScaleTcn(3, attention=True, heads=3)
         result = network(torch.from_numpy(x))
         assert result.shape == (4, 3) and result.device.type == "cpu" and torch.isfinite(result).all()
     native = Mock()
-    native.return_value.logits.return_value = np.arange(4, dtype=np.float64)
-    monkeypatch.setattr(study_networks, "FitBinaryTcn", native)
+    native.return_value.logits.return_value = np.column_stack((np.zeros((4, 2)), np.arange(4) + np.log(2.0)))
+    monkeypatch.setattr(study_networks, "FitMulticlassTcn", native)
     inputs = _matrix(0, sequence=True)
     prediction = _matrix(14, sequence=True, blind=True)
     result = FitStudyScores("v5", Strategy.TOMORROW, "tcn", inputs, _matrix(7, sequence=True), prediction, check=_check)
-    assert result.tolist() == [0, 1, 2, 3]
+    np.testing.assert_allclose(result, [0, 1, 2, 3])
     assert native.call_args.args[0].features is inputs.features
-    assert native.call_args.args[1].epochs == 10 and native.call_args.args[2] == 1
+    assert native.call_args.args[1].epochs == 18 and native.call_args.args[2] == 1

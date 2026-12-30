@@ -8,6 +8,7 @@ import pytest
 
 from tests.helpers.recommendation.scoring.tomorrow_production_model import NOW
 from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.model_scoring import SharedModelFeatureCache
 from trader.recommendation.application.ports.loaded_profile import (
@@ -118,7 +119,7 @@ class _InputRecordingPredictor:
 
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         self.inputs = (*self.inputs, *inputs)
-        return tuple(ModelPrediction(item.code, 0.02, 0.0 if self.profile_id == "v3" else None) for item in inputs)
+        return tuple(PredictionFixture(item.code, 0.02, 0.0 if self.profile_id == "v3" else None) for item in inputs)
 
 
 def _cross_section_population(application_feature_factory, profile):

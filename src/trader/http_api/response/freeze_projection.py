@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import date, datetime
 
 from trader.http_api.response.model_quality import ProjectModelQuality
+from trader.http_api.response.research_boards import ProjectV6Votes
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import (
     FreezeBatchPayload,
     FreezeEventPayload,
@@ -381,6 +382,11 @@ def SerializeFreezeItem(item: FreezeItemView) -> dict[str, object]:
                 "model_disagreement_pct": item.model_disagreement_pct,
             } if item.model_signal_score is not None else {}),
             **({"target_probability": item.target_probability} if item.target_probability is not None else {}),
+            **ProjectV6Votes(item.voters),
+            **({
+                "downside_probability": item.downside_probability,
+                "neutral_probability": item.neutral_probability,
+            } if item.downside_probability is not None else {}),
         },
         "risk_codes": list(item.risk_codes),
         "risk_details": [
@@ -695,6 +701,10 @@ def _serialize_freeze_patch_item(
             "deepseek_risk_penalty": components.get("deepseek_risk_penalty"),
             "final_score": item.final_score,
             **({"target_probability": item.target_probability} if item.target_probability is not None else {}),
+            **({
+                "downside_probability": item.downside_probability,
+                "neutral_probability": item.neutral_probability,
+            } if item.downside_probability is not None else {}),
             **({
                 "model_signal_score": model.signal_score,
                 "predicted_excess_return_pct": model.predicted_excess_return_pct,

@@ -20,7 +20,11 @@ def _load_booster(tree: str, objective: str, width: int) -> lgb.Booster:
         model = lgb.Booster(model_str=tree)
     except lgb.basic.LightGBMError as exc:
         raise ValueError("d25_probability_tree_invalid") from exc
-    if model.num_trees() < 1 or model.num_feature() != width or not str(model.dump_model().get("objective", "")).startswith(objective):
+    if (
+        model.num_trees() < 1 or model.num_feature() != width
+        or model.num_model_per_iteration() != (3 if objective == "multiclass " else 1)
+        or not str(model.dump_model().get("objective", "")).startswith(objective)
+    ):
         raise ValueError("d25_probability_tree_invalid")
     return model
 

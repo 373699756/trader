@@ -18,13 +18,14 @@ from scripts.training.models.d25_industry_metrics import IndustryScores
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.synthetic_history import BuildHistoryPoint, BuildTrainingHistory
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.infra.d25 import probability_model
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.labels import D25HitLabel
+from trader.training.infra.d25.labels import D25ReturnClass
 from trader.training.infra.d25.probability_model import D25ProbabilityModelInvalidError
 from trader.training.infra.sample_cache import TrainingSampleCache
 
@@ -60,7 +61,7 @@ def test_industry_rebuild_checks_original_dates_and_probability_evidence(
             start = calendar.index(day)
             for stock in range(6):
                 prices = [BuildHistoryPoint(calendar[i], i, stock).qfq_close_price for i in range(start, start + 6)]
-                hits += int(D25HitLabel(target, prices[0], prices[2:]) == 1)
+                hits += int(D25ReturnClass(target, prices[0], prices[2:]) == 2)
         record.positive_rows = hits
 
     calls = 0
@@ -76,7 +77,7 @@ def test_industry_rebuild_checks_original_dates_and_probability_evidence(
             else:
                 assert item.sequence is None
         calls += 1
-        return tuple(ModelPrediction(item.code, 0.5) for item in inputs)
+        return tuple(PredictionFixture(item.code, 0.5) for item in inputs)
 
     head = Mock()
     head.predictor.predict = predict
@@ -148,11 +149,11 @@ def test_market_model_requires_raw_ranks_for_all_industries(monkeypatch: pytest.
     connection.run.return_value = [("000001", "A", "main", 0.1, 0), ("000002", "B", "main", 0.2, -1)]
     head = Mock()
     loaded = Mock(heads={Strategy.D25: head})
-    head.predictor.predict.return_value = (ModelPrediction("000001", 0.5, -1), ModelPrediction("000002", 0.5, 1))
+    head.predictor.predict.return_value = (PredictionFixture("000001", 0.5, -1), PredictionFixture("000002", 0.5, 1))
     result = study._score(connection, loaded, (day,), None, study._Progress())
     assert result.industries == ("A", "B") and result.labels.tolist() == [0, -1]
     assert result.rank_raw is not None and result.rank_raw.tolist() == [-1, 1]
-    head.predictor.predict.return_value = (ModelPrediction("000001", 0.5, -1), ModelPrediction("000002", 0.5))
+    head.predictor.predict.return_value = (PredictionFixture("000001", 0.5, -1), PredictionFixture("000002", 0.5))
     with pytest.raises(ValueError, match="industry_replay_rank_missing"):
         study._score(connection, loaded, (day,), None, study._Progress())
 

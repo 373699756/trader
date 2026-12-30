@@ -23,6 +23,7 @@ from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequ
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
@@ -33,7 +34,7 @@ from trader.training.infra.d25.calibration import (
     D25ProbabilityCalibrationError,
 )
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
+from trader.training.infra.d25.labels import D25ReturnClass, VerifiedD25Close
 from trader.training.infra.d25.probability_model import (
     D25ProbabilityBinding,
     D25ProbabilityModelInvalidError,
@@ -79,28 +80,34 @@ def test_partial_logistic_prediction_keeps_finite_peers_and_strict_assessment() 
         CalibratedD25Probabilities(scores, (0.0, 1.0))
 
 
-def test_d25_exact_binary_label_requires_four_prices() -> None:
+def test_d25_exact_return_class_requires_four_prices() -> None:
     prices = (100, 101, 101, 102)
-    assert D25HitLabel(_TARGET, 100, prices) == 1
-    assert D25HitLabel(_TARGET, 100, (*prices[:3], nextafter(102, -inf))) == 0
-    assert D25HitLabel(_TARGET, 100, (*prices[:3], nextafter(102, inf))) == 1
-    assert D25HitLabel(_TARGET, 100, (100, 101, 101, 101.999999)) == 0
-    assert D25HitLabel(_OTHER, 100, prices) == 0
-    assert D25HitLabel(_TARGET, 100, (100, 101, None, 102)) is None
+    assert D25ReturnClass(_TARGET, 100, prices) == 2
+    assert D25ReturnClass(_TARGET, 100, (*prices[:3], nextafter(102, -inf))) == 1
+    assert D25ReturnClass(_TARGET, 100, (*prices[:3], nextafter(102, inf))) == 2
+    assert D25ReturnClass(_TARGET, 100, (100, 101, 101, 101.999999)) == 1
+    assert D25ReturnClass(_TARGET, 100, (98, 101, 101, 100)) == 1
+    assert D25ReturnClass(_TARGET, 100, (98, 101, 101, nextafter(100, -inf))) == 0
+    assert D25ReturnClass(_OTHER, 100, prices) == 1
+    assert D25ReturnClass(_TARGET, 100, (100, 101, None, 102)) is None
 
 
 def test_probability_baseline_uses_fitted_labels_on_the_same_held_out_rows() -> None:
+    conditional = ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 2, 1, 0.5, False)
+    calibration = ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 4, 2, 0.5, False, conditional)
     assessment = AssessD25Probabilities(
-        np.zeros(2), np.ones(2), (0.0, 1.0), validation_dates=_CALENDAR[:2], scored_dates={_CALENDAR[0]},
+        np.zeros(2), np.full(2, 2), calibration, validation_dates=_CALENDAR[:2], scored_dates={_CALENDAR[0]},
         sample_rows=5, labeled_rows=3, training_rows=4, training_positive_rows=1,
     )
     assert (assessment.brier, assessment.baseline_brier) == (0.25, 0.75 ** 2)
+    assert assessment.downside_brier == assessment.neutral_brier == 0.25**2
+    assert assessment.log_loss == pytest.approx(np.log(2))
     assert assessment.positive_rows == 2 and assessment.unavailable_reason == "validation_dates_incomplete"
 
 
 @pytest.mark.parametrize(("condition", "expected_status", "expected_label"), (
-    ("complete", "complete", 1),
-    ("suspended", "supplier_marked_suspended", 1),
+    ("complete", "complete", 2),
+    ("suspended", "supplier_marked_suspended", 2),
     ("suspended_raw_only", "supplier_marked_suspended", None),
     ("suspended_qfq_only", "supplier_marked_suspended", None),
     ("inferred", "unknown_missing", None),
@@ -149,7 +156,7 @@ def test_d25_close_event_after_production_history_alignment(condition, expected_
 
     signal = VerifiedD25Close(aligned[0])
     future = tuple(VerifiedD25Close(row) for row in aligned[2:])
-    assert D25HitLabel(_TARGET, signal, future) == expected_label
+    assert D25ReturnClass(_TARGET, signal, future) == expected_label
 
 
 @pytest.mark.parametrize("nonfinite_slope", (False, True))
@@ -222,7 +229,7 @@ def test_v1_logistic_uses_mature_close_labels_and_reloads(
             candidates = {}
             for stock in range(12):
                 hit = stock < 3 if reverse_calibration and day in split.calibration else stock >= 6
-                price = 103.0 if hit else 99.0
+                price = 103.0 if hit else 99.0 if stock % 2 == 0 else 100.0
                 code = f"{600000 + stock:06d}"
                 candidates[code] = LearnedRankCandidate(
                     code, "capco:J66货币金融服务", (float(stock),) * 10, 100.0,
@@ -255,6 +262,11 @@ def test_v1_logistic_uses_mature_close_labels_and_reloads(
         ReadD25Metadata(model_root, "v1", cancel_requested=lambda: True)
     inputs = (ModelInput("600005", (5.0,) * 10), ModelInput("600006", (6.0,) * 10))
     predictions = current.predict(inputs)
+    for prediction in predictions:
+        assert prediction.downside_probability is not None and prediction.neutral_probability is not None
+        assert prediction.target_probability is not None
+        assert sum((prediction.downside_probability, prediction.neutral_probability,
+                    prediction.target_probability)) == pytest.approx(1.0)
     assert current.model_id == D25_MODEL_IDS["v1"]
     assert current.predict(()) == ()
     with pytest.raises(ValueError, match="unique codes"):
@@ -363,7 +375,7 @@ def test_d25_releases_industry_arrays_before_allocating_the_next_matrix(
         samples.add_final(
             TrainingSample(
                 str(600000 + offset + i), day, "main", industry, 1e7, (float(i % 2),) * len(contract.feature_positions),
-                0 if single_class else (1 - i % 2 if day in split.calibration_dates else i % 2),
+                0 if single_class else (2 - i % 3 if day in split.calibration_dates else i % 3),
             )
             for day in (*split.fitting_dates, *split.calibration_dates, *split.validation_dates)
             for industry, offset in (("first", 0), ("second", 100))
@@ -379,7 +391,7 @@ def test_d25_releases_industry_arrays_before_allocating_the_next_matrix(
 
 
 @pytest.mark.parametrize(("profile_id", "single_class"), (("v2", False), ("v3", False), ("v5", False), ("v3", True)))
-def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
+def test_d25_models_fit_publish_recover_and_score_three_classes(
     tmp_path: Path, profile_id: ScoringProfileId, single_class: bool,
 ) -> None:
     profile = StandardD25Profile(profile_id)
@@ -391,12 +403,12 @@ def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
     )
     assert len(split.warmup_dates) == (251 if profile_id == "v2" else 61)
     industry = "capco:J66货币金融服务"
-    labels = (0,) * 8 + (1,) * 8
+    labels = (0,) * 4 + (1,) * 4 + (2,) * 8
 
     parameters = {
         "v2": LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, None, 63, 16, 7),
         "v3": LightGBMFittingParameters(None, 0.1, 3, 7, 2, 8, 3, 63, 16, 7),
-        "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10, epochs=10),
+        "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10, epochs=18),
     }[profile_id]
     request = D25EventFitRequest(profile_id, contract, split, parameters, 1, BindDiagnosticRun(profile_id, _BINDING))
     if profile_id == "v5":
@@ -418,7 +430,7 @@ def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
             TrainingSample(
                 f"{600000 + position:06d}", day, "main", industry, 1e7,
                 (float(label * 2 - 1),) * width,
-                (0 if single_class else 1 - label) if day in split.calibration_dates else label,
+                (0 if single_class else 2 - label) if day in split.calibration_dates else label,
             )
             for day in (*split.fitting_dates, *split.early_stopping_dates, *split.calibration_dates, *split.validation_dates)
             for position, label in enumerate(labels)
@@ -449,9 +461,17 @@ def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
         assert isinstance(model.industry_models[0][1], D25TreeModel)
         assert model.fitting_dates == (*split.fitting_dates, *split.early_stopping_dates)
     if profile_id == "v5":
-        assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 11))
+        assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 19))
+        assert tuple(c.epoch for c in model.assessment.checkpoints) == (6, 12, 18)
+        assert all(c.seats == len(split.validation_dates) * 4 for c in model.assessment.checkpoints)
+        assert model.assessment.checkpoints[-1].brier == model.assessment.brier
+        assert model.assessment.checkpoints[-1].log_loss == model.assessment.log_loss
+    else:
+        assert not model.assessment.checkpoints
     root = tmp_path / "models"
-    assert model.calibration.slope == 1.0 and model.calibration.method == "fixed_negative"
+    assert model.calibration.downside is not None
+    if profile_id == "v2":
+        assert model.calibration.slope == 1.0 and model.calibration.method == "fixed_negative"
     identity = PublishD25Probability(root, model)
     assert len(identity) == 64
     (root / profile_id / "d25").rename(root / (f".{profile_id}.d25.replaced." + "a" * 32))
@@ -474,6 +494,10 @@ def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
         item = ModelInput("600005", (1.0,) * (5 if profile_id == "v5" else width), industry, sequence)
         prediction, = predictor.predict((item,))
         assert prediction.has_valid_probability and prediction.has_valid_rank == (profile_id == "v3")
+        assert prediction.downside_probability is not None and prediction.neutral_probability is not None
+        assert prediction.target_probability is not None
+        assert sum((prediction.downside_probability, prediction.neutral_probability,
+                    prediction.target_probability)) == pytest.approx(1.0)
         if profile_id == "v3":
             assert predictor.predict((replace(item, industry="uncovered"),)) == (prediction,)
         else:

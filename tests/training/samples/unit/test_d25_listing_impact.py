@@ -19,13 +19,13 @@ from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.sample_schema import D25_HIT_COLUMN, TrainingSampleSchema
+from trader.training.infra.sample_schema import D25_CLASS_COLUMN, TrainingSampleSchema
 
 _CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=i + 2 * (i // 5)) for i in range(270))
 _T = _CALENDAR[251]
 _CODES = ("600000", "600001", "600002", "600003")
 _INDUSTRIES = ("A", "A", "A", "B")
-_LABELS = (1, 0, None, 1)
+_LABELS = (2, 0, None, 2)
 
 
 def _measure(
@@ -41,9 +41,9 @@ def _measure(
     codes = _CODES[:2] if retained_only else _CODES
     if fault == "changed_member":
         codes = (codes[0], "600009")
-    labels: tuple[int | None, ...] = (0, 1) if fault == "changed_labels" else _LABELS
+    labels: tuple[int | None, ...] = (0, 2) if fault == "changed_labels" else _LABELS
     if fault == "pending_industry":
-        labels = (1, 0, 1, None)
+        labels = (2, 0, 2, None)
     market = profile == "v3"
     model = Mock(profile=profile, features=names, industry_models=(("" if market else "A", object()),))
     model.assessment = Mock(
@@ -131,13 +131,13 @@ def _measure(
             "FROM samples GROUP BY trade_date,industry"
         )
         connection.run(
-            f"INSERT INTO sample_statistics SELECT trade_date,industry,?,COUNT({D25_HIT_COLUMN}) "
-            f"FROM samples GROUP BY trade_date,industry HAVING COUNT({D25_HIT_COLUMN})>0", (D25_HIT_COLUMN,),
+            f"INSERT INTO sample_statistics SELECT trade_date,industry,?,COUNT({D25_CLASS_COLUMN}) "
+            f"FROM samples GROUP BY trade_date,industry HAVING COUNT({D25_CLASS_COLUMN})>0", (D25_CLASS_COLUMN,),
         )
         if fault == "statistics":
             # Move one known outcome from B to A in the summary, keeping the full-day count at three.
-            connection.run("DELETE FROM sample_statistics WHERE industry='B' AND target=?", (D25_HIT_COLUMN,))
-            connection.run("UPDATE sample_statistics SET sample_count=3 WHERE target=?", (D25_HIT_COLUMN,))
+            connection.run("DELETE FROM sample_statistics WHERE industry='B' AND target=?", (D25_CLASS_COLUMN,))
+            connection.run("UPDATE sample_statistics SET sample_count=3 WHERE target=?", (D25_CLASS_COLUMN,))
         elif fault == "missing_industry":
             connection.run("DELETE FROM sample_statistics WHERE industry='B'")
         elif fault == "extra_industry":

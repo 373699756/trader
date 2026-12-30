@@ -22,6 +22,7 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
     _with_model_features,
 )
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredHybrid,
     BuildScoredLocal,
@@ -136,7 +137,7 @@ def test_fourteenth_stage_cannot_select_beyond_the_global_score_six(
 ) -> None:
     class LastRowPositivePredictor(_ProductionPredictor):
         def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
-            return tuple(ModelPrediction(item.code, 1.0 if item.code == "600006" else -0.10) for item in inputs)
+            return tuple(PredictionFixture(item.code, 1.0 if item.code == "600006" else -0.10) for item in inputs)
 
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     policy = replace(policy, selection=replace(policy.selection, thresholds={"tomorrow": 0.0, "d25": 0.0}))

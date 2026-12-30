@@ -35,7 +35,7 @@ from trader.training.application.training_progress import (
     TrainingSampleDiagnostics,
     TrainingSampleProgress,
 )
-from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
+from trader.training.infra.d25.labels import D25ReturnClass, VerifiedD25Close
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import HistoryTrainingInputError, HistoryTrainingInputSnapshot
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
@@ -227,7 +227,7 @@ class _SampleBuildState:
                 ),
             )
             finalized = _finalize_sample_day(tuple(pending.samples.values()), self.profile, self.d25_target)
-            missing = sum(sample.d25_hit is None for sample in finalized)
+            missing = sum(sample.d25_class is None for sample in finalized)
             self.missing_labels += missing
             self.missing_d25 += missing
             self.index.add_final(finalized)
@@ -428,7 +428,7 @@ def _finalize_sample_day(
                 item.industry,
                 item.average_amount_20d,
                 features,
-                D25HitLabel(d25_target, item.signal_d25_close, item.future_d25_closes),
+                D25ReturnClass(d25_target, item.signal_d25_close, item.future_d25_closes),
             )
         )
     return tuple(finalized)

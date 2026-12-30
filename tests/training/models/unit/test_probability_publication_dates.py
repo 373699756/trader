@@ -55,7 +55,9 @@ from trader.training.infra.tomorrow.v1.model import LogisticTomorrowModel
 
 _PROJECT = Path(__file__).resolve().parents[4]
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
-_CALIBRATION = ProbabilityCalibration("fitted", 1., 0., 1., 40, 20, 0.5, True)
+_CALIBRATION = ProbabilityCalibration(
+    "fitted", 1., 0., 1., 40, 20, 0.5, True, ProbabilityCalibration("fitted", 1., 0., 1., 20, 10, 0.5, True),
+)
 _DAYS = tuple(date(2023, 1, 1) + timedelta(days=i) for i in range(580))
 
 
@@ -64,10 +66,12 @@ def _tomorrow() -> TomorrowProbabilityModel:
     days = _DAYS[:550]
     return TomorrowProbabilityModel(
         "v1", PredictionTarget(Strategy.TOMORROW, 500), "a" * 64, settings.identity,
-        days[25:525], days[530:], _CALIBRATION, LogisticTomorrowModel(0., (0.,) * 6, (0.,) * 6, (1.,) * 6), None,
+        days[25:525], days[530:], _CALIBRATION,
+        LogisticTomorrowModel((0.,) * 3, ((0.,) * 3,) * 6, (0.,) * 6, (1.,) * 6), None,
         fit_settings_hash=settings.fitting_identity, early_stopping_dates=(), windows=TomorrowWindows(settings),
         diagnostic=TomorrowDiagnosticAssessment(
             "d" * 64, days[:500], (), days[505:525], days[530:], 40, 20, 0.25, None, None, None, _CALIBRATION, 0.25,
+            0.25, 0.25, 1.1,
         ),
         training_calendar=_DAYS[:551], source_cutoff=_DAYS[550],
         trained_at=datetime.combine(_DAYS[550], datetime.min.time(), _SHANGHAI),
@@ -86,8 +90,8 @@ def _d25() -> D25ProbabilityModel:
     validation = _DAYS[555:575]
     return D25ProbabilityModel(
         "v1", binding, LEARNED_RANK_FEATURE_IDS, _DAYS[:500], _DAYS[530:550], _CALIBRATION,
-        (("", D25LogisticModel((0.,) * 10, (1.,) * 10, 0., (0.,) * 10)),),
-        D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 20000, 10000, 0.25, 0.25),
+        (("", D25LogisticModel((0.,) * 10, (1.,) * 10, (0.,) * 3, ((0.,) * 3,) * 10)),),
+        D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 20000, 10000, 0.25, 0.25, 0.19, 0.18, 1.04),
         datetime.combine(_DAYS[-1], datetime.min.time(), _SHANGHAI),
     )
 
@@ -163,7 +167,7 @@ def test_tomorrow_recovery_requires_sole_backup_and_lock_then_reloads_same_score
     RecoverTomorrowProbabilityModel(tmp_path, "v1", project_root=_PROJECT)
     loaded = LoadTomorrowProbabilityModel(tmp_path, "v1", model.target, project_root=_PROJECT)
     assert loaded is not None and loaded.identity == identity and not backup.exists()
-    assert loaded.predict_probability((0.,) * 6) == 0.5
+    assert loaded.predict_probability((0.,) * 6) == pytest.approx(1 / 3)
 
 
 def test_interrupted_tomorrow_switch_keeps_previous_valid_model(tmp_path, monkeypatch):
@@ -220,7 +224,9 @@ def test_d25_matching_digests_do_not_certify_inconsistent_training_evidence(tmp_
     ReportLoadedModels(loaded, None)
     assert "验证未优于历史平均" in capsys.readouterr().err
     result, = loaded.heads[Strategy.D25].predictor.predict((ModelInput("600001", (0.,) * 10),))
-    assert result.target_probability == 0.5
+    assert (result.downside_probability, result.neutral_probability, result.target_probability) == pytest.approx(
+        (1 / 3, 1 / 3, 1 / 3)
+    )
     directory = tmp_path / "v1/d25"
     metadata = json.loads((directory / "metadata.json").read_bytes())
     if damage in {"fit", "calibration"}:

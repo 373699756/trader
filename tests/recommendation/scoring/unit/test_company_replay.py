@@ -27,6 +27,7 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.tomorrow_probability import TomorrowProbabilityCapability
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 from trader.recommendation.domain.scoring.company import D25FinancialScores
@@ -174,7 +175,7 @@ def test_tomorrow_financial_arm_keeps_probability_decisions(application_feature_
         identity = "a" * 64
 
         def predict_probabilities(self, rows):
-            return tuple(0.60 for _ in rows)
+            return tuple(ReturnProbabilities(0.1, 0.3, 0.6) for _ in rows)
 
     observed_at = EVALUATED_AT - timedelta(seconds=10)
     feature = _verified_feature(application_feature_factory("600000", observed_at))

@@ -92,7 +92,7 @@ def test_diagnostic_configuration_requires_current_resources(tmp_path):
     document = _configuration(tmp_path)
     _write(tmp_path, document)
     path = tmp_path / "config/training.json"
-    assert _parameters(path)[1].epochs == 10
+    assert _parameters(path)[1].epochs == 18
     del document["resources"]
     _write(tmp_path, document)
     with pytest.raises(ValueError):

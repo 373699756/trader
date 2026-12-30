@@ -225,6 +225,8 @@ def _source(
             )
             if (
                 selected_probability != probability
+                or seat.downside_probability != decision.downside_probability
+                or seat.neutral_probability != decision.neutral_probability
                 or seat.local_score != decision.local_score
                 or seat.board.value != row.board
                 or seat.final_score != (decision.local_score if profile == "v1" else decision.ranking_score)
@@ -276,6 +278,8 @@ def _candidate(rows: tuple[ResearchPopulationAudit, ...]) -> V6Candidate:
         quote_source_time=first.quote_source_time, local_score=a.local_score, v1_probability=a.target_probability,
         v2_probability=b.target_probability, v3_probability=c.target_probability, v3_ranking_score=c.ranking_score,
         v5_probability=tcn.target_probability if tcn is not None else None,
+        voter_downside=tuple(item.downside_probability for item in decisions[:3] if item.downside_probability is not None),
+        voter_neutral=tuple(item.neutral_probability for item in decisions[:3] if item.neutral_probability is not None),
         disposition=ScoredDisposition.OBSERVE_ONLY.value if observe else ScoredDisposition.PASS.value,
         execution_gate=",".join(restrictions) if restrictions else None,
     )

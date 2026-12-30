@@ -75,8 +75,8 @@ def test_production_profiles_have_distinct_tomorrow_and_single_d25_heads() -> No
     for profile in (V2_D25_PROFILE, V3_D25_PROFILE):
         assert tuple(head.strategy for head in profile.heads) == (Strategy.D25,)
         d25 = profile.head_for_strategy(Strategy.D25)
-        assert d25.target_column == "target_d25_hit"
-        assert d25.label_target == "d25_hit"
+        assert d25.target_column == "target_d25_class"
+        assert d25.label_target == "d25_class"
 
 
 def test_currently_retired_paths_remain_absent() -> None:

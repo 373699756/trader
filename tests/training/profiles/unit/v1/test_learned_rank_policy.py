@@ -155,7 +155,7 @@ class _Training:
             raise self.error("controlled_fit_failure")
         self.fitted = D25ProbabilityReceipt(
             "e" * 64,
-            D25ProbabilityAssessment(split.validation, split.validation, 50, 50, 50, 25, 300, 150, 0.2, 0.25),
+            D25ProbabilityAssessment(split.validation, split.validation, 50, 50, 50, 25, 300, 150, 0.2, 0.25, 0.15, 0.18, 0.9),
             ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 50, 25, 0.5, False),
             datetime(2026, 1, 1, tzinfo=ZoneInfo("Asia/Shanghai")),
         )

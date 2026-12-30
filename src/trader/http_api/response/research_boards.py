@@ -4,9 +4,27 @@ from datetime import date, datetime, time
 
 from trader.recommendation.application.research_boards import ResearchBoards
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.market.static import StaticIssuer
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.v6_ranking import V6Seat
+from trader.recommendation.domain.v6_ranking import V6_BASE_PROFILES, CountDownsideVotes, V6Seat
+
+
+def ProjectV6Votes(voters: tuple[ReturnProbabilities, ...]) -> dict[str, object]:
+    if not voters:
+        return {}
+    return {
+        "downside_votes": CountDownsideVotes(tuple(voter.downside_probability for voter in voters)),
+        "voters": [
+            {
+                "profile": profile,
+                "downside_probability": voter.downside_probability,
+                "neutral_probability": voter.neutral_probability,
+                "target_probability": voter.target_probability,
+            }
+            for profile, voter in zip(V6_BASE_PROFILES, voters, strict=True)
+        ],
+    }
 
 
 def _market(
@@ -34,6 +52,7 @@ def _seat(row: V6Seat, quote: MarketQuote | None, issuer: StaticIssuer | None, d
         "v1_percentile": row.v1_percentile, "v2_percentile": row.v2_percentile,
         "v3_percentile": row.v3_percentile, "disposition": row.disposition,
         "execution_gate": row.execution_gate,
+        **ProjectV6Votes(row.voters),
     }
 
 
@@ -54,6 +73,7 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
             v6.update(frozen=True, frozen_at=ranking.observed_at.isoformat())
         v6.update({
             "observed_at": ranking.observed_at.isoformat(), "common_count": ranking.common_count,
+            **({"veto_count": ranking.veto_count} if ranking.veto_count is not None else {}),
             "population_count": ranking.population_count,
             "seats": [_seat(row, quotes.get(row.code), issuers.get(row.code), ranking.trade_date) for row in ranking.seats],
         })
@@ -102,4 +122,4 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
     return {"strategy": strategy.value, "v6": v6, "v8": v8}
 
 
-__all__ = ["ProjectResearchBoards"]
+__all__ = ["ProjectResearchBoards", "ProjectV6Votes"]

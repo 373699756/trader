@@ -44,11 +44,15 @@ def _v6_payload(result: V6Ranking) -> dict[str, object]:
     raw = ObjectValue(EncodeCanonicalValue(result), "result")
     if result.weights is None:
         del raw["weights"]
+    if result.veto_count is None:
+        del raw["veto_count"]
     for item in ListValue(raw["seats"], "seats"):
         seat = ObjectValue(item, "seat")
         for key in ("v5_probability", "v5_percentile"):
             if seat[key] is None:
                 del seat[key]
+        if not seat["voter_downside"] and not seat["voter_neutral"]:
+            del seat["voter_downside"], seat["voter_neutral"]
     return raw
 
 
@@ -97,6 +101,15 @@ def _code(raw: dict[str, object]) -> str:
     return code
 
 
+def _voter_probabilities(raw: dict[str, object], key: str) -> tuple[float, ...]:
+    if key not in raw:
+        return ()
+    values = ListValue(raw[key], key)
+    if len(values) != 3 or not all(IsFiniteNumber(value) for value in values):
+        raise ValueError("invalid_voter_probabilities")
+    return tuple(float(value) for value in values if IsFiniteNumber(value))
+
+
 def _seat(raw: dict[str, object], *, include_v5: bool) -> V6Seat:
     board = Board(Text(raw, "board"))
     disposition = ScoredDisposition(Text(raw, "disposition"))
@@ -112,6 +125,8 @@ def _seat(raw: dict[str, object], *, include_v5: bool) -> V6Seat:
         v3_probability=_number(raw, "v3_probability", low=0, high=1),
         v3_ranking_score=_number(raw, "v3_ranking_score", low=0, high=100),
         v5_probability=_number(raw, "v5_probability", low=0, high=1) if include_v5 else None,
+        voter_downside=_voter_probabilities(raw, "voter_downside"),
+        voter_neutral=_voter_probabilities(raw, "voter_neutral"),
         disposition=disposition.value, execution_gate=OptionalText(raw.get("execution_gate")),
         rank=Integer(raw, "rank"), score=_number(raw, "score", low=0, high=100),
         local_percentile=_number(raw, "local_percentile", low=0, high=100),
@@ -155,6 +170,8 @@ def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
     observed_at = _stamp(raw, "observed_at")
     population = Integer(raw, "population_count")
     common = Integer(raw, "common_count")
+    veto_count = Integer(raw, "veto_count") if "veto_count" in raw else None
+    remaining = common - (veto_count or 0)
     weights = ParseV6Weights(raw["weights"]) if "weights" in raw else None
     profiles = weights.profiles if weights is not None else V6_BASE_PROFILES
     include_v5 = "v5" in profiles
@@ -166,14 +183,17 @@ def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
     if (
         len(counts) != len(profiles) or len(versions) != len(profiles)
         or observed_at < datetime.combine(day, time(15), tzinfo=_SHANGHAI)
-        or not 1 <= len(seats) <= min(6, common)
+        or common < 1 or not 0 <= remaining <= common
+        or not (1 if remaining else 0) <= len(seats) <= min(6, remaining)
+        or any(bool(seat.voter_downside) != (veto_count is not None) for seat in seats)
+        or any(seat.downside_votes >= 2 for seat in seats if seat.voter_downside)
         or len({seat.code for seat in seats}) != len(seats)
-        or max(Counter(seat.board for seat in seats).values()) > 4
+        or max(Counter(seat.board for seat in seats).values(), default=0) > 4
         or any(seat.rank != rank or seat.quote_source_time > observed_at or seat.quote_source_time.date() != day
                for rank, seat in enumerate(seats, 1))
     ):
         raise ValueError("invalid_v6_ranking")
-    _verify_v6_scores(seats, common, weights)
+    _verify_v6_scores(seats, remaining, weights)
     prefix = f"freeze:{target.strategy.value}:{day.isoformat()}:local:"
     for version, profile in zip(versions, profiles, strict=True):
         suffix = PredictionTargetSuffix(
@@ -189,7 +209,7 @@ def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
         source_counts.append(count)
     result = V6Ranking(
         target.strategy, day, observed_at, population, common,
-        tuple(source_counts), tuple(versions), seats, weights=weights,
+        tuple(source_counts), tuple(versions), seats, weights=weights, veto_count=veto_count,
     )
     if raw != _v6_payload(result):
         raise ValueError("invalid_v6_fields")
@@ -316,8 +336,8 @@ class BoardRecords:
 
     def publish_v6(self, target: PredictionTarget, result: V6Ranking) -> V6Ranking:
         try:
-            if result.weights is None:
-                raise ValueError("v6_weights_required")
+            if result.weights is None or result.veto_count is None:
+                raise ValueError("v6_weights_and_voting_required")
             content = _encode(target.identity, result)
             _v6(content, target, result.trade_date)
             winner = _publish(self._v6_path(target, result.trade_date), content)

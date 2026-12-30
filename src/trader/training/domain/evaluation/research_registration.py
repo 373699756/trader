@@ -96,7 +96,7 @@ class ResearchModelComponent:
             raise ValueError("research_model_identity_invalid")
         if type(self.sequence_length) is not int or type(self.epochs) is not int:
             raise ValueError("research_model_sequence_invalid")
-        expected = (60, 10) if self.family == "tcn" else (0, 0)
+        expected = (60, 18) if self.family == "tcn" else (0, 0)
         if (self.sequence_length, self.epochs) != expected:
             raise ValueError("research_model_sequence_invalid")
 

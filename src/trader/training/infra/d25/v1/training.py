@@ -111,6 +111,7 @@ def _operation_boundary() -> Iterator[None]:
             "learned_rank_training_rows_insufficient",
             "d25_probability_training_rows_insufficient",
             "d25_probability_v1_dates_incomplete",
+            "d25_probability_v1_labels_insufficient",
             "d25_probability_dates_invalid",
             "d25_probability_evidence_dates_invalid",
             "d25_probability_assessment_metric_invalid",

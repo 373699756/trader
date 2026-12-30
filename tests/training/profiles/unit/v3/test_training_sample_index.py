@@ -38,11 +38,11 @@ def test_industry_statistics_accumulate_by_date_and_count_zero_labels(tmp_path: 
         rows = index._connection.run("SELECT trade_date, industry, target, sample_count FROM sample_statistics")
         assert {tuple(row) for row in rows} == {
             (EncodeDate(first), "银行", "rows", 3),
-            (EncodeDate(first), "银行", "target_d25_hit", 2),
+            (EncodeDate(first), "银行", "target_d25_class", 2),
             (EncodeDate(first), "保险", "rows", 1),
             (EncodeDate(second), "银行", "rows", 1),
             (EncodeDate(second), "保险", "rows", 1),
-            (EncodeDate(second), "保险", "target_d25_hit", 1),
+            (EncodeDate(second), "保险", "target_d25_class", 1),
         }
 
 
@@ -98,7 +98,7 @@ def test_sample_index_distinguishes_pending_from_misses_and_keeps_date_order(tmp
             assert [code for batch in batches for code in batch.codes] == [f"{n:06d}" for n in range(1, 300)]
             assert [int(hit) for batch in batches for hit in batch.labels] == [n % 2 for n in range(1, 300)]
         columns = tuple(row[1] for row in index._connection.run("PRAGMA table_info(samples)"))
-        assert tuple(name for name in columns if name.startswith("target_")) == ("target_d25_hit",)
+        assert tuple(name for name in columns if name.startswith("target_")) == ("target_d25_class",)
 
 
 def test_sample_index_has_only_the_shared_tables_and_one_build_transaction(tmp_path: Path) -> None:

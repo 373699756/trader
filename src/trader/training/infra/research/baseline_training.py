@@ -26,8 +26,10 @@ from trader.training.domain.evaluation.baseline_training import BaselineModel, B
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
 from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY, BuildTrainingInputHash
+from trader.training.infra.d25.probability_model import DecodeD25Checkpoints
 from trader.training.infra.probability_calibration import DecodeProbabilityCalibration
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowEarlyStoppingDays
+from trader.training.infra.tomorrow.probability_model import DecodeTomorrowCheckpoints
 from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
 
 _Row = dict[str, object]
@@ -113,6 +115,8 @@ def _tomorrow(profile: ScoringProfileId, row: _Row, target: PredictionTarget, sn
         _number(diagnostic["brier"]), None if local else _integer(proxy["hits"]),
         None if local else _integer(proxy["seats"]), None if local else _integer(proxy["unsettled"]),
         DecodeProbabilityCalibration(diagnostic["calibration_evidence"]), _number(diagnostic["baseline_brier"]),
+        _number(diagnostic["downside_brier"]), _number(diagnostic["neutral_brier"]), _number(diagnostic["log_loss"]),
+        DecodeTomorrowCheckpoints(diagnostic["checkpoints"]),
     )
     # Production and validation fit separate models and therefore have separate calibrators.
     production = DecodeProbabilityCalibration(row["calibration_evidence"])
@@ -120,7 +124,8 @@ def _tomorrow(profile: ScoringProfileId, row: _Row, target: PredictionTarget, sn
     dates = fitting + early + calibration
     overlap = min(PRODUCTION_CALIBRATION_DAYS, len(evidence.assessment_dates))
     if (
-        len(fitting) != len(evidence.fitting_dates) or dates != tuple(sorted(set(dates)))
+        production.downside is None or bool(evidence.checkpoints) != (profile == "v5")
+        or len(fitting) != len(evidence.fitting_dates) or dates != tuple(sorted(set(dates)))
         or len(early) != TomorrowEarlyStoppingDays(profile) or len(early) != len(evidence.early_stopping_dates)
         or len(calibration) != PRODUCTION_CALIBRATION_DAYS or calibration[-overlap:] != evidence.assessment_dates[-overlap:]
         or _integer(row["assessment_rows"]) != evidence.rows or _integer(row["assessment_positive_rows"]) != evidence.positive_rows
@@ -159,8 +164,10 @@ def _d25(profile: ScoringProfileId, row: _Row, target: PredictionTarget, input_h
     ):
         raise ValueError("baseline_training_d25_model_invalid")
     assessment = _assessment(_object(head["probability_assessment"]))
+    calibration = DecodeProbabilityCalibration(head["probability_calibration"])
     if (
-        ContentHash(assessment) != head["report_hash"] or _integer(head["training_rows"]) != assessment.training_rows
+        calibration.downside is None or bool(assessment.checkpoints) != (profile == "v5" and assessment.scored_rows > 0)
+        or ContentHash(assessment) != head["report_hash"] or _integer(head["training_rows"]) != assessment.training_rows
         or _integer(head["validation_rows"]) != assessment.scored_rows or _integer(head["diagnostic_maturity_sessions"]) != 5
         or _date(head["label_cutoff"]) != assessment.validation_dates[-1]
         or _date(head["diagnostic_validation_end"]) != assessment.validation_dates[-1]
@@ -171,7 +178,7 @@ def _d25(profile: ScoringProfileId, row: _Row, target: PredictionTarget, input_h
         raise ValueError("baseline_training_d25_assessment_mismatch")
     quality = ModelQuality(
         _timestamp(head["probability_trained_at"]), _date(head["source_cutoff"]), assessment.validation_dates[-1],
-        DecodeProbabilityCalibration(head["probability_calibration"]), assessment.validation_dates[0],
+        calibration, assessment.validation_dates[0],
         assessment.validation_dates[-1], assessment.scored_rows, assessment.brier, assessment.baseline_brier,
         assessment.unavailable_reason is None,
     )
@@ -187,6 +194,8 @@ def _assessment(row: _Row) -> D25ProbabilityAssessment:
         _integer(row["labeled_rows"]), _integer(row["scored_rows"]), _integer(row["positive_rows"]),
         _integer(row["training_rows"]), _integer(row["training_positive_rows"]),
         _optional_number(row["brier"]), _optional_number(row["baseline_brier"]),
+        _optional_number(row["downside_brier"]), _optional_number(row["neutral_brier"]), _optional_number(row["log_loss"]),
+        DecodeD25Checkpoints(row["checkpoints"]),
     )
     coverage = evidence.scored_rows / evidence.labeled_rows if evidence.labeled_rows else None
     prevalence = evidence.training_positive_rows / evidence.training_rows

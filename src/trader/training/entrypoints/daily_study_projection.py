@@ -199,7 +199,7 @@ def _execution(item: StudyExecution) -> dict[str, object]:
         "candidate": c.identifier, "change": c.change, "trial_key": c.trial_key, "profile": c.profile,
         "strategy": c.target.strategy.value, "target": c.target.identity, "algorithm": c.algorithm,
         "window": c.window, "calibration": c.calibration, "heat_group": c.group, "local_rule": c.local_rule,
-        "feature_width": c.width, "additional_factors": list(c.factors), "epochs": 10 if c.profile == "v5" else None,
+        "feature_width": c.width, "additional_factors": list(c.factors), "epochs": 18 if c.profile == "v5" else None,
         "interactions": [list(pair) for pair in INTERACTION_PAIRS] if c.algorithm == "logistic_interactions" else [],
         "input_audit": {
             "days": len(item.input_coverage),

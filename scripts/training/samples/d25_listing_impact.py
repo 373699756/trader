@@ -22,7 +22,7 @@ from trader.training.infra.history.aligned_training_rows import AlignTrainingRow
 from trader.training.infra.history.history_training_input import HistoryTrainingInputError
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.sample_builder import ResidualizeSampleDay, TrainingHistorySourcePort
-from trader.training.infra.sample_schema import D25_HIT_COLUMN
+from trader.training.infra.sample_schema import D25_CLASS_COLUMN
 
 if TYPE_CHECKING:
     from trader.training.infra.d25.probability_model import D25ProbabilityModel
@@ -77,7 +77,7 @@ def _validation_days(
         raise HistoryCoverageError("listing_feature_width_mismatch")
     columns = ",".join(model.features[:width])
     query = (
-        f"SELECT code,board,industry,avg_amount_20d,{columns},{D25_HIT_COLUMN} "
+        f"SELECT code,board,industry,avg_amount_20d,{columns},{D25_CLASS_COLUMN} "
         "FROM samples WHERE trade_date=? ORDER BY code"
     )
     days: list[_Day] = []
@@ -92,7 +92,7 @@ def _validation_days(
             code, board, industry, amount = values[:4]
             label = values[-1]
             if (
-                code not in listings or industry != industries.get(code) or label not in (None, 0, 1)
+                code not in listings or industry != industries.get(code) or label not in (None, 0, 1, 2)
                 or board not in ("main", "chinext", "star") or not isfinite(amount) or amount <= 0
                 or not all(map(isfinite, values[4:-1]))
             ):
@@ -112,7 +112,7 @@ def _validation_days(
             raise HistoryCoverageError("listing_scored_day_missing")
         # Equal validation totals can conceal a shift of pending labels across industries or days.
         counts = Counter((row.industry, "rows") for row in samples)
-        counts.update((row.industry, D25_HIT_COLUMN) for row in samples if row.label is not None)
+        counts.update((row.industry, D25_CLASS_COLUMN) for row in samples if row.label is not None)
         statistics = {
             (industry, target): total for industry, target, total in connection.run(
                 "SELECT industry,target,sample_count FROM sample_statistics WHERE trade_date=?", (EncodeDate(day),),
@@ -129,7 +129,7 @@ def _validation_days(
         len(rows) != assessment.sample_rows
         or sum(row.label is not None for row in rows) != assessment.labeled_rows
         or sum(row.covered and row.label is not None for row in rows) != assessment.scored_rows
-        or sum(row.covered and row.label == 1 for row in rows) != assessment.positive_rows
+        or sum(row.covered and row.label == 2 for row in rows) != assessment.positive_rows
     ):
         raise HistoryCoverageError("listing_population_mismatch")
     return tuple(days)
@@ -254,7 +254,7 @@ def _rebuild(
 
 def _counts(rows: Iterable[_Sample]) -> dict[str, int]:
     labels = tuple(row.label for row in rows)
-    return {"rows": len(labels), "labeled": len(labels) - labels.count(None), "hits": labels.count(1)}
+    return {"rows": len(labels), "labeled": len(labels) - labels.count(None), "hits": labels.count(2)}
 
 
 def _membership(day: _Day) -> dict[str, object]:

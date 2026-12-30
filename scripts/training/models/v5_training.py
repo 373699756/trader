@@ -50,11 +50,15 @@ from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 
+# 40 securities cannot clear the 1,250-row gate in a 30-session window.
+_EXPORT_SECURITIES = 64
+
+
 class _FrozenSubsetSupplier:
     def __init__(self, source: Path, snapshot: HistorySnapshot, context: HistorySupplierContext, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._context = context
-        if len(context.universe) > 40 or len(context.calendar.open_dates) > 2000:
+        if len(context.universe) > _EXPORT_SECURITIES or len(context.calendar.open_dates) > 2000:
             raise ValueError("V5 isolated export exceeds its bounded input")
         index = HistorySnapshotReader(source, sqlite_policy=self._sqlite_policy).reference_index(snapshot)
         grouped: dict[str, list[HistoryRevision]] = {item.code: [] for item in context.universe}
@@ -127,7 +131,7 @@ def _probe(
     industry, members = max(groups.items(), key=lambda pair: len(pair[1]))
     selected = sorted(
         (eligible[code] for code in members if code in eligible), key=lambda item: (item.listed_on, item.code)
-    )[:128 if window_comparison else 40]
+    )[:128 if window_comparison else _EXPORT_SECURITIES]
     if len(selected) < 30:
         raise ValueError("V5 probe requires at least thirty securities in one industry")
     if window_comparison:
@@ -142,7 +146,7 @@ def _probe(
     reference = ReadBoundHistoryReference(source, state.source.supplier_contract, sqlite_policy=sqlite_policy)
     universe = tuple(
         ListedSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "bounded_v5_diagnostic")
-        for item in selected
+        for item in sorted(selected, key=lambda security: security.code)
     )
     settings = LoadD25TrainingSettings(project, "v5")
     profile = StandardD25Profile("v5")

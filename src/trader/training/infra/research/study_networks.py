@@ -29,12 +29,12 @@ from trader.training.infra.research.study_algorithms import (
     StudySequenceWindows,
     TomorrowAuxiliaryTargets,
 )
-from trader.training.infra.tcn.binary_fitting import FitBinaryTcn, FittedBinaryTcn
+from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn, FittedMulticlassTcn
 from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime, TcnNetwork
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tcn.transforms import FitTcnBatchTransforms
 
-_TCN = TcnFittingParameters(5000, 0.001, 0.0001, 0.1, TCN_BATCH_ROWS, 10, 0, 8, "float32", 1)
+_TCN = TcnFittingParameters(1250, 0.001, 0.0001, 0.1, TCN_BATCH_ROWS, 18, 0, 8, "float32", 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,15 +88,15 @@ class _SequenceRows:
 
 
 @dataclass(frozen=True, slots=True)
-class _BinaryRows:
+class _ClassRows:
     features: Features | _SequenceRows
     labels: NDArray[np.int8]
 
 
-class _BinaryFit(Protocol):
+class _ClassFit(Protocol):
     def __call__(
-        self, training: _BinaryRows, parameters: TcnFittingParameters, threads: int, check: Check,
-    ) -> FittedBinaryTcn: ...
+        self, training: _ClassRows, parameters: TcnFittingParameters, threads: int, check: Check,
+    ) -> FittedMulticlassTcn: ...
 
 
 class RankGLU(nn.Module):
@@ -259,13 +259,15 @@ def _sequence_scores(
     if algorithm == "tcn" and training.indices is None:
         # The native trainer and transform pass only read labels, features.shape and bounded row slices.
         # Narrow this call to those operations without changing the production training contract.
-        rows_in = _BinaryRows(training if training.sequences is not None else training.features, fitting.labels)
-        fitted = cast(_BinaryFit, FitBinaryTcn)(rows_in, _TCN, 1, check)
+        classes = np.where(fitting.labels == 1, 2, fitting.returns_pct >= 0).astype(np.int8)
+        rows_in = _ClassRows(training if training.sequences is not None else training.features, classes)
+        fitted = cast(_ClassFit, FitMulticlassTcn)(rows_in, _TCN, 1, check)
         output = np.empty(len(prediction), dtype=np.float64)
         for start in range(0, len(output), batch_size):
             check()
             rows = slice(start, start + batch_size)
-            output[rows] = fitted.logits(prediction[rows])
+            logits = fitted.logits(prediction[rows])
+            output[rows] = logits[:, 2] - np.logaddexp(logits[:, 0], logits[:, 1])
         return output
 
     first = training.context(0, algorithm, kronos, check)
@@ -300,7 +302,11 @@ def _sequence_scores(
             positions = training.positions(index * batch_size)
             prediction_heads = network(inputs(values)).reshape(len(values), -1)
             observed = torch.from_numpy(fitting.labels[positions].astype(np.float32))
-            loss = functional.binary_cross_entropy_with_logits(prediction_heads[:, 0], observed)
+            if isinstance(network, TcnNetwork):
+                classes = np.where(fitting.labels[positions] == 1, 2, fitting.returns_pct[positions] >= 0)
+                loss = functional.cross_entropy(prediction_heads, torch.from_numpy(classes.astype(np.int64)))
+            else:
+                loss = functional.binary_cross_entropy_with_logits(prediction_heads[:, 0], observed)
             if multiple:
                 downside_batch = torch.from_numpy(downside[positions].astype(np.float32))
                 excess_batch = torch.from_numpy((excess[positions] / 100).astype(np.float32))
@@ -312,5 +318,9 @@ def _sequence_scores(
     with torch.inference_mode():
         for index, values in enumerate(batches(prediction)):
             start = index * batch_size
-            output[start:start + batch_size] = network(inputs(values)).reshape(len(values), -1)[:, 0].numpy()
+            scores = network(inputs(values)).reshape(len(values), -1).numpy()
+            output[start:start + batch_size] = (
+                scores[:, 2] - np.logaddexp(scores[:, 0], scores[:, 1]) if isinstance(network, TcnNetwork)
+                else scores[:, 0]
+            )
     return output

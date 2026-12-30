@@ -470,6 +470,11 @@ const nextCloseItem = { ...targetItem, scores: { ...targetItem.scores,
 const nextCloseRow = state.tableRows([nextCloseItem], nextCloseSnapshot);
 const nextCloseScore = nextCloseRow.match(/class="score-stack"[\s\S]*?<\/div>/)[0];
 const nextCloseHeading = sandbox.window.TraderRender.tableDefinition(nextCloseSnapshot).head;
+const threeClassItem = { ...targetItem, scores: { ...targetItem.scores,
+  downside_probability: 0, neutral_probability: 0.3568 } };
+assert.match(state.tableRows([threeClassItem], nextCloseSnapshot), /下跌 0.00% · 平盘或小涨 35.68%/);
+assert.match(state.drawer(threeClassItem, nextCloseSnapshot), /下跌概率[\s\S]*0.00%[\s\S]*平盘或小涨概率[\s\S]*35.68%/);
+assert.doesNotMatch(nextCloseRow, /平盘或小涨/);
 assert.match(nextCloseHeading, /模型排序分 \/ 收盘达标概率/);
 assert.match(nextCloseScore, /<span><b title="模型排序分为达标预估值换算成0–100分">模型 64\.32<\/b> · <b>收盘达标概率 64\.32%<\/b><\/span>/);
 assert.match(nextCloseScore, /<b>本地 81\.00<\/b> · 基础 83\.00 · \+2\.00 −4\.00<\/span>/);

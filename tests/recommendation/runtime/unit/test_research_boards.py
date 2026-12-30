@@ -48,6 +48,7 @@ _ROOT = Path(__file__).resolve().parents[4]
 def _rank() -> V6Ranking:
     candidate = V6Candidate(
         "600012", "main", "C", 10.0, 10000.0, _DAY, 55.0, 0.0, 0.2, 0.1, 10.0, "observe_only", None,
+        voter_downside=(0.52, 0.21, 0.50), voter_neutral=(0.48, 0.59, 0.40),
     )
     return RankV6Candidates(
         (candidate,), strategy=Strategy.TOMORROW, trade_date=_DAY.date(), observed_at=_DAY,
@@ -72,6 +73,9 @@ def test_cached_market_fields_keep_board_price_and_respect_observation_time() ->
         return ProjectResearchBoards(Strategy.TOMORROW, queries.read(Strategy.TOMORROW))
 
     result = projected()
+    assert result["v6"]["veto_count"] == 0
+    assert result["v6"]["seats"][0]["downside_votes"] == 1
+    assert [voter["downside_probability"] for voter in result["v6"]["seats"][0]["voters"]] == [0.52, 0.21, 0.50]
     assert result["v8"]["factor_source"] == "daily"
     cached.assert_called_once_with(["600012"])
     for item in (result["v6"]["seats"][0], result["v8"]["positions"][0]):

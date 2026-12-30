@@ -40,6 +40,7 @@ from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.model_use import ModelUse
@@ -108,6 +109,8 @@ def _observation(
             local_score=None if missing else local - index,
             ranking_score=None if missing or profile == "v1" else probability * 100,
             target_probability=None if missing else probability,
+            downside_probability=None if missing else (1.0 - probability) / 2,
+            neutral_probability=None if missing else (1.0 - probability) / 2,
             execution_gate="risk" if profile == "v3" else None,
             skip_reason="data_pending" if missing else None,
         )
@@ -139,8 +142,8 @@ def test_v6_intraday_local_projection_preserves_decisions_beyond_the_seats(
         def predict_probability(self, features: tuple[float, ...]) -> float:
             raise AssertionError("use the model batch only")
 
-        def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
-            return tuple(index / 10 for index in range(len(rows)))
+        def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[ReturnProbabilities, ...]:
+            return tuple(ReturnProbabilities(0.1, 0.9 - index / 10, index / 10) for index in range(len(rows)))
 
     at = EVALUATED_AT
     day = at.date()
@@ -319,10 +322,12 @@ def test_v6_rejects_mismatched_early_or_missing_observations() -> None:
 def test_v6_d25_uses_event_rank_and_limits_board_after_tie_breaking() -> None:
     first = V6Candidate(
         "600001", "main", "C39", 10, 200, _NOW, 55, 0.3, 0.1, 0.0, 95.5, "pass", None,
+        voter_downside=(0.2, 0.2, 0.0), voter_neutral=(0.5, 0.7, 1.0),
     )
     group = (
         *(replace(first, code=f"60000{index}") for index in range(5, 0, -1)),
-        replace(first, board="star", code="688010", v3_probability=1.0, v3_ranking_score=12.0),
+        replace(first, board="star", code="688010", v3_probability=1.0, v3_ranking_score=12.0,
+                voter_neutral=(0.5, 0.7, 0.0)),
     )
     result = RankV6Candidates(
         group, strategy=Strategy.D25, trade_date=_DAY, observed_at=_NOW, population_count=6,
@@ -338,6 +343,34 @@ def test_v6_missing_source_does_not_initialize_a_database(tmp_path: Path) -> Non
     with pytest.raises(V6SourceError, match="v6_freeze_missing"):
         reader.rank(_TARGET, _DAY, as_of=_NOW, weights=_TOMORROW)
     assert not tuple(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_v6_veto_precedes_ranking_and_excludes_tcn_votes(strategy: Strategy) -> None:
+    base = V6Candidate(
+        "600001", "main", "C39", 10, 200, _NOW, 55, 0.3, 0.1, 0.0, 95.5, "pass", None,
+        voter_downside=(0.5, 0.52, 0.0), voter_neutral=(0.2, 0.38, 1.0), v5_probability=0.0,
+    )
+    rejected = replace(
+        base, code="600002", voter_downside=(0.500001, 0.52, 0.0), voter_neutral=(0.199999, 0.38, 1.0),
+        local_score=99, v5_probability=1.0,
+    )
+
+    def rank(*rows: V6Candidate):
+        return RankV6Candidates(
+            rows, strategy=strategy, trade_date=_DAY, observed_at=_NOW, population_count=2,
+            source_counts=(2, 2, 2, 2), source_versions=("one", "two", "three", "five"),
+            weights=V6Weights(0.2, 0.2, 0.2, 0.2, 0.2),
+        )
+
+    result = rank(base, rejected)
+    assert result.veto_count == 1 and result.common_count == 2
+    assert [(seat.code, seat.downside_votes, seat.score) for seat in result.seats] == [("600001", 1, 50)]
+    assert rank(rejected).seats == ()
+    with pytest.raises(V6SourceError, match="missing_return_probabilities"):
+        rank(replace(base, voter_downside=(), voter_neutral=()))
+    with pytest.raises(V6SourceError, match="invalid_return_probabilities"):
+        replace(base, voter_downside=(0, 0, 0))
 
 
 def test_v6_config_uses_algorithm_names_and_rejects_invalid_groups(tmp_path: Path) -> None:

@@ -18,6 +18,7 @@ from trader.recommendation.domain.evidence.pipeline import (
 )
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
+from trader.recommendation.domain.market.return_probabilities import ValidReturnProbabilities
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
 from trader.recommendation.domain.publication.historical_pipeline import (
     HistoricalPipelineAudit,
@@ -213,6 +214,8 @@ class FreezeItem:
     score_ledger: ScoreLedger | None = None
     tomorrow_probability: float | None = None
     d25_probability: float | None = None
+    downside_probability: float | None = None
+    neutral_probability: float | None = None
 
     @property
     def target_probability(self) -> float | None:
@@ -238,6 +241,12 @@ class FreezeItem:
             or isinstance(self.d25_probability, bool) or not 0 <= self.d25_probability <= 1
         ):
             raise ValueError("invalid D25 probability on freeze item")
+        if (self.downside_probability is not None or self.neutral_probability is not None) and (
+            self.model_diagnostics is not None or not ValidReturnProbabilities(
+                self.downside_probability, self.neutral_probability, self.target_probability
+            )
+        ):
+            raise ValueError("invalid return probabilities on freeze item")
         _validate_optional_score(self.candidate_score, "candidate_score")
         _validate_score(self.local_score, "local_score")
         _validate_score(self.final_score, "final_score")
@@ -745,7 +754,7 @@ def _scored_payload(
     }
     payload["is_formal"] = freeze.is_formal
     if freeze.model_use is not None:
-        payload["model_use"] = EncodeCanonicalValue(freeze.model_use)
+        payload["model_use"] = _model_use_payload(freeze.model_use)
     if freeze.preview_context is not None:
         payload["preview_context"] = {
             "run_id": freeze.preview_context.run_id,
@@ -900,6 +909,22 @@ def _historical_snapshot_payload(stage: HistoricalStageSnapshot) -> dict[str, _J
     }
 
 
+def _model_use_payload(model_use: ModelUse) -> _Json:
+    """Absent conditional calibrations must not change historical freeze identities."""
+    payload = EncodeCanonicalValue(model_use)
+    if not isinstance(payload, dict) or not isinstance(payload["quality"], dict):
+        raise ValueError("invalid_freeze_model_use")
+    for name in ("calibration", "diagnostic_calibration"):
+        calibration = payload["quality"][name]
+        if isinstance(calibration, dict):
+            conditional = calibration.get("downside")
+            if conditional is None:
+                calibration.pop("downside", None)
+            elif isinstance(conditional, dict):
+                conditional.pop("downside", None)
+    return payload
+
+
 def CommittedRecordIdentityPayload(record: CommittedFreezeRecord) -> dict[str, _Json]:
     """Return the explicit current-schema material shared by identity hashing and persistence."""
 
@@ -957,6 +982,9 @@ def _freeze_item_payload(item: FreezeItem) -> dict[str, _Json]:
         payload["tomorrow_probability"] = float(item.tomorrow_probability)
     if item.d25_probability is not None:
         payload["d25_probability"] = float(item.d25_probability)
+    if item.downside_probability is not None and item.neutral_probability is not None:
+        payload["downside_probability"] = float(item.downside_probability)
+        payload["neutral_probability"] = float(item.neutral_probability)
     return payload
 
 

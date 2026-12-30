@@ -15,6 +15,7 @@ from trader.recommendation.application.ports.loaded_profile import (
 )
 from trader.recommendation.domain.candidate.filters import BoardForSnapshot
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.market.tomorrow_probability import (
     BuildTomorrowFeatures,
     TomorrowProbabilityPredictorPort,
@@ -87,17 +88,18 @@ class TomorrowProbabilityCapability:
             raise ValueError("Tomorrow model returned the wrong batch size")
         predictions: list[TomorrowProbability] = []
         for code, probability in zip(codes, probabilities, strict=True):
-            if self.plan.profile_id == "v1" and (
-                not isinstance(probability, (float, int)) or isinstance(probability, bool)
-                or not 0.0 <= probability <= 1.0
-            ):
+            if self.plan.profile_id == "v1" and not isinstance(probability, ReturnProbabilities):
                 if len(code) != 6 or not code.isdigit():
                     raise ValueError("prediction code is invalid")
                 missing.append(code)
                 continue
-            if probability is None:
-                raise ValueError("Tomorrow probability must be between zero and one")
-            predictions.append(TomorrowProbability(code, probability))
+            if not isinstance(probability, ReturnProbabilities):
+                raise ValueError("invalid_return_probabilities")
+            predictions.append(TomorrowProbability(
+                code, probability.target_probability,
+                downside_probability=probability.downside_probability,
+                neutral_probability=probability.neutral_probability,
+            ))
         return ModelScoreBatch(
             predictor.identity,
             {prediction.code: prediction for prediction in predictions},
@@ -115,11 +117,11 @@ class TomorrowProbabilityCapability:
         predictor: TomorrowProbabilityPredictorPort,
         rows: tuple[tuple[float, ...], ...],
         deadline: float | None,
-    ) -> tuple[float | None, ...]:
+    ) -> tuple[ReturnProbabilities | None, ...]:
         batch_size = self.plan.batch_size
         if batch_size is None:
             return predictor.predict_probabilities(rows) if rows else ()
-        probabilities: list[float | None] = []
+        probabilities: list[ReturnProbabilities | None] = []
         for start in range(0, len(rows), batch_size):
             self._check_deadline(deadline)
             batch = rows[start:start + batch_size]

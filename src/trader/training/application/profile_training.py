@@ -326,7 +326,7 @@ def _expected_coverage(
         ("validation", split.validation_dates),
         ("holdout", ()),
     )
-    expected = tuple(("target_d25_hit", partition) for partition, _ in dates)
+    expected = tuple(("target_d25_class", partition) for partition, _ in dates)
     observed = tuple((item.target, item.partition) for item in coverage)
     if len(observed) != len(expected) or frozenset(observed) != frozenset(expected):
         raise ProfileTrainingOperationError("profile_training_coverage_contract_invalid")

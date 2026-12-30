@@ -64,7 +64,7 @@ from trader.recommendation.infra.market_data.shared_history_projection import Sh
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.training_due import TrainingDueState
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
-from trader.training.infra.d25.labels import D25HitLabel
+from trader.training.infra.d25.labels import D25ReturnClass
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
@@ -800,10 +800,10 @@ def test_d25_due_compares_every_used_exit_and_invalidates_trading_day_dependants
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=observed)
     bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
     prices = HistoryPricePartition(root / "prices_2026.sqlite3", 2026, day.month, sqlite_policy=policy)
-    for snapshot, expected in ((baseline, 0), (updated, 1)):
+    for snapshot, expected in ((baseline, 1), (updated, 2)):
         exits = prices.read_code("600001", dates[-4], dates[-1], snapshot_sequence=snapshot.sequence)
         closes = tuple(row.cell.qfq.close_price for row in exits if row.cell.qfq is not None)
-        assert D25HitLabel(bundle.binding.target, 10.0, closes) == expected
+        assert D25ReturnClass(bundle.binding.target, 10.0, closes) == expected
     for profile in (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE):
         query = HistoryTrainingDueQuery(
             root,

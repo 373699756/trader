@@ -59,6 +59,7 @@ from trader.recommendation.application.tomorrow.v5.plan import V5_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.models import Board, Evidence, FeatureSnapshot
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.market.tomorrow_probability import BuildTomorrowFeatures
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.outcomes.models import OutcomeTarget, TomorrowCloseEvidence
@@ -592,7 +593,7 @@ def test_scoring_uses_shared_probability_to_rank_without_a_net_return_gate(appli
         identity = "a" * 64
 
         def predict_probabilities(self, rows):
-            return tuple(0.10 + index * 0.10 for index in range(len(rows)))
+            return tuple(ReturnProbabilities(0.2, 0.7 - index * 0.1, 0.10 + index * 0.10) for index in range(len(rows)))
 
     source_time = EVALUATED_AT - timedelta(seconds=5)
     features = []
@@ -641,9 +642,9 @@ def test_tomorrow_uses_exact_probabilities_through_frozen_history(
         def predict_probability(self, features: tuple[float, ...]) -> float:
             raise AssertionError("selection must use the same prediction batch")
 
-        def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
+        def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[ReturnProbabilities, ...]:
             assert len(rows) == len(values)
-            return values
+            return tuple(ReturnProbabilities(0.05, 0.95 - value, value) for value in values)
 
     close = EVALUATED_AT.replace(hour=15, minute=0)
     dates = tuple(close.date() - timedelta(days=61 - index) for index in range(61))
@@ -676,6 +677,8 @@ def test_tomorrow_uses_exact_probabilities_through_frozen_history(
         ranked = sorted(freeze.items, key=lambda item: item.rank)
         assert [item.code for item in ranked] == codes
         assert [item.target_probability for item in ranked] == [values[index - 1] for index in expected]
+        assert all(item.downside_probability == 0.05 for item in ranked)
+        assert [item.neutral_probability for item in ranked] == [0.95 - values[index - 1] for index in expected]
         assert [item.final_score for item in ranked] == [values[index - 1] * 100 for index in expected]
 
 
@@ -685,7 +688,10 @@ def test_v1_local_order_keeps_probability_separate_through_formal_freeze(applica
 
         def predict_probabilities(self, rows):
             assert len(rows) == 4
-            return (0, 0.8, 0.99, None)
+            return (
+                ReturnProbabilities(0.55, 0.45, 0), ReturnProbabilities(0.1, 0.1, 0.8),
+                ReturnProbabilities(0.0, 0.01, 0.99), None,
+            )
 
     close = EVALUATED_AT.replace(hour=15, minute=0)
     features = []
@@ -720,7 +726,10 @@ def test_v1_local_order_keeps_probability_separate_through_formal_freeze(applica
     assert [item.final_score for item in ranked] == [93.0, 93.0, 81.0]
     assert all(item.final_score == item.local_score and item.model_diagnostics is None for item in ranked)
     with pytest.raises(ValueError, match="valid seat probabilities"):
-        replace(local, items=tuple(replace(item, tomorrow_probability=None) for item in ranked))
+        replace(local, items=tuple(
+            replace(item, tomorrow_probability=None, downside_probability=None, neutral_probability=None)
+            for item in ranked
+        ))
 
 
 def test_close_allows_final_quote_compilation_but_rejects_late_company_evidence(application_feature_factory):

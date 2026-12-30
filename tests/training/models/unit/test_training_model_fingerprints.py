@@ -51,9 +51,12 @@ def _tree_model(profile, tree):
     return D25ProbabilityModel(
         profile, BindDiagnosticRun(profile, binding), lane.heads[0].feature_manifest.names,
         fitting, days[-50:-30],
-        ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False),
+        ProbabilityCalibration(
+            "fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False,
+            ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 20, 10, 0.5, False),
+        ),
         tuple((industry, D25TreeModel(tree)) for industry in industries),
-        D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 96, 48, 0.2, 0.25),
+        D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 96, 48, 0.2, 0.25, 0.15, 0.18, 0.9),
         datetime(2026, 4, 15, tzinfo=ZoneInfo("Asia/Shanghai")),
     )
 
@@ -110,10 +113,10 @@ def test_semantic_projection_preserves_every_sdk_dump_field_and_all_iterations(f
     booster = lgb.Booster(model_str=fitted_models.two_threads)
     projected = ProjectLightGBMModel(fitted_models.two_threads)
     assert projected == booster.dump_model(num_iteration=-1)
-    assert len(projected["tree_info"]) == 4
+    assert len(projected["tree_info"]) == (4 if fitted_models.profile == "v3" else 12)
     assert projected["feature_names"][:3] == ["price", "volume", "industry"]
     assert projected["feature_infos"]["industry"]["values"]
-    assert projected["objective"].startswith("lambdarank" if fitted_models.profile == "v3" else "binary")
+    assert projected["objective"].startswith("lambdarank" if fitted_models.profile == "v3" else "multiclass")
 
 
 @pytest.mark.parametrize("invalid", (None, 17, "", "not a LightGBM model"))

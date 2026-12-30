@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.infra.serialization.canonical import CanonicalValue, ContentHash
 from trader.recommendation.domain.scoring.profile_identity import (
@@ -34,6 +36,8 @@ def _probability_assessment(assessment: D25ProbabilityAssessment | None) -> dict
         "training_rows": assessment.training_rows, "training_positive_rows": assessment.training_positive_rows,
         "training_prevalence": assessment.training_positive_rows / assessment.training_rows,
         "brier": assessment.brier, "baseline_brier": assessment.baseline_brier,
+        "downside_brier": assessment.downside_brier, "neutral_brier": assessment.neutral_brier,
+        "log_loss": assessment.log_loss, "checkpoints": [asdict(point) for point in assessment.checkpoints],
         "unavailable_reason": assessment.unavailable_reason,
     }
 

@@ -1,4 +1,4 @@
-"""D25 V5 industry 10-epoch BCE TCN fit on the matured D25 hit event."""
+"""D25 V5 industry TCN fit with fixed-epoch diagnostics from one trajectory."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
@@ -9,12 +9,12 @@ from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CONTRACT
 from trader.training.infra.d25.model_fields import ParseD25ModelFields, ParseD25ModelVector
 from trader.training.infra.sample_index import TrainingSampleMatrix
-from trader.training.infra.tcn.binary_fitting import FitBinaryTcn
 from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
+from trader.training.infra.tcn.multiclass_fitting import FitMulticlassTcn
 from trader.training.infra.tcn.settings import TCN_NETWORK_CONTRACT, TcnArchitecture, TcnFittingParameters
 from trader.training.infra.tcn.tensors import DecodeTcnNetwork, TcnTensor
 
-ALGORITHM = "tcn_bce"
+ALGORITHM = "tcn_multiclass"
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,11 +29,13 @@ class D25TcnModel:
 def FitD25Tcn(
     training: TrainingSampleMatrix, parameters: TcnFittingParameters, threads: int, check: Callable[[], None],
     *, report: Callable[[int, int, int], None] | None = None,
+    checkpoint: Callable[[int, Callable[[np.ndarray], np.ndarray]], None] | None = None,
 ) -> tuple[D25TcnModel, Callable[[np.ndarray], np.ndarray]]:
     """Consume this industry's private training features, leaving labels intact."""
-    if parameters.epochs != 10:
-        raise ValueError("d25_probability_v5_requires_10_epochs")
-    fitted = FitBinaryTcn(training, parameters, threads, check, report=report, consume_features=True)
+    fitted = FitMulticlassTcn(training, parameters, threads, check, report=report, consume_features=True)
+    if checkpoint is not None:
+        for epoch, earlier in fitted.checkpoints:
+            checkpoint(epoch, earlier.logits)
     return (
         D25TcnModel(tuple(fitted.means), tuple(fitted.scales), parameters.dropout,
                     fitted.network.tensors(), parameters.architecture), fitted.logits,

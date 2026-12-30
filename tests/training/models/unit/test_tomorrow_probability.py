@@ -14,7 +14,6 @@ from tests.helpers.training.training_resources import TrainingResourceSettingsFi
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.infra.market_data.aligned_history_bars import BuildAlignedHistoryBars
@@ -81,9 +80,7 @@ def test_samples_bind_friday_features_to_monday_even_if_tuesday_reverses(next_se
     assert samples.features[0, 0] == pytest.approx(100 / 95 - 1)
     assert samples.offsets == (0, 1, 2 if next_session == "traded" else 1)
     if next_session == "traded":
-        assert samples.labels.tolist() == [1.0, 0.0]
-    elif next_session == "suspended":
-        assert samples.labels.tolist() == [0.0]
+        assert samples.labels.tolist() == [2.0, 0.0]
     else:
         assert np.isnan(samples.labels[0])
         assert samples.pending_offsets == (0, 1, 1)
@@ -103,25 +100,29 @@ def test_label_preserves_exact_hit_and_unknown_or_suspension() -> None:
     following_day = day + timedelta(days=1)
     current = _row(day, "600001", 100)
     threshold = _row(following_day, current.code, 105)
-    assert _label(current, threshold, _TARGET) is TargetOutcome.HIT
-    assert _label(current, threshold, _HIGHER_TARGET) is TargetOutcome.MISS
-    assert _label(current, _row(following_day, current.code, 104.9999), _TARGET) is TargetOutcome.MISS
-    assert _label(current, None, _TARGET) is TargetOutcome.PENDING
-    assert _label(current, replace(threshold, cell_status="supplier_marked_suspended"), _TARGET) is TargetOutcome.MISS
-    assert _label(current, replace(threshold, cell_status="tencent_inferred_suspended"), _TARGET) is TargetOutcome.PENDING
+    assert _label(current, threshold, _TARGET) == 2
+    assert _label(current, threshold, _HIGHER_TARGET) == 1
+    assert _label(current, _row(following_day, current.code, 104.9999), _TARGET) == 1
+    assert _label(current, _row(following_day, current.code, 100), _TARGET) == 1
+    assert _label(current, _row(following_day, current.code, 99.9999), _TARGET) == 0
+    assert _label(current, _row(following_day, current.code, 99.9999, preclose=99), _TARGET) is None
+    assert _label(current, None, _TARGET) is None
+    assert _label(current, replace(threshold, cell_status="supplier_marked_suspended"), _TARGET) is None
+    assert _label(current, replace(threshold, cell_status="tencent_inferred_suspended"), _TARGET) is None
     assert threshold.point is not None
     assert _label(current, replace(threshold, point=replace(
         threshold.point, qfq_reconstruction_anchor=following_day,
-    )), _TARGET) is TargetOutcome.PENDING
+    )), _TARGET) is None
     assert _label(current, replace(threshold, point=replace(
         threshold.point, raw_preclose=101,
-    )), _TARGET) is TargetOutcome.PENDING
+    )), _TARGET) is None
 
 
 @pytest.mark.parametrize("opposing_slopes", [False, True])
 def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path: Path, monkeypatch, opposing_slopes) -> None:
     pytest.importorskip("torch")
     if opposing_slopes:
+        # Hit and conditional loss are each calibrated on the appropriate rows.
         slopes = cycle((-0.25, 0.8, 1.3, -0.125))
         monkeypatch.setattr(
             "trader.training.infra.probability_calibration.FitBinaryLogistic",
@@ -188,7 +189,9 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     fitted = TrainTomorrowProbability(history, tmp_path, reuse_sequence_steps=True, **arguments)
     assert len(reads) == 2
     assert tuple(head.profile for head in fitted) == SCORING_PROFILE_IDS
-    assert tuple(head.result.algorithm for head in fitted) == ("l2_logistic", "lightgbm_binary", "lambdarank", "tcn_bce"), fitted
+    assert tuple(head.result.algorithm for head in fitted) == (
+        "multinomial_logistic", "lightgbm_multiclass", "lambdarank", "tcn_multiclass",
+    ), fitted
     assert penalties == [13., 13.]
     assert rank_groups == [((len(codes),) * 500, (len(codes),) * 20, 9)] * 2
     assert len({head.result.model_identity for head in fitted}) == 4
@@ -215,6 +218,11 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         assert len(loaded.model.fitting_dates) == LoadTomorrowFitSettings(_ROOT, head.profile).fit_dates
         assert loaded.model.calibration_dates == dates[-21:-1]
         diagnostic = loaded.model.diagnostic
+        assert 0 <= diagnostic.downside_brier <= 1 and 0 <= diagnostic.neutral_brier <= 1
+        assert math.isfinite(diagnostic.log_loss) and diagnostic.log_loss >= 0
+        assert (diagnostic.positive_rows, diagnostic.rows) == (80, 320)
+        assert diagnostic.calibration_evidence.downside is not None
+        assert loaded.model.calibration_evidence.downside is not None
         projected = _project_tomorrow(head)
         assert projected["ranking_source"] == ("local_score" if head.profile == "v1" else "target_probability")
         projected_diagnostic = projected["diagnostic"]
@@ -272,8 +280,14 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
                 replace(loaded.model, early_stopping_dates=(), diagnostic=replace(diagnostic, early_stopping_dates=()))
         zero = (0.0,) * len(TomorrowFeatureNames(head.profile))
         batch = loaded.predict_probabilities((zero, zero))
-        assert all(0 <= value <= 1 for value in batch)
-        assert batch == pytest.approx((loaded.predict_probability(zero),) * 2)
+        assert len(batch) == 2 and batch[0] == batch[1] and batch[0] is not None
+        prediction = batch[0]
+        # CPU convolutions can accumulate float32 products in different orders for batch sizes one and two.
+        tolerance = np.finfo(np.float32).eps if head.profile == "v5" else 1e-12
+        assert prediction.target_probability == pytest.approx(loaded.predict_probability(zero), abs=tolerance)
+        assert (
+            prediction.downside_probability + prediction.neutral_probability + prediction.target_probability
+        ) == pytest.approx(1.0)
         events = progress[head.profile]
         assert all(event.strategy is Strategy.TOMORROW for event in events)
         assert [(event.stage, event.state) for event in events if event.state != "running"] == [
@@ -286,7 +300,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
             ("artifact_publish", "started"), ("artifact_publish", "completed"),
         ]
         scan = next(event for event in events if event.stage == "history_conversion" and event.state == "completed")
-        days = 232 if head.profile == "v5" else len(reads[0])
+        days = 142 if head.profile == "v5" else len(reads[0])
         assert scan.sample_progress is not None
         assert scan.sample_progress.completed_days == scan.sample_progress.total_days == days
         assert scan.sample_progress.processed_rows == days * len(codes)
@@ -297,17 +311,24 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         ]
         batches = [event for event in events if event.fit_detail is not None]
         if head.profile == "v5":
+            assert [checkpoint.epoch for checkpoint in diagnostic.checkpoints] == [6, 12, 18]
+            for point in diagnostic.checkpoints:
+                assert point.mean_return is not None and -0.06 <= point.mean_return <= 0.061
+                assert point.seats == 120 and point.unsettled == 0
+            with pytest.raises(ValueError, match="tomorrow_epoch_assessment_invalid"):
+                replace(diagnostic, checkpoints=diagnostic.checkpoints[1:])
             assert all(item.completed_days == item.processed_rows == 0 and item.total_days == days for item in prefix)
             aligned = prefix[-1].alignment
             assert aligned.completed_days == aligned.total_days == len(dates) - days
             assert aligned.last_date == dates[-days - 1] and aligned.processed_rows == aligned.total_days * len(codes)
             for stage in ("model_fit", "final_model_refit"):
                 updates = [event.fit_detail for event in batches if event.stage == stage]
-                assert {detail.epoch for detail in updates} == set(range(1, 11))
-                assert all(detail.total_epochs == 10 and detail.training_rows == 120 * len(codes) for detail in updates)
+                assert {detail.epoch for detail in updates} == set(range(1, 19))
+                assert all(detail.total_epochs == 18 and detail.training_rows == 30 * len(codes) for detail in updates)
                 assert updates[0].completed_batches == 0
                 assert updates[-1].completed_batches == updates[-1].total_batches > 0
         else:
+            assert not diagnostic.checkpoints
             assert not prefix and not batches
         assert any(event.state == "running" and event.completed_units > 0 for event in events)
         events.clear()
@@ -439,7 +460,7 @@ def test_sequence_ends_on_the_previous_trading_day() -> None:
     assert samples.features.shape == (1, 366)
     last_close_return = TomorrowFeatureNames("v5").index("sequence_59_close_return")
     assert samples.features[0, last_close_return] == pytest.approx(0.2)
-    assert samples.labels[0] == 1
+    assert samples.labels[0] == 2
 
 
 def test_pre_window_alignment_checks_cancellation_without_a_progress_listener() -> None:
@@ -548,10 +569,7 @@ def test_v5_gap_features_match_serving_without_changing_raw_target(missing):
     sequence, = _model_sequences("600001", online.bars, dates[:61], "a" * 64)
     assert samples.features.shape == (1, 366)
     assert samples.features[0, 6:] == pytest.approx(sequence.values)
-    if missing == "supplier_marked_suspended":
-        assert samples.labels[0] == 0
-    else:
-        assert math.isnan(samples.labels[0])
+    assert math.isnan(samples.labels[0])
 
 
 def test_short_input_blocks_before_scanning_and_hard_capacity_isolated(tmp_path):

@@ -1,9 +1,10 @@
-"""Fit a bounded ten-epoch binary TCN for a closing-price event."""
+"""Fit a three-class causal TCN, retaining small independent evaluation snapshots."""
 
 from __future__ import annotations
 
 import mmap
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from math import ceil
 from typing import TYPE_CHECKING
@@ -20,32 +21,33 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class FittedBinaryTcn:
+class FittedMulticlassTcn:
     network: TcnNetwork
     means: np.ndarray
     scales: np.ndarray
+    checkpoints: tuple[tuple[int, FittedMulticlassTcn], ...] = ()
 
     def logits(self, features: np.ndarray) -> np.ndarray:
         if len(features) == 0:
-            return np.empty(0, dtype=np.float64)
+            return np.empty((0, 3), dtype=np.float64)
         return np.concatenate(tuple(
             self.network.predict((features[start:start + 256] - self.means) / self.scales)
             for start in range(0, len(features), 256)
         ))
 
 
-def FitBinaryTcn(
+def FitMulticlassTcn(
     training: TrainingSampleMatrix, parameters: TcnFittingParameters, threads: int, check: Callable[[], None],
     *, report: Callable[[int, int, int], None] | None = None, consume_features: bool = False,
-) -> FittedBinaryTcn:
+) -> FittedMulticlassTcn:
     """Only opt in to consuming an exclusive, disposable float64 feature matrix."""
     import torch
-    from torch.nn.functional import binary_cross_entropy_with_logits
+    from torch.nn.functional import cross_entropy
 
     from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
 
-    if parameters.epochs != 10:
-        raise ValueError("binary_probability_v5_requires_10_epochs")
+    if parameters.epochs != 18:
+        raise ValueError("multiclass_v5_requires_18_epochs")
     if consume_features:
         features = training.features
         whole_mapping = isinstance(features.base, mmap.mmap) and features.nbytes == len(features.base)
@@ -55,7 +57,9 @@ def FitBinaryTcn(
             or not (features.flags.owndata or whole_mapping)
             or np.may_share_memory(features, training.labels)
         ):
-            raise ValueError("binary_probability_tcn_invalid_feature_workspace")
+            raise ValueError("multiclass_tcn_invalid_feature_workspace")
+    if not np.array_equal(np.unique(training.labels), [0, 1, 2]):
+        raise ValueError("multiclass_v5_labels_invalid")
     ConfigureTcnRuntime(training=True, compute_threads=threads)
     auxiliary_width = training.features.shape[1] - SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
     means, scales = FitTcnFeatureTransforms(training, auxiliary_width, parameters.batch_size, check)
@@ -64,6 +68,7 @@ def FitBinaryTcn(
     optimizer = torch.optim.AdamW(network.parameters(), lr=parameters.learning_rate, weight_decay=parameters.weight_decay)
     network.train()
     prepared = None
+    checkpoints: list[tuple[int, FittedMulticlassTcn]] = []
     if consume_features:
         # view(dtype) reuses the same bytes. Each normalized row fits in the
         # original row or half of it, so the prefix never reaches unread rows.
@@ -82,14 +87,19 @@ def FitBinaryTcn(
                 inputs = torch.from_numpy((training.features[start:end] - means) / scales).to(network.compute_dtype)
                 if prepared is not None:
                     prepared[start:end].copy_(inputs)
-            targets = torch.from_numpy(training.labels[start:end].copy()).to(network.compute_dtype)
+            targets = torch.from_numpy(training.labels[start:end].astype(np.int64))
             optimizer.zero_grad(set_to_none=True)
-            loss = binary_cross_entropy_with_logits(network(inputs), targets)
+            loss = cross_entropy(network(inputs), targets)
             if not torch.isfinite(loss):
-                raise ValueError("binary_probability_tcn_loss_nonfinite")
+                raise ValueError("multiclass_tcn_loss_nonfinite")
             loss.backward()
             optimizer.step()
             if report is not None:
                 report(epoch, number, batches)
+        if epoch in (6, 12):
+            # Never reseed, reinitialize or switch the training network to eval mode.
+            snapshot = deepcopy(network)
+            snapshot.eval()
+            checkpoints.append((epoch, FittedMulticlassTcn(snapshot, means, scales)))
     network.eval()
-    return FittedBinaryTcn(network, means, scales)
+    return FittedMulticlassTcn(network, means, scales, tuple(checkpoints))

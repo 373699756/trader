@@ -248,7 +248,7 @@ def test_scoring_and_download_contracts_do_not_reintroduce_retired_behavior() ->
         assert invariant in history
     profiles = json.loads(ReadSourceText(ROOT / "config/training.json"))["profiles"]
     fit_dates = {item["profile"]: item["fit_dates"] for item in profiles}
-    assert fit_dates == {"v1": 500, "v2": 750, "v3": 500, "v5": 120}
+    assert fit_dates == {"v1": 500, "v2": 750, "v3": 500, "v5": 30}
     windows = " | ".join(str(fit_dates[profile]) for profile in SCORING_PROFILE_IDS)
     for invariant in (
         "CLI的`train`通过唯一组合根 `bootstrap.ExecuteSelectedTraining`独立启动，只使用本地已发布资料，不补下载",
@@ -258,8 +258,8 @@ def test_scoring_and_download_contracts_do_not_reintroduce_retired_behavior() ->
         "| 项目 | V1 | V2 | V3 | V5 |",
         f"| 拟合窗口（交易日） | {windows} |",
         "LightGBM",
-        "D25 各档只训练达标模型",
-        "样本唯一的标签列是可空的 `target_d25_hit`",
+        "四档按策略各训练一个三分类预测器",
+        "样本唯一的标签列是可空的 `target_d25_class`",
         "正常训练按所选策略在发布锁内恢复",
         "验证固定文件、策略模型与元数据后移回原路径",
         "证据歧义或损坏时保留现场",
@@ -397,7 +397,7 @@ def test_d25_means_one_future_t2_to_t5_rising_stock_signal() -> None:
         "D25 取 D+2 至 D+5 四期各自相对同一信号日收盘的累计涨跌幅算术均值",
         "T+2、T+3、T+4、T+5",
         "D25 等第五个交易日价格发布后核验四期",
-        "D25 每档只拟合本档达标目标",
+        "D25 每档按同一收益口径拟合三类",
         "实际成本后收益、风险和回撤沿用第15章独立验收",
         "Tomorrow/D25×V1/V2/V3/V5 共八个评分组合",
     ):

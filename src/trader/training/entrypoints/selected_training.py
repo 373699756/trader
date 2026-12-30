@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import CancelledError
 from contextlib import ExitStack
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from threading import Lock
 from zoneinfo import ZoneInfo
@@ -560,6 +560,8 @@ def _project_tomorrow(head: TomorrowProbabilityProfileResult) -> dict[str, objec
             "rows": diagnostic.rows, "positive_rows": diagnostic.positive_rows, "brier": diagnostic.brier,
             "baseline_brier": diagnostic.baseline_brier,
             "calibration_evidence": EncodeProbabilityCalibration(diagnostic.calibration_evidence),
+            "downside_brier": diagnostic.downside_brier, "neutral_brier": diagnostic.neutral_brier,
+            "log_loss": diagnostic.log_loss, "checkpoints": [asdict(point) for point in diagnostic.checkpoints],
             "seat_assessment_unavailable_reason": None if probability_ranking else "local_score_unavailable",
             "daily_close_proxy": {"hits": diagnostic.hits, "seats": diagnostic.seats, "unsettled": diagnostic.unsettled},
         },

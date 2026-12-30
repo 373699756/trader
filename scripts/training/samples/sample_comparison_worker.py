@@ -353,7 +353,7 @@ def _measure_industry_statistics(
     from trader.training.infra import sample_index
     from trader.training.infra.d25.contracts import StandardD25Profile
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-    from trader.training.infra.sample_schema import D25_HIT_COLUMN
+    from trader.training.infra.sample_schema import D25_CLASS_COLUMN
 
     RequireIndependentOutput(root, TOOL_ROOT)
     RequireIndependentOutput(root, checkout)
@@ -391,12 +391,12 @@ def _measure_industry_statistics(
 
     with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
         groups = connection.run(
-            f"SELECT trade_date, industry, COUNT(*), COUNT({D25_HIT_COLUMN}) FROM samples GROUP BY trade_date, industry"
+            f"SELECT trade_date, industry, COUNT(*), COUNT({D25_CLASS_COLUMN}) FROM samples GROUP BY trade_date, industry"
         )
         expected = [
             (day, industry, target, count)
             for day, industry, rows, labelled in groups
-            for target, count in (("rows", rows), (D25_HIT_COLUMN, labelled)) if count
+            for target, count in (("rows", rows), (D25_CLASS_COLUMN, labelled)) if count
         ]
         actual = connection.run(
             "SELECT trade_date, industry, target, sample_count FROM sample_statistics ORDER BY trade_date, industry, target"

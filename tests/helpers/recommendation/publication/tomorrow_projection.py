@@ -11,6 +11,7 @@ from tests.helpers.recommendation.scoring_helpers import (
     BuildCrossSectionalScorer,
     BuildTestProfile,
 )
+from tests.helpers.recommendation.scoring.class_probabilities import PredictionFixture
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction, ModelPredictorPort
 from trader.recommendation.application.ports.scoring import ScoredNativeInput, TomorrowNativeInput
@@ -44,7 +45,7 @@ class _ProductionPredictor:
     industry_ids: tuple[str, ...] = ()
 
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
-        return tuple(ModelPrediction(item.code, 0.01 + index / 1000.0) for index, item in enumerate(inputs))
+        return tuple(PredictionFixture(item.code, 0.01 + index / 1000.0) for index, item in enumerate(inputs))
 
 
 class RecordingProductionPredictor(_ProductionPredictor):
@@ -58,7 +59,7 @@ class RecordingProductionPredictor(_ProductionPredictor):
 
 class LowProbabilityPredictor(_ProductionPredictor):
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
-        return tuple(ModelPrediction(item.code, 0.001 + (index % 3) * 0.0001) for index, item in enumerate(inputs))
+        return tuple(PredictionFixture(item.code, 0.001 + (index % 3) * 0.0001) for index, item in enumerate(inputs))
 
 
 class IndustryProductionPredictor(_ProductionPredictor):

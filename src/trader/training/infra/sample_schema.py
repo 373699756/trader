@@ -8,9 +8,9 @@ from trader.infra.sqlite_connection import SQLiteSchema
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract
 from trader.training.infra.sample_sequences import SEQUENCE_FORMAT, SampleSequenceLayout
 
-D25_HIT_COLUMN = "target_d25_hit"
+D25_CLASS_COLUMN = "target_d25_class"
 _RESERVED_COLUMNS = frozenset((
-    "trade_date", "code", "board", "industry", "avg_amount_20d", "sequence_start", D25_HIT_COLUMN,
+    "trade_date", "code", "board", "industry", "avg_amount_20d", "sequence_start", D25_CLASS_COLUMN,
 ))
 
 
@@ -33,6 +33,7 @@ def SampleFeatureHash(names: tuple[str, ...], layout: SampleSequenceLayout | Non
     ):
         raise ValueError("training_sample_feature_names_invalid")
     payload = (
+        D25_CLASS_COLUMN,
         names,
         (SEQUENCE_FORMAT, layout.auxiliary, layout.steps, layout.channels) if layout else None,
     )
@@ -51,7 +52,7 @@ def TrainingSampleSchema(names: tuple[str, ...], layout: SampleSequenceLayout | 
         "split_hash BLOB CHECK(split_hash IS NULL OR length(split_hash)=32))",
         f"CREATE TABLE samples (trade_date INTEGER NOT NULL,code TEXT NOT NULL,board TEXT NOT NULL,"
         f"industry TEXT NOT NULL,avg_amount_20d REAL NOT NULL,{features},"
-        f"{D25_HIT_COLUMN} INTEGER CHECK({D25_HIT_COLUMN} IN (0,1)),PRIMARY KEY(trade_date,code)) WITHOUT ROWID",
+        f"{D25_CLASS_COLUMN} INTEGER CHECK({D25_CLASS_COLUMN} IN (0,1,2)),PRIMARY KEY(trade_date,code)) WITHOUT ROWID",
         "CREATE TABLE sample_split_dates (trade_date INTEGER PRIMARY KEY,split_name TEXT NOT NULL CHECK("
         "split_name IN ('training','early_stopping','calibration','validation','holdout'))) WITHOUT ROWID",
         "CREATE TABLE sample_statistics (trade_date INTEGER NOT NULL,industry TEXT NOT NULL,target TEXT NOT NULL,"

@@ -23,7 +23,7 @@ from trader.training.infra.d25.calibration import CalibrateD25Probability, Calib
 from trader.training.infra.d25.v2.contracts import V2_D25_HEAD
 from trader.training.infra.research.study_algorithms import Check, Features, Scores, StudyMatrix
 from trader.training.infra.research.study_trees import D25TreeScores
-from trader.training.infra.sample_schema import D25_HIT_COLUMN
+from trader.training.infra.sample_schema import D25_CLASS_COLUMN
 
 _ALGORITHMS = ("lightgbm_market", "lightgbm", "lightgbm_recent_market", "catboost_market")
 _INDUSTRY_PAIR = ("lightgbm", "lightgbm_recent")
@@ -69,7 +69,7 @@ class _Metrics:
 def _read_days(windows: TreeWindows, check: Check) -> tuple[dict[date, _Day], tuple[str, ...]]:
     fields = V2_D25_HEAD.feature_manifest.names
     query = (
-        f"SELECT {','.join(fields)},COALESCE({D25_HIT_COLUMN},-1),industry,board "
+        f"SELECT {','.join(fields)},COALESCE({D25_CLASS_COLUMN}=2,-1),industry,board "
         "FROM samples WHERE trade_date=? ORDER BY code"
     )
     days: dict[date, _Day] = {}
