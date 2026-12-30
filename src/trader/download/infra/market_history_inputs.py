@@ -27,6 +27,7 @@ class MarketPrice:
     close: float
     amount: float
     turnover_rate: float
+    volume_shares: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,7 @@ def _price(cell: PublishedHistoryCell) -> MarketPrice | None:
         raise ValueError("v8_history_values_invalid")
     if raw.amount == 0:
         return None
-    return MarketPrice(cell.trade_date, cell.code, *prices, raw.amount, raw.turnover)
+    return MarketPrice(cell.trade_date, cell.code, *prices, raw.amount, raw.turnover, raw.volume)
 
 
 def ReadMarketHistory(

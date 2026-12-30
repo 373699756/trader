@@ -96,7 +96,7 @@ class BoardQueries:
                 age = (now - view.result.observed_at).total_seconds()
                 if age < 0:
                     return BoardView("starting", day)
-                if age > self._timeout:
+                if age >= self._timeout:
                     reason = "v8_round_expired" if isinstance(view.result, V8Result) else "v6_round_expired"
                     return BoardView("stale", day, view.result, reason, quote_times=view.quote_times)
         return view

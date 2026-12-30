@@ -479,6 +479,7 @@ class MarketFeatureService:
             ),
             observed_at,
             collected_at=collected_at,
+            round_factors=round_inputs.inputs.candidate_factors if round_inputs is not None else None,
             research_observations=self.research.cached(
                 normalized,
                 include_structured=True,

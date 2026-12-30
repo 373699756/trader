@@ -48,13 +48,12 @@ def _bar(row: V8DailyRow) -> V8Bar:
 def ReadV8Panel(
     history_root: Path, *, factors_path: Path, sqlite_policy: SQLiteIoPolicy,
     trade_dates: tuple[date, ...], as_of: datetime, industries: tuple[tuple[str, str], ...],
-    intraday: bool = False,
 ) -> V8Panel:
-    if len(trade_dates) != (V8_WINDOW - 1 if intraday else V8_WINDOW):
+    if len(trade_dates) != V8_WINDOW:
         raise ValueError("v8_model_window_invalid")
     receipt, rows = ReadV8DailyPanel(
         history_root, factors_path=factors_path, sqlite_policy=sqlite_policy,
-        trade_dates=trade_dates, as_of=as_of, industries=industries, intraday=intraday,
+        trade_dates=trade_dates, as_of=as_of, industries=industries,
     )
     if receipt.trade_date != trade_dates[-1] or receipt.observed_at > as_of:
         raise ValueError("v8_panel_not_visible")

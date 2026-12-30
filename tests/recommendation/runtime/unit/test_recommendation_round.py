@@ -65,8 +65,8 @@ def test_all_profiles_share_one_admission_and_absolute_deadline() -> None:
     first = admissions[0]
     assert first is not None and all(item is first for item in admissions)
     assert first.started_monotonic == 10.0
-    assert first.deadline_monotonic == 130.0
-    now[0] = 129.0
+    assert first.deadline_monotonic == 190.0
+    now[0] = 189.0
     assert rounds.remaining_seconds(first.sequence) == 1.0
 
 
@@ -166,10 +166,10 @@ def test_auxiliary_cadence_cannot_starve_market_due_during_a_busy_round():
         PipelineTask.FULL_MARKET, PipelineTask.CANDIDATE_QUOTES, PipelineTask.TOPK_QUOTES, PipelineTask.INTRADAY_TAIL,
     }
     assert all(rounds.enter(profile, following_tasks) is following for profile in profiles[1:])
-    assert following.deadline_monotonic - following.started_monotonic == pytest.approx(120.0)
+    assert following.deadline_monotonic - following.started_monotonic == pytest.approx(180.0)
 
 
-@pytest.mark.parametrize("elapsed", (19.0, 121.0))
+@pytest.mark.parametrize("elapsed", (19.0, 181.0))
 def test_busy_or_late_joining_profile_keeps_only_latest_uncovered_task(elapsed):
     now = [0.0]
     rounds = RecommendationRounds(monotonic=lambda: now[0])
@@ -269,7 +269,7 @@ def test_timeout_revokes_publish_eligibility_but_does_not_overlap_running_profil
     first = rounds.enter("v1", _tasks())
     assert first is not None
     assert rounds.enter("v2", _tasks()) is first
-    now[0] = 120.0
+    now[0] = 180.0
     assert not rounds.collected("v1", first.sequence)
     rounds.finish("v1", first.sequence)
     assert rounds.enter("v1", _tasks()) is None
@@ -291,7 +291,7 @@ def test_withdrawn_profile_releases_cancelled_round_after_running_work_exits() -
     assert following is not None and following.sequence > first.sequence
 
 
-@pytest.mark.parametrize("elapsed", (0.0, 121.0, 1000.0))
+@pytest.mark.parametrize("elapsed", (0.0, 181.0, 1000.0))
 def test_failed_profile_and_absent_peer_do_not_permanently_block_recovery(elapsed: float) -> None:
     now = [0.0]
     rounds = RecommendationRounds(monotonic=lambda: now[0])
@@ -345,19 +345,19 @@ def test_status_keeps_timeout_and_cleanup_separate_and_read_does_not_expire_work
     assert rounds.status_with_last_finished() == (None, None)
     admission = rounds.enter("v1", _tasks())
     rounds.enter("v5", _tasks())
-    now[0] = 120.0
+    now[0] = 180.0
     assert rounds.status().outcome == "running"
     assert rounds.status_with_last_finished()[1] is None
     assert rounds.cancelled(admission.sequence)
     rounds.finish("v1", admission.sequence)
     assert rounds.status().running_profiles == ("v5",)
-    now[0] = 122.0
+    now[0] = 182.0
     rounds.finish("v5", admission.sequence)
     status = rounds.status()
     assert status.finished and status.outcome == "timeout"
-    assert status.elapsed_ms == 122000 and status.cleanup_ms == 2000
+    assert status.elapsed_ms == 182000 and status.cleanup_ms == 2000
     assert not status.running_profiles and not status.pending_profiles
-    now[0] = 140
+    now[0] = 200
     assert rounds.status() == status
     following = rounds.enter("v5", _tasks())
     assert following.sequence == admission.sequence + 1

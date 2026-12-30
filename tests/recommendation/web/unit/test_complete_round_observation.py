@@ -158,7 +158,7 @@ def test_complete_round_mode_counts_five_new_atomic_eight_head_rounds_and_keeps_
     assert all(len(head["stages"]) == 11 for row in report["rounds"] for head in row["heads"])
     assert report["rounds"][0]["heads"][0]["decision_source_age_max_seconds"] == 2
     assert report["rounds"][0]["scheduler_elapsed_ms"] == 1200
-    assert report["configuration"]["round_timeout_ms"] == 120000
+    assert report["configuration"]["round_timeout_ms"] == 180000
     assert report["summary"]["target_zero_connections_and_sql"] is True
     assert report["summary"]["target_within_round_deadline"] is True
     assert report["summary"]["performance_acceptance"] is False
@@ -201,8 +201,8 @@ def test_elapsed_belongs_to_the_finished_publication_when_next_round_runs(finish
 @pytest.mark.parametrize(
     ("changes", "zero_sql", "within_deadline"),
     (
-        ({"elapsed_ms": 119999.9, "database": {**_finished_round(1)["database"], "connection_attempts": 1}}, False, True),
-        ({"elapsed_ms": 120000, "database": {**_finished_round(1)["database"], "statements": 1}}, False, False),
+        ({"elapsed_ms": 179999.9, "database": {**_finished_round(1)["database"], "connection_attempts": 1}}, False, True),
+        ({"elapsed_ms": 180000, "database": {**_finished_round(1)["database"], "statements": 1}}, False, False),
         ({"elapsed_ms": False, "database": {**_finished_round(1)["database"], "statements": False}}, None, None),
         ({"elapsed_ms": 10**400, "database": None}, None, None),
         ({"database": {"worker_inflight": 0, "connection_attempts": 0}}, None, True),
@@ -242,7 +242,7 @@ def test_target_checks_use_the_final_consecutive_rounds_only():
         if "scheduler" in payload:
             finished = payload["scheduler"]["last_finished_recommendation_round"]
             if fixture.current_sequence == 1:
-                finished["elapsed_ms"] = 120001
+                finished["elapsed_ms"] = 180001
             if fixture.current_sequence == 3:
                 finished["database"]["statements"] = 1
         return payload

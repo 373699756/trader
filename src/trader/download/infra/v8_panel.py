@@ -62,11 +62,10 @@ class V8DailyRow:
     available_at: datetime
 
 
-def _validate_window(trade_dates: tuple[date, ...], observed_at: datetime, *, intraday: bool = False) -> None:
+def _validate_window(trade_dates: tuple[date, ...], observed_at: datetime) -> None:
     if (
-        len(trade_dates) != (V8_PANEL_DAYS - 1 if intraday else V8_PANEL_DAYS)
+        len(trade_dates) != V8_PANEL_DAYS
         or any(type(day) is not date or day.weekday() >= 5 for day in trade_dates)
-        or (intraday and trade_dates[-1] >= observed_at.date())
         or tuple(sorted(set(trade_dates))) != trade_dates
     ):
         raise ValueError("v8_trade_calendar_invalid")
@@ -275,11 +274,10 @@ def RequireV8Batches(store: MarketFactors, trade_dates: tuple[date, ...], as_of:
 def ReadV8DailyPanel(
     history_root: Path, *, factors_path: Path, sqlite_policy: SQLiteIoPolicy,
     trade_dates: tuple[date, ...], as_of: datetime, industries: tuple[tuple[str, str], ...],
-    intraday: bool = False,
 ) -> tuple[V8PanelReceipt, tuple[V8DailyRow, ...]]:
     """Join exact stock-days only. Never backdate the first observation of a reconstructed window."""
     as_of = InShanghaiTime(as_of)
-    _validate_window(trade_dates, as_of, intraday=intraday)
+    _validate_window(trade_dates, as_of)
     sectors = dict(industries)
     if len(sectors) != len(industries) or any(
         _code(code) != code or not name.strip() or not name.isprintable() for code, name in industries

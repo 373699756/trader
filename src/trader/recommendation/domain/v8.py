@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 
 V8_WEIGHT_SHA256 = "1588b22a7dbde0fda06f7db17c50d80c5d5250423bfd0cc326bab38e50432cd5"
@@ -16,8 +16,8 @@ _RETENTION_RANK = 50
 
 
 @dataclass(frozen=True, slots=True)
-class V8Bar:
-    """One observed day. Amount in thousands of yuan, order flows in ten thousands."""
+class V8Price:
+    """Unadjusted daily prices, volume in lots and amount in thousands of yuan."""
 
     trade_date: date
     ts_code: str
@@ -25,12 +25,38 @@ class V8Bar:
     high: float
     low: float
     close: float
-    pre_close: float
-    pct_chg: float
     vol: float
     amount: float
     vwap: float
     turnover_rate: float
+
+
+@dataclass(frozen=True, slots=True)
+class V8Signal(V8Price):
+    pct_chg: float
+    industry: str
+    float_market_cap: float
+
+
+@dataclass(frozen=True, slots=True)
+class V8LocalFinancial:
+    code: str
+    available_at: datetime
+    basic_eps: float
+    book_value_per_share: float
+    revenue_growth_pct: float
+
+
+@dataclass(frozen=True, slots=True)
+class V8LocalSignal(V8Signal):
+    financial: V8LocalFinancial
+
+
+@dataclass(frozen=True, slots=True)
+class V8Bar(V8Signal):
+    """Complete end-of-day observation. Order flows in ten thousands of yuan."""
+
+    pre_close: float
     turnover_rate_f: float
     volume_ratio: float
     pe_ttm: float
@@ -40,8 +66,6 @@ class V8Bar:
     buy_sm_amount: float
     buy_lg_amount: float
     buy_elg_amount: float
-    industry: str
-    float_market_cap: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +94,7 @@ class V8Basket:
 
 @dataclass(frozen=True, slots=True)
 class V8Score:
-    bar: V8Bar
+    bar: V8Signal
     score: float
 
     @property

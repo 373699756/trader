@@ -96,9 +96,9 @@ def test_cancelled_market_factor_build_preserves_last_published_cache(monkeypatc
     if stop_at == "raw":
         original_raw = builder._raw_features
 
-        def expire_after_raw(quote, bars, history_summary=None):
+        def expire_after_raw(quote, bars, history_summary=None, use_cache=True):
             observed.append(quote.code)
-            result = original_raw(quote, bars, history_summary)
+            result = original_raw(quote, bars, history_summary, use_cache)
             remaining[0] = 0.0
             return result
 

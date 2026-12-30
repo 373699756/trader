@@ -25,14 +25,16 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.v6_ranking import V6Ranking, V6Weights
-from trader.recommendation.domain.v8 import V8_WINDOW
+from trader.recommendation.domain.v8 import V8_UNIVERSE_SIZE, V8_WINDOW
 from trader.recommendation.domain.v8_intraday import EstimateV8Intraday
 from trader.recommendation.infra.board_records import BoardRecords
+from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.policy_settings import BuildCadencePolicy
 from trader.recommendation.infra.v6_settings import LoadV6Settings, V6Settings
 from trader.recommendation.infra.v6_sources import LiveV1Industries, RankV6Observations, V6SourceReader
 from trader.recommendation.infra.v8_inference import RunV8Inference
-from trader.recommendation.infra.v8_panel import ReadV8Panel, V8Panel
+from trader.recommendation.infra.v8_local import ReadV8Financials, ReadV8LocalHistory, V8LocalHistory
+from trader.recommendation.infra.v8_panel import ReadV8Panel
 
 _Clock = Callable[[], datetime]
 _Calendar = Callable[[], tuple[date, ...]]
@@ -81,11 +83,13 @@ class BoardEngine:
         self._sessions = BuildCadencePolicy(settings.pipeline).sessions
         self._timeout = settings.pipeline.round_timeout_seconds
         self._v8_wake = threading.Event()
-        self._live_history: V8Panel | None = None
-        self._history_dates: tuple[date, ...] = ()
-        self._history_codes: frozenset[str] = frozenset()
+        self._live_history: V8LocalHistory | None = None
+        self._research: tuple[PublishedCompanyResearch, int] | None = None
         self._last_live: BoardView[V8Result] | None = None
         self._last_version: str | None = None
+
+    def bind_research(self, research: PublishedCompanyResearch, maximum_age_days: int) -> None:
+        self._research = (research, maximum_age_days)
 
     def _weights_for(self, target: PredictionTarget) -> V6Weights:
         if self._weights is None:
@@ -229,38 +233,34 @@ class BoardEngine:
         if len(window.dates) < V8_WINDOW:
             raise ValueError("v8_window_incomplete")
         dates = window.dates[-V8_WINDOW:-1]
-        if self._history_dates != dates:
-            self._live_history = None
-            self._history_codes = frozenset()
-            self._last_version = None
-        if self._live_history is None:
-            store = MarketFactors(self.factors_path, sqlite_policy=self.sqlite_policy)
-            RequireV8Batches(store, dates, now)
         observation = self._tomorrow.v1()
         if observation is None or observation.event.trade_date != day:
             raise ValueError("v8_waiting_v1")
         event = observation.event
-        if not 0 <= (now - event.observed_at).total_seconds() <= self._timeout:
+        if not 0 <= (now - event.observed_at).total_seconds() < self._timeout:
             raise ValueError("v8_round_expired")
-        if self._last_version == event.freeze_version and self._last_live is not None:
+        if self._last_version == event.freeze_version and self._last_live is not None and self._last_live.trade_date == day:
             return self._last_live
+        if self._research is None:
+            raise ValueError("v8_financial_coverage_short")
         industries = LiveV1Industries(observation, self._targets.v1.tomorrow, now)
         eligible = frozenset(code for code, _ in industries)
+        if len(eligible) < V8_UNIVERSE_SIZE:
+            raise ValueError("v8_universe_incomplete")
+        financials = ReadV8Financials(*self._research, eligible, now)
+        if len(financials) < V8_UNIVERSE_SIZE:
+            raise ValueError("v8_financial_coverage_short")
         quotes = self.queries.snapshot(sorted(eligible), now)
-        if self._live_history is None or not self._history_codes.issuperset(eligible):
-            self._live_history = ReadV8Panel(
-                self._history_root, factors_path=self.factors_path, sqlite_policy=self.sqlite_policy,
-                trade_dates=dates, as_of=now, industries=industries, intraday=True,
-            )
-            self._history_dates = dates
-            self._history_codes = eligible
-        history = self._live_history
-        if history.observed_at > now:
-            raise ValueError("v8_panel_not_visible")
+        history = ReadV8LocalHistory(
+            self._history_root, trade_dates=dates, as_of=now, codes=eligible,
+            sqlite_policy=self.sqlite_policy, cached=self._live_history,
+        )
+        self._live_history = history
         prior = self._previous(window.dates, now)
         previous = tuple(position.code for position in prior.basket.positions) if prior else ()
         bars = EstimateV8Intraday(
-            history.rows, quotes, industries, observed=now, sessions=self._sessions, max_age=self._timeout,
+            history.rows, quotes, industries, financials=financials, observed=now,
+            sessions=self._sessions, max_age=self._timeout,
         )
         basket = RunV8Inference(weights, bars, day, eligible, previous)
         codes = {item.code for item in basket.positions}
@@ -270,7 +270,7 @@ class BoardEngine:
         generated = self.now()
         if generated < now or generated.date() != day or generated.hour >= 15:
             raise ValueError("v8_intraday_window_closed")
-        if (generated - event.observed_at).total_seconds() > self._timeout:
+        if (generated - event.observed_at).total_seconds() >= self._timeout:
             raise ValueError("v8_round_expired")
         result = V8Result(day, now, generated, digest, prior.trade_date if prior else None, basket)
         self._last_live = BoardView("live", day, result, quote_times=times)

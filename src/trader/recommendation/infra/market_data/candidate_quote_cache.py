@@ -63,6 +63,7 @@ class _CandidateFeatureRequiredOptions(TypedDict):
 class _CandidateFeatureOptionalOptions(TypedDict, total=False):
     collected_at: datetime | None
     action_restrictions: Mapping[str, set[str]] | None
+    round_factors: RoundFactors | None
 
 
 class _CandidateFeatureOptions(_CandidateFeatureRequiredOptions, _CandidateFeatureOptionalOptions):
@@ -145,6 +146,7 @@ class QuoteCache:
             histories,
             observed_at,
             collected_at=options.get("collected_at"),
+            round_factors=options.get("round_factors"),
             cross_section_reference=cross_section_reference,
             cross_section_normalization_reference=cross_section_normalization_reference,
             research_observations=research_observations,

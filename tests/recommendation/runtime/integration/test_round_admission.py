@@ -82,7 +82,7 @@ def test_deferred_round_tasks_use_the_scheduler_session_without_crossing_rotatio
         )
         assert all(task.session == lease for task in following.round_tasks)
         # Subtraction can lose precision across a power-of-two boundary on the monotonic clock.
-        assert following.round_deadline_monotonic == following.round_started_monotonic + 120.0
+        assert following.round_deadline_monotonic == following.round_started_monotonic + 180.0
     finally:
         rounds.finish(profile, following.round_sequence)
         rounds.withdraw(profile)
@@ -207,7 +207,7 @@ def test_only_a_complete_round_recovers_its_global_collection_timeout(monkeypatc
     profile = dependencies.round_profile
     expired = dependencies.rounds.enter(profile, (task,))
     assert expired is not None
-    now[0] = 121.0
+    now[0] = 181.0
     assert not dependencies.rounds.collected(profile, expired.sequence)
     runtime._record_collection_failure(expired.sequence)
     dependencies.rounds.finish(profile, expired.sequence)
@@ -220,6 +220,7 @@ def test_only_a_complete_round_recovers_its_global_collection_timeout(monkeypatc
     try:
         if accepted_round:
             assert following is not None
+            now[0] = following.started_monotonic + 179.0
             runtime._cycles.execute_round_pair(requests, round_sequence=following.sequence)
             assert dependencies.rounds.status().outcome == "published"
         else:

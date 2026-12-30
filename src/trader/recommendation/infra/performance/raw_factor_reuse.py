@@ -30,7 +30,10 @@ class RawFactorReuseBuilder(FeatureBuilder):
         quote: MarketQuote,
         bars: tuple[DailyBar, ...],
         history_summary: HistoryContext | None = None,
+        use_cache: bool = True,
     ) -> dict[str, float | None]:
+        if not use_cache:
+            return super()._raw_features(quote, bars, history_summary, use_cache)
         calculate: Callable[
             [MarketQuote, tuple[DailyBar, ...], HistoryContext | None], dict[str, float | None]
         ] = super()._raw_features

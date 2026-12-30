@@ -26,7 +26,8 @@
     ["starting", "等待后台首次计算"], ["preopen", "等待开盘"],
     ["calendar_unavailable", "交易日历不可用"],
     ["v8_waiting_v1", "等待 V1 明天档本轮资格审核"], ["v8_round_expired", "盘中预估已过期"],
-    ["v8_intraday_coverage_short", "历史及本轮有效行情交集不足 1,000 只"],
+    ["v8_intraday_coverage_short", "67 日量价、可见财报和本轮有效行情交集不足 1,000 只"],
+    ["v8_financial_coverage_short", "可用的本地财报不足 1,000 只"],
     ["v8_intraday_window_closed", "盘中预估结束，等待收盘组合"],
     ["v6_waiting_sources", "等待三档同批结果"], ["v6_freeze_missing", "缺少正式冻结记录"],
     ["v6_trace_missing", "缺少同批候选明细"], ["v6_empty_common_population", "暂无共同候选"],
@@ -140,8 +141,9 @@
     const rows = board.seats || board.positions || [];
     const times = rows.map(row => row.market?.source_time).filter(Boolean).sort();
     const quoteTime = times.length ? "最新行情 " + stamp(times.at(-1)).slice(11) : "暂无更新行情";
+    const source = board.factor_source === "local_estimate" ? "本地替代因子" : "";
     timing.textContent = available
-      ? [active.board.toUpperCase(), rows.length + " 席", "生成 " + stamp(board.generated_at || board.observed_at), quoteTime].join(" · ")
+      ? [active.board.toUpperCase(), source, rows.length + " 席", "生成 " + stamp(board.generated_at || board.observed_at), quoteTime].filter(Boolean).join(" · ")
       : title;
     if (stale) section.append(element("p", "保留本日最近有效结果 · " + (gaps || notices.get(board.failure) || board.failure)));
     if (available) render(section, title, board);
@@ -223,7 +225,7 @@
   function resetNotes() {
     notes.textContent = !active ? "" : active.board === "v6"
       ? "融合榜按共同候选内的加权分位排名，分位以 100 为最高。"
-      : "两种策略共用 V8 模拟组合。盘中使用前 67 日完整数据和当日实时行情，按近五日资金流占比估算当日资金流。收盘后等待正式日频数据。";
+      : "明天和 D25 共用 V8 模拟组合。盘中使用前 67 日量价、本地财报和实时行情。买卖压力由价量估算，不能代表真实资金流。沿用原模型权重，替代因子的收益尚未验证。收盘后等待正式日频数据。";
   }
 
   function sync({ strategy, researchBoard: board }, readOptions) {

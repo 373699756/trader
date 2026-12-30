@@ -121,14 +121,14 @@ async function run() {
   Date.now = () => Date.parse("2026-12-29T14:55:00+08:00");
   const live = {
     strategy: "tomorrow",
-    v8: { ...payload.v8, status: "live", trade_date: "2026-12-29", generated_at: "2026-12-29T14:54:50+08:00",
+    v8: { ...payload.v8, status: "live", factor_source: "local_estimate", trade_date: "2026-12-29", generated_at: "2026-12-29T14:54:50+08:00",
       positions: [{ ...payload.v8.positions[0], quote_source_time: "2026-12-29T14:54:45+08:00" }] },
   };
   timer.callback();
   requests.at(-1).finish(live);
   await settled();
   assert.match(results.textContent, /6.01.*榜单价.*14:54:45/);
-  assert.match(ids["research-timing"].textContent, /V8.*1 席.*14:54:50/);
+  assert.match(ids["research-timing"].textContent, /V8.*本地替代因子.*1 席.*14:54:50/);
   assert.equal(ids["research-status"].textContent, "盘中预估");
   document.visibilityState = "hidden";
   document.listeners.visibilitychange();

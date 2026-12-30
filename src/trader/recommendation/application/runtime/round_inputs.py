@@ -107,6 +107,7 @@ class RoundInputs:
         self.candidates = RoundCollection[tuple[MarketQuote, ...]](profiles, remaining)
         self.minutes = RoundCollection[IntradayRefreshResult](profiles, remaining)
         self.factors = RoundFactors() if len(profiles) > 1 else None
+        self.candidate_factors = RoundFactors() if len(profiles) > 1 else None
 
     def cancelled(self) -> bool:
         return self._remaining() <= 0

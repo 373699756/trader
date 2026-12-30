@@ -12,7 +12,7 @@ from math import isfinite
 import numpy as np
 from numpy.typing import NDArray
 
-from trader.recommendation.domain.v8 import V8_UNIVERSE_SIZE, V8_WINDOW, V8Bar
+from trader.recommendation.domain.v8 import V8_UNIVERSE_SIZE, V8_WINDOW, V8Bar, V8LocalSignal, V8Price, V8Signal
 
 _RETURNS = (1, 2, 3, 5, 10, 20, 30, 60)
 _WINDOWS = (5, 10, 20, 30, 60)
@@ -29,16 +29,22 @@ V8_FEATURES = (
 )
 
 
-def _validate_bar(bar: V8Bar) -> None:
-    positive = (bar.low, bar.high, bar.open, bar.close, bar.pre_close, bar.vwap, bar.float_market_cap)
-    nonnegative = (
-        bar.vol, bar.amount, bar.turnover_rate, bar.turnover_rate_f, bar.volume_ratio,
-        bar.buy_sm_amount, bar.buy_lg_amount, bar.buy_elg_amount,
-    )
-    numbers = (*positive, *nonnegative, bar.pct_chg, bar.pe_ttm, bar.pb, bar.ps_ttm, bar.net_mf_amount)
+def _validate_bar(bar: V8Price) -> None:
+    positive = (bar.low, bar.high, bar.open, bar.close, bar.vwap)
+    nonnegative = (bar.vol, bar.amount, bar.turnover_rate)
+    numbers: tuple[float, ...] = (*positive, *nonnegative)
+    if isinstance(bar, V8Signal):
+        numbers += (bar.float_market_cap, bar.pct_chg)
+    if isinstance(bar, V8Bar):
+        flows = (bar.turnover_rate_f, bar.volume_ratio, bar.buy_sm_amount, bar.buy_lg_amount, bar.buy_elg_amount)
+        numbers += (*flows, bar.pre_close, bar.pe_ttm, bar.pb, bar.ps_ttm, bar.net_mf_amount)
     if any(type(value) not in (int, float) or not isfinite(value) for value in numbers):
         raise ValueError("v8_incomplete_factors")
-    if min(positive) <= 0 or min(nonnegative) < 0 or not bar.industry.strip():
+    if min(positive) <= 0 or min(nonnegative) < 0:
+        raise ValueError("v8_invalid_factors")
+    if isinstance(bar, V8Signal) and (not bar.industry.strip() or bar.float_market_cap <= 0):
+        raise ValueError("v8_invalid_factors")
+    if isinstance(bar, V8Bar) and (bar.pre_close <= 0 or min(flows) < 0):
         raise ValueError("v8_invalid_factors")
     if not bar.low <= bar.open <= bar.high or not bar.low <= bar.close <= bar.high:
         raise ValueError("v8_invalid_ohlc")
@@ -46,13 +52,19 @@ def _validate_bar(bar: V8Bar) -> None:
         raise ValueError("v8_invalid_activity")
 
 
+def SignalBar(bar: V8Price) -> V8Signal:
+    if not isinstance(bar, (V8Bar, V8LocalSignal)):
+        raise ValueError("v8_signal_missing")
+    return bar
+
+
 def PrepareV8Universe(
-    bars: tuple[V8Bar, ...],
+    bars: tuple[V8Price, ...],
     signal_date: date,
     eligible_codes: frozenset[str],
-) -> tuple[tuple[V8Bar, ...], ...]:
+) -> tuple[tuple[V8Price, ...], ...]:
     """Take the largest eligible float caps on T, then align only their own past dates."""
-    codes: dict[str, list[V8Bar]] = {}
+    codes: dict[str, list[V8Price]] = {}
     dates: set[date] = set()
     for bar in bars:
         if bar.trade_date > signal_date:
@@ -69,11 +81,17 @@ def PrepareV8Universe(
     required = sorted(dates)
     if len(codes) < V8_UNIVERSE_SIZE:
         raise ValueError("v8_universe_incomplete")
+    local = not isinstance(next(iter(codes.values()))[0], V8Bar)
     for window in codes.values():
         window.sort(key=lambda bar: bar.trade_date)
         if [bar.trade_date for bar in window] != required:
             raise ValueError("v8_misaligned_window")
-    by_cap = sorted(codes, key=lambda code: (-codes[code][-1].float_market_cap, code))
+        if local:
+            if not isinstance(window[-1], V8LocalSignal) or any(isinstance(row, V8Signal) for row in window[:-1]):
+                raise ValueError("v8_mixed_sources")
+        elif not all(isinstance(row, V8Bar) for row in window):
+            raise ValueError("v8_mixed_sources")
+    by_cap = sorted(codes, key=lambda code: (-SignalBar(codes[code][-1]).float_market_cap, code))
     return tuple(tuple(codes[code]) for code in sorted(by_cap[:V8_UNIVERSE_SIZE]))
 
 
@@ -85,7 +103,35 @@ def _rolling(values: NDArray[np.float64], length: int) -> NDArray[np.float64]:
     return np.lib.stride_tricks.sliding_window_view(values[:, -(length + V8_STEPS - 1):], length, axis=1)
 
 
-def _factors(window: tuple[tuple[V8Bar, ...], ...]) -> NDArray[np.float64]:
+def _supplement(series: tuple[V8Price, ...], index: int) -> tuple[float, ...]:
+    bar = series[index]
+    if isinstance(bar, V8Bar):
+        large = bar.buy_lg_amount + bar.buy_elg_amount
+        net = bar.net_mf_amount * 10_000 / (bar.amount * 1_000) if bar.amount else float("nan")
+        return (
+            bar.turnover_rate_f, bar.volume_ratio, bar.pe_ttm, bar.pb, bar.ps_ttm,
+            min(max(net, -5.0), 5.0), (large - bar.buy_sm_amount) / (large + bar.buy_sm_amount + 1),
+        )
+    signal = series[-1]
+    if not isinstance(signal, V8LocalSignal):
+        raise ValueError("v8_signal_missing")
+    report = signal.financial
+    prior = series[index - 5:index]
+    # Five-session amount-weighted close location. Flat ranges have no directional evidence.
+    recent = series[index - 4:index + 1]
+    pressure = sum(
+        row.amount * (2 * row.close - row.high - row.low) / (row.high - row.low)
+        for row in recent if row.high > row.low
+    ) / sum(row.amount for row in recent)
+    return (
+        bar.turnover_rate * 5 / sum(row.turnover_rate for row in prior),
+        bar.vol * 5 / sum(row.vol for row in prior),
+        bar.close / report.basic_eps, bar.close / report.book_value_per_share,
+        report.revenue_growth_pct, pressure, bar.close / bar.vwap - 1,
+    )
+
+
+def _factors(window: tuple[tuple[V8Price, ...], ...]) -> NDArray[np.float64]:
     close = np.array([[bar.close for bar in series] for series in window], dtype=np.float64)
     volume = np.array([[bar.vol for bar in series] for series in window], dtype=np.float64)
     amount = np.array([[bar.amount for bar in series] for series in window], dtype=np.float64)
@@ -93,17 +139,15 @@ def _factors(window: tuple[tuple[V8Bar, ...], ...]) -> NDArray[np.float64]:
         [
             [
                 (
-                    bar.open, bar.high, bar.low, bar.turnover_rate, bar.turnover_rate_f, bar.volume_ratio,
-                    bar.pe_ttm, bar.pb, bar.ps_ttm, bar.net_mf_amount, bar.buy_sm_amount,
-                    bar.buy_lg_amount + bar.buy_elg_amount,
+                    bar.open, bar.high, bar.low, bar.turnover_rate, *_supplement(series, index),
                 )
-                for bar in series[-V8_STEPS:]
+                for index, bar in enumerate(series[-V8_STEPS:], start=len(series) - V8_STEPS)
             ]
             for series in window
         ],
         dtype=np.float64,
     )
-    opening, high, low, turnover, free_turnover, ratio, pe, pb, ps, net, small, large = np.moveaxis(recent, -1, 0)
+    opening, high, low, turnover, *supplement = np.moveaxis(recent, -1, 0)
     last = close[:, -V8_STEPS:]
     last_volume = volume[:, -V8_STEPS:]
     last_amount = amount[:, -V8_STEPS:]
@@ -119,14 +163,12 @@ def _factors(window: tuple[tuple[V8Bar, ...], ...]) -> NDArray[np.float64]:
         *(_activity_ratio(last_volume, _rolling(volume, length).mean(axis=-1)) for length in _ACTIVITY),
         _activity_ratio(last_volume, volume[:, -(V8_STEPS + 1):-1]) - 1,
         _activity_ratio(last_amount, amount[:, -(V8_STEPS + 1):-1]) - 1,
-        turnover, free_turnover, ratio, pe, pb, ps,
-        np.clip(_activity_ratio(net * 10_000, last_amount * 1_000), -5, 5),
-        (large - small) / (large + small + 1),
+        turnover, *supplement,
     )
     return np.stack(columns, axis=-1)
 
 
-def BuildV8Features(window: tuple[tuple[V8Bar, ...], ...]) -> NDArray[np.float32]:
+def BuildV8Features(window: tuple[tuple[V8Price, ...], ...]) -> NDArray[np.float32]:
     """Normalize per day and factor over peers. A zero MAD has no ranking information."""
     with np.errstate(over="raise", invalid="raise", divide="raise"):
         matrix = _factors(window)

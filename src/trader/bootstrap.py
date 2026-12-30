@@ -901,6 +901,7 @@ def BuildProfiledSystem(
     )
     primary = build_profile(runtime_scope=default_profile, configuration=configuration)
     shared = composition_inputs.SharedRecommendationInputs.from_primary(primary)
+    boards.bind_research(primary.market_data.research, default_strategy.long_research.financial_max_age_days)
     boards.queries.bind_market(
         primary.market_data.quotes.candidate_snapshot,
         primary.market_data.references.static_reference,
@@ -1354,7 +1355,7 @@ def _build_publication(
         limits=ResearchTraceLimits(events_per_trade_date=max(2048, settings.pipeline.event_queue_size * 4)), sqlite_policy=sqlite_policy,
     )
     observer = AsyncFreezeObserver[FreezeObservation](
-        (research_trace.record, *dependencies.additional_observers),
+        (*dependencies.additional_observers, research_trace.record),
         capacity=max(1, min(16, settings.pipeline.event_queue_size)),
         thread_name="trader-freeze-observer",
         prepare=FreezeObservation.materialize,

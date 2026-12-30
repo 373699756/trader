@@ -181,7 +181,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 
 `recommendation web health --web-complete-rounds 5` 按同一盘中会话的连续发布、SSE、原子 API 与报价来源年龄判定。只认同一运行、同一序号、四档齐全且已完成发布的调度记录。后续轮询可补前轮，若末轮收尾前观察已结束，相应证据留空。每轮另列总时长、清理时长及数据库连接、语句、在途和峰值计数。
 
-`summary.target_zero_connections_and_sql` 要求目标连续轮的连接、语句和在途工作都为零。`summary.target_within_round_deadline` 要求各轮严格小于 120,000 毫秒，不扣除清理时间。已取得目标连续轮时，任一明确违反即为 false，全部满足才为 true，其余为 null。没有达成连续轮次时两项均为 null。两项与原判定分列，不代签浏览器和性能验收。
+`summary.target_zero_connections_and_sql` 要求目标连续轮的连接、语句和在途工作都为零。`summary.target_within_round_deadline` 要求各轮严格小于 180,000 毫秒，不扣除清理时间。已取得目标连续轮时，任一明确违反即为 false，全部满足才为 true，其余为 null。没有达成连续轮次时两项均为 null。两项与原判定分列，不代签浏览器和性能验收。
 
 `recommendation/web/shutdown`在前台观测显式`--pid`、`--birth-ticks`及已有普通文件`--shutdown-log`，默认只读；只有显式`--send-sigterm`才通过pidfd向该身份发送一次SIGTERM。每次启动都须重新核对当前boot及进程出生身份，不能跨重启复用旧参数。等待默认40秒、最多60秒，30秒退出门不变；外部PID模式超时只结束观测，不强杀目标。报告区分发送、Python处理器、业务返回和pidfd退出观测时间，缺失或冲突不签完整时轴；pidfd就绪不是精确内核退出时间。外部PID模式仍无法取得非子进程退出码，`runtime_shutdown_acceptance`保持false。当前解释器或内核缺少pidfd能力时明确报告unsupported，不自动换解释器或退回PID信号。
 

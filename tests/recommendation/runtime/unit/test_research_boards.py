@@ -9,7 +9,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.download.company.normalized_round import FinancialObservation
 from tests.helpers.recommendation.market_data import BuildMarketQuote
+from trader.download.domain.company_source_records import CompanyFinancialScoringObservation
+from trader.download.infra.market_history_inputs import MarketHistory, MarketPrice
 from trader.download.infra.v8_panel import V8DailyRow, V8PanelReceipt
 from trader.http_api.response.research_boards import ProjectResearchBoards
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
@@ -21,6 +24,7 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
 from trader.recommendation.application.ports.static_reference import StaticReferenceRead
 from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Result
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.research import ResearchObservation
 from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6Weights
@@ -29,6 +33,7 @@ from trader.recommendation.infra.derived_boards import BoardEngine, BoardWorker
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.infra.v6_sources import V6SourceReader
 from trader.recommendation.infra.v8_inference import InstallV8Weights
+from trader.recommendation.infra.v8_local import ReadV8Financials, ReadV8LocalHistory
 from trader.web import CreateApp
 
 _DAY = datetime(2026, 12, 28, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -62,6 +67,7 @@ def test_cached_market_fields_keep_board_price_and_respect_observation_time() ->
         return ProjectResearchBoards(Strategy.TOMORROW, queries.read(Strategy.TOMORROW))
 
     result = projected()
+    assert result["v8"]["factor_source"] == "daily"
     cached.assert_called_once_with(["600012"])
     for item in (result["v6"]["seats"][0], result["v8"]["positions"][0]):
         assert item["price"] == 10.0
@@ -79,6 +85,64 @@ def test_cached_market_fields_keep_board_price_and_respect_observation_time() ->
     for item in (projected()["v6"]["seats"][0], projected()["v8"]["positions"][0]):
         assert item["market"] == {"name": "示例公司", "board": "main"}
         assert item["price"] == 10.0
+
+
+def test_v8_intraday_reports_require_adoption_freshness_and_positive_per_share_values() -> None:
+    cache = Mock()
+    code = "600001"
+    codes = frozenset({code})
+    publication = _DAY - timedelta(days=60)
+    sealed = _DAY - timedelta(days=20)
+
+    def read(eps=2.0, adoption=_DAY, age=120):
+        source = FinancialObservation(code=code, at=publication, cutoff=sealed, eps=eps)
+        cache.cached.return_value = {code: ResearchObservation(
+            financial_scoring_observation=CompanyFinancialScoringObservation(source, sealed),
+            financial_scoring_adopted_at=adoption,
+        )}
+        return ReadV8Financials(cache, age, codes, _DAY)
+
+    report, = read()
+    assert (report.basic_eps, report.book_value_per_share, report.available_at) == (2, 5, sealed)
+    cache.cached.assert_called_once_with([code], include_structured=True, as_of=_DAY)
+    assert not read(eps=-0.5) and not read(eps=None)
+    assert not read(adoption=None) and not read(adoption=_DAY + timedelta(seconds=1))
+    assert not read(age=30)
+
+
+def test_v8_intraday_history_rejects_mixed_volume_units_and_snapshot_revisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dates = tuple((_DAY - timedelta(days=i)).date() for i in reversed(range(1, V8_WINDOW)))
+    codes = frozenset({"600001"})
+    row = MarketPrice(dates[0], "600001", 10, 11, 9, 10, 210_000, 1.3, 20_000)
+    bad = replace(row, trade_date=dates[1], volume_shares=200)
+    history = MarketHistory(_DAY - timedelta(days=1), "a" * 64, (row, bad))
+    reader = Mock(return_value=history)
+    monkeypatch.setattr("trader.recommendation.infra.v8_local.ReadMarketHistory", reader)
+
+    def load(requested, cached=None):
+        return ReadV8LocalHistory(
+            tmp_path, trade_dates=dates, codes=requested, as_of=_DAY, sqlite_policy=Mock(), cached=cached,
+        )
+
+    first = load(codes)
+    bar, = first.rows
+    assert (bar.vol, bar.amount, bar.vwap) == (200, 210, 10.5)
+    assert load(codes, first) is first
+    reader.assert_called_once()
+    second = replace(row, code="600002")
+    reader.return_value = replace(history, rows=(second,))
+    expanded = load(codes | {"600002"}, first)
+    assert reader.call_args.kwargs["codes"] == {"600002"}
+    assert len(expanded.rows) == 2
+    reader.return_value = replace(history, source_hash="b" * 64, rows=(second,))
+    revised = load(codes | {"600002"}, first)
+    assert reader.call_args.kwargs["codes"] == {"600001", "600002"}
+    assert revised.source_hash != first.source_hash and len(revised.rows) == 1
+    reader.return_value = replace(history, observed_at=_DAY + timedelta(seconds=1))
+    with pytest.raises(ValueError, match="v8_panel_not_visible"):
+        load(codes)
 
 
 def test_session_boundaries_and_http_projection() -> None:
@@ -212,7 +276,7 @@ def test_v8_reads_one_frozen_universe_and_the_same_sqlite_window(
     eligibility.assert_called_once_with(targets.v1.tomorrow, day, as_of=now)
     read.assert_called_once_with(
         settings.data_paths.history, factors_path=database, sqlite_policy=policy,
-        trade_dates=calendar[-V8_WINDOW:], as_of=now, industries=industries, intraday=False,
+        trade_dates=calendar[-V8_WINDOW:], as_of=now, industries=industries,
     )
     assert (result.source_hash, result.observed_at, result.generated_at) == (receipt.source_hash, observed, now)
     model_path, bars, signal, eligible, previous = inference.call_args.args

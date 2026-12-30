@@ -10,8 +10,8 @@ import pytest
 
 from tests.helpers.recommendation.market_data import BuildMarketQuote
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
-from trader.recommendation.domain.v8 import V8_WINDOW, SelectV8Basket, V8Bar, V8Score
-from trader.recommendation.domain.v8_factors import BuildV8Features, PrepareV8Universe
+from trader.recommendation.domain.v8 import V8_WINDOW, SelectV8Basket, V8Bar, V8LocalFinancial, V8Price, V8Score
+from trader.recommendation.domain.v8_factors import BuildV8Features, PrepareV8Universe, _factors
 from trader.recommendation.domain.v8_intraday import EstimateV8Intraday
 from trader.recommendation.infra.v8_inference import RunV8Inference
 
@@ -51,9 +51,13 @@ def _series(index: int) -> tuple[V8Bar, ...]:
     return tuple(_bar(index, offset) for offset in range(1 - V8_WINDOW, 1))
 
 
-def test_only_current_row_is_estimated_from_visible_quote_and_real_history(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_v8_local_estimate_uses_only_visible_reports_prices_and_fresh_quotes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("trader.recommendation.domain.v8_intraday.V8_UNIVERSE_SIZE", 1)
-    history = _series(1)[:-1]
+    monkeypatch.setattr("trader.recommendation.domain.v8_factors.V8_UNIVERSE_SIZE", 1)
+    history = tuple(
+        V8Price(b.trade_date, b.ts_code, b.open, b.high, b.low, b.close, b.vol, b.amount, b.vwap, b.turnover_rate)
+        for b in _series(1)[:-1]
+    )
     last = history[-1]
     now = datetime(2026, 12, 28, 11, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
     quote = replace(
@@ -61,20 +65,29 @@ def test_only_current_row_is_estimated_from_visible_quote_and_real_history(monke
         volume=200_000, amount=2_000_000, turnover_rate=2, source_time=now, received_time=now,
     )
 
-    def estimate(rows=history, at=now, **updates):
+    report = V8LocalFinancial(last.ts_code, now - timedelta(days=15), 0.5, 5, -2.5)
+
+    def estimate(rows=history, at=now, financial=report, **updates):
         return EstimateV8Intraday(
             rows, (replace(quote, **updates),), ((last.ts_code, "C"),), observed=at,
-            sessions=DEFAULT_QUOTE_SESSION_TIMES, max_age=120,
+            financials=(financial,), sessions=DEFAULT_QUOTE_SESSION_TIMES, max_age=120,
         )
 
     estimated = estimate()
     assert estimated[:-1] == history and estimated == estimate(at=now + timedelta(hours=1))
     row = estimated[-1]
-    assert (row.trade_date, row.vol, row.amount, row.vwap, row.turnover_rate, row.turnover_rate_f) == (
-        _DAY, 4000, 4000, 10, 4, 8,
-    )
-    assert row.net_mf_amount == pytest.approx(row.amount * 0.5 / sum(b.amount for b in history[-5:]))
-    assert row.float_market_cap == pytest.approx(last.float_market_cap * 10 / last.close)
+    assert (row.trade_date, row.vol, row.amount, row.vwap, row.turnover_rate) == (_DAY, 4000, 4000, 10, 4)
+    assert row.float_market_cap == pytest.approx(10_000)
+    universe = PrepareV8Universe(estimated, _DAY, frozenset({last.ts_code}))
+    factors = _factors(universe)
+    assert factors[0, -1, -7:] == pytest.approx([4, 4000 / 198, 20, 2, -2.5, 0, 0])
+    changed = _factors((estimate(price=11),))
+    np.testing.assert_array_equal(changed[:, :-1], factors[:, :-1])
+    assert changed[0, -1, -2:] == pytest.approx([4000 / sum(b.amount for b in estimated[-5:]), 0.1])
+    with pytest.raises(ValueError, match="v8_mixed_sources"):
+        PrepareV8Universe((_series(1)[0], *estimated[1:]), _DAY, frozenset({last.ts_code}))
+    with pytest.raises(ValueError, match="v8_intraday_coverage_short"):
+        estimate(financial=replace(report, available_at=now - timedelta(days=6)))
     with pytest.raises(ValueError, match="v8_future_bar"):
         estimate(rows=estimated)
     with pytest.raises(ValueError, match="v8_intraday_window_closed"):

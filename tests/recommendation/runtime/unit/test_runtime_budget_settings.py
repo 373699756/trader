@@ -91,7 +91,7 @@ def test_runtime_tuning_values_are_loaded_from_their_single_configuration_owner(
 
 def test_runtime_rejects_round_timeout_above_business_limit(tmp_path) -> None:
     raw = RuntimeDocument()
-    raw["pipeline"]["round_timeout_seconds"] = 120.001
+    raw["pipeline"]["round_timeout_seconds"] = 180.001
 
     with pytest.raises(ConfigurationError, match="round_timeout_seconds"):
         LoadRuntimeSettings(WriteRuntimeConfig(tmp_path, raw))

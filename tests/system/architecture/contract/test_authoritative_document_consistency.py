@@ -211,8 +211,8 @@ def test_normative_tables_and_round_deadline_have_one_definition() -> None:
     ):
         assert design.count(table) == 1
     for rule in (
-        "整轮共用120秒单调deadline",
-        "验证119秒完成和120秒到期拒绝，阶段间不重置总预算",
+        "整轮共用180秒单调deadline",
+        "验证179秒完成和180秒到期拒绝，阶段间不重置总预算",
         "共享市场切片失败时保留上一完整批",
         "单组评分失败时，当轮原子发布其它就绪组合与该组的失败状态",
         "冻结不被当前轮等待阻塞",

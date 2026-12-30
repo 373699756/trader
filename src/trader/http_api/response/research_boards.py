@@ -64,6 +64,7 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
         close = datetime.combine(daily.trade_date, time(15), tzinfo=daily.generated_at.tzinfo)
         quote_times = dict(views.v8.quote_times)
         v8.update({
+            "factor_source": "daily" if views.v8.status == "closed" else "local_estimate",
             "observed_at": daily.observed_at.isoformat(), "generated_at": daily.generated_at.isoformat(),
             "previous_date": daily.previous_date.isoformat() if daily.previous_date else None,
             "universe_size": daily.basket.universe_size,

@@ -79,6 +79,27 @@ def test_round_matches_exact_raw_inputs_only_and_rebuilds_observation(factor_cac
         assert len(calls) == int(not hit)
 
 
+def test_market_and_candidate_rounds_do_not_write_live_quotes_to_cross_round_cache(factor_cache):
+    cycle = RoundInputs(("v1", "v2", "v3", "v5"), lambda: 1.0)
+    assert cycle.factors is not None and cycle.candidate_factors is not None
+    assert cycle.candidate_factors is not cycle.factors
+    builder = _builder(factor_cache)
+    quote = BuildMarketQuote()
+    bars = BuildHistoryBars()
+    history = {quote.code: bars[-20:]}
+    options = {
+        "history_summaries": {quote.code: BuildHistoryContext(bars)},
+        "history_price_bases": {quote.code: BuildHistoryPriceBasis(10.59, 10.59)},
+    }
+    for factors, price in ((cycle.factors, 12.0), (cycle.candidate_factors, 11.9)):
+        current = (replace(quote, price=price),)
+        expected = _builder().build(current, history, NOW, **options)
+        for _ in range(2):
+            assert builder.build(current, history, NOW, round_factors=factors, **options) == expected
+    assert not factor_cache.status().datasets.get("quote_factor_inputs")
+    assert not factor_cache.status().datasets.get("market_cross_section")
+
+
 def test_round_raw_factors_keep_windows_replays_and_next_round_independent(factor_cache, monkeypatch):
     quote = BuildMarketQuote()
     profiles = ("v1", "v2", "v3", "v5")

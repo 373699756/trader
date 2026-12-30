@@ -10,8 +10,8 @@ from pickle import UnpicklingError
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.serialization.sealing import PublishImmutable
-from trader.recommendation.domain.v8 import V8_WEIGHT_SHA256, SelectV8Basket, V8Bar, V8Basket, V8Score
-from trader.recommendation.domain.v8_factors import BuildV8Features, PrepareV8Universe
+from trader.recommendation.domain.v8 import V8_WEIGHT_SHA256, SelectV8Basket, V8Basket, V8Price, V8Score
+from trader.recommendation.domain.v8_factors import BuildV8Features, PrepareV8Universe, SignalBar
 
 _WEIGHT_BYTES = 4_061_827
 
@@ -42,12 +42,12 @@ def InstallV8Weights(source: Path, root: Path) -> None:
 
 def RunV8Inference(
     weights: Path,
-    bars: tuple[V8Bar, ...],
+    bars: tuple[V8Price, ...],
     signal_date: date,
     eligible_codes: frozenset[str],
     previous_codes: tuple[str, ...],
 ) -> V8Basket:
-    """Select from a single closed daily snapshot without evaluating any later price or label."""
+    """Score one cross-section of either observed or locally estimated inputs."""
     payload = _verified_weights(weights)
     window = PrepareV8Universe(bars, signal_date, eligible_codes)
     try:
@@ -60,7 +60,7 @@ def RunV8Inference(
         raise ValueError("v8_inference_failed") from error
     if len(values) != len(window):
         raise ValueError("v8_score_count_mismatch")
-    scores = tuple(V8Score(series[-1], value) for series, value in zip(window, values, strict=True))
+    scores = tuple(V8Score(SignalBar(series[-1]), value) for series, value in zip(window, values, strict=True))
     return SelectV8Basket(scores, eligible_codes, previous_codes)
 
 

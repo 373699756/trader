@@ -27,7 +27,7 @@ _INDUSTRIES = (("688001", "科技"), ("600001", "银行"), ("000001", "银行"))
 
 def _history() -> MarketHistory:
     rows = tuple(
-        MarketPrice(day, code, 10.0, 11.0, 9.0, 10.0, 210_000, 1.3)
+        MarketPrice(day, code, 10.0, 11.0, 9.0, 10.0, 210_000, 1.3, 20_000)
         for code, _ in _INDUSTRIES for day in _CALENDAR
     )
     return MarketHistory(_OBSERVED - timedelta(hours=1), "a" * 64, rows)
@@ -80,17 +80,10 @@ def test_database_join_uses_one_complete_intersection_and_never_rewrites_inputs(
     assert (rows[-1].vol, rows[-1].amount, rows[-1].vwap) == (200, 210, 10.5)
     assert (rows[-1].turnover_rate, rows[-1].turnover_rate_f, rows[-1].net_mf_amount) == (1.3, 1.5, -50)
     assert read() == (receipt, rows)
-    prior, completed = ReadV8DailyPanel(
-        tmp_path, factors_path=path, sqlite_policy=_POLICY, trade_dates=_CALENDAR[:-1],
-        as_of=observed, industries=_INDUSTRIES, intraday=True,
-    )
-    assert prior.trade_date == _CALENDAR[-2] and prior.stock_count == 3
-    assert len(completed) == 3 * (V8_PANEL_DAYS - 1)
-    assert all(row.trade_date < observed.date() for row in completed)
     with pytest.raises(ValueError, match="v8_trade_calendar_invalid"):
         ReadV8DailyPanel(
             tmp_path, factors_path=path, sqlite_policy=_POLICY, trade_dates=_CALENDAR[1:],
-            as_of=observed, industries=_INDUSTRIES, intraday=True,
+            as_of=observed, industries=_INDUSTRIES,
         )
     history = _history()
     lookup.return_value = replace(history, source_hash="b" * 64)

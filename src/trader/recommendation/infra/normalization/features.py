@@ -276,6 +276,9 @@ class FeatureBuilder:
         ):
             collected_at = None
         round_factors = options.get("round_factors") if options.get("preview_context") is None else None
+        # A live wave already shares matching inputs. Serializing changing quotes
+        # to the cross-round cache costs more than recomputing their arithmetic.
+        use_cache = round_factors is None
         for quote in quotes:
             if check_budget is not None:
                 check_budget()
@@ -316,7 +319,7 @@ class FeatureBuilder:
                 bars, context = RebaseHistoryPrices(
                     original_bars, original_context, scale,
                 )
-            raw[quote.code] = self._raw_features(quote, bars, context)
+            raw[quote.code] = self._raw_features(quote, bars, context, use_cache)
             if round_factors is not None and inputs is not None:
                 round_factors.offer(inputs, raw[quote.code])
         if check_budget is not None:
@@ -326,7 +329,7 @@ class FeatureBuilder:
             raw,
             data_version,
             CrossSectionReferences(cross_section_reference or {}, cross_section_normalization_reference or {}),
-            cache=self._cache,
+            cache=self._cache if use_cache else None,
         )
         if check_budget is not None:
             check_budget()
@@ -479,6 +482,7 @@ class FeatureBuilder:
         quote: MarketQuote,
         bars: tuple[DailyBar, ...],
         history_summary: HistoryContext | None = None,
+        use_cache: bool = True,
     ) -> dict[str, float | None]:
         inputs = _QuoteFactorInputs.from_quote(quote)
         observation_date = inputs.observation_date
@@ -501,7 +505,7 @@ class FeatureBuilder:
                 )
             return history
 
-        cache = self._cache
+        cache = self._cache if use_cache else None
         if cache is None:
             values = self._base_features(inputs, prepared_history(None))
         else:

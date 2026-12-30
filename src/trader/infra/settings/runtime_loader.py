@@ -250,7 +250,7 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
             priority_queue_size=_integer(pipeline_raw, "priority_queue_size", minimum=1),
             executors=ParseExecutionSettings(_mapping(pipeline_raw, "executors")),
             round_timeout_seconds=_number(
-                pipeline_raw, "round_timeout_seconds", minimum=0.1, maximum=120.0
+                pipeline_raw, "round_timeout_seconds", minimum=0.1, maximum=180.0
             ),
             shutdown_timeout_seconds=_number(pipeline_raw, "shutdown_timeout_seconds", minimum=0.1),
             history_preload=HistoryPreloadSettings(

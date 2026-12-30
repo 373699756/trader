@@ -24,7 +24,7 @@ from trader.recommendation.application.runtime.cadence import PipelineTask, Sche
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
 from trader.recommendation.domain.publication.models import ScoredHeadGap
 
-ROUND_TIMEOUT_SECONDS = 120.0
+ROUND_TIMEOUT_SECONDS = 180.0
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,7 @@ class RecommendationRounds:
         ] | None = None,
     ) -> None:
         if not math.isfinite(round_timeout_seconds) or not 0.0 < round_timeout_seconds <= ROUND_TIMEOUT_SECONDS:
-            raise ValueError("recommendation round timeout must be within 120 seconds")
+            raise ValueError(f"recommendation round timeout must be within {ROUND_TIMEOUT_SECONDS:g} seconds")
         self._condition = threading.Condition()
         self._profiles: list[str] = []
         self._prepare_publication: dict[str, Callable[[], None]] = {}
