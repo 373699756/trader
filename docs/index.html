@@ -16649,6 +16649,28 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <div class="content">
 <p><a href="#f-review-446">集中修复与复验</a> · <a href="#f-review-445">12 月 29 日全工程审查</a> · <a href="#f-review-445-returns">收益复算</a> · <a href="#f-review-445-findings">三项优先风险</a> · <a href="#f-review-445-coverage">覆盖范围与测试</a></p>
 <h2 id="f-先看还缺哪些证据">先看还缺哪些证据</h2>
+<h3 id="f-v1235-parallel">四档改成组合后，哪些结果暂时不能信（2026-12-30）</h3>
+<p><strong>先修研究对照，保留现行选席。</strong> 基于 <code>Afuture</code> 的 <code>ca2367bd</code>，分荐股、下载、训练三路专项复审。下列证据限于源码、配置和隔离合成输入。没有用真实历史重训、比较收益或打开留出。<a href="#g-v1235-parallel">任务分派与复验顺序</a>。</p>
+<h4 id="f-v1235-study">P1 · 对照程序与训练标签</h4>
+<ul>
+<li><strong>已复现 D25 V2 研究拟合失败。</strong> 单行业 500 日，每日 40 行，特征为行号从零起对 31 取余，标签交替 0、1。第 510 日预测 6 行。<a href="../src/trader/training/infra/research/study_trees.py#L84">D25TreeScores 的 lightgbm 路径</a>将<a href="../src/trader/training/infra/d25/v2/probability.py#L22">三分类原始输出</a>写入一维数组，实得 <code>(6,3)</code> 无法赋给 <code>(6,)</code>。该例没有测试生产训练。修复时须同时核标签、损失、校准和概率列，不能截一列充作达标概率。</li>
+<li><strong>命中、收益类别、可成交收益要分列。</strong> 以 100 为基准，次日可比收盘 100.1、原价收盘 99.9，或次日确认停牌。两例的<a href="../src/trader/training/domain/evaluation/study_inputs.py#L109">研究命中</a>均为否，<a href="../src/trader/recommendation/domain/outcomes/prediction_target.py#L105">正式训练类别</a>均为空。另验 0% 归中档，恰好 5% 和 D25 四期均值恰好 1% 达标，D25 少一期为空。不能把未命中一律当下跌。</li>
+<li><strong>已复现日期不足。</strong> <a href="../src/trader/training/application/daily_study.py#L149">研究基准</a>仍按档共用 750、1000、750、61 日。D25 V2 请求 500 日，现配置返回 <code>study_window_not_registered</code>。只在内存登记 500 日，用<a href="../src/trader/training/domain/evaluation/study_schedule.py#L112">一折默认 60 日评价</a>试排。800 日无折，820 日有折但无预热，855 日只余 35 日，856 日才有完整 36 日。</li>
+<li>上例合计 36 日预热、500 日拟合、20 日早停区间、20 日校准、60 日评价、4 段各 5 日隔离和 200 日留出。尚未另计独立确认。按此口径 800 日最多评价 4 日。<a href="#e-2-四档比较">生产拟合的 587 日</a>和研究所需日期分别核算。更换因子窗口后重算，已看日期不能重新充当未见样本。</li>
+</ul>
+<h4 id="f-v1235-data">P1 · 资料缺口和历史总体</h4>
+<ul>
+<li><strong>同步完成不保证前收可用。</strong> <a href="../src/trader/download/infra/tencent_daily.py#L182">腾讯补前收</a>要求截止日收盘后一字成交和同日报价匹配。<a href="../src/trader/download/infra/history_download_flow.py#L568">续传</a>按整日是否已取得判断缺口，<a href="../src/trader/download/domain/history_price_qualification.py#L155">增量合并</a>保留原完整行。重跑不能保证补齐字段。<a href="#f-306-腾讯缺昨收改用上一交易日收盘后样本够了吗2026-12-17">用上一日收盘代替</a>仅供诊断。昨收 10、除息参考 9.8 时，仍要验证<a href="../src/trader/recommendation/domain/market/price_basis.py#L73">盘中复权锚点</a>，不能用盘后材料倒签。</li>
+<li><strong>过去的可选股票可能从分母消失。</strong> <a href="../src/trader/training/infra/research/study_history.py#L564">回放遍历价格发布名单</a>，<a href="../src/trader/training/domain/evaluation/study_inputs.py#L150">D25 可覆盖历史行业</a>。须复验后来退市、改行业及当日有资格但缺价的股票。缺当日名单时，当前名单的回放只作开发诊断。</li>
+<li><strong>全市场模型仍会丢失无行业股票。</strong> <a href="../src/trader/training/infra/research/study_features.py#L122">输入资格和行业残差</a>、<a href="../src/trader/training/infra/research/study_trees.py#L198">树模型</a>及<a href="../src/trader/training/infra/research/study_scoring.py#L67">最终评分</a>均有行业依赖。仅换拟合分组不足以检验取消行业依赖的效果。须分开报告选股改善和覆盖变化。</li>
+</ul>
+<h4 id="f-v1235-serving">P1 · 退役、选席和后续采用风险</h4>
+<ul>
+<li>沿<a href="#f-12-月-30-日复查-v6v8-主表和盘中可用性">研究榜复查</a>追踪到 <a href="../src/trader/recommendation/infra/derived_boards.py#L355">refresh_v6</a>。默认关闭 V8 时，该函数还加载 V8 历史。直接删除两条任务会影响冷启动，<a href="../src/trader/recommendation/infra/v6_sources.py#L357">V8 使用的 V1 审计和行业读取</a>也须保留。<a href="../src/trader/recommendation/infra/board_records.py#L184">旧榜验分</a>还依赖在用的权重解析和计分函数，<a href="../src/trader/recommendation/application/board_history.py#L59">历史摘要</a>按原始投票证据构造。</li>
+<li>假设甲达标概率 60%、排序分 30，乙 50%、排序分 80。按收益分应选乙，现行 Tomorrow 概率排序选甲。<a href="../src/trader/recommendation/domain/publication/models.py#L150">候选构造</a>和<a href="../src/trader/recommendation/domain/publication/freeze_identity.py#L351">冻结校验</a>要求两值匹配，<a href="../src/trader/web/static/render.js#L454">展示</a>还将分数解释为概率。研究结果须独立保存。最终本地分在预测之后才生成，回填当轮模型会循环。</li>
+<li><a href="../src/trader/recommendation/application/ports/loaded_profile.py#L349">整档权限</a>取两策略交集，<a href="../src/trader/recommendation/application/pipeline/final_selection/freeze_projection.py#L286">选席</a>还分策略取权限。混合影子与正式模型前须逐组合验证。D25 旧榜归属依赖模型身份，直接替换映射可能使旧记录无法校验。</li>
+<li>V5 研究拟合受<a href="../src/trader/training/application/daily_study.py#L126">档位限制</a>。现有<a href="../src/trader/recommendation/application/pipeline/local_score/tomorrow_probability.py#L75">特征向量</a>和<a href="../src/trader/recommendation/application/pipeline/local_score/model_scoring.py#L498">缓存</a>不能证明两只有相同特征但历史预测误差不同的股票可以正确分流。未验证误差的成熟日和接收时点前，不能宣称完成 TRA。</li>
+</ul>
 <h3 id="f-12-月-30-日变更与需求复核阶段-451457">12 月 30 日变更与需求复核（阶段 451–457）</h3>
 <p><strong>后续调整。</strong> 下列反例和配置值记录审查时的版本。当前<a href="#e-2-四档比较">训练参数</a>已改为 V1/V2/V3 各 250 个拟合日，V5 单独训练时默认 30 日、12 轮。第 9 项中的 V5 固定 18 轮限制已取消，0 基点问题仍在。第 6、10 项涉及的 V5 研究拟合入口现已禁用，原反例保留。新窗口尚无真实同窗效果对照。</p>
 <p><strong>窗口越短越好吗？</strong> <a href="#f-3210-d25-v5-窗口与序列对照2026-12-26">旧 D25 V5 的 30 日对照</a>使用 10 轮模型。拟合 61、120、250 日的六席命中分别为 86、92、86 次，分母各 180 席，可评分覆盖率分别为 59.68%、83.41%、90.39%。这批数据没有显示窗口越短命中越高。新配置应在相同评价日比较命中、成本后收益和行业覆盖，特别留意 V2 每行业 20,000 行及 V5 每行业 1,250 行的门槛。</p>
@@ -23454,6 +23476,37 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 </tr>
 </tbody>
 </table></div>
+<h3 id="g-v1235-parallel">3.12 四档组合研究与研究榜退役的并行计划</h3>
+<p><strong>2026-12-30 专项复审完成，实施待启动。</strong> 基线 <code>ca2367bd</code>。前台已分派 A、B、C 只读复审，复现 V2 数组维度错误，核对六个标签边界与四种日历长度。见<a href="#f-v1235-parallel">问题、证据和反例</a>。仅交付计划，未变更运行合同、训练入口、数据或模型。收益、耗时、真实采用均未验。</p>
+<h4 id="g-v1235-first">首批并行工作</h4>
+<p>前台按<a href="#g-41-文件所有权与交接">现有分工</a>锁定上游提交、配置、行情发布摘要、交易日历、可见时刻、原始模型身份和测试范围。先保存退役前的只读对照。每个策略与档位独立记账，缺失的对照不借用旧权重或别档结果。以下顺序是交接关系，不新增阶段或执行权限。</p>
+<ol>
+<li><strong>A · 研究榜退役与六席回放。</strong> 接续<a href="#g-42-任务a真实荐股采用与整链验收281">281</a>、<a href="#g-阶段380tomorrow次日收盘至少5及真实策略验收">380</a>，核阶段 462 的消费者。先做<a href="#f-v1235-serving">冷启动反例</a>和原四档的排名、动作及冻结样例。把历史装载从 V6/V9 刷新线程移交给推荐侧的只读历史索引，把 V8 所需的 V1 审计读取移出 <code>v6_sources.py</code>。HTTP 仍只读内存结果。</li>
+<li><strong>B · 字段核验。</strong> 接续<a href="#g-43-任务b字段正式链与真实核验332292">332／292</a>。按股票、日期、字段列出应有、实有、来源、接收时间、原价与复权依据和缺口。把同截止日 500 扩至 800、上市裁剪、完整行缺前收、除权、停复牌、手与股的换算交成隔离样例。前收另查缺口，验补一天、反复续传、整窗换基和来源冲突。同日 15:00 后更正前收或行业，早期回放仍读原观察。来源、可见时刻或值变化后新输入摘要必须改变，不复用旧预测。</li>
+<li><strong>C · 对照可用性。</strong> 接续<a href="#g-44-任务c输入正常训练及工件交接344347">344／347</a>及<a href="#g-return-work">213／P31</a>。先复现<a href="#f-v1235-study">维度、标签与日期反例</a>。按策略和档位登记窗口、标签、损失、输出维度和校准方式。保留完整三类输出，命中和连续收益另列。缺原对照就停止该组比较，不自动拼接候选。用合成数据逐组跑通一折，交逐日样本数、类别顺序、校准概率、独立排序键及六席。先核配置中 V5 的 12 轮与旧 10 轮记录，禁止混作同一对照。</li>
+</ol>
+<p><strong>退役可独立交付。</strong> A 负责 <code>bootstrap.py</code>、入口、配置、<code>run.sh</code>、荐股、API 和 Web，C 同批移除训练侧 <code>domain/v9.py</code>、<code>infra/v9.py</code> 和 <code>infra/v9_history.py</code> 的活动路径。一次撤掉 <code>config/v6.json</code>、V6 设置与排名、V9 计算与训练命令、调度、现榜轮询和按钮。撤活动模块前，把旧榜权重解析、验分和摘要交给只读历史。覆盖 V6 无投票、否决后算分位、先算分位再否决三种历史和 V9 同日双策略。逐条核对目标、席序、<code>freeze_version</code>、<code>content_hash</code>，原生成时间未知则保持未知。验无 V6 配置、无 V9 模型、<code>--no-v8</code>、无当日日历时仍能按日期读取三榜旧记录，坏一天不影响其他日期，退役榜无推理和写入。V8 显式启用另验。无需等待新模型胜出。</p>
+<h4 id="g-v1235-contract">数据和选席交接</h4>
+<ul>
+<li><strong>B 交 A、C 平行对账。</strong> B 交<a href="#f-v1235-data">同股同日样例</a>，A 核在线，C 核训练和回放。对齐列名、顺序、单位、精度、缺失、信号截止和预热。从当日可见名单逐股匹配价格，保留缺价及后来退市的股票，防止缩小分母。静态 ST 未知保留未核实并放行。行业变化、缺行业或移除未来标签不得改变无行业候选当日的特征和总体。</li>
+<li><strong>前台核定最小输入。</strong> 用可核实的日线价量与其派生量，锁定因子名称、计算窗口、可见时点和缺失规则。43 列只作候选上限。换手、行业、财务、分钟和资金字段缺少同口径历史时退出相关实验，不补零，不将当前资料回填过去。均价与收盘必须同一价格口径。分开记录日线诊断和依赖盘中资料的完整回放。若免费源前收缺失、资格或可交易性无法判断，保留未知并报告影响，禁止补签。缺正式资格证据时停止独立验收，不读后续收益。</li>
+<li><strong>A、C 对照同一张榜。</strong> 对比原模型、仅本地规则和候选，使用相同总体、板限和资格门。分开输出概率、排序值、显示分和动作。只用预测前可见的本地因子，风险只扣一次。试验第六席只能观察、第七席可执行，按原规则不递补。核 0% 概率、显示同分而精确值不同、缺一档和缺一策略。</li>
+</ul>
+<h4 id="g-v1235-models">候选顺序与停止条件</h4>
+<p>首批交接通过后，C 负责研究训练，A 负责回放核对，B 继续核缺失与当日证据。每档独立组合，不跨档投票。首轮连续目标取 Tomorrow 次日可比收盘收益、D25 第 2 至 5 日相对信号日的累计收益均值，成本只在评价扣除。预先锁定因子清单、评价日期和停止条件。连续预测先用平方误差，校准只用训练期之后独立的已成熟样本。共享同一只读输入，每次只改变一项。每档保留独立校准的达标概率，收益或排名分只用于研究排序。</p>
+<ol>
+<li><strong>先做 V1 和 V2。</strong> V1 用可复现的本地原始因子，比较原本地分、普通线性回归与 Ridge，Logistic 单独估计概率。缺历史本地分时只报日线模型对照，不声称胜过原榜。V2 保持 Tomorrow 250 日、D25 500 日。Tomorrow 沿用全市场。D25 先在相同特征、目标和共同样本上比较分行业与全市场拟合，再单独检验去掉行业资格、残差和类别特征的影响。最后比较 LightGBM 直接预测收益和分别预测正负部分后相减。两路用同一批样本，分别拟合 <code>max(r, 0)</code> 与 <code>max(-r, 0)</code>，其中 <code>r</code> 为当期目标收益。缺失不算零。分拆无稳定增量就保留直接模型。</li>
+<li><strong>其次做 V3。</strong> 用相同特征和日期，按交易日分组，先沿用<a href="../src/trader/training/infra/research/study_trees.py#L252">各策略已定义的收益等级</a>，边界入高档，同收益同等级，比较单层 LambdaRank 和直接回归的前六席。逐日记录换了谁、为何换、换后净增量。与既有试验相同时先核原结果，禁止事后换分箱或追加第二层。</li>
+<li><strong>最后做 V5。</strong> 单独开放隔离研究入口。固定 20 个量价因子、截至前一交易日的 60 步序列及 120 日候选拟合窗。在同股同日对比末步静态模型与 LSTM。按最长回看核预热，按批取序列。基础模型有增量且资源允许才固定主干试三专家 TRA，另计历史误差积累日期。仅用当时已收到且成熟的样本外误差，按策略、股票、日期、模型及误差快照绑定缓存，验换序、缺行、分批和重启。无误差历史就停在基础模型。</li>
+</ol>
+<p><strong>资源调度。</strong> 四档可并行准备样例和审查。本机 4 核，按<a href="../config/training.json">HDD 配置</a>留 1 核、每次至少占 2 核，<a href="../src/trader/training/infra/cpu_admission.py#L23">当前预算</a>同时只排一项重拟合。全市场按全部行数核算整作业 3 GiB 预算，包含序列、校准和路由缓存。V5 单独排队和计时，不与前三档混选。<a href="#g-45-codexc后台承接原d全部性能实测">C 后台</a>只在冻结版本、无争用时测初训、样本复用和全复用的整作业耗时、内存峰值与 I/O，不按四倍提速排期。</p>
+<h4 id="g-v1235-accept">前台逐批复审和放行</h4>
+<ol>
+<li><strong>逐批查改动。</strong> 每个后台交基线、文件范围、完整差异含新增删除、原失败样例、实跑命令和未验项。前台逐条对照本计划，复跑关键反例，核上游输入和下游结果。Python 改动检查定向测试和 Ruff，公共类型及复杂边界加 mypy。偏离计划退回原负责人。同一共享文件只由指定负责人改，前台复核暂存范围后串行提交推送，核实上游再放行依赖项。</li>
+<li><strong>先证可复现，再比收益。</strong> 分共同可评分股票与完整合格总体，分别报固定六席、入选均值、可执行席数和未结。空席与未知分开。15:00 研究锚点不证明能成交，盘后补冻从可见后另算。D25 四期均值与重叠持仓资金收益分列。按<a href="#c-155-独立验收与一次终端留出">评分设计 15.5</a>核 20／50 bp 成本后净超额置信下界、相对旧榜的配对增量、逐板覆盖、召回、风险和换手。两种成本下相对同日合格可交易总体等权基准的 95% 置信下界均须大于零，且收益排序改善、风险等门槛通过。完整买卖成本只扣一次，100 bp 只作压力。</li>
+<li><strong>日期不足时只做开发诊断。</strong> 先核<a href="#f-independent-date-audit">已查看日期</a>。保留 D25 V2 的 500 日窗口，按日封存输入和样本外预测，积累未见日期，独立确认后只开启一次至少 200 日的终端留出。滚动下载覆盖旧日期不能替代封存。未胜、证据不足或风险恶化均保留原方案。</li>
+<li><strong>生产另行裁决。</strong> 离线候选不得写正式冻结、改变现榜或触发交易动作。候选通过后再审策略与档位的独立授权，逐档验两策略正式与影子的四种权限组合。再查训练工件与新进程实际采用、冻结与 GET／SSE／网页一致性、跨切换日旧榜结算、15:00 首冻不可覆盖。未经授权不切换数据、生产规则或发布。</li>
+</ol>
 <h2 id="g-4-codexabc三项并行任务与全部欠项接续">4. CodexA/B/C三项并行任务与全部欠项接续</h2>
 <h3 id="g-41-文件所有权与交接">4.1 文件所有权与交接</h3>
 <div class="table-wrap" tabindex="0"><table>
