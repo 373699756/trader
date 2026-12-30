@@ -1127,6 +1127,28 @@ body:has(.flow dialog[open]) {overflow:hidden}
   .flow .flow-stage.flow-enlarged .plot {max-height:none;overflow:visible}
   .flow .flow-stage.flow-enlarged .plot svg {width:100%!important}
 }
+/* Long 名单复核，案例仅用于说明人工审核口径。 */
+#long-review-demo {
+  container-type:inline-size;margin:20px 0;padding:clamp(12px,2vw,22px);
+  border:1px solid #d8e4eb;border-radius:14px;background:linear-gradient(150deg,#f2f8fb,white);
+  font-size:15px;line-height:1.65
+}
+.long-question,.long-cases {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.long-question {justify-content:space-between;font-size:17px;color:var(--ink)}
+.long-question small {font-size:13px;color:var(--muted)}
+.long-cases {margin:14px 0}
+.long-cases button {padding:6px 12px;font-size:14px;background:white}
+.long-cases button[aria-pressed="true"] {color:white;background:#14516b;border-color:#14516b}
+.long-verdict {display:grid;grid-template-columns:6em 1fr;gap:10px;align-items:center;border-radius:8px;background:#e6f6f1;padding:13px;color:#10594d}
+.long-verdict[data-status="待核"] {background:#fff3db;color:#784800}
+.long-verdict[data-status="不符合"] {background:#fceee9;color:#8d3828}
+.long-verdict b {text-align:center;font-size:17px}
+@container (max-width:470px) {
+  .long-cases {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .long-cases button {padding:6px 2px}
+  .long-verdict {grid-template-columns:1fr;gap:2px}
+  .long-verdict b {text-align:left}
+}
 </style>
 </head>
 <body>
@@ -1249,7 +1271,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
   </section>
   <div id="guide" class="content">
 <h2>文档导航</h2>
-<nav class="topics" aria-label="按问题查阅"><a href="#guide-收益研究图解">收益研究图解</a><a href="#guide-数据库与字段导航">数据库与字段导航</a><a href="#guide-规划审查与复验">规划、审查与复验</a><a href="#guide-按问题查图表">按问题查图表</a><a href="#guide-文档分工">文档分工</a><a href="#guide-目标与审查入口">目标与审查入口</a><a href="#guide-历史与证据">历史与证据</a></nav>
+<nav class="topics" aria-label="按问题查阅"><a href="#guide-收益研究图解">收益研究图解</a><a href="#guide-数据库与字段导航">数据库与字段导航</a><a href="#f-long-low-price">Long 低价股复核</a><a href="#guide-规划审查与复验">规划、审查与复验</a><a href="#guide-按问题查图表">按问题查图表</a><a href="#guide-文档分工">文档分工</a><a href="#guide-目标与审查入口">目标与审查入口</a><a href="#guide-历史与证据">历史与证据</a></nav>
 <p>十个章节、插图和演示均可离线阅读。代码、配置和工具说明需在仓库中打开，外部来源需联网。</p>
 <p><strong>先看荐股收益。</strong> 在同一批交易日，扣完买卖成本，固定六席相对合格可交易股票的等权基准表现如何？换方案后，比原方案多了多少净超额，损失和回撤有没有变大？先看<a href="#f-八组收益与重构判断">原榜证据</a>，再查<a href="#c-155-独立验收与一次终端留出">独立验收</a>和<a href="#g-1-待完成任务">待补证据</a>。</p>
 <p>安装和日常操作见<a href="../README.md">根 README</a>。接续工作只看<a href="#g-1-待完成任务">施工进度第 1 章</a>。<a href="#g-其它未完成事项">取消范围</a>、<a href="#g-原-p-号实测队列">原 P 号队列</a>、旧断点和人工审核中的历史建议仅供回查。</p>
@@ -3999,7 +4021,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 </table></div>
 <h3 id="b-75-long_watchlistjson名单元素结构">7.5 long_watchlist.json：名单元素结构</h3>
 <p>在线页面使用 Long 当前接口返回的成员、选择锚点和分组，并保留服务的就绪状态。等待服务或读取失败且无可用在线快照时，页面标明正在展示随包名单。</p>
-<p>当前配置 <code>config/long_watchlist.json</code> 由 <code>LoadLongWatchlist</code> 解析，<code>LongRuntime</code> 启动时加载。共 113 只、33 组，其中卡脖子行业 49 只、高成长赛道 44 只、低价潜力股 20 只。成员和选入依据以配置为准，<a href="#f-33-long-观察名单复核2026-12-27">本次筛选口径及证据缺口</a>供复查。Long 不参与短线模型、TopK 或冻结。</p>
+<p>当前配置 <code>config/long_watchlist.json</code> 由 <code>LoadLongWatchlist</code> 解析，<code>LongRuntime</code> 启动时加载。共 113 只、33 组，其中卡脖子行业 49 只、高成长赛道 44 只、<a href="#f-long-low-price">低价潜力股 20 只</a>。成员和选入依据以配置为准，<a href="#f-33-long-观察名单复核2026-12-27">本次筛选口径及证据缺口</a>供复查。Long 不参与短线模型、TopK 或冻结。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -19319,6 +19341,51 @@ tests/tooling/cli/unit/test_check_entrypoint.py::test_catalogue_has_unique_compl
 </table></div>
 <p><strong>风险排查范围。</strong> 排除有明确 ST、曾 ST 或退市证据的公司，排除已知风险事件和存在未决结论、更正待核等问题的公司。对可查公告标题中的减持、诉讼、监管警示等线索保守处理，标题命中本身不足以认定违规。按 <code>long.json</code> 里的首档阈值检查已有记录，质押比例达到 10% 或未来 180 天解禁比例合计达到 1% 的不入选。营收同比下降至少 10%，归母或扣非归母净利润同比下降至少 20%，任一项触发即剔除。</p>
 <p><strong>还缺哪些证据？</strong> 92 只的曾 ST 状态为 <code>unknown</code>，保留未核实标记并放行。113 只的正式公告覆盖均为部分，期初风险状态未核实。新增 84 只在取样时无已登记待取正文，18 只留存股仍有待取正文。来源资料中，34 只查到质押记录，11 只查到解禁记录，缺记录不能按零计算。移出原名单的 137 只也包含证据不足的公司，不能把移出等同于亏损或违规。以上为一次名单复核，未验证未来收益。</p>
+<h3 id="f-long-low-price">33.1 低价潜力股怎样分类和复核？</h3>
+<p><strong>建议保留行业组，增加财务标签。</strong> 行业回答公司做什么，标签说明为什么值得跟踪。以下是人工复核建议，尚未接入 Long。当前看板只更新<a href="#b-75-long_watchlistjson名单元素结构">固定名单</a>的行情。</p>
+<details class="supplement">
+<summary>查看 20 只低价潜力股的 6 个行业组</summary>
+<ul>
+<li>有色金属与化工材料 5 只，工业材料与资源循环 4 只。</li>
+<li>消费与包装 4 只，汽车部件与密封 3 只。</li>
+<li>医药与医疗设备 2 只，仪器与光电器件 2 只。</li>
+</ul>
+</details>
+<div id="long-review-demo" role="region" aria-label="低价股财务复核演示" hidden>
+  <div class="long-question"><strong>同样收盘 12 元，复核结果为什么不同？</strong><small>合成示例 · 单次只改一项</small></div>
+  <div class="long-cases" role="group" aria-label="切换复核条件"></div>
+  <div class="long-verdict" role="status" aria-live="polite"><b></b><span></span></div>
+</div>
+<h4 id="f-long-criteria">第一步 · 先查财务和风险</h4>
+<p>以下用<a href="#f-33-long-观察名单复核2026-12-27">上次三季报复核</a>的数值说明判断顺序。换报告期需重新核对单季、累计和同比基数。表内数值仅用于本次规则演示。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead><tr><th>复核项</th><th>符合条件</th><th>容易误判的地方</th></tr></thead>
+<tbody>
+<tr><td>盈利</td><td>单季、年初至今两个期间的归母净利润和扣非归母净利润均为正。</td><td>四个数分别核对。累计盈利可能掩盖最近一季亏损。</td></tr>
+<tr><td>增长</td><td>累计营收、归母、扣非归母同比各增长至少 10%。</td><td>核对上年同期。基数为零或负数时单列复核，不能直接套增长率。</td></tr>
+<tr><td>现金与负债</td><td>累计经营现金流净额为正，期末资产负债率不超过 70%。</td><td>按合并报表核对，不能用账面利润代替经营现金流。</td></tr>
+<tr><td>价格与估值</td><td>复核日未复权收盘价 ≤ 20 元，0 &lt; 市盈率 ≤ 25 倍，0 &lt; 市净率 ≤ 3 倍。</td><td>股价只用于分组。上次以前三季度每股收益 × 4/3 估算全年值，未校正季节性。</td></tr>
+<tr><td>风险</td><td>无明确 ST、曾 ST、退市或已确认的排除性风险。质押 &lt; 10%，未来 180 天解禁合计 &lt; 1%。</td><td>曾 ST 未核实只保留标记。质押、解禁缺记录不能填零，公告线索需查原文。</td></tr>
+</tbody>
+</table></div>
+<p><strong>先看已确认的不符合项。</strong> 任一项明确不符，记录原因。其余若缺必要凭据或更正待核，列为待核。只有必要证据齐全且全部符合，才进入标签复核。单独的曾 ST 未核实不阻断。</p>
+<h4 id="f-long-tags">第二步 · 用标签说明跟踪理由</h4>
+<p>每只股票仍只归一个行业组。下列标签可同时出现，缺少对照数据就不贴对应标签。标签数量不用于打分或排名。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead><tr><th>建议标签</th><th>判断依据</th><th>需对照的资料</th></tr></thead>
+<tbody>
+<tr><td>增长延续</td><td>最近两个单季的营收和扣非归母净利润均同比增长，上年同期基数均为正。</td><td>两季单季值及各自上年同期值</td></tr>
+<tr><td>经营现金流改善</td><td>本期累计经营现金流净额为正，并高于上年同期。</td><td>同期合并现金流量表</td></tr>
+<tr><td>负债率下降</td><td>期末资产负债率低于上年同期末。</td><td>两期合并资产负债表</td></tr>
+<tr><td>估值低于同业</td><td>市盈率和市净率都低于可比同行各自的中位数。</td><td>同日、同口径、正倍数的可比样本。列明行业、样本数和中位数。</td></tr>
+</tbody>
+</table></div>
+<h4 id="f-long-evidence">第三步 · 新财报披露后重新核对</h4>
+<ul>
+<li><strong>先看可用时间。</strong> 记录复核日、报告期、披露时间和原文出处。新报表、更正或风险公告披露后重查受影响的条件。</li>
+<li><strong>补查原件。</strong> <a href="#d-field-company-finance">公司财报字段</a>可查利润、增速和每股指标。单季拆分、现金流和负债率仍需核对<a href="#d-财报原件">发行人原件</a>。质押和解禁另看<a href="#c-质押证据">证据范围</a>。</li>
+<li><strong>保留选入依据。</strong> 复核价与原选入价分列。股价越过 20 元只说明超出当次价格范围，不改变原始观察起点。复核建议不自动增删成员。</li>
+</ul>
 <h2 id="f-32-冻结榜命中偏低先改哪里2026-12-26">32. 冻结榜命中偏低，先改哪里（2026-12-26）</h2>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -24729,6 +24796,41 @@ git log --follow --oneline -- docs/g_施工进度.md
 // 自动演示只在图进入视野时启动一次。手动操作、离开章节或切到后台后不再自启。
 const searchableSteps = [];
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+// 各案例固定 12 元收盘价，未列出的必要证据均假设符合条件。
+(() => {
+  const panel = document.getElementById("long-review-demo");
+  const cases = [
+    ["基准情形","符合","单季与累计利润均为正，三项增速均为 12%，经营现金流为正，负债率 55%。市盈率 18 倍、市净率 2 倍，风险核查通过。"],
+    ["单季扣非转亏","不符合","累计扣非归母净利润仍为正，但最新单季已经亏损。不进入标签复核。"],
+    ["现金流缺数","待核","经营现金流净额缺失。回查同报告期的现金流量表，不能凭盈利推断现金流为正。"],
+    ["质押恰好 10%","不符合","已有凭据显示质押比例达到排除线。即使其他条件全部符合，也不进入标签复核。"],
+    ["解禁数据不全","待核","未来 180 天的解禁记录覆盖不全，暂时不能确认合计比例低于 1%。"],
+    ["曾 ST 未核实","符合","保留未核实标记，继续核对其他条件。本例其余各项均符合，不能把未核实写成从未 ST。"]
+  ];
+  const menu = panel.querySelector(".long-cases");
+  const result = panel.querySelector(".long-verdict");
+  function show(index) {
+    const [,status,reason] = cases[index];
+    [...menu.children].forEach((button,i) => button.setAttribute("aria-pressed",i === index));
+    result.dataset.status = status;
+    result.querySelector("b").textContent = status;
+    result.querySelector("span").textContent = reason;
+    if (!motionPreference.matches) result.animate([{opacity:.5},{opacity:1}],{duration:200});
+  }
+  cases.forEach(([label,status,reason],i) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.onclick = () => show(i);
+    menu.append(button);
+    searchableSteps.push({
+      el:panel,book:panel.closest(".book"),type:"图解",section:"Long 低价潜力股 · 合成示例",
+      text:label + " · " + status + "　" + reason,open:() => show(i)
+    });
+  });
+  show(0);
+  panel.hidden = false;
+})();
 function observePlayback(element, play, stop) {
   let initial = Boolean(play) && !motionPreference.matches;
   function manual() { initial = false; }
