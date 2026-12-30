@@ -27,6 +27,18 @@ def test_baseline_audit_projection_has_no_future_or_production_authority_fields(
     assert "research-baseline-audit" in source
 
 
+def test_baseline_audit_checks_each_section_in_the_single_document(tmp_path: Path) -> None:
+    runtime = replace(RuntimeSettingsFixture(), project_root=tmp_path, data_paths=DataPaths(tmp_path / "data"))
+    handbook = tmp_path / "docs/index.html"
+    handbook.parent.mkdir()
+    handbook.write_text('<section id="b">系统设计</section><a href="#c">评分设计</a>', encoding="utf-8")
+
+    audit = BaselineIdentityAuditService(LoadBaselineIdentityEvidence(runtime)).execute()
+    assert "strategy_document_present" in audit.unavailable
+    assert "business_design_document_present" not in audit.unavailable
+    assert not runtime.data_paths.root.exists()
+
+
 def test_baseline_audit_requires_distinct_production_models(tmp_path: Path) -> None:
     runtime = replace(RuntimeSettingsFixture(), data_paths=DataPaths(tmp_path / "data"))
 

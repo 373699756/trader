@@ -3,13 +3,14 @@ from __future__ import annotations
 from dataclasses import fields
 from pathlib import Path
 
+from tests.helpers.shared.document import ReadDocumentText
 from trader.training.application.shadow_model_report import SHADOW_EMBARGO_DATES, ShadowModelReport
 
 ROOT = Path(__file__).resolve().parents[4]
 
 
 def test_batch_three_contract_freezes_walk_forward_models_and_calibration() -> None:
-    strategy = " ".join((ROOT / "docs/c_评分设计.md").read_text(encoding="utf-8").split())
+    strategy = " ".join(ReadDocumentText("c").split())
     models = (ROOT / "src/trader/training/application/shadow_model_report.py").read_text(encoding="utf-8")
     scoring = (ROOT / "src/trader/training/application/shadow_model_evaluation.py").read_text(encoding="utf-8")
     report_source = (ROOT / "src/trader/training/infra/research/shadow_model_reports.py").read_text(encoding="utf-8")

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.helpers.shared.document import ReadDocumentText
+
 ROOT = Path(__file__).resolve().parents[4]
 SOURCE = ROOT / "src/trader"
 
@@ -40,7 +42,7 @@ def test_production_tree_has_no_forward_score_validation_owner() -> None:
 
 
 def test_online_outcomes_remain_monitoring_only_without_changing_scoring_or_freeze() -> None:
-    strategy = (ROOT / "docs/c_评分设计.md").read_text(encoding="utf-8")
+    strategy = ReadDocumentText("c")
     bootstrap = (SOURCE / "bootstrap.py").read_text(encoding="utf-8")
 
     for invariant in (
@@ -54,8 +56,8 @@ def test_online_outcomes_remain_monitoring_only_without_changing_scoring_or_free
     assert "profile_factory.BuildProfileScoring" in bootstrap
 
 
-def _compact(path: Path) -> str:
-    return " ".join(path.read_text(encoding="utf-8").split())
+def _compact_document(doc: str) -> str:
+    return " ".join(ReadDocumentText(doc).split())
 
 
 def test_forward_score_validation_owners_and_commands_are_retired() -> None:
@@ -86,7 +88,7 @@ def test_forward_score_validation_owners_and_commands_are_retired() -> None:
 
 
 def test_remaining_offline_research_is_historical_and_production_isolated() -> None:
-    design = _compact(ROOT / "docs/b_系统设计.md")
+    design = _compact_document("b")
     research_sources = "\n".join(
         path.read_text(encoding="utf-8")
         for path in (
@@ -103,12 +105,12 @@ def test_remaining_offline_research_is_historical_and_production_isolated() -> N
 
 
 def test_research_and_manual_production_override_remain_explicit() -> None:
-    strategy = _compact(ROOT / "docs/c_评分设计.md")
+    strategy = _compact_document("c")
 
     for token in (
         "V1/V5 已获人工生产授权，这不表示收益验证通过",
         "未建模的风险概率保持“未建模”",
-        "历史通过仍为`production_authority=false`",
+        "历史通过仍为production_authority=false",
     ):
         assert token in strategy
     runtime_sources = "\n".join(
@@ -128,9 +130,9 @@ def test_research_and_manual_production_override_remain_explicit() -> None:
 
 
 def test_historical_evidence_does_not_create_a_running_collection_gate() -> None:
-    strategy = _compact(ROOT / "docs/c_评分设计.md")
-    design = _compact(ROOT / "docs/b_系统设计.md")
-    holdout = _compact(SOURCE / "training/application/tomorrow_point_in_time_holdout.py")
+    strategy = _compact_document("c")
+    design = _compact_document("b")
+    holdout = (SOURCE / "training/application/tomorrow_point_in_time_holdout.py").read_text(encoding="utf-8")
 
     assert "TomorrowPointInTimeHoldout" in holdout
     for retired in ("522 个有效交易日", "tomorrow_v1_v2_paired_forward_v1"):

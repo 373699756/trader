@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from tests.helpers.shared.document import ReadDocumentText
+
 ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -11,8 +13,8 @@ def _read(relative: str) -> str:
 
 
 def test_candidate_planning_contract_is_synchronized_across_authoritative_documents() -> None:
-    strategy = _read("docs/c_评分设计.md")
-    design = _read("docs/b_系统设计.md")
+    strategy = ReadDocumentText("c")
+    design = ReadDocumentText("b")
     work = _read("docs/g_施工进度.md")
 
     compact_strategy = "".join(strategy.split())

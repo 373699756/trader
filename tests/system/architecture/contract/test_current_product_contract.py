@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
+from html import escape
 from pathlib import Path
 
 import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.document import ReadDocumentHtml, ReadDocumentTables, ReadDocumentText
 from tests.helpers.shared.python_source import ReadSourceText
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.infra.research.h1_point_in_time_snapshot import SQLiteH1PointInTimeSnapshot
@@ -15,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 def test_authoritative_design_requires_one_final_product_chain_without_runtime_compatibility() -> None:
-    design = ReadSourceText(ROOT / "docs/b_系统设计.md")
+    design = ReadDocumentText("b")
     readme = ReadSourceText(ROOT / "README.md")
     assert "源码只在src/trader" in readme
     assert "| 服务锁、日志和临时产物 | runtime_dir，默认.runtime/trader/ |" in readme
@@ -29,18 +31,21 @@ def test_authoritative_design_requires_one_final_product_chain_without_runtime_c
         "公司库读取失败时打印错误，服务和只读Web继续启动",
         "缺匹配工件的策略头显示未就绪",
         "V5缺依赖或工件关闭其新决策准入，保留只读Web及合法旧投影",
-        "| `/api/freezes/<strategy>/current` |",
-        "| `/api/freezes/<strategy>/history?date=YYYY-MM-DD` |",
-        "| `/api/freezes/<strategy>/dates?year=YYYY&month=MM` |",
-        "| `/api/status` |",
-        "| `/api/events` |",
     ):
         assert statement in design
+    routes = {row[0] for table in ReadDocumentTables("b") if table[0][0] == "当前接口" for row in table[1:]}
+    assert {
+        "/api/freezes/<strategy>/current",
+        "/api/freezes/<strategy>/history?date=YYYY-MM-DD",
+        "/api/freezes/<strategy>/dates?year=YYYY&month=MM",
+        "/api/status",
+        "/api/events",
+    } <= routes
     assert "当前交付状态：current-only 工程与发布门禁验收已闭合" not in design
 
 
 def test_strategy_contract_distinguishes_current_profile_authority_from_return_validation() -> None:
-    strategy = ReadSourceText(ROOT / "docs/c_评分设计.md")
+    strategy = ReadDocumentText("c")
     compact = " ".join(strategy.split())
 
     for statement in (
@@ -50,16 +55,14 @@ def test_strategy_contract_distinguishes_current_profile_authority_from_return_v
         "旧 Shadow 记录不升级",
         "V5 独立发展，不能替换 V3",
         "Long 不冻结、不进入推荐历史",
-        "历史通过仍为`production_authority=false`",
+        "历史通过仍为production_authority=false",
     ):
         assert statement in compact
     assert "正式 0.2.0 release 尚未声明" not in compact
 
 
 def test_status_documentation_preserves_the_read_only_boundary() -> None:
-    design = ReadSourceText(ROOT / "docs/b_系统设计.md")
-    rows = [tuple(cell.strip() for cell in line.split("|")[1:-1]) for line in design.splitlines()
-            if line.startswith("|") and line.split("|")[1].strip() == "`/api/status`"]
+    rows = [row for table in ReadDocumentTables("b") for row in table[1:] if row[0] == "/api/status"]
     assert len(rows) == 1
     _, description, constraint = rows[0]
     assert "内存状态和诊断摘要" in description
@@ -68,7 +71,7 @@ def test_status_documentation_preserves_the_read_only_boundary() -> None:
 
 def test_release_guides_expose_only_unified_api_and_desktop_gate() -> None:
     readme = ReadSourceText(ROOT / "README.md")
-    operations = ReadSourceText(ROOT / "docs/b_系统设计.md")
+    operations = ReadDocumentText("b")
 
     for content in (readme, operations):
         assert "/api/v2/" not in content
@@ -77,15 +80,15 @@ def test_release_guides_expose_only_unified_api_and_desktop_gate() -> None:
     assert "scripts/tools.py" in operations
     assert "使用当前稳定版Chrome、Edge或Firefox，实际渲染、交互、模型身份、同轮诊断、历史及Long一致且可读" in operations
     assert "chokepoint/future_growth/low_price_potential" in operations
-    download_design = ReadSourceText(ROOT / "docs/d_下载设计.md")
-    training_design = ReadSourceText(ROOT / "docs/e_训练设计.md")
+    download_design = ReadDocumentText("d")
+    training_design = ReadDocumentText("e")
     assert 'settings.runtime_dir / "deepseek/state.json"' in ReadSourceText(ROOT / "src/trader/bootstrap.py")
     assert "deepseek_budget.sqlite3" not in download_design
     for public_command in ("./run.sh sync", "./run.sh sync company", "./run.sh sync company fill"):
         assert public_command in readme
         assert public_command in download_design
     assert "./run.sh train" in readme
-    assert "CLI的`train`通过唯一组合根 `bootstrap.ExecuteSelectedTraining`独立启动" in training_design
+    assert "CLI的train通过唯一组合根 bootstrap.ExecuteSelectedTraining独立启动" in training_design
     for retired_command in ("./run.sh validate-config", "./run.sh performance-check"):
         assert retired_command not in readme
         assert retired_command not in operations
@@ -104,26 +107,31 @@ def test_release_guides_expose_only_unified_api_and_desktop_gate() -> None:
     ("company/company_sync.sqlite3", "db-company-sync"),
 ))
 def test_download_database_has_a_dictionary_and_consumer(path: str, section: str) -> None:
-    design = ReadSourceText(ROOT / "docs/d_下载设计.md")
-    entries = re.findall(r"^\|\s*\[`" + re.escape(path) + r"`\]\(#([^)]+)\)[^|]*\|([^|]+)\|", design, re.M)
+    design = ReadDocumentHtml("d")
+    entries = [row for table in ReadDocumentTables("d") for row in table[1:] if row[0].split(" · ")[0] == path]
     assert len(entries) == 1
-    anchor, consumers = entries[0]
-    assert anchor == section and f'id="{section}"' in design
+    _, consumers = entries[0]
+    assert f'<td><a href="#d-{section}"><code>{escape(path)}</code></a>' in design
+    assert f'id="d-{section}"' in design
     assert consumers.strip()
 
 
 def test_training_dictionary_identifies_persistent_and_temporary_samples() -> None:
-    training_design = ReadSourceText(ROOT / "docs/e_训练设计.md")
-    assert "`data/train/maintenance.sqlite3`" in training_design
-    assert re.search(r"^\| D25 V2/V3/V5 \| [^|]*`data/train/samples/<profile>/samples.sqlite3`", training_design, re.M)
-    assert "V1临时样本位于 `data/train/samples/v1/.temporary-training/" in training_design
+    training_design = ReadDocumentText("e")
+    assert "data/train/maintenance.sqlite3" in training_design
+    assert any(
+        row[0] == "D25 V2/V3/V5" and "data/train/samples/<profile>/samples.sqlite3" in row[1]
+        for table in ReadDocumentTables("e")
+        for row in table[1:]
+    )
+    assert "V1临时样本位于 data/train/samples/v1/.temporary-training/" in training_design
 
 
 def test_scoring_dictionary_covers_all_profiles() -> None:
-    scoring = ReadSourceText(ROOT / "docs/c_评分设计.md")
-    profiles = re.search(r"`<profile>` 为 ([^。]+)", scoring)
+    scoring = ReadDocumentText("c")
+    profiles = re.search(r"<profile> 为 ([^。]+)", scoring)
     assert profiles is not None
-    assert tuple(re.findall(r"`(v\d+)`", profiles[1])) == SCORING_PROFILE_IDS
+    assert tuple(profiles[1].split("、")) == SCORING_PROFILE_IDS
     for path in (
         "data/recommendation/<profile>/freeze.sqlite3",
         "data/recommendation/<profile>/publication_state.sqlite3",
@@ -131,7 +139,7 @@ def test_scoring_dictionary_covers_all_profiles() -> None:
         "data/research/<profile>/traces/<YYYY-MM-DD>.sqlite3",
         "data/research/tomorrow/outcomes.sqlite3",
     ):
-        assert f"`{path}`" in scoring
+        assert f"<code>{escape(path)}</code>" in ReadDocumentHtml("c")
 
 
 def test_research_schemas_have_independent_directories(tmp_path: Path) -> None:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html.parser import HTMLParser
+from pathlib import Path
 
 from trader.infra.serialization.canonical import FileSha256
 from trader.infra.settings import RuntimeSettings
@@ -30,11 +32,39 @@ class PackagedBaselineIdentityEvidence(BaselineIdentityEvidencePort):
         return self.claims
 
 
+class _DocumentSections(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.sections: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "section":
+            self.sections.update(value for name, value in attrs if name == "id" and value)
+
+
+def _document_claims(path: Path) -> tuple[BaselineIdentityClaim, ...]:
+    document = _DocumentSections()
+    digest = None
+    if path.is_file():
+        content = path.read_bytes().decode("utf-8")
+        document.feed(content)
+        document.close()
+        digest = SourceHash(content)
+    return tuple(
+        BaselineIdentityClaim(
+            name,
+            "present",
+            "present" if section in document.sections else None,
+            f"{path}#{section}",
+            digest or SourceHash(f"{path}#{section}"),
+        )
+        for name, section in (("strategy_document_present", "c"), ("business_design_document_present", "b"))
+    )
+
+
 def LoadBaselineIdentityEvidence(runtime: RuntimeSettings) -> PackagedBaselineIdentityEvidence:
     strategy = LoadStrategySettings(runtime.strategy_config_path)
     strategy_hash = FileSha256(runtime.strategy_config_path)
-    design_path = runtime.project_root / "docs/b_系统设计.md"
-    strategy_doc_path = runtime.project_root / "docs/c_评分设计.md"
     model_claims = tuple(
         _tomorrow_model_claim(runtime, profile, strategy.prediction_targets.for_profile(profile, Strategy.TOMORROW))
         for profile in SCORING_PROFILE_IDS
@@ -87,20 +117,7 @@ def LoadBaselineIdentityEvidence(runtime: RuntimeSettings) -> PackagedBaselineId
             str(runtime.strategy_config_path),
             strategy_hash,
         ),
-        BaselineIdentityClaim(
-            "strategy_document_present",
-            "present",
-            "present" if strategy_doc_path.is_file() else None,
-            str(strategy_doc_path),
-            FileSha256(strategy_doc_path) if strategy_doc_path.is_file() else SourceHash(str(strategy_doc_path)),
-        ),
-        BaselineIdentityClaim(
-            "business_design_document_present",
-            "present",
-            "present" if design_path.is_file() else None,
-            str(design_path),
-            FileSha256(design_path) if design_path.is_file() else SourceHash(str(design_path)),
-        ),
+        *_document_claims(runtime.project_root / "docs/index.html"),
         BaselineIdentityClaim(
             "live_runtime_identity",
             "available",

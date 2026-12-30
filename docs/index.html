@@ -30,9 +30,11 @@ button:disabled {cursor:default;opacity:.45}
 .brand {gap:9px;color:var(--ink);font:700 21px system-ui,sans-serif}
 .brand .icon {color:#80f4cb;background:#113949;width:34px;height:34px;padding:5px;border-radius:10px}
 .brand span {font:500 14px/1.3 system-ui,sans-serif;color:var(--muted);border-left:1px solid var(--line);padding-left:12px;margin-left:4px}
-.bar nav {gap:clamp(14px,2.2vw,40px);height:100%}
-.bar nav a {height:100%;display:flex;align-items:center;color:var(--muted);font-weight:500;font-size:14px;border-bottom:3px solid transparent;padding-top:3px}
-.bar nav a:is(:hover,[aria-current]) {color:var(--teal);border-color:currentColor;text-decoration:none}
+.bar nav {gap:3px;padding:4px;border-radius:11px;background:#f1f5f6}
+.bar nav a {padding:6px clamp(9px,1.2vw,20px);border-radius:8px;color:var(--muted);font-weight:550;font-size:14px;white-space:nowrap}
+.bar nav a:hover {color:var(--teal);background:white;text-decoration:none}
+.bar nav a[aria-selected="true"] {color:white;background:var(--teal)}
+.bar nav a:focus-visible {outline-offset:-2px}
 .search {font-size:14px;gap:10px;padding:7px 11px;color:var(--muted);background:#f6f9f9}
 .search .icon {width:17px;height:17px}
 kbd {background:white;border:1px solid var(--line);border-radius:4px;padding:0 6px;font:14px/1.4 monospace}
@@ -102,8 +104,8 @@ body:has(dialog[open]) {overflow:hidden}
   :root {--header:96px;scroll-padding-top:155px}
   .bar-in {display:grid;grid-template-columns:1fr auto;gap:0 10px;grid-template-rows:54px 42px;padding-inline:4%}
   .brand span {display:inline}
-  .bar nav {grid-row:2;grid-column:1/3;justify-content:space-between;gap:16px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
-  .bar nav a {font-size:13px}
+  .bar nav {grid-row:2;grid-column:1/3;justify-content:space-between;padding:2px;gap:0;overflow-x:auto;scrollbar-width:none}
+  .bar nav a {flex:1;text-align:center;padding:6px 1px;font-size:min(3.35vw,14px)}
   .book {display:block;padding:0 4%}
   aside {padding:0;background:white;z-index:3;border-bottom:1px solid var(--line)}
   aside nav {max-height:58vh;padding-bottom:12px}
@@ -205,8 +207,6 @@ body:has(.home:not([hidden])) {background:#f6f9f9}
   .jump {gap:18px;padding:14px}
   .jump div {grid-template-columns:1fr 1fr}
   .jump strong {grid-column:span 2}
-  .bar nav {gap:5px}
-  .bar nav a {font-size:min(3.35vw,14px)}
 }
 
 .flow-stage {
@@ -503,12 +503,14 @@ body:has(.flow dialog[open]) { overflow: hidden; }
 <header class="bar">
 <div class="bar-in">
 <a class="brand" href="#home"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M4 17l6-7 4 4 6-9M14 5h6v6"/></svg>Trader <span>研究文档</span></a>
-<nav aria-label="切换文档"><a href="#a">总体目标</a>
-<a href="#b">系统设计</a>
-<a href="#c">评分设计</a>
-<a href="#d">下载设计</a>
-<a href="#e">训练设计</a>
-<a href="#h">需求文档</a></nav>
+<nav role="tablist" aria-label="文档章节">
+<a role="tab" id="tab-a" aria-controls="a" href="#a">总体目标</a>
+<a role="tab" id="tab-b" aria-controls="b" href="#b">系统设计</a>
+<a role="tab" id="tab-c" aria-controls="c" href="#c">评分设计</a>
+<a role="tab" id="tab-d" aria-controls="d" href="#d">下载设计</a>
+<a role="tab" id="tab-e" aria-controls="e" href="#e">训练设计</a>
+<a role="tab" id="tab-h" aria-controls="h" href="#h">需求文档</a>
+</nav>
 <button class="search" type="button"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></svg><span>全文搜索</span><kbd>/</kbd></button>
 </div>
 </header>
@@ -594,7 +596,7 @@ body:has(.flow dialog[open]) { overflow: hidden; }
   <p class="caption">六篇正文、插图和演示均已内嵌。文中的代码、配置、审核和进度等原文件链接需在仓库中打开。</p>
 </main>
 
-<section id="a" class="book" hidden>
+<section id="a" class="book" role="tabpanel" aria-labelledby="tab-a" hidden>
 <aside><details open>
 <summary>本篇目录 <span></span></summary>
 <nav aria-label="本篇目录"><a href="#a">总体目标</a>
@@ -785,7 +787,7 @@ body:has(.flow dialog[open]) { overflow: hidden; }
 <a href="#a">回到顶部 ↑</a>
 <a href="#b">系统设计 →</a></footer>
 </article></section>
-<section id="b" class="book" hidden>
+<section id="b" class="book" role="tabpanel" aria-labelledby="tab-b" hidden>
 <aside><details open>
 <summary>本篇目录 <span></span></summary>
 <nav aria-label="本篇目录"><a href="#b">系统设计</a>
@@ -3557,7 +3559,7 @@ engineering packaging install
 <a href="#b">回到顶部 ↑</a>
 <a href="#c">评分设计 →</a></footer>
 </article></section>
-<section id="c" class="book" hidden>
+<section id="c" class="book" role="tabpanel" aria-labelledby="tab-c" hidden>
 <aside><details open>
 <summary>本篇目录 <span></span></summary>
 <nav aria-label="本篇目录"><a href="#c">评分设计</a>
@@ -3673,7 +3675,7 @@ engineering packaging install
 <p>冻结时保存了完整预测日期的榜单，达标结算逐日核对正式 History 的交易日。Tomorrow 核对次日，D25 核对第 2–5 日全部四天。日期冲突的席位暂停写入并报告错误，同批证据一致的席位继续。既有错日证据保留原文，历史和汇总拒绝采信。原预测日期为空时，仍须等独立发布的完整交易日序列和价格证据成熟才可结算，冻结原文不回填。</p>
 <p>Tomorrow 四档使用完整日线训练。页面按本次评分输入区分盘中达标预估、收盘达标概率和时点待核。盘中报价只包含截至该时刻的价格和成交量。盘中绝对概率的校准需要同一时段的历史预测、候选总体及次日可比收盘标签。</p>
 <p>D25 收盘评分以当日上海时间 15:00 为财务截止。东财财务观测须在此时或之前已封签并进入荐股缓存，才能用于选候选、排序及评分依据。合法收盘报价稍晚送达时仍可补冻。财务观测迟到时使用当时可见的正式财务子分及既有缺项规则。</p>
-<p>Tomorrow 与 D25 正式荐股在全市场筛选和候选评分前，按本轮观察时刻与当日上海时间 15:00 中较早的时刻读取公司资料。恰好在截止时刻发布的公司快照可用。仅有晚到快照或缺少快照时，该股按资料缺失处理并标记降级，不能据此认定无风险或阻断整榜。晚到快照中有独立原件回执证明截止前已确认的四级风险，仍按原有效期和排除规则处理。其余财务、公告和覆盖状态不能随之提前采用。收盘报价保留真实接收时刻，正式冻结仍校验输入的时点。</p>
+<p id="c-company-cutoff">Tomorrow 与 D25 正式荐股在全市场筛选和候选评分前，按本轮观察时刻与当日上海时间 15:00 中较早的时刻读取公司资料。恰好在截止时刻发布的公司快照可用。仅有晚到快照或缺少快照时，该股按资料缺失处理并标记降级，不能据此认定无风险或阻断整榜。晚到快照中有独立原件回执证明截止前已确认的四级风险，仍按原有效期和排除规则处理。其余财务、公告和覆盖状态不能随之提前采用。收盘报价保留真实接收时刻，正式冻结仍校验输入的时点。</p>
 <p>荐股取数时段遵守<a href="#b-3-启动运行和退出">b第3章</a>：交易日09:30–11:30、13:00–15:00使用实时数据，11:30–13:00使用当日11:30快照继续荐股，15:00–24:00使用当日15:00收盘数据，00:00–09:30不获取；非交易日使用前一交易日有效收盘数据。快照时点不改变ST／资格、模型、动作门、完整批次及正式冻结规则；时段有效性与诊断展示的实际来源年龄分别保留，不能以固定快照轮次代签真实盘中新鲜交付或收益验收。</p>
 <p>第16章登记现行字段、配置及消费者。待验的真实盘中、跨档收益和性能见<a href="g_施工进度.md#1-待完成任务" title="仓库原文件 · g_施工进度.md">施工进度</a>。</p>
 <p>ST请求门及启动历史名单采用同一不可变放行结果：排除已确认ST／退市，unknown全部通过ST门并保留未核实标记；行业投影、定向报价、历史和公司预载均采用该名单，不要求unknown先补成clear。静态资格先于历史和公司预载，MarketFeatureService把StaticMarketCache的名单显式传入共享历史owner，已排除者不构造历史价格行，空名单不打开个股价格查询。四档同名单仅一次共享扫描，名单变化明确拒绝复用，保留完整manifest/发布身份及正式收益历史读取；取消后关闭迭代器及其年度连接。参考来源不可用／过期仍按来源合同处理，不能与逐股unknown混同；新增ST/退市报价在历史、研究和分钟请求前排除并计入采集阶段的拒绝原因。四档仍复用同一原始报价切片，一个分钟等待者超时不取消其他档位的共享Future，Long走独立只读报价入口。真实服务采用和完整性能另验。</p>
@@ -8412,7 +8414,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <a href="#c">回到顶部 ↑</a>
 <a href="#d">下载设计 →</a></footer>
 </article></section>
-<section id="d" class="book" hidden>
+<section id="d" class="book" role="tabpanel" aria-labelledby="tab-d" hidden>
 <aside><details open>
 <summary>本篇目录 <span></span></summary>
 <nav aria-label="本篇目录"><a href="#d">下载设计</a>
@@ -11746,7 +11748,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <a href="#d">回到顶部 ↑</a>
 <a href="#e">训练设计 →</a></footer>
 </article></section>
-<section id="e" class="book" hidden>
+<section id="e" class="book" role="tabpanel" aria-labelledby="tab-e" hidden>
 <aside><details open>
 <summary>本篇目录 <span></span></summary>
 <nav aria-label="本篇目录"><a href="#e">训练设计</a>
@@ -14167,7 +14169,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <a href="#e">回到顶部 ↑</a>
 <a href="#h">需求文档 →</a></footer>
 </article></section>
-<section id="h" class="book" hidden>
+<section id="h" class="book" role="tabpanel" aria-labelledby="tab-h" hidden>
 <aside><details open>
 <summary>本篇目录 <span></span></summary>
 <nav aria-label="本篇目录"><a href="#h">需求文档</a>
@@ -15251,6 +15253,20 @@ for (const panel of document.querySelectorAll(".example")) {
 (() => {
   const $ = selector => document.querySelector(selector);
   const books = [...document.querySelectorAll(".book")];
+  const tabs = [...document.querySelectorAll('.bar [role="tab"]')];
+  $('.bar [role="tablist"]').addEventListener("keydown", event => {
+    const i = tabs.indexOf(event.target);
+    if (i < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+    const destination = {
+      ArrowLeft: (i + tabs.length - 1) % tabs.length,
+      ArrowRight: (i + 1) % tabs.length,
+      Home: 0, End: tabs.length - 1, " ": i
+    }[event.key];
+    if (destination === undefined) return;
+    event.preventDefault();
+    tabs[destination].focus({preventScroll:true});
+    tabs[destination].click();
+  });
   const narrow = matchMedia("(max-width:850px)");
   let toc = [], current, selected;
   function updatePosition() {
@@ -15279,9 +15295,9 @@ for (const panel of document.querySelectorAll(".example")) {
     for (const part of books) {
       part.hidden = part !== book;
       part.querySelector("details").open = !narrow.matches;
-      const tab = $('.bar a[href="#' + part.id + '"]');
-      if (part === book) tab.setAttribute("aria-current","page");
-      else tab.removeAttribute("aria-current");
+      const tab = document.getElementById("tab-" + part.id);
+      tab.setAttribute("aria-selected", part === book);
+      tab.tabIndex = part === book || (!book && tab === tabs[0]) ? 0 : -1;
     }
     document.title = (book || $("#home")).querySelector("h1").textContent + " · Trader 文档";
     if (book) {
