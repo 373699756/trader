@@ -24,6 +24,7 @@ from trader.recommendation.domain.market.quote_freshness import (
     QuoteSnapshotTime,
 )
 from trader.recommendation.domain.publication.freeze_identity import VisibleScoredSeats
+from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
 
 _PRICE_BATCH_SIZE = 16
@@ -144,6 +145,27 @@ class HistoryQuotes:
         self._thread: threading.Thread | None = None
         self._error = ""
         self._scan_error = ""
+        self._priority: dict[tuple[date, str], float] = {}
+        self._selection_changed = False
+
+    def prioritize(self, record: HistoricalFreezeRecord) -> None:
+        """The background reader can prioritize verified seats only inside an active watch."""
+        day = record.freeze.trade_date
+        month = HistoryQuoteMonth(day.year, day.month)
+        with self._lock:
+            self._expire()
+            # The date read may finish just before the browser's watch arrives. Remember only
+            # the verified keys while the immutable board can be reused, never fetch unobserved months.
+            expires = self._monotonic() + self.settings.interval_seconds
+            for item in VisibleScoredSeats(record.freeze):
+                self._priority.pop((day, item.code), None)
+                self._priority[day, item.code] = expires
+            while len(self._priority) > self.settings.maximum_viewers * 6:
+                del self._priority[next(iter(self._priority))]
+            if not any(month in watch.months for watch in self._watches.values()):
+                return
+            self._selection_changed = True
+        self._wake.set()
 
     def watch(self, viewer: str, months: tuple[HistoryQuoteMonth, ...]) -> None:
         if not viewer or len(viewer) > 64 or not 1 <= len(months) <= 2:
@@ -159,6 +181,10 @@ class HistoryQuotes:
         with self._lock:
             self._watches.pop(viewer, None)
         self._wake.set()
+
+    def _yield_to_selection(self, deadline: float) -> bool:
+        with self._lock:
+            return self._stop.is_set() or self._selection_changed or self._monotonic() >= deadline
 
     def _expire(self) -> None:
         now = self._monotonic()
@@ -220,10 +246,23 @@ class HistoryQuotes:
 
     def refresh(self) -> None:
         """One bounded worker iteration; injectable clocks make cadence testable."""
-        scan_deadline = self._monotonic() + self.settings.timeout_seconds
         with self._lock:
             self._expire()
             months = {month for watch in self._watches.values() for month in watch.months}
+            tick = self._monotonic()
+            self._priority = {seat: expires for seat, expires in self._priority.items() if expires > tick}
+            priority = {(day, code) for day, code in self._priority if HistoryQuoteMonth(day.year, day.month) in months}
+            self._selection_changed = False
+        pending_seats = priority.difference(*(seats for _, seats in self._month_seats.values()))
+        if pending_seats and not self._stop.is_set():
+            if self._price_source is not None:
+                self._refresh_prices(pending_seats, self._now().astimezone(SHANGHAI))
+            with self._lock:
+                self._expire()
+                if {month for watch in self._watches.values() for month in watch.months} != months:
+                    return
+            self._refresh_quotes({code for _, code in pending_seats}, months, self._now().astimezone(SHANGHAI))
+        scan_deadline = self._monotonic() + self.settings.timeout_seconds
         self._month_scans = {month: scan for month, scan in self._month_scans.items() if month in months}
         self._month_seats = {month: value for month, value in self._month_seats.items() if month in months}
         resuming = any(not scan.error for scan in self._month_scans.values())
@@ -249,6 +288,7 @@ class HistoryQuotes:
                 break
             self._month_seats[month] = (self._monotonic() + self.settings.interval_seconds, monthly)
         seats = {seat for _, monthly_seats in self._month_seats.values() for seat in monthly_seats}
+        seats.update(priority)
         codes = {code for _, code in seats}
         with self._lock:
             self._scan_error = next(
@@ -319,7 +359,7 @@ class HistoryQuotes:
             month = HistoryQuoteMonth(day.year, day.month)
             batches = [tuple(codes[i:i + size]) for i in range(0, len(codes), size)]
             while batches:
-                if self._stop.is_set() or self._monotonic() >= deadline:
+                if self._yield_to_selection(deadline):
                     return
                 batch = batches.pop(0)
                 try:
@@ -400,14 +440,14 @@ class HistoryQuotes:
             scan = _MonthScan()
             self._month_scans[month] = scan
         while scan.directory_position < len(self._directories):
-            if self._stop.is_set() or self._monotonic() >= deadline:
+            if self._yield_to_selection(deadline):
                 return None
             index, strategy = self._directories[scan.directory_position]
             dates = self._records[index].list_dates(strategy, year=month.year, month=month.month)
             scan.pending.extend((index, strategy, day) for day in dates)
             scan.directory_position += 1
         while scan.position < len(scan.pending):
-            if self._stop.is_set() or self._monotonic() >= deadline:
+            if self._yield_to_selection(deadline):
                 return None
             index, strategy, day = scan.pending[scan.position]
             record = self._records[index].load_history(strategy, day)

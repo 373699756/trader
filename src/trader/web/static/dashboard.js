@@ -35,8 +35,9 @@
     releaseMismatch: false,
   };
   const CACHE_MAX_AGE_MS = configuredSnapshotRetentionMs();
-  const HISTORY_REFRESH_MS = 3000;
+  const HISTORY_REFRESH_MS = 1000;
   const HISTORY_RETRY_MS = 250;
+  let fastHistoryUntil = 0;
   const READ_TIMEOUT_MS = 8000;
   let viewReads;
   let calendarRead;
@@ -257,7 +258,14 @@
     let historyTick = 0;
     window.setInterval(() => {
       if (!state.date || document.visibilityState === "hidden") return;
-      if (state.selectedDateAvailability === "available" && !selection.historyRefreshDue(state.payload, ++historyTick)) return;
+      historyTick += 1;
+      const loading = state.selectedDateAvailability === "pending" || state.payload?.items?.some(
+        item => item.performance?.status === "loading" || item.quote_status === "missing",
+      );
+      if (!loading || performance.now() >= fastHistoryUntil) {
+        if (historyTick % 3) return;
+        if (state.selectedDateAvailability === "available" && !selection.historyRefreshDue(state.payload, historyTick / 3)) return;
+      }
       loadRecommendations("history_overlay");
     }, HISTORY_REFRESH_MS);
   }
@@ -394,7 +402,7 @@
       const options = readOptions(controller);
       let response = await fetch(endpoint, options);
       let payload = await response.json();
-      if (response.status === 503 && payload.error?.code === "history_dates_pending") {
+      for (let retry = 0; retry < 6 && response.status === 503 && payload.error?.code === "history_dates_pending"; retry++) {
         await new Promise(resolve => window.setTimeout(resolve, HISTORY_RETRY_MS));
         if (controller.signal.aborted || requestId !== state.calendarRequestSequence) return null;
         response = await fetch(endpoint, options);
@@ -586,6 +594,7 @@
 
   async function loadRecommendations(reason) {
     const background = reason === "history_overlay";
+    if (state.date && !background) fastHistoryUntil = performance.now() + 10000;
     if (reason === "date") resetVisibleSnapshot();
     else if (!background) renderModelPanel();
     const strategy = state.strategy;

@@ -3,10 +3,12 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.recommendation.market_data import BuildMarketQuote
 from tests.helpers.recommendation.publication.tomorrow_projection import (
     EVALUATED_AT,
     PROJECT_ROOT,
@@ -30,6 +32,7 @@ from trader.recommendation.application.pipeline.local_score.tomorrow_probability
     TomorrowProbabilityCapability,
     TomorrowScoringPlan,
 )
+from trader.recommendation.application.ports.static_reference import StaticReferenceRead
 from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
@@ -40,11 +43,13 @@ from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId, TomorrowScoreScale
 from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6SourceError, V6Weights
+from trader.recommendation.domain.v8 import V8_WINDOW, V8Basket, V8Position
 from trader.recommendation.infra.derived_boards import BoardEngine
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.infra.v6_settings import LoadV6Settings
 from trader.recommendation.infra.v6_sources import RankV6Observations, V6SourceReader
+from trader.recommendation.infra.v8_panel import V8Panel
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
     PointInTimePopulationHash,
@@ -169,6 +174,56 @@ def test_v6_intraday_local_projection_preserves_decisions_beyond_the_seats(
     )
     assert result.common_count == 8 and len(result.seats) == 4
     assert result.seats[0].code == "600007" and result.seats[0].v3_probability == 0.7
+
+
+def test_v8_observes_v1_even_without_v6_and_never_persists_an_estimate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = _NOW
+    settings = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
+    settings = replace(settings, data_paths=DataPaths(tmp_path), config_path=tmp_path / "runtime.json")
+    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
+    engine = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: now, root=tmp_path)
+    (tmp_path / "v8").mkdir()
+    (tmp_path / "v8" / "m2alpha-m2m.pt").touch()
+    dates = tuple(_DAY - timedelta(days=i) for i in reversed(range(105)) if (_DAY - timedelta(days=i)).weekday() < 5)
+    engine.observers("v1")[0](_observation("v1"))
+    engine.refresh_v8(lambda: dates)
+    missing = engine.queries.read(Strategy.TOMORROW).v8
+    assert dict(missing.missing_days) == {"daily": 67, "daily_basic": 67, "moneyflow": 67}
+    assert not engine.factors_path.exists()
+
+    quote = replace(BuildMarketQuote("600000"), received_time=now, source_time=now)
+    engine.queries.bind_market(lambda _: (quote,), lambda: StaticReferenceRead(None, "empty", False, 1))
+    read = Mock(return_value=V8Panel(dates[-2], now, "a" * 64, ()))
+    estimate = Mock(return_value=())
+    seat = V8Position("600000", "C39", 1, 0.5, 1.0, "new_entry", quote.price)
+    infer = Mock(return_value=V8Basket((seat,), (), 1000))
+    module = "trader.recommendation.infra.derived_boards."
+    monkeypatch.setattr(module + "RequireV8Batches", Mock())
+    monkeypatch.setattr(module + "ReadV8Panel", read)
+    monkeypatch.setattr(module + "EstimateV8Intraday", estimate)
+    monkeypatch.setattr(module + "RunV8Inference", infer)
+    engine.refresh_v8(lambda: dates)
+    engine.refresh_v8(lambda: dates)
+    live = engine.queries.read(Strategy.TOMORROW).v8
+    assert live.status == "live" and live.quote_times == (("600000", now),)
+    assert live == engine.queries.read(Strategy.D25).v8
+    read.assert_called_once()
+    assert read.call_args.kwargs["trade_dates"] == dates[-V8_WINDOW:-1]
+    assert read.call_args.kwargs["intraday"]
+    assert estimate.call_args.args[1] == (quote,)
+    infer.assert_called_once()
+    assert infer.call_args.args[3] == frozenset({"600000", "600001", "600002"})
+    now += timedelta(seconds=121)
+    engine.refresh_v8(lambda: dates)
+    stale = engine.queries.read(Strategy.TOMORROW).v8
+    assert stale.status == "stale" and stale.failure == "v8_round_expired" and stale.result == live.result
+    now = now.replace(hour=15)
+    assert engine.queries.read(Strategy.TOMORROW).v8.result is None
+    engine.refresh_v8(lambda: dates)
+    assert engine.queries.read(Strategy.TOMORROW).v8.result is None
+    assert not tuple((tmp_path / "v8").glob("*.json"))
 
 
 def test_v6_live_uses_intersection_including_unselected_stocks() -> None:

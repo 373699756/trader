@@ -8,7 +8,9 @@ from datetime import date, datetime
 from threading import Lock
 from typing import Generic, TypeVar
 
+from trader.recommendation.application.ports.static_reference import StaticReferenceRead
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.static import StaticIssuer
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import V6Ranking
 from trader.recommendation.domain.v8 import V8Basket
@@ -25,6 +27,7 @@ class V8Result:
 
 
 _T = TypeVar("_T", V6Ranking, V8Result)
+QuoteSnapshot = Callable[[Sequence[str]], tuple[MarketQuote, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +36,8 @@ class BoardView(Generic[_T]):
     trade_date: date | None = None
     result: _T | None = None
     failure: str | None = None
+    missing_days: tuple[tuple[str, int], ...] = ()
+    quote_times: tuple[tuple[str, datetime], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +45,7 @@ class ResearchBoards:
     v6: BoardView[V6Ranking]
     v8: BoardView[V8Result]
     quotes: tuple[MarketQuote, ...] = ()
+    issuers: tuple[StaticIssuer, ...] = ()
 
 
 class BoardQueries:
@@ -55,6 +61,17 @@ class BoardQueries:
         self._daily: BoardView[V8Result] = BoardView("starting")
         self._v6_day: date | None = None
         self._v8_day: date | None = None
+        self._quotes: QuoteSnapshot | None = None
+        self._reference: Callable[[], StaticReferenceRead] | None = None
+
+    def bind_market(self, quotes: QuoteSnapshot, reference: Callable[[], StaticReferenceRead]) -> None:
+        self._quotes = quotes
+        self._reference = reference
+
+    def snapshot(self, codes: Sequence[str], as_of: datetime) -> tuple[MarketQuote, ...]:
+        if not codes or self._quotes is None:
+            return ()
+        return tuple(q for q in self._quotes(codes) if q.source_time <= as_of and q.received_time <= as_of)
 
     def update_v6(self, day: date, tomorrow: BoardView[V6Ranking], d25: BoardView[V6Ranking]) -> None:
         with self._lock:
@@ -80,12 +97,11 @@ class BoardQueries:
                 if age < 0:
                     return BoardView("starting", day)
                 if age > self._timeout:
-                    return BoardView("stale", day, view.result, "v6_round_expired")
+                    reason = "v8_round_expired" if isinstance(view.result, V8Result) else "v6_round_expired"
+                    return BoardView("stale", day, view.result, reason, quote_times=view.quote_times)
         return view
 
-    def read(
-        self, strategy: Strategy, *, cached_quotes: Callable[[Sequence[str]], tuple[MarketQuote, ...]] | None = None,
-    ) -> ResearchBoards:
+    def read(self, strategy: Strategy) -> ResearchBoards:
         if strategy not in (Strategy.TOMORROW, Strategy.D25):
             raise ValueError("unsupported_board_strategy")
         now = self._now()
@@ -96,8 +112,12 @@ class BoardQueries:
         codes = {seat.code for seat in v6.result.seats} if v6.result else set()
         if v8.result:
             codes.update(position.code for position in v8.result.basket.positions)
-        quotes = cached_quotes(sorted(codes)) if cached_quotes and codes else ()
-        return ResearchBoards(v6, v8, tuple(q for q in quotes if q.source_time <= now and q.received_time <= now))
+        quotes = self.snapshot(sorted(codes), now)
+        reference = self._reference().reference if self._reference and codes else None
+        issuers: tuple[StaticIssuer, ...] = ()
+        if reference and reference.source_time <= now:
+            issuers = tuple(item for item in reference.records if item.code in codes)
+        return ResearchBoards(v6, v8, quotes, issuers)
 
 
-__all__ = ["BoardQueries", "BoardView", "ResearchBoards", "V8Result"]
+__all__ = ["BoardQueries", "BoardView", "QuoteSnapshot", "ResearchBoards", "V8Result"]

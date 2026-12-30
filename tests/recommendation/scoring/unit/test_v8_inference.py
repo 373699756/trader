@@ -1,14 +1,18 @@
 """Cross-section, input and retention checks independent of local runtime files."""
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
 
+from tests.helpers.recommendation.market_data import BuildMarketQuote
+from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
 from trader.recommendation.domain.v8 import V8_WINDOW, SelectV8Basket, V8Bar, V8Score
 from trader.recommendation.domain.v8_factors import BuildV8Features, PrepareV8Universe
+from trader.recommendation.domain.v8_intraday import EstimateV8Intraday
 from trader.recommendation.infra.v8_inference import RunV8Inference
 
 _DAY = date(2026, 12, 28)
@@ -45,6 +49,44 @@ def _bar(index: int, offset: int = 0) -> V8Bar:
 
 def _series(index: int) -> tuple[V8Bar, ...]:
     return tuple(_bar(index, offset) for offset in range(1 - V8_WINDOW, 1))
+
+
+def test_only_current_row_is_estimated_from_visible_quote_and_real_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("trader.recommendation.domain.v8_intraday.V8_UNIVERSE_SIZE", 1)
+    history = _series(1)[:-1]
+    last = history[-1]
+    now = datetime(2026, 12, 28, 11, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+    quote = replace(
+        BuildMarketQuote(last.ts_code), previous_close=last.close, price=10, open_price=9.9, high=11, low=9,
+        volume=200_000, amount=2_000_000, turnover_rate=2, source_time=now, received_time=now,
+    )
+
+    def estimate(rows=history, at=now, **updates):
+        return EstimateV8Intraday(
+            rows, (replace(quote, **updates),), ((last.ts_code, "C"),), observed=at,
+            sessions=DEFAULT_QUOTE_SESSION_TIMES, max_age=120,
+        )
+
+    estimated = estimate()
+    assert estimated[:-1] == history and estimated == estimate(at=now + timedelta(hours=1))
+    row = estimated[-1]
+    assert (row.trade_date, row.vol, row.amount, row.vwap, row.turnover_rate, row.turnover_rate_f) == (
+        _DAY, 4000, 4000, 10, 4, 8,
+    )
+    assert row.net_mf_amount == pytest.approx(row.amount * 0.5 / sum(b.amount for b in history[-5:]))
+    assert row.float_market_cap == pytest.approx(last.float_market_cap * 10 / last.close)
+    with pytest.raises(ValueError, match="v8_future_bar"):
+        estimate(rows=estimated)
+    with pytest.raises(ValueError, match="v8_intraday_window_closed"):
+        estimate(at=now.replace(hour=15))
+    with pytest.raises(ValueError, match="v8_intraday_coverage_short"):
+        estimate(rows=history[1:])
+    for updates in (
+        {"source_time": now - timedelta(seconds=1)}, {"received_time": now + timedelta(seconds=1)},
+        {"volume": 2000}, {"previous_close": 9}, {"is_st": True}, {"is_suspended": True},
+    ):
+        with pytest.raises(ValueError, match="v8_intraday_coverage_short"):
+            estimate(**updates)
 
 
 def test_v8_dynamic_pool_uses_eligible_current_caps_and_rejects_duplicate_days() -> None:

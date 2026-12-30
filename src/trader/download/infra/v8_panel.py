@@ -62,10 +62,11 @@ class V8DailyRow:
     available_at: datetime
 
 
-def _validate_window(trade_dates: tuple[date, ...], observed_at: datetime) -> None:
+def _validate_window(trade_dates: tuple[date, ...], observed_at: datetime, *, intraday: bool = False) -> None:
     if (
-        len(trade_dates) != V8_PANEL_DAYS
+        len(trade_dates) != (V8_PANEL_DAYS - 1 if intraday else V8_PANEL_DAYS)
         or any(type(day) is not date or day.weekday() >= 5 for day in trade_dates)
+        or (intraday and trade_dates[-1] >= observed_at.date())
         or tuple(sorted(set(trade_dates))) != trade_dates
     ):
         raise ValueError("v8_trade_calendar_invalid")
@@ -258,13 +259,27 @@ def _batch(
     return result
 
 
+class V8MissingBatches(ValueError):
+    def __init__(self, missing: tuple[tuple[date, str], ...]) -> None:
+        day, first = missing[0]
+        self.days = tuple((name, sum(source == name for _, source in missing)) for name in _SOURCES)
+        super().__init__(f"v8_{first}_missing:{day}")
+
+
+def RequireV8Batches(store: MarketFactors, trade_dates: tuple[date, ...], as_of: datetime) -> None:
+    missing = store.missing_batches(tuple(reversed(trade_dates)), _SOURCES, as_of=as_of)
+    if missing:
+        raise V8MissingBatches(missing)
+
+
 def ReadV8DailyPanel(
     history_root: Path, *, factors_path: Path, sqlite_policy: SQLiteIoPolicy,
     trade_dates: tuple[date, ...], as_of: datetime, industries: tuple[tuple[str, str], ...],
+    intraday: bool = False,
 ) -> tuple[V8PanelReceipt, tuple[V8DailyRow, ...]]:
     """Join exact stock-days only. Never backdate the first observation of a reconstructed window."""
     as_of = InShanghaiTime(as_of)
-    _validate_window(trade_dates, as_of)
+    _validate_window(trade_dates, as_of, intraday=intraday)
     sectors = dict(industries)
     if len(sectors) != len(industries) or any(
         _code(code) != code or not name.strip() or not name.isprintable() for code, name in industries
@@ -274,10 +289,7 @@ def ReadV8DailyPanel(
         raise ValueError("v8_universe_incomplete")
     store = MarketFactors(factors_path, sqlite_policy=sqlite_policy)
     # Avoid scanning years of published history while a supplier has yet to deliver today's data.
-    for day in reversed(trade_dates):
-        for source in _SOURCES:
-            if not store.has_batch(day, source, as_of=as_of):
-                raise ValueError(f"v8_{source}_missing:{day}")
+    RequireV8Batches(store, trade_dates, as_of)
     history = ReadMarketHistory(
         history_root, trade_dates=trade_dates, codes=frozenset(sectors), sqlite_policy=sqlite_policy,
     )
@@ -311,4 +323,7 @@ def ReadV8DailyPanel(
     return V8PanelReceipt(trade_dates[-1], as_of, digest.hexdigest(), len(complete)), retained
 
 
-__all__ = ["DownloadFactorWindow", "ReadV8DailyPanel", "V8DailyRow", "V8PanelReceipt", "V8_PANEL_DAYS"]
+__all__ = [
+    "DownloadFactorWindow", "ReadV8DailyPanel", "RequireV8Batches", "V8DailyRow", "V8MissingBatches",
+    "V8PanelReceipt", "V8_PANEL_DAYS",
+]

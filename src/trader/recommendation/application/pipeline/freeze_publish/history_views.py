@@ -69,6 +69,10 @@ class HistoryReadViews:
         self._boards = _Snapshots[tuple[Strategy, date], HistoricalFreezeRecord | None](2)
         self._summaries = _Snapshots[tuple[Strategy, int], tuple[OutcomeTierSummary, ...]](2)
         self._targets = _Snapshots[tuple[str, str], tuple[TargetOutcomeView, ...]](8)
+        self._on_board: Callable[[HistoricalFreezeRecord], None] | None = None
+
+    def bind_board_observer(self, observer: Callable[[HistoricalFreezeRecord], None]) -> None:
+        self._on_board = observer
 
     def start(self) -> bool:
         with self._changed:
@@ -108,6 +112,7 @@ class HistoryReadViews:
         snapshots: _Snapshots[_Key, _Value],
         key: _Key,
         load: Callable[[], _Value],
+        *, positive_ttl: float = 1.0,
     ) -> _Value:
         entries = snapshots.entries
         with self._changed:
@@ -145,7 +150,8 @@ class HistoryReadViews:
         with self._changed:
             entry = entries.get(key)
             if entry is not None and entry.result is result:
-                entry.expires = min(entry.expires, self._monotonic() + 1.0)
+                reuse = positive_ttl if value is not None else 1.0
+                entry.expires = min(entry.expires, self._monotonic() + reuse)
         return value
 
     def _prepare(
@@ -184,7 +190,14 @@ class HistoryReadViews:
         )
 
     def load_history(self, strategy: Strategy, trade_date: date) -> HistoricalFreezeRecord | None:
-        return self._read(self._boards, (strategy, trade_date), partial(self._records.load_history, strategy, trade_date))
+        def load() -> HistoricalFreezeRecord | None:
+            record = self._records.load_history(strategy, trade_date)
+            if record is not None and self._on_board is not None:
+                self._on_board(record)
+            return record
+
+        # The frozen selection is immutable. Quotes and settlement are still read separately.
+        return self._read(self._boards, (strategy, trade_date), load, positive_ttl=30.0)
 
     def summaries(self, strategy: Strategy, *, limit: int = 31) -> tuple[OutcomeTierSummary, ...]:
         return self._read(self._summaries, (strategy, limit), partial(self._outcomes.summaries, strategy, limit=limit))

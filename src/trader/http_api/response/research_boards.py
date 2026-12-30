@@ -4,24 +4,28 @@ from datetime import date, datetime, time
 
 from trader.recommendation.application.research_boards import ResearchBoards
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.static import StaticIssuer
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import V6Seat
 
 
-def _market(quote: MarketQuote | None, day: date, earliest: datetime) -> dict[str, object] | None:
+def _market(
+    quote: MarketQuote | None, issuer: StaticIssuer | None, day: date, earliest: datetime,
+) -> dict[str, object] | None:
     if quote is None or quote.source_time.astimezone(earliest.tzinfo).date() != day:
-        return None
-    fields: dict[str, object] = {"name": quote.name, "board": quote.board.value}
+        return {"name": issuer.name, "board": issuer.board.value} if issuer else None
+    name = quote.name if quote.name.strip() or issuer is None else issuer.name
+    fields: dict[str, object] = {"name": name, "board": quote.board.value}
     if quote.source_time >= earliest and quote.price is not None and quote.price > 0:
         fields.update(price=quote.price, pct_change=quote.pct_change, turnover_rate=quote.turnover_rate,
                       amount=quote.amount, market_cap=quote.market_cap, source_time=quote.source_time.isoformat())
     return fields
 
 
-def _seat(row: V6Seat, quote: MarketQuote | None, day: date) -> dict[str, object]:
+def _seat(row: V6Seat, quote: MarketQuote | None, issuer: StaticIssuer | None, day: date) -> dict[str, object]:
     return {
         "rank": row.rank, "code": row.code, "board": row.board, "industry": row.industry,
-        "market": _market(quote, day, row.quote_source_time),
+        "market": _market(quote, issuer, day, row.quote_source_time),
         "price": row.price, "amount": row.amount, "score": row.score,
         "quote_source_time": row.quote_source_time.isoformat(),
         "local_score": row.local_score, "v1_probability": row.v1_probability,
@@ -42,24 +46,32 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
     }
     ranking = views.v6.result
     quotes = {quote.code: quote for quote in views.quotes}
+    issuers = {issuer.code: issuer for issuer in views.issuers}
     if views.v6.failure:
         v6["failure"] = views.v6.failure
     if ranking is not None:
         v6.update({
             "observed_at": ranking.observed_at.isoformat(), "common_count": ranking.common_count,
             "population_count": ranking.population_count,
-            "seats": [_seat(row, quotes.get(row.code), ranking.trade_date) for row in ranking.seats],
+            "seats": [_seat(row, quotes.get(row.code), issuers.get(row.code), ranking.trade_date) for row in ranking.seats],
         })
     daily = views.v8.result
+    if views.v8.failure:
+        v8["failure"] = views.v8.failure
+    if views.v8.missing_days:
+        v8["missing_days"] = dict(views.v8.missing_days)
     if daily is not None:
         close = datetime.combine(daily.trade_date, time(15), tzinfo=daily.generated_at.tzinfo)
+        quote_times = dict(views.v8.quote_times)
         v8.update({
             "observed_at": daily.observed_at.isoformat(), "generated_at": daily.generated_at.isoformat(),
             "previous_date": daily.previous_date.isoformat() if daily.previous_date else None,
             "universe_size": daily.basket.universe_size,
             "positions": [
                 {"code": item.code, "industry": item.industry, "score": item.score, "price": item.price,
-                 "market": _market(quotes.get(item.code), daily.trade_date, close),
+                 "market": _market(quotes.get(item.code), issuers.get(item.code), daily.trade_date,
+                                   quote_times.get(item.code, close)),
+                 "quote_source_time": quote_times.get(item.code, close).isoformat(),
                  "weight": item.weight, "rank": item.rank, "reason": item.reason}
                 for item in daily.basket.positions
             ],

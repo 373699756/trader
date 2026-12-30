@@ -35,7 +35,12 @@ from trader.recommendation.infra.market_data.trading_calendar import ChinaTradin
 from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.publication_sequence import PublicationSequence
-from trader.recommendation.infra.runtime.application_system import RuntimeWorkerResources
+from trader.recommendation.infra.runtime.application_system import (
+    ApplicationSystem,
+    ApplicationT,
+    RuntimeWorkerResources,
+    WebServicesT,
+)
 from trader.recommendation.infra.settings.models import LongWatchlist, StrategySettings
 from trader.training.infra.history.profile_inspection import StartupProfileInspections
 
@@ -78,6 +83,20 @@ class SharedRecommendationInputs:
     input_preloader: PublishedInputPreloader
     run_scope: RecommendationRunScope
     eligibility: CompanyEligibility
+
+    @classmethod
+    def from_primary(
+        cls, primary: ApplicationSystem[SQLiteFreezeTraceIndex, SQLiteOutcomeEvidenceIndex, WebServicesT, ApplicationT],
+    ) -> SharedRecommendationInputs:
+        return cls(
+            workers=primary.workers,
+            market=primary.market_data,
+            budget=primary.budget,
+            review_cache=primary.review_cache,
+            input_preloader=primary.input_preloader,
+            run_scope=primary.run_scope,
+            eligibility=primary.eligibility,
+        )
 
 
 @dataclass(frozen=True)

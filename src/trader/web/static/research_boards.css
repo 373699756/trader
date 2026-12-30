@@ -1,4 +1,7 @@
 #research-results[hidden],
+#research-timing[hidden],
+body:has(#research-summary:not([hidden])) .header-market-status,
+.workspace:has(#research-summary:not([hidden])) #strategy-description,
 #research-summary[hidden],
 .profile-tab[hidden],
 .recommendation-layout:is([data-research="v6"], [data-research="v8"]) #recommendation-table,
@@ -6,5 +9,8 @@
   display: none;
 }
 .profile-tabs { flex-wrap: wrap; }
+#research-timing { flex: 1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+#research-results .price-origin { display: block; font-size: 11px; color: var(--amber); }
+#research-results .price-origin time { display: block; color: var(--muted); }
 #research-results h3, #research-results p { margin: 0; padding: 10px 12px; }
 #research-results tr { cursor: default; }

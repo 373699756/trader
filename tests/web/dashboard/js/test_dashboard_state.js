@@ -32,6 +32,7 @@ const sandbox = {
   AbortSignal,
   URLSearchParams,
   TextEncoder,
+  performance,
   console,
   document: {
     addEventListener() {},

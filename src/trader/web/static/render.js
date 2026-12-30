@@ -463,11 +463,13 @@
     return `<div class="score-stack"><span>${primary}</span><span title="${escapeHtml(detail)}">${local} · 基础 ${base} · ${bonus} ${penalty}</span></div>`;
   }
 
-  function marketCells(item, priceLabel = "") {
+  function marketCells(item, priceLabel = "", origin = "", originTime = "") {
     const change = pct(item.pct_change);
+    const source = origin
+      ? `<small class="price-origin">${escapeHtml(origin)}<time>${escapeHtml(originTime)}</time></small>` : "";
     return `<td>${stock(item, false)}</td>
       <td class="board-industry-cell">${boardIndustry(item)}</td>
-      <td data-field="price"${priceLabel ? ` title="${escapeHtml(priceLabel)}"` : ""}>${number(item.price, 2)}</td>
+      <td data-field="price"${priceLabel ? ` title="${escapeHtml(priceLabel)}"` : ""}>${number(item.price, 2)}${source}</td>
       <td class="${change.className}">${change.text}</td>
       <td>${valuePercent(item.turnover_rate) || "-"}</td>
       <td>${compact(item.amount)}</td>

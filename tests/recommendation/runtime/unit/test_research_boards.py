@@ -18,7 +18,10 @@ from trader.infra.settings.data_paths import DataPaths
 from trader.infra.shutdown import ShutdownDeadline
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
+from trader.recommendation.application.ports.static_reference import StaticReferenceRead
 from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Result
+from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6Weights
 from trader.recommendation.domain.v8 import V8_WINDOW, V8Basket, V8Position
@@ -53,9 +56,10 @@ def test_cached_market_fields_keep_board_price_and_respect_observation_time() ->
     queries.update_v8(day, BoardView("closed", day, daily))
     quote = replace(BuildMarketQuote("600012"), source_time=now, received_time=now)
     cached = Mock(return_value=(quote,))
+    queries.bind_market(cached, lambda: StaticReferenceRead(None, "empty", False, 1))
 
     def projected():
-        return ProjectResearchBoards(Strategy.TOMORROW, queries.read(Strategy.TOMORROW, cached_quotes=cached))
+        return ProjectResearchBoards(Strategy.TOMORROW, queries.read(Strategy.TOMORROW))
 
     result = projected()
     cached.assert_called_once_with(["600012"])
@@ -69,6 +73,12 @@ def test_cached_market_fields_keep_board_price_and_respect_observation_time() ->
     assert projected()["v6"]["seats"][0]["market"] is None
     cached.return_value = (replace(quote, received_time=now + timedelta(seconds=1)),)
     assert projected()["v8"]["positions"][0]["market"] is None
+    issuer = StaticIssuer("600012", "示例公司", Board.MAIN, "SH", None, False, False)
+    reference = StaticMarketReference((issuer,), "official", _DAY)
+    queries.bind_market(cached, lambda: StaticReferenceRead(reference, "official", False, 1))
+    for item in (projected()["v6"]["seats"][0], projected()["v8"]["positions"][0]):
+        assert item["market"] == {"name": "示例公司", "board": "main"}
+        assert item["price"] == 10.0
 
 
 def test_session_boundaries_and_http_projection() -> None:
@@ -76,7 +86,7 @@ def test_session_boundaries_and_http_projection() -> None:
     queries = BoardQueries(lambda: now, 570, 120)
     day = now.date()
     queries.update_v6(day, BoardView("live", day, _rank()), BoardView("v6_waiting_sources", day))
-    queries.update_v8(day, BoardView("waiting_close", day))
+    queries.update_v8(day, BoardView("v8_waiting_v1", day))
     freezes = Mock(spec=UnifiedFreezeQueries)
     services = ProfiledWebServices(
         {"v2": UnifiedWebServices(freezes, UnifiedFreezeEventStream(), lambda: {})}, "v2", boards=queries.read,
@@ -88,7 +98,7 @@ def test_session_boundaries_and_http_projection() -> None:
     live = response.get_json()
     assert live["v6"]["seats"][0]["v1_probability"] == 0
     assert "weights" not in live["v6"] and "v5_probability" not in live["v6"]["seats"][0]
-    assert "source_versions" not in live["v6"] and live["v8"]["status"] == "waiting_close"
+    assert "source_versions" not in live["v6"] and live["v8"]["status"] == "v8_waiting_v1"
     assert client.get(url + "long").status_code == 400
     assert client.get(url + "d25?profile=v2").status_code == 400
     assert client.get(url + "d25").get_json()["v6"]["status"] == "v6_waiting_sources"
@@ -124,7 +134,7 @@ def test_calendar_and_missing_sources_do_not_write_or_trigger_training(tmp_path:
 
     assert status() == ("preopen", "preopen")
     now = now.replace(minute=30)
-    assert status() == ("v6_waiting_sources", "waiting_close")
+    assert status() == ("v6_waiting_sources", "v8_weights_missing")
     with pytest.raises(ValueError, match="board_session_not_closed"):
         engine.closed_v8((now.date(),), save=True)
     now = now.replace(hour=15, minute=0)
@@ -145,7 +155,7 @@ def test_invalid_v6_config_blocks_only_new_fusion(tmp_path: Path) -> None:
     settings = replace(settings, data_paths=DataPaths(tmp_path / "data"), config_path=tmp_path / "runtime.json")
     targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
     engine = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: now)
-    assert not engine.observers("v1")
+    assert engine.observers("v1") and not engine.observers("v2")
     engine.refresh_v6(lambda: (now.date(),))
     engine.refresh_v8(lambda: (now.date(),))
     boards = engine.queries.read(Strategy.TOMORROW)
@@ -183,6 +193,8 @@ def test_v8_reads_one_frozen_universe_and_the_same_sqlite_window(
     database.touch()
     with pytest.raises(ValueError, match="v8_window_incomplete"):
         engine.closed_v8(calendar[-(V8_WINDOW - 1):], weights=weights, save=True)
+    preflight = Mock()
+    monkeypatch.setattr("trader.recommendation.infra.derived_boards.RequireV8Batches", preflight)
     eligibility.assert_not_called()
 
     observed = now - timedelta(minutes=5)
@@ -196,10 +208,11 @@ def test_v8_reads_one_frozen_universe_and_the_same_sqlite_window(
     monkeypatch.setattr("trader.recommendation.infra.v8_panel.ReadV8DailyPanel", read)
     monkeypatch.setattr("trader.recommendation.infra.derived_boards.RunV8Inference", inference)
     result = engine.closed_v8(calendar, weights=weights, save=False)
+    assert preflight.call_args.args[1:] == (calendar[-V8_WINDOW:], now)
     eligibility.assert_called_once_with(targets.v1.tomorrow, day, as_of=now)
     read.assert_called_once_with(
         settings.data_paths.history, factors_path=database, sqlite_policy=policy,
-        trade_dates=calendar[-V8_WINDOW:], as_of=now, industries=industries,
+        trade_dates=calendar[-V8_WINDOW:], as_of=now, industries=industries, intraday=False,
     )
     assert (result.source_hash, result.observed_at, result.generated_at) == (receipt.source_hash, observed, now)
     model_path, bars, signal, eligible, previous = inference.call_args.args

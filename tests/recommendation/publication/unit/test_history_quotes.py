@@ -35,6 +35,42 @@ def _owner(source, clock=None, monotonic=None):
                          DEFAULT_QUOTE_SESSION_TIMES, **({"monotonic": monotonic} if monotonic else {}))
 
 
+@pytest.mark.parametrize("watch_first", (False, True))
+def test_verified_selected_seats_precede_month_scan_only_while_watched(watch_first):
+    calls = []
+    record = CommittedFreezeRecord(BuildHistoryFreeze(), NOW.replace(hour=15), "scheduled")
+
+    class Reader(FreezeQueryRecords):
+        def list_dates(self, strategy, **kwargs):
+            calls.append("scan")
+            return super().list_dates(strategy, **kwargs)
+
+    def source(codes, *_):
+        calls.append(codes)
+        return (_quote(),)
+
+    reader = Reader(record)
+    selected = reader.load_history(record.strategy, NOW.date())
+    assert selected is not None
+    owner = HistoryQuotes((reader,), source, lambda: NOW, lambda: (NOW.date(),), DEFAULT_QUOTE_SESSION_TIMES)
+    months = (HistoryQuoteMonth(NOW.year, NOW.month),)
+    if watch_first:
+        owner.watch("viewer", months)
+    owner.prioritize(selected)
+    owner.prioritize(selected)
+    if not watch_first:
+        owner.refresh()
+        owner.watch("viewer", months)
+    assert not calls
+    owner.refresh()
+    assert calls == [("600000",), "scan", "scan"]
+    assert owner.cached_quotes(("600000",))["600000"].price == 11
+    owner.prioritize(selected)
+    owner.release("viewer")
+    owner.refresh()
+    assert not owner.cached_quotes(("600000",))
+
+
 def test_watched_closes_preserve_missing_trade_days_and_never_read_on_get():
     day = NOW.date()
     dates = tuple(day + timedelta(days=i) for i in range(5))

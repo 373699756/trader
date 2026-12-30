@@ -229,12 +229,23 @@ class MarketFactors:
     def has_batch(self, day: date, source: str, *, as_of: datetime) -> bool:
         """Check only receipt visibility. The consuming read must independently verify the rows."""
         _key(day, source)
+        return not self.missing_batches((day,), (source,), as_of=as_of)
+
+    def missing_batches(
+        self, dates: tuple[date, ...], sources: tuple[str, ...], *, as_of: datetime,
+    ) -> tuple[tuple[date, str], ...]:
+        """Read the whole receipt window from a single consistent SQLite snapshot."""
         cutoff = _instant(as_of)
+        missing: list[tuple[date, str]] = []
         with self._reader() as connection:
-            receipt = _receipt(connection, day, source) if connection is not None else None
-        if receipt is not None and _instant(receipt.observed_at) > cutoff:
-            raise ValueError("v8_factor_not_visible")
-        return receipt is not None
+            for day in dates:
+                for source in sources:
+                    receipt = _receipt(connection, day, source) if connection is not None else None
+                    if receipt is None:
+                        missing.append((day, source))
+                    elif _instant(receipt.observed_at) > cutoff:
+                        raise ValueError("v8_factor_not_visible")
+        return tuple(missing)
 
     def read(self, day: date, source: str, *, as_of: datetime) -> FactorBatch | None:
         _key(day, source)

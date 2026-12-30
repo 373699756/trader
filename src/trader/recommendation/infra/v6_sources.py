@@ -303,6 +303,32 @@ def _rank(
     )
 
 
+def _live_source(
+    observation: FreezeObservation, profile: ScoringProfileId, target: PredictionTarget, trade_date: date, as_of: datetime,
+) -> _Source:
+    source = observation.materialize()
+    event = source.event
+    _check_event(event, profile, target, trade_date, as_of)
+    freeze = event.projection
+    if (
+        freeze is None or freeze.is_formal or freeze.preview_context is not None
+        or event.freeze_hash != freeze.content_hash or event.freeze_version != freeze.version
+        or event.input_versions != freeze.input_versions or event.observed_at != freeze.observed_at
+        or freeze.trade_date != trade_date or freeze.strategy is not target.strategy
+    ):
+        raise V6SourceError("v6_live_projection_mismatch")
+    if freeze.model_use is None or freeze.model_use.generated_at > as_of:
+        raise V6SourceError("v6_model_not_visible")
+    return _source(source, profile, freeze, max(event.observed_at, freeze.model_use.generated_at))
+
+
+def LiveV1Industries(
+    observation: FreezeObservation, target: PredictionTarget, as_of: datetime,
+) -> tuple[tuple[str, str], ...]:
+    source = _live_source(observation, "v1", target, as_of.date(), as_of)
+    return tuple((item.code, item.industry) for item in source.population if item.disposition in _ALLOWED)
+
+
 def RankV6Observations(
     v1: FreezeObservation, v2: FreezeObservation, v3: FreezeObservation,
     *, target: PredictionTarget, trade_date: date, as_of: datetime, weights: V6Weights,
@@ -310,20 +336,7 @@ def RankV6Observations(
 ) -> V6Ranking:
     """Live snapshots must all carry the same market batch, including unselected rows."""
     def live(observation: FreezeObservation, profile: ScoringProfileId) -> _Source:
-        source = observation.materialize()
-        event = source.event
-        _check_event(event, profile, target, trade_date, as_of)
-        freeze = event.projection
-        if (
-            freeze is None or freeze.is_formal or freeze.preview_context is not None
-            or event.freeze_hash != freeze.content_hash or event.freeze_version != freeze.version
-            or event.input_versions != freeze.input_versions or event.observed_at != freeze.observed_at
-            or freeze.trade_date != trade_date or freeze.strategy is not target.strategy
-        ):
-            raise V6SourceError("v6_live_projection_mismatch")
-        if freeze.model_use is None or freeze.model_use.generated_at > as_of:
-            raise V6SourceError("v6_model_not_visible")
-        return _source(source, profile, freeze, max(event.observed_at, freeze.model_use.generated_at))
+        return _live_source(observation, profile, target, trade_date, as_of)
 
     try:
         sources = (live(v1, "v1"), live(v2, "v2"), live(v3, "v3"))
@@ -378,4 +391,4 @@ class V6SourceReader:
         return tuple((item.code, item.industry) for item in source.population if item.disposition in _ALLOWED)
 
 
-__all__ = ["RankV6Observations", "V6SourceReader"]
+__all__ = ["LiveV1Industries", "RankV6Observations", "V6SourceReader"]

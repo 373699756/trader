@@ -22,7 +22,7 @@ const scope = new Element();
 const results = new Element();
 const notes = new Element();
 const ids = { "research-notes": notes, "research-boards": panel, "research-scope": scope, "research-results": results };
-for (const field of ["summary", "title", "date", "status"]) ids["research-" + field] = new Element();
+for (const field of ["summary", "title", "date", "status", "timing"]) ids["research-" + field] = new Element();
 const requests = [];
 let timer;
 global.window = Object.assign(new Element(), {
@@ -45,7 +45,7 @@ const sync = (strategy, changes = {}) => window.TraderResearchBoards.sync(
   { strategy, ...changes }, controller => ({ signal: controller.signal }),
 );
 const settled = () => new Promise(resolve => setImmediate(resolve));
-const pending = { v6: { status: "v6_waiting_sources" }, v8: { status: "waiting_close" } };
+const pending = { v6: { status: "v6_waiting_sources" }, v8: { status: "v8_waiting_v1" } };
 const closed = { status: "closed", trade_date: "2026-12-28", observed_at: "2026-12-28T15:00:00+08:00" };
 const payload = {
   strategy: "d25",
@@ -118,6 +118,43 @@ async function run() {
   requests[8].finish(payload);
   await settled();
   assert.match(results.textContent, /暂时无法读取/);
+  Date.now = () => Date.parse("2026-12-29T14:55:00+08:00");
+  const live = {
+    strategy: "tomorrow",
+    v8: { ...payload.v8, status: "live", trade_date: "2026-12-29", generated_at: "2026-12-29T14:54:50+08:00",
+      positions: [{ ...payload.v8.positions[0], quote_source_time: "2026-12-29T14:54:45+08:00" }] },
+  };
+  timer.callback();
+  requests.at(-1).finish(live);
+  await settled();
+  assert.match(results.textContent, /6.01.*榜单价.*14:54:45/);
+  assert.match(ids["research-timing"].textContent, /V8.*1 席.*14:54:50/);
+  assert.equal(ids["research-status"].textContent, "盘中预估");
+  document.visibilityState = "hidden";
+  document.listeners.visibilitychange();
+  document.visibilityState = "visible";
+  document.listeners.visibilitychange();
+  assert.match(results.textContent, /000001/);
+  requests.at(-1).finish(live);
+  await settled();
+  window.TraderResearchBoards.refresh();
+  requests.at(-1).finish({});
+  await settled();
+  assert.match(results.textContent, /000001/);
+  assert.match(ids["research-status"].textContent, /保留上次结果/);
+  assert.equal(timer.ms, 5000);
+  timer.callback();
+  requests.at(-1).finish(live);
+  await settled();
+  assert.equal(ids["research-status"].textContent, "盘中预估");
+  Date.now = () => Date.parse("2026-12-29T15:00:00+08:00");
+  timer.callback();
+  assert.doesNotMatch(results.textContent, /000001/);
+  requests.at(-1).finish({ strategy: "tomorrow", v8: { status: "v8_daily_basic_missing",
+    missing_days: { daily: 0, daily_basic: 68, moneyflow: 68 } } });
+  await settled();
+  assert.match(results.textContent, /每日指标缺 68 天.*真实个股资金流缺 68 天/);
+  assert.doesNotMatch(results.textContent, /日线补充缺/);
   console.log("research boards contract passed");
 }
 

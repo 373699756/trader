@@ -900,14 +900,10 @@ def BuildProfiledSystem(
         freeze_events=freeze_events,
     )
     primary = build_profile(runtime_scope=default_profile, configuration=configuration)
-    shared = composition_inputs.SharedRecommendationInputs(
-        primary.workers,
-        primary.market_data,
-        primary.budget,
-        primary.review_cache,
-        primary.input_preloader,
-        primary.run_scope,
-        primary.eligibility,
+    shared = composition_inputs.SharedRecommendationInputs.from_primary(primary)
+    boards.queries.bind_market(
+        primary.market_data.quotes.candidate_snapshot,
+        primary.market_data.references.static_reference,
     )
     systems = [primary]
     for strategy in strategies:
@@ -933,6 +929,9 @@ def BuildProfiledSystem(
     )
     for system in systems:
         system.freeze_queries.bind_history_quotes(history_quotes, history_quotes.price_path)
+        for runtime_resource in system.history_runtimes:
+            if isinstance(runtime_resource, history_views.HistoryReadViews):
+                runtime_resource.bind_board_observer(history_quotes.prioritize)
     resources = (*primary.history_runtimes, history_quotes, *boards.workers(calendar.open_dates))
     systems[0] = replace(primary, history_runtimes=resources)
     web = ProfiledWebServices(
@@ -942,7 +941,7 @@ def BuildProfiledSystem(
         prediction_targets=default_strategy.prediction_targets,
         config=primary.web_services.config,
         history_quotes=history_quotes,
-        boards=partial(boards.queries.read, cached_quotes=primary.market_data.quotes.candidate_snapshot),
+        boards=boards.queries.read,
     )
     return ProfiledApplicationSystem(settings, CreateApp(services=web), tuple(systems))
 
