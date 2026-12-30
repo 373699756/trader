@@ -11,11 +11,12 @@ from typing import Literal
 
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-from trader.recommendation.application.ports.long import LongRefreshRequest
+from trader.recommendation.application.ports.long import LongRefreshRequest, LongReviewPort
 from trader.recommendation.application.ports.market_data import LongQuoteReaderPort, TargetedQuotes
 from trader.recommendation.application.runtime.latest_wins import LatestWinsStatus, LatestWinsWorker
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.application.runtime.trading_session import SessionGuard, StaleSessionError
+from trader.recommendation.domain.market.long_review import LongReview
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.quote_freshness import (
     DEFAULT_QUOTE_SESSION_TIMES,
@@ -38,6 +39,7 @@ class LongRuntimeDependencies:
     publish_projection: Callable[[LongProjection], object] = lambda _projection: None
     enabled: bool = True
     quote_sessions: QuoteSessionTimes = DEFAULT_QUOTE_SESSION_TIMES
+    reviews: LongReviewPort | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,11 @@ class LongRuntime:
         self._items = _validate_items(items)
         self._quote_sessions = dependencies.quote_sessions
         self._group_by_code = _group_ownership(self._items, groups)
+        self._review_codes = frozenset(
+            code for group in groups if group.category == "low_price_potential" for code in group.codes
+        )
+        self._review_items = tuple(item for item in self._items if item.code in self._review_codes)
+        self._reviews = dependencies.reviews
         self._groups = tuple(groups)
         self._codes = tuple(item.code for item in self._items)
         self._quotes = dependencies.quotes
@@ -326,6 +333,18 @@ class LongRuntime:
                     trade_date,
                 )
             )
+        if self._review_items:
+            # Review cannot remove members, replace prices, or block the quote projection on a data failure.
+            pending = LongReview("pending", ("复核资料暂不可用",), observed_at.date())
+            try:
+                reviews = self._reviews.review(self._review_items, retained, observed_at) if self._reviews else None
+            except (OSError, RuntimeError, ValueError):
+                reviews = None
+            projection_items = [
+                replace(row, long_review=reviews.get(row.code, pending) if reviews is not None else pending)
+                if row.code in self._review_codes else row
+                for row in projection_items
+            ]
         return tuple(projection_items), retained, live_count, retained_count, missing_count
 
 

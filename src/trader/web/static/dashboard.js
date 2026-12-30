@@ -30,6 +30,7 @@
     statusPayload: null,
     longScope: "chokepoint",
     longGroup: "",
+    longReview: { status: "all", tags: [] },
     selectedCode: "",
     releaseMismatch: false,
   };
@@ -177,7 +178,7 @@
       "inputQualityStrategy", "inputQualityScoreTime", "healthBadge", "errorDetailsButton",
       "recommendationTable", "tableColumns", "tableHead", "tableBody", "sixSeatStatus", "sixSeatMeta",
       "listModel", "listModelTitle", "listModelVerdict", "listModelTimes", "modelFacts", "modelTimeFacts",
-      "longScopeTabs", "longIndustryTabs", "longStockHeader", "longStockContext",
+      "longScopeTabs", "longIndustryTabs", "longStockHeader", "longStockContext", "longReviewFilters",
       "detailDrawer", "drawerBackdrop", "drawerCode", "drawerTitle", "drawerContent", "drawerClose",
       "observationDrawer", "observationErrorContent", "observationDrawerClose", "observationDrawerTitle", "observationErrorCount", "observationStageList",
     ]) {
@@ -194,11 +195,15 @@
     document.querySelectorAll(".profile-tab").forEach((button) => {
       button.addEventListener("click", () => selectProfile(button.dataset.profile));
     });
+    longGroups.bindReviewFilters(dom.longReviewFilters, state, () => {
+      if (state.payload) renderPayload(state.payload);
+    });
     dom.longScopeTabs.addEventListener("click", (event) => {
       const button = event.target.closest("button[data-scope]");
       if (!button || state.longScope === button.dataset.scope) return;
       state.longScope = button.dataset.scope;
       state.longGroup = "";
+      state.longReview = { status: "all", tags: [] };
       if (state.payload) renderPayload(state.payload);
     });
     dom.longIndustryTabs.addEventListener("click", (event) => {
@@ -862,8 +867,12 @@
 
   function visibleRows(payload) {
     return longGroups.visibleRecommendations(
-      payload, selection.visibleRecommendations(payload), state.longScope, state.longGroup,
+      payload, selection.visibleRecommendations(payload), state.longScope, state.longGroup, state.longReview,
     );
+  }
+
+  function showLongReview(payload) {
+    return payload.strategy === "long" && !payload.historical && state.longScope === "low_price_potential";
   }
 
   function renderPayload(payload) {
@@ -889,7 +898,9 @@
     renderSixSeatSummary(payload, recommendations);
     refreshSelectedDetail(payload);
     renderHealth();
-    const definition = window.TraderRender.tableDefinition(payload);
+    const review = showLongReview(payload);
+    const definition = window.TraderRender.tableDefinition(payload, review);
+    dom.recommendationTable.classList.toggle("is-long-review", review);
     dom.recommendationTable.classList.toggle("is-history", historical);
     dom.recommendationTable.classList.remove("is-anchor-table");
     dom.recommendationTable.classList.toggle("is-long-table", payload.strategy === "long" && !historical);
@@ -907,7 +918,7 @@
       const emptyMessage = availability?.status === "retained"
         ? "本轮评分未完成，上次榜单没有入选股票"
         : payload.strategy === "long"
-        ? longGroups.emptyMessage(payload, state.longScope)
+        ? longGroups.emptyMessage(payload, state.longScope, state.longReview)
         : historical || payload.frozen
           ? patches.frozenEmptyMessage(payload)
           : patches.emptyRecommendationMessage(
@@ -917,7 +928,7 @@
           );
       stateRenderer.renderTableState(emptyMessage, window.TraderRender.tableColumnCount(payload));
     } else {
-      dom.tableBody.innerHTML = window.TraderRender.tableRows(recommendations, payload);
+      dom.tableBody.innerHTML = window.TraderRender.tableRows(recommendations, payload, review);
     }
     stateRenderer.setNotice(availability ? dom.publicationMeta.textContent : patches.snapshotNotice(
       payload, statusView.recommendationReadinessStatus(payload, state.statusPayload),
@@ -1315,7 +1326,7 @@
       const currentRow = recommendationRows.get(item.code);
       if (!currentRow) continue;
       const holder = document.createElement("tbody");
-      holder.innerHTML = window.TraderRender.tableRows([item], payload);
+      holder.innerHTML = window.TraderRender.tableRows([item], payload, showLongReview(payload));
       if (!holder.firstElementChild) return false;
       holder.firstElementChild.dataset.rowIdentity = rowIdentity(payload, item.code);
       currentRow.replaceWith(holder.firstElementChild);

@@ -90,7 +90,7 @@ def BuildRecommendationPolicy(
 
 def BuildLongItemDefinitions(watchlist: LongWatchlist) -> tuple[LongWatchItemDefinition, ...]:
     return tuple(
-        LongWatchItemDefinition(item.code, item.name, item.industry, item.selected_on, item.selection_price)
+        LongWatchItemDefinition(item.code, item.name, item.industry, item.selected_on, item.selection_price, item.filing)
         for item in watchlist.items
     )
 

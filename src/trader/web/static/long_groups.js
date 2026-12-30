@@ -8,6 +8,66 @@
     future_growth: "高成长赛道",
     low_price_potential: "低价潜力股",
   });
+  const reviewLabels = Object.freeze({ all: "全部", pass: "符合", pending: "待核", fail: "不符合" });
+  const reviewTags = ["增长延续", "经营现金流改善", "负债率下降", "估值低于同业"];
+
+  // Read the published verdict. A bundled watchlist has no verified financial evidence.
+  function reviewFor(item) {
+    const review = item.long_review;
+    const known = review && typeof review.status === "string" &&
+      review.status !== "all" && Object.hasOwn(reviewLabels, review.status);
+    const status = known ? review.status : "pending";
+    const tags = status === "pass" && Array.isArray(review.tags) ? reviewTags.filter(tag => review.tags.includes(tag)) : [];
+    const reasons = known && Array.isArray(review.reasons)
+      ? review.reasons.filter(reason => typeof reason === "string" && reason.trim()) : [];
+    if (!reasons.length && status === "pending") reasons.push("尚无可用的财务复核结果");
+    return { status, label: reviewLabels[status], tags, reasons, evidence: known ? review : null };
+  }
+
+  function bindReviewFilters(panel, state, redraw) {
+    const statuses = Object.entries(reviewLabels).map(([key, label]) =>
+      `<button type="button" data-status="${key}">${label} <b></b></button>`);
+    const tags = reviewTags.map(tag => `<button type="button" data-tag="${tag}">${tag}</button>`);
+    panel.innerHTML = `<div role="group" aria-label="复核结果">${statuses.join("")}</div>
+      <div role="group" aria-label="同时满足所选跟踪标签"><small>同时满足</small>${tags.join("")}</div>
+      <button type="button" data-clear>清空筛选</button>`;
+    panel.addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (!button || state.longScope !== "low_price_potential") return;
+      const { status, tag } = button.dataset;
+      if (status) state.longReview.status = status;
+      else if (tag) {
+        const selected = state.longReview.tags;
+        state.longReview.tags = selected.includes(tag) ? selected.filter(value => value !== tag) : [...selected, tag];
+      } else state.longReview = { status: "all", tags: [] };
+      redraw();
+    });
+  }
+
+  function matchesTags(review, filter) {
+    return filter.tags.every(tag => review.tags.includes(tag));
+  }
+
+  function renderReviewFilters(panel, items, filter) {
+    const counts = { all: 0, pass: 0, pending: 0, fail: 0 };
+    for (const item of items) {
+      const review = reviewFor(item);
+      if (!matchesTags(review, filter)) continue;
+      counts.all++;
+      counts[review.status]++;
+    }
+    panel.querySelectorAll("button[data-status]").forEach(button => {
+      const status = button.dataset.status;
+      button.setAttribute("aria-pressed", filter.status === status ? "true" : "false");
+      button.querySelector("b").textContent = String(counts[status]);
+    });
+    panel.querySelectorAll("button[data-tag]").forEach(button => {
+      button.setAttribute("aria-pressed", filter.tags.includes(button.dataset.tag) ? "true" : "false");
+    });
+    panel.querySelector("button[data-clear]").disabled = filter.status === "all" && !filter.tags.length;
+    return counts[filter.status];
+  }
+
   function scopeLabel(scope) {
     return scopeLabels[scope] || scopeLabels.chokepoint;
   }
@@ -80,6 +140,7 @@
   function renderBar(dom, state, payload) {
     if (!dom.longSidebar) return;
     const isLong = payload && payload.strategy === "long";
+    if (dom.longReviewFilters) dom.longReviewFilters.hidden = !isLong || state.longScope !== "low_price_potential";
     dom.longSidebar.hidden = !isLong;
     if (dom.longStockHeader) dom.longStockHeader.hidden = !isLong;
     if (!isLong) return;
@@ -91,7 +152,7 @@
       button.classList.toggle("is-active", isSelected);
       button.setAttribute("aria-selected", isSelected ? "true" : "false");
     });
-    const scopedGroups = normalized(payload, scope);
+    const scopedGroups = groupOptions(payload, scope);
     if (!scopedGroups.some((group) => group.key === state.longGroup || group.name === state.longGroup)) {
       state.longGroup = scopedGroups[0] ? scopedGroups[0].key : "";
     } else if (scopedGroups.some((group) => group.name === state.longGroup)) {
@@ -101,9 +162,23 @@
     dom.longIndustryTabs.innerHTML = scopedGroups
       .map((group) => industryButton(group, state.longGroup, payload.items))
       .join("");
-    if (dom.longMeta) dom.longMeta.textContent = `${scopedGroups.length} 个分组`;
+    const count = scopedGroups.filter(group => group.key !== "all").length;
+    if (dom.longMeta) dom.longMeta.textContent = `${count} 个分组`;
     const selectedGroup = scopedGroups.find((group) => group.key === state.longGroup);
-    if (dom.longStockContext) dom.longStockContext.textContent = selectedGroup ? selectedGroup.name : scopeLabel(scope);
+    let context = selectedGroup ? selectedGroup.name : scopeLabel(scope);
+    if (dom.longReviewFilters && !dom.longReviewFilters.hidden) {
+      const items = visibleRecommendations(payload, payload.items, scope, state.longGroup);
+      const shown = renderReviewFilters(dom.longReviewFilters, items, state.longReview);
+      context += ` · 显示 ${shown} / ${items.length} 只`;
+    }
+    if (dom.longStockContext) dom.longStockContext.textContent = context;
+  }
+
+  function groupOptions(payload, category) {
+    const groups = normalized(payload, category);
+    if (category !== "low_price_potential" || !groups.length) return groups;
+    const codes = groups.flatMap(group => group.codes);
+    return [{ key: "all", name: "全部低价股", codes, sections: [] }, ...groups];
   }
 
   function groupAveragePct(group, items) {
@@ -148,10 +223,10 @@
     return `<button class="${className}" type="button" role="tab" aria-label="${description}" title="${description}" aria-selected="${isSelected ? "true" : "false"}" data-group="${key}"><span class="long-industry-label"><span class="long-industry-name">${name}</span><em class="${averageClass}">${changeText}</em></span><b>${group.codes.length} 只</b></button>`;
   }
 
-  function visibleRecommendations(payload, recommendations, scope, groupName) {
+  function visibleRecommendations(payload, recommendations, scope, groupName, reviewFilter) {
     if (!payload || payload.strategy !== "long") return recommendations;
     const category = categories.includes(scope) ? scope : "chokepoint";
-    const groups = normalized(payload, category);
+    const groups = groupOptions(payload, category);
     const group =
       groups.find((candidate) => candidate.key === groupName) ||
       groups.find((candidate) => candidate.name === groupName) ||
@@ -165,6 +240,11 @@
       .map((code) => {
         const item = byCode.get(code);
         if (!item) return null;
+        if (category === "low_price_potential" && reviewFilter) {
+          const review = reviewFor(item);
+          if (reviewFilter.status !== "all" && reviewFilter.status !== review.status) return null;
+          if (!matchesTags(review, reviewFilter)) return null;
+        }
         if (!sectioned) return item;
         const section = sectionByCode.get(code) || group.source_section;
         const divider = Boolean(previousSection && section !== previousSection);
@@ -200,8 +280,9 @@
     return value === "document_scan" ? "document_scan" : "current_leaders";
   }
 
-  function emptyMessage(payload, scope) {
+  function emptyMessage(payload, scope, filter) {
     if (payload && payload.strategy === "long" && scope === "low_price_potential") {
+      if (filter && (filter.status !== "all" || filter.tags.length)) return "没有符合当前筛选的股票，可清空筛选或切换行业";
       return "低价潜力股暂无可展示股票";
     }
     if (payload && payload.strategy === "long" && scope === "future_growth") {
@@ -211,10 +292,12 @@
   }
 
   window.TraderLongGroups = Object.freeze({
+    bindReviewFilters,
     emptyMessage,
     groupAveragePct,
     normalized,
     renderBar,
+    reviewFor,
     scopeLabel,
     staticFallbackPayload,
     visibleRecommendations,

@@ -46,6 +46,7 @@
       industry: item.industry || "",
       classified_industry: item.classified_industry || "",
       group: item.group || null,
+      long_review: item.long_review || null,
       selected: item.selected === true,
       tier: item.tier || "avoid",
       selection_rank: item.selection_rank || 0,

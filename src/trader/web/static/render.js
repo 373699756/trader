@@ -369,7 +369,13 @@
     };
   }
 
-  function longTable() {
+  function longTable(review) {
+    if (review) {
+      return {
+        columns: [17, 23, 8, 9, 9, 11, 9, 14].map(width => `<col style="width:${width}%">`).join(""),
+        head: "<tr><th>股票</th><th>财务复核 / 跟踪标签</th><th>最新价</th><th>今日涨跌</th><th>自加选后</th><th>成交 / 换手</th><th>总市值</th><th>行情来源 / 时间</th></tr>",
+      };
+    }
     return {
       columns: [
         '<col style="width:56px">',
@@ -405,9 +411,9 @@
     return items.map((item) => row(item, historical, snapshot)).join("");
   }
 
-  function longRows(items) {
+  function longRows(items, review) {
     if (!Array.isArray(items) || items.length === 0) return "";
-    return items.map(longRow).join("");
+    return items.map(item => longRow(item, review)).join("");
   }
 
   function row(item, historical, snapshot) {
@@ -518,13 +524,57 @@
     </tr>`;
   }
 
-  function longRow(item) {
+  function longReviewBadge(review) {
+    return `<b class="long-review-badge" data-status="${review.status}">${review.label}</b>`;
+  }
+
+  function longReviewCell(item) {
+    const review = window.TraderLongGroups.reviewFor(item);
+    const summary = review.tags.length
+      ? review.tags.map(tag => `<strong>${escapeHtml(tag)}</strong>`).join(" ")
+      : escapeHtml(review.reasons[0] || "暂无跟踪标签");
+    const tooltip = [...review.tags, ...review.reasons].join(" · ");
+    return `<td class="long-review-cell" title="${escapeHtml(tooltip)}">
+      ${longReviewBadge(review)}
+      <span>${summary}</span>
+    </td>`;
+  }
+
+  function longReviewDetail(item, snapshot) {
+    const group = snapshot.long_groups?.find(candidate =>
+      candidate.category === "low_price_potential" && candidate.codes?.includes(item.code));
+    if (!group) return "";
+    const review = window.TraderLongGroups.reviewFor(item);
+    const reasons = review.reasons.map(reason => `<li>${escapeHtml(reason)}</li>`).join("");
+    const result = `<div class="long-review-detail">${longReviewBadge(review)}
+      <span>${escapeHtml(review.tags.join(" · ") || "暂无跟踪标签")}</span></div>`;
+    const evidence = review.evidence;
+    const metrics = evidence ? detailGrid([
+      ["复核日期", evidence.reviewed_on || "待核"],
+      ["财报期末", evidence.report_date || "待核"],
+      ["收盘日期", evidence.close_date || "待核"],
+      ["未复权收盘价（元）", valueNumber(evidence.close_price, 2) || "待核"],
+      ["市盈率 PE（倍）", valueNumber(evidence.pe, 2) || "—"],
+      ["市净率 PB（倍）", valueNumber(evidence.pb, 2) || "—"],
+      ["可比行业", evidence.peer_industry],
+      ["可比样本数", evidence.peer_count > 0 ? evidence.peer_count : null],
+      ["同业 PE 中位数（倍）", valueNumber(evidence.peer_pe, 2)],
+      ["同业 PB 中位数（倍）", valueNumber(evidence.peer_pb, 2)],
+      ["补充原件核验日", evidence.filing_verified_on],
+    ]) : "";
+    const valuationNote = evidence?.pe != null ? "PE 按已报告月份简单年化。" : "";
+    const peerNote = review.status === "pass" && !evidence.peer_count ? "暂无可比同业样本。" : "";
+    return section("低价潜力股 · 财务复核", result + metrics
+      + (reasons ? `<ul class="detail-list">${reasons}</ul>` : "")
+      + note(valuationNote + peerNote + "复核仅用于筛选，不改变选入日期与原价。", "muted"));
+  }
+
+  function longRow(item, review) {
     const change = pct(item.pct_change);
     const selectionChange = pct(item.selection_to_now_pct);
     const rowClass = item.long_section_divider ? "has-long-section-divider" : "";
     return `<tr class="${rowClass}" tabindex="0" data-code="${escapeHtml(item.code)}">
-      <td>${number(item.rank, 0)}</td>
-      <td>${stock(item)}</td>
+      ${review ? `<td>${stock(item)}</td>${longReviewCell(item)}` : `<td>${number(item.rank, 0)}</td><td>${stock(item)}</td>`}
       <td data-field="price">${number(item.price, 2)}${item.quote_status === "retained" ? '<span class="stock-code">保留行情</span>' : ""}</td>
       <td class="${change.className}">${change.text}</td>
       <td class="${selectionChange.className}">${selectionChange.text}</td>
@@ -545,15 +595,15 @@
     return /[A-Za-z_]/.test(raw) ? "行情来源待确认" : raw;
   }
 
-  function tableDefinition(snapshot) {
+  function tableDefinition(snapshot, longReview) {
     if (snapshot && snapshot.historical === true) return historyTable(snapshot.strategy);
-    if (snapshot && snapshot.strategy === "long") return longTable();
+    if (snapshot && snapshot.strategy === "long") return longTable(longReview);
     return currentTable(snapshot);
   }
 
-  function tableRows(items, snapshot) {
+  function tableRows(items, snapshot, longReview) {
     if (snapshot && snapshot.historical === true) return rows(items, true, snapshot);
-    if (snapshot && snapshot.strategy === "long") return longRows(items);
+    if (snapshot && snapshot.strategy === "long") return longRows(items, longReview);
     return rows(items, false, snapshot);
   }
 
@@ -817,6 +867,7 @@
     if (requiredMarket.some((value) => !hasValue(value))) marketNotes.push(note("部分核心行情暂缺", "warn"));
     if (long) {
       return [
+        longReviewDetail(item, snapshot),
         section("观察结论", conclusion),
         section("核心行情", detailGrid(marketValues) + marketNotes.join("")),
       ].join("");

@@ -7,7 +7,7 @@ import json
 import math
 import os
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from trader.infra.settings.parser import (
@@ -53,6 +53,7 @@ from trader.recommendation.domain.outcomes.prediction_target import (
     PredictionTargets,
     ProfilePredictionTargets,
 )
+from trader.recommendation.domain.publication.long_groups import LongFilingEvidence
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     SCORING_PROFILE_IDS,
@@ -313,6 +314,11 @@ def LoadLongWatchlist(config_path: str | os.PathLike[str]) -> LongWatchlist:
     for index, item in enumerate(items_raw):
         if not isinstance(item, dict):
             raise ConfigurationError(f"long watchlist item {index} must be an object")
+        _require_exact_keys(
+            item,
+            {"code", "name", "industry", "selected_on", "selection_price"} | ({"target_price", "filing"} & item.keys()),
+            f"long watchlist item {index}",
+        )
         code = _text(item, "code")
         if len(code) != 6 or not code.isdigit() or code in codes:
             raise ConfigurationError(f"invalid or duplicate long watchlist code: {code}")
@@ -342,14 +348,71 @@ def LoadLongWatchlist(config_path: str | os.PathLike[str]) -> LongWatchlist:
                 target_price=float(target) if target is not None else None,
                 selected_on=selected_on,
                 selection_price=float(selection_price),
+                filing=_long_filing(_mapping(item, "filing"), code) if "filing" in item else None,
             )
         )
     groups = _parse_long_watch_groups(raw, codes)
+    low_price_codes = {code for group in groups if group.category == "low_price_potential" for code in group.codes}
+    for member in items:
+        if member.filing is not None and member.code not in low_price_codes:
+            raise ConfigurationError(f"filing is only allowed for low_price_potential members: {member.code}")
     return LongWatchlist(
         watchlist_version=_configuration_identity("watchlist", raw),
         items=tuple(items),
         groups=groups,
     )
+
+
+def _long_filing(raw: Mapping[str, object], code: str) -> LongFilingEvidence:
+    growth = {
+        "quarter_revenue_growth_pct", "quarter_core_growth_pct", "prior_quarter_revenue_growth_pct",
+        "prior_quarter_core_growth_pct", "revenue_growth_pct",
+    }
+    optional = growth | {
+        "positive_bases_confirmed", "quarter_parent_profit", "quarter_core_profit", "cash_flow", "debt_ratio_pct",
+        "previous_cash_flow", "previous_debt_ratio_pct", "book_value_per_share",
+    }
+    _require_exact_keys(
+        raw, {"report_date", "disclosed_at", "verified_at", "source"} | (optional & raw.keys()), f"filing for {code}",
+    )
+    confirmed = "positive_bases_confirmed" in raw and _boolean(raw, "positive_bases_confirmed")
+    if not confirmed and any(raw.get(key) is not None for key in growth):
+        raise ConfigurationError(f"filing growth rates for {code} require positive_bases_confirmed=true")
+
+    def figure(key: str) -> float | None:
+        return _number(raw, key) if raw.get(key) is not None else None
+
+    def timestamp(key: str) -> datetime:
+        value = _text(raw, key)
+        # Python 3.10 accepts the equivalent numeric UTC offset, but not the Z suffix.
+        return datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+
+    try:
+        report_text = _text(raw, "report_date")
+        report_date = date.fromisoformat(report_text)
+        if report_date.isoformat() != report_text:
+            raise ValueError("report_date must use YYYY-MM-DD")
+        return LongFilingEvidence(
+            report_date=report_date,
+            disclosed_at=timestamp("disclosed_at"),
+            verified_at=timestamp("verified_at"),
+            source=_text(raw, "source"),
+            quarter_parent_profit=figure("quarter_parent_profit"),
+            quarter_core_profit=figure("quarter_core_profit"),
+            cash_flow=figure("cash_flow"),
+            debt_ratio_pct=figure("debt_ratio_pct"),
+            previous_cash_flow=figure("previous_cash_flow"),
+            previous_debt_ratio_pct=figure("previous_debt_ratio_pct"),
+            quarter_revenue_growth_pct=figure("quarter_revenue_growth_pct"),
+            quarter_core_growth_pct=figure("quarter_core_growth_pct"),
+            prior_quarter_revenue_growth_pct=figure("prior_quarter_revenue_growth_pct"),
+            prior_quarter_core_growth_pct=figure("prior_quarter_core_growth_pct"),
+            revenue_growth_pct=figure("revenue_growth_pct"),
+            book_value_per_share=figure("book_value_per_share"),
+            positive_bases_confirmed=confirmed,
+        )
+    except (ValueError, OverflowError) as exc:
+        raise ConfigurationError(f"invalid filing for {code}: {exc}") from exc
 
 
 def _long_selection_date(item: Mapping[str, object], code: str) -> date:

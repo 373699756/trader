@@ -384,7 +384,7 @@ def DeriveD25FinancialScores(
         if report.report_date < latest_formal.report_date:
             return None
         if report.report_date == latest_formal.report_date and (
-            source.observation.observed_at < latest_formal.published_at or not _supplements_formal_report(latest_formal, report)
+            source.observation.observed_at < latest_formal.published_at or not SupplementsFormalReport(latest_formal, report)
         ):
             return None
     quality = _quality_score(report, policy)
@@ -409,7 +409,10 @@ def _financial_values(report: FinancialReport) -> tuple[float | None, ...]:
     ))
 
 
-def _supplements_formal_report(formal: FinancialReport, supplier: FinancialReport) -> bool:
+def SupplementsFormalReport(formal: FinancialReport, supplier: FinancialReport) -> bool:
+    """A supplement adds evidence without changing any previously verified value."""
+    if formal.report_date != supplier.report_date:
+        return False
     fields = tuple(zip(_financial_values(formal), _financial_values(supplier), strict=True))
     return all(known is None or observed == known for known, observed in fields) and any(
         known is None and observed is not None for known, observed in fields
@@ -672,6 +675,7 @@ __all__ = [
     "MarketRegimePolicy",
     "FinancialReport",
     "FinancialReportIsFresh",
+    "SupplementsFormalReport",
     "FinancialScoringObservationIsVisible",
     "LongResearchPolicy",
     "LongResearchInputs",

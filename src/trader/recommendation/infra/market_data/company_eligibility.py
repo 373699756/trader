@@ -271,6 +271,13 @@ class CompanyEligibility:
                 ).hexdigest()
             return self._ordered
 
+    def cached_view(self, observed_at: datetime) -> IssuerEligibilityView | None:
+        """Read an effective view only if preload already supplied verified evidence."""
+        with self._lock:
+            if not self._read_attempted or not self._integrity_ok:
+                return None
+            return self.view(observed_at)
+
     def view(self, observed_at: datetime) -> IssuerEligibilityView:
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("issuer eligibility observation time must be timezone-aware")

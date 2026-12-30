@@ -2873,6 +2873,47 @@ assert.deepStrictEqual(
   JSON.parse(JSON.stringify(state.longGroupVisibleRecommendations(longPayload, longItems, "low_price_potential", "算力与卫星"))),
   [{ code: "600004", rank: 1 }, { code: "600002", rank: 2 }],
 );
+{
+  const scope = "low_price_potential";
+  const sample = sandbox.window.TraderDashboardTest.normalizeFreezePayload({
+    ...longPayload, status: "ready", items: [
+      { code: "600001", quote: { price: 12.71 }, selection_anchor: { date: "2026-09-01", price: 11.8 },
+        long_review: { status: "pass", tags: ["增长延续", "负债率下降"], reasons: ["曾 ST 未核实"],
+          report_date: "2026-09-30", reviewed_on: "2026-12-27", filing_verified_on: "2026-11-03",
+          close_date: "2026-12-25", close_price: 12.42, pe: 18.33, pb: 1.73,
+          peer_industry: "计算机", peer_count: 42, peer_pe: 20.64, peer_pb: 1.35 } },
+      { code: "600002", long_review: { status: "pass", tags: ["增长延续"], reasons: [] } },
+      { code: "600003", long_review: { status: "fail", tags: [], reasons: ["扣非转亏 <test>"] } },
+      { code: "600004" },
+    ],
+  }, "long", "", "current");
+  const codes = (status, tags = [], group = "") =>
+    Array.from(state.longGroupVisibleRecommendations(sample, sample.items, scope, group, { status, tags }), item => item.code);
+  const tab = { longScope: scope, longGroup: "" };
+  state.longGroupRenderBar(longTabElements, tab, sample);
+  assert.strictEqual(tab.longGroup, "all");
+  assert.match(longTabElements.longIndustryTabs.innerHTML, /全部低价股/);
+  assert.strictEqual(longTabElements.longMeta.textContent, "2 个分组");
+  assert.deepStrictEqual(codes("all"), ["600003", "600001", "600004", "600002"]);
+  assert.deepStrictEqual(codes("pass", ["增长延续"]), ["600001", "600002"]);
+  assert.deepStrictEqual(codes("all", ["增长延续", "负债率下降"]), ["600001"]);
+  assert.deepStrictEqual(codes("pass", ["负债率下降"], "算力与卫星"), []);
+  assert.deepStrictEqual(codes("pending"), ["600004"]);
+  assert.deepStrictEqual(codes("fail"), ["600003"]);
+  assert.strictEqual(sample.items[0].selection_price, 11.8);
+  const rows = sandbox.window.TraderRender.tableRows(sample.items, sample, true);
+  assert.match(rows, /尚无可用的财务复核结果/);
+  assert.match(rows, /扣非转亏 &lt;test&gt;/);
+  assert.doesNotMatch(rows, /<test>/);
+  const detail = state.drawer(sample.items[0], sample);
+  for (const label of ["曾 ST 未核实", "增长延续", "负债率下降", "2026-09-30", "2026-12-27", "11.80", "12.71",
+    "2026-11-03", "2026-12-25", "12.42", "18.33", "1.73", "简单年化", "计算机", ">42<", "20.64", "1.35"]) {
+    assert(detail.includes(label), label);
+  }
+  assert.match(detail, /未复权收盘价（元）<\/span><strong>12\.42</);
+  assert.doesNotMatch(state.drawer(sample.items[3], sample), /同业 PE|简单年化|未复权收盘价/);
+  assert.doesNotMatch(detail, /最终评分|冻结排名/);
+}
 assert.deepStrictEqual(
   JSON.parse(JSON.stringify(state.recommendationSummary(
     {

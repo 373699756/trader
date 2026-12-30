@@ -137,6 +137,7 @@ from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteC
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.intraday_loader import IntradayLoader
+from trader.recommendation.infra.market_data.long_review import LongReviewSource
 from trader.recommendation.infra.market_data.market_data_health import MarketDataHealth, MarketDataHealthDependencies
 from trader.recommendation.infra.market_data.market_task_runner import MarketTaskRunner
 from trader.recommendation.infra.market_data.providers.eastmoney import EastmoneyClient
@@ -1366,6 +1367,7 @@ def _build_publication(
                 context.owns_shared_runtime,
                 next_sequence=dependencies.next_sequence,
                 quote_max_age_seconds=settings.pipeline.long_quote_max_age_seconds,
+                reviews=LongReviewSource(market_data, context.strategy.long_research),
                 quote_sessions=context.cadence_policy.sessions,
             ),
             config_version=context.effective_config_version,

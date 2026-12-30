@@ -16,6 +16,7 @@ from trader.recommendation.domain.evidence.pipeline import (
     PipelineStageSnapshot,
     RecommendationPipelineStatus,
 )
+from trader.recommendation.domain.market.long_review import LongReview
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.market.return_probabilities import ValidReturnProbabilities
@@ -470,6 +471,7 @@ class LongProjectionItem:
     selection_date: date | None = None
     selection_price: float | None = None
     selection_to_now_pct: float | None = None
+    long_review: LongReview | None = None
 
     def __post_init__(self) -> None:
         _require_code(self.code)

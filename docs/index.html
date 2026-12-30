@@ -4020,7 +4020,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 </tbody>
 </table></div>
 <h3 id="b-75-long_watchlistjson名单元素结构">7.5 long_watchlist.json：名单元素结构</h3>
-<p>在线页面使用 Long 当前接口返回的成员、选择锚点和分组，并保留服务的就绪状态。等待服务或读取失败且无可用在线快照时，页面标明正在展示随包名单。</p>
+<p>长期页读取 Long 当前快照的成员、选入锚点和分组。低价潜力股另有 <code>items[].long_review</code>，包含状态、原因、标签、日期、收盘价和估值对照。复核随后台行情刷新，页面只读。没有在线快照时，随包名单保留选入价，复核显示待核。</p>
 <p>当前配置 <code>config/long_watchlist.json</code> 由 <code>LoadLongWatchlist</code> 解析，<code>LongRuntime</code> 启动时加载。共 113 只、33 组，其中卡脖子行业 49 只、高成长赛道 44 只、<a href="#f-long-low-price">低价潜力股 20 只</a>。成员和选入依据以配置为准，<a href="#f-33-long-观察名单复核2026-12-27">本次筛选口径及证据缺口</a>供复查。Long 不参与短线模型、TopK 或冻结。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -4052,7 +4052,11 @@ body:has(.flow dialog[open]) {overflow:hidden}
 </tr>
 <tr>
 <td><code>items[].selection_price</code></td>
-<td>正数元/股；自加入涨跌幅分母，不是现价</td>
+<td>正数，单位为元/股。作为自加入涨跌幅的分母，不随复核改变。</td>
+</tr>
+<tr>
+<td><code>items[].filing</code></td>
+<td>仅低价潜力股可选。按报告期补充已核验的财报原件数据，<a href="#f-long-filing">查看填写示例</a>。原件出处和录入明细不进入页面或随包名单。</td>
 </tr>
 <tr>
 <td><code>groups[].name</code></td>
@@ -7155,6 +7159,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tbody>
 </table></div>
 <h4 id="c-longjson">long.json</h4>
+<p><strong>低价潜力股复核。</strong> Long 复用财报有效期、质押和解禁的首档阈值。最近已收盘交易日的未复权价、盈利、增长、现金、负债及估值按<a href="#f-long-criteria">复核条件表</a>逐项判定。明确不符优先，其次是缺证待核。仅符合者可有<a href="#f-long-tags">跟踪标签</a>。筛选仅改变页面可见行，名单不增删，不计分、不排名、不冻结。</p>
 <p>来源：<code>config/long.json</code>。<code>LoadStrategySettings._parse_long_research_policy</code> → <code>LongResearchPolicy</code> → 财报质量/估值/成长、质押/解禁分级；该文件虽名long，财报分服务D25，Long当前快照不评分。财报年龄正整数，PE/PB零分界大于满分界，三级比例非负且递增。正式解禁窗唯一由company_scoring.unlock_days消费；无消费者的unlock.forward_days及announcements.lookback_days/maximum_rows已从配置、解析和类型移除，旧键明确拒绝，不保留只改身份却不影响行为的伪控制项。公司事件范围由d所述正式事实及其点时资格决定。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -19344,7 +19349,12 @@ tests/tooling/cli/unit/test_check_entrypoint.py::test_catalogue_has_unique_compl
 <p><strong>风险排查范围。</strong> 排除有明确 ST、曾 ST 或退市证据的公司，排除已知风险事件和存在未决结论、更正待核等问题的公司。对可查公告标题中的减持、诉讼、监管警示等线索保守处理，标题命中本身不足以认定违规。按 <code>long.json</code> 里的首档阈值检查已有记录，质押比例达到 10% 或未来 180 天解禁比例合计达到 1% 的不入选。营收同比下降至少 10%，归母或扣非归母净利润同比下降至少 20%，任一项触发即剔除。</p>
 <p><strong>还缺哪些证据？</strong> 92 只的曾 ST 状态为 <code>unknown</code>，保留未核实标记并放行。113 只的正式公告覆盖均为部分，期初风险状态未核实。新增 84 只在取样时无已登记待取正文，18 只留存股仍有待取正文。来源资料中，34 只查到质押记录，11 只查到解禁记录，缺记录不能按零计算。移出原名单的 137 只也包含证据不足的公司，不能把移出等同于亏损或违规。以上为一次名单复核，未验证未来收益。</p>
 <h3 id="f-long-low-price">33.1 低价潜力股怎样分类和复核？</h3>
-<p><strong>建议保留行业组，增加财务标签。</strong> 行业回答公司做什么，标签说明为什么值得跟踪。以下是人工复核建议，尚未接入 Long。当前看板只更新<a href="#b-75-long_watchlistjson名单元素结构">固定名单</a>的行情。</p>
+<p><strong>看板入口为「长期 → 低价潜力股」。</strong> 默认展示全部 20 只。原有 6 个行业组、选入日期和选入价均保留。</p>
+<ol>
+<li><strong>先选范围。</strong> 查看全部低价股，或在左侧选一个行业。</li>
+<li><strong>再筛状态。</strong> 点「符合」「待核」或「不符合」。多选标签时，股票需要同时满足所选条件。点「清空筛选」恢复当前范围。</li>
+<li><strong>点股票看原因。</strong> 详情列出复核日、报告期、收盘价、估值和缺失证据。最新价用于更新自选入以来的涨跌幅。</li>
+</ol>
 <details class="supplement">
 <summary>查看 20 只低价潜力股的 6 个行业组</summary>
 <ul>
@@ -19359,14 +19369,14 @@ tests/tooling/cli/unit/test_check_entrypoint.py::test_catalogue_has_unique_compl
   <div class="long-verdict" role="status" aria-live="polite"><b></b><span></span></div>
 </div>
 <h4 id="f-long-criteria">第一步 · 先查财务和风险</h4>
-<p>以下用<a href="#f-33-long-观察名单复核2026-12-27">上次三季报复核</a>的数值说明判断顺序。换报告期需重新核对单季、累计和同比基数。表内数值仅用于本次规则演示。</p>
+<p>后台读取已采纳的公司资料和行情。以下条件用于当前复核。上方演示只用合成数据，<a href="#f-33-long-观察名单复核2026-12-27">上次建池记录</a>保留当时的证据范围。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead><tr><th>复核项</th><th>符合条件</th><th>容易误判的地方</th></tr></thead>
 <tbody>
 <tr><td>盈利</td><td>单季、年初至今两个期间的归母净利润和扣非归母净利润均为正。</td><td>四个数分别核对。累计盈利可能掩盖最近一季亏损。</td></tr>
 <tr><td>增长</td><td>累计营收、归母、扣非归母同比各增长至少 10%。</td><td>核对上年同期。基数为零或负数时单列复核，不能直接套增长率。</td></tr>
 <tr><td>现金与负债</td><td>累计经营现金流净额为正，期末资产负债率不超过 70%。</td><td>按合并报表核对，不能用账面利润代替经营现金流。</td></tr>
-<tr><td>价格与估值</td><td>复核日未复权收盘价 ≤ 20 元，0 &lt; 市盈率 ≤ 25 倍，0 &lt; 市净率 ≤ 3 倍。</td><td>股价只用于分组。上次以前三季度每股收益 × 4/3 估算全年值，未校正季节性。</td></tr>
+<tr><td>价格与估值</td><td>最近已收盘交易日的未复权价 ≤ 20 元，0 &lt; 市盈率 ≤ 25 倍，0 &lt; 市净率 ≤ 3 倍。</td><td>盘中沿用上一交易日收盘价。累计每股收益 × 12 ÷ 报告月数估算全年值，未校正季节性。市净率用同期每股净资产。</td></tr>
 <tr><td>风险</td><td>无明确 ST、曾 ST、退市或已确认的排除性风险。质押 &lt; 10%，未来 180 天解禁合计 &lt; 1%。</td><td>曾 ST 未核实只保留标记。质押、解禁缺记录不能填零，公告线索需查原文。</td></tr>
 </tbody>
 </table></div>
@@ -19374,20 +19384,50 @@ tests/tooling/cli/unit/test_check_entrypoint.py::test_catalogue_has_unique_compl
 <h4 id="f-long-tags">第二步 · 用标签说明跟踪理由</h4>
 <p>每只股票仍只归一个行业组。下列标签可同时出现，缺少对照数据就不贴对应标签。标签数量不用于打分或排名。</p>
 <div class="table-wrap" tabindex="0"><table>
-<thead><tr><th>建议标签</th><th>判断依据</th><th>需对照的资料</th></tr></thead>
+<thead><tr><th>跟踪标签</th><th>判断依据</th><th>需对照的资料</th></tr></thead>
 <tbody>
 <tr><td>增长延续</td><td>最近两个单季的营收和扣非归母净利润均同比增长，上年同期基数均为正。</td><td>两季单季值及各自上年同期值</td></tr>
 <tr><td>经营现金流改善</td><td>本期累计经营现金流净额为正，并高于上年同期。</td><td>同期合并现金流量表</td></tr>
 <tr><td>负债率下降</td><td>期末资产负债率低于上年同期末。</td><td>两期合并资产负债表</td></tr>
-<tr><td>估值低于同业</td><td>市盈率和市净率都低于可比同行各自的中位数。</td><td>同日、同口径、正倍数的可比样本。列明行业、样本数和中位数。</td></tr>
+<tr><td>估值低于同业</td><td>市盈率和市净率都低于可比同行各自的中位数。</td><td>按中上协行业取同日、同报告期、两项倍数均为正的其他公司。详情列明行业、样本数和中位数。</td></tr>
 </tbody>
 </table></div>
 <h4 id="f-long-evidence">第三步 · 新财报披露后重新核对</h4>
 <ul>
 <li><strong>先看可用时间。</strong> 记录复核日、报告期、披露时间和原文出处。新报表、更正或风险公告披露后重查受影响的条件。</li>
 <li><strong>补查原件。</strong> <a href="#d-field-company-finance">公司财报字段</a>可查利润、增速和每股指标。单季拆分、现金流和负债率仍需核对<a href="#d-财报原件">发行人原件</a>。质押和解禁另看<a href="#c-质押证据">证据范围</a>。</li>
-<li><strong>保留选入依据。</strong> 复核价与原选入价分列。股价越过 20 元只说明超出当次价格范围，不改变原始观察起点。复核建议不自动增删成员。</li>
+<li><strong>保留选入依据。</strong> 复核收盘价超过 20 元会列入「不符合」，原价和成员资格不变。</li>
 </ul>
+<details id="f-long-filing" class="supplement">
+<summary>如何补录财报原件数据？展开查看字段和合成示例</summary>
+<p>在 <a href="#b-75-long_watchlistjson名单元素结构">固定名单</a>对应的低价股条目内增加 <code>filing</code>，下次加载名单时生效。示例中的金额单位为元，所有百分数按百分比数值填写。仅填已核实的数值，缺项留空或省略。</p>
+<pre><code>{
+  "filing": {
+    "report_date": "2026-09-30",
+    "disclosed_at": "2026-10-28T18:00:00+08:00",
+    "verified_at": "2026-10-29T09:00:00+08:00",
+    "source": "合成示例，实际填写发行人公告编号及页码",
+    "quarter_parent_profit": 22000000,
+    "quarter_core_profit": 19000000,
+    "cash_flow": 68000000,
+    "debt_ratio_pct": 43.2,
+    "previous_cash_flow": 58000000,
+    "previous_debt_ratio_pct": 45.1,
+    "positive_bases_confirmed": true,
+    "quarter_revenue_growth_pct": 12,
+    "quarter_core_growth_pct": 16,
+    "prior_quarter_revenue_growth_pct": 11,
+    "prior_quarter_core_growth_pct": 14
+  }
+}</code></pre>
+<ul>
+<li>期末日、披露时间、核验时间、原件出处必填。报告期要匹配最新有效财报。新一期披露或原报告更正后需重新核验。</li>
+<li><code>quarter_</code> 表示本单季，<code>prior_quarter_</code> 表示上一单季，<code>previous_</code> 表示上年同期。</li>
+<li>确认上年同期累计营收、归母和扣非均为正，且补录的各项同比基数均为正后，才能填 <code>positive_bases_confirmed: true</code>。未确认时省略同比字段，增长条件待核。</li>
+<li>若累计营收同比或每股净资产缺失，可补 <code>revenue_growth_pct</code>、<code>book_value_per_share</code>。同一期已有数据冲突时需复核。</li>
+<li>原件补录不能替代公告覆盖、质押或解禁核验。出处仅保存在配置中。</li>
+</ul>
+</details>
 <h2 id="f-32-冻结榜命中偏低先改哪里2026-12-26">32. 冻结榜命中偏低，先改哪里（2026-12-26）</h2>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -24353,6 +24393,8 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 <p>Linux 分组功能回归通过 9,089 项。基础设施 324、下载 3,240、训练 1,780、HTTP／Web 82。只含本批改动的副本复跑荐股 2,913、系统 525、工具 225。公司中断、崩溃恢复等改后另验 120 项，D25 工具参数和结果等另验 16 项，均通过，不重复累加。XML 在 <code>/tmp/trader-353.7wX27yjh/</code>。沙箱内 17 项本机通信受限，基础设施组在本机复验通过。排除格式工具、无关脚本及部分诊断模块，未运行并行新增用例。未执行生产拟合、平台或发布验收。</p>
 <p>供应商组最终整组通过，未放宽时限。旧工程排期已关闭，未覆盖的类型、平台和发布条件按原证据保留。不同批次的测试数不相加。</p>
 <h2 id="g-5-已交付切片与历史证据">5. 已交付切片与历史证据</h2>
+<p><strong>阶段469／Long 低价潜力股复核。</strong> <code>completed</code>，起始基线 <code>b4716ba7</code>。原名单和选入锚点不变。20 只低价股接入<a href="#f-long-low-price">财务与风险复核</a>、状态及四标签筛选。现有配置尚无原件补录，缺证待核，明确不符单列。</p>
+<p>独立副本用内存临时目录跑通 328 项定向测试。硬盘上 2 项既有资格写盘测试曾超过 5 秒，上游 <code>24ca3c42</code> 同样复现。Ruff、mypy、Node 与 Chrome 模拟数据检查通过。未重启默认服务，未核验真实运行快照，未发布。</p>
 <p><strong>阶段468／Tomorrow V3 同分与前六命中对照。</strong> <code>completed</code>，基线 <code>4cd53988</code>。新增只读同分诊断，修正原脚本的资格记录遮蔽日线读取方法。12 月 30 日 1787 个候选逐股复算一致，最高 15 只输入各异，12 棵树相同路径只检查开收盘涨幅、振幅和收盘位置。定向测试 20 项、Ruff 和 mypy 通过。按授权重启默认看板，六份模型标识前缀不变，Chrome 实看三档标题均含算法名。</p>
 <p>同一发布日线，开发期 2025-11-27 至 2026-03-02 共三段 60 日，各组 360 席。按原参数、加深增叶、延长早停、增加量价特征、三项合用的顺序，512 只固定样本命中 111／114／114／126／124，各有 3 席未知，榜首并列 6／7／5／9／2 日。扩大至 1024 只含原样本，命中 135／136／152／154／154，未知 1／2／2／2／1 席，榜首并列 24／10／6／4／2 日，六席全同 4／0／0／0／0 日。并行源码变化触发拒绝，扩大样本采用固定源码副本重跑结果。</p>
 <p>1024 只组合候选逐段命中 47／65／42，对照 53／42／40。首段退步，尚需全市场资格和风险过滤对照及独立验收。未使用末 200 日做调参或评价，未替换生产模型、重排或改写冻结。</p>

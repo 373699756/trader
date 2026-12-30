@@ -203,6 +203,7 @@ def _serialize_long_view(view: FreezeView) -> dict[str, object]:
 
 
 def _serialize_long_item(item: FreezeItemView) -> dict[str, object]:
+    review = item.long_review
     return {
         "code": item.code,
         "name": item.name,
@@ -214,6 +215,22 @@ def _serialize_long_item(item: FreezeItemView) -> dict[str, object]:
             "price": item.selection_price,
         },
         "selection_to_now_pct": item.selection_to_now_pct,
+        **({"long_review": {
+            "status": review.status,
+            "tags": list(review.tags),
+            "reasons": list(review.reasons),
+            "reviewed_on": review.reviewed_on.isoformat(),
+            "report_date": review.report_date.isoformat() if review.report_date else None,
+            "close_date": review.close_date.isoformat() if review.close_date else None,
+            "close_price": review.close_price,
+            "pe": review.pe,
+            "pb": review.pb,
+            "peer_industry": review.peer_industry,
+            "peer_count": review.peer_count,
+            "peer_pe": review.peer_pe,
+            "peer_pb": review.peer_pb,
+            "filing_verified_on": review.filing_verified_on.isoformat() if review.filing_verified_on else None,
+        }} if review is not None else {}),
         "quote": {
             "price": item.price,
             "pct_change": item.pct_change,

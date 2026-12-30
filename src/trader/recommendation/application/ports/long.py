@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from trader.recommendation.application.runtime.trading_session import SessionLease
+from trader.recommendation.domain.market.long_review import LongReview
+from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.publication.long_groups import LongWatchItemDefinition
 from trader.recommendation.domain.publication.preview import PreviewContext
 
 
@@ -32,6 +36,12 @@ class LongRefreshPort(Protocol):
     def offer_refresh(self, request: LongRefreshRequest) -> bool: ...
 
 
+class LongReviewPort(Protocol):
+    def review(
+        self, items: tuple[LongWatchItemDefinition, ...], quotes: Mapping[str, MarketQuote], observed_at: datetime,
+    ) -> Mapping[str, LongReview]: ...
+
+
 def _require_shanghai(value: datetime, label: str) -> None:
     if (
         value.tzinfo is None
@@ -41,4 +51,4 @@ def _require_shanghai(value: datetime, label: str) -> None:
         raise ValueError(f"{label} must use Asia/Shanghai")
 
 
-__all__ = ["LongRefreshPort", "LongRefreshRequest"]
+__all__ = ["LongRefreshPort", "LongRefreshRequest", "LongReviewPort"]

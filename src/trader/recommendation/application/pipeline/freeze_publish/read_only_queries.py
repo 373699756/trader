@@ -28,6 +28,7 @@ from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
 from trader.recommendation.domain.evidence.pipeline import RecommendationPipelineStatus
 from trader.recommendation.domain.market.frozen_performance import FrozenClose, FrozenPerformance
+from trader.recommendation.domain.market.long_review import LongReview
 from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
@@ -236,6 +237,7 @@ class FreezeItemView:
     selection_date: date | None = None
     selection_price: float | None = None
     selection_to_now_pct: float | None = None
+    long_review: LongReview | None = field(default=None, kw_only=True)
     tomorrow_outcome: TargetOutcome | None = None
     d25_outcome: TargetOutcome | None = None
     actual_return_pct: float | None = None
@@ -864,6 +866,7 @@ def _long_item(item: LongProjectionItem) -> FreezeItemView:
         selection_date=item.selection_date,
         selection_price=item.selection_price,
         selection_to_now_pct=item.selection_to_now_pct,
+        long_review=item.long_review,
     )
 
 

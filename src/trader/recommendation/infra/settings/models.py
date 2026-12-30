@@ -14,6 +14,7 @@ from trader.recommendation.domain.market.research import (
 )
 from trader.recommendation.domain.market.tail import TailSignalPolicy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTargets
+from trader.recommendation.domain.publication.long_groups import LongFilingEvidence
 from trader.recommendation.domain.scoring.company import CompanyScoringPolicy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
@@ -115,6 +116,7 @@ class LongWatchItem:
     target_price: float | None
     selected_on: date
     selection_price: float
+    filing: LongFilingEvidence | None = None
 
 
 @dataclass(frozen=True)

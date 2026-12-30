@@ -14,6 +14,9 @@ SUFFIX = ");})();\n"
 
 def RenderAsset() -> str:
     payload = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    # The packaged offline list contains anchors only. Filing evidence stays local.
+    for item in payload["items"]:
+        item.pop("filing", None)
     compact_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return f"{PREFIX}{compact_json}{SUFFIX}"
 
