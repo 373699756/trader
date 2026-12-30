@@ -43,8 +43,6 @@
   let request = null;
   let timer;
   let signature = "";
-  const rankingColumns = ["名次", "代码", "行业", "价格", "融合分", "本地分位", "V1 分位", "V2 分位", "V3 分位", "执行限制"];
-  const portfolioColumns = ["模型排名", "代码", "行业", "收盘价", "模型分", "目标权重", "变动原因"];
 
   function element(tag, text = "", className = "") {
     const node = document.createElement(tag);
@@ -67,52 +65,55 @@
     return value ? value.slice(0, 19).replace("T", " ") : "—";
   }
 
-  function table(title, columns, rows, emptyMessage) {
+  function researchRow(row, board) {
+    const render = window.TraderRender;
+    const v6 = board === "v6";
+    const market = row.market || {};
+    const live = Number.isFinite(market.price);
+    const item = {
+      code: row.code, name: market.name, industry: row.industry, board: row.board || market.board,
+      price: live ? market.price : row.price, pct_change: market.pct_change, turnover_rate: market.turnover_rate,
+      market_cap: market.market_cap, amount: live ? market.amount : row.amount,
+    };
+    const label = v6 ? (row.disposition === "observe_only" ? "仅观察" : "研究席位") : "模拟持仓";
+    const scoreDetail = v6 ? "本地分 " + number(row.local_score) : "目标权重 " + number(row.weight * 100) + "%";
+    const reason = v6 ? (row.execution_gate || "按融合分排名") : (reasons.get(row.reason) || "待核实");
+    const priceTime = live ? "行情 " + stamp(market.source_time)
+      : v6 ? "榜单行情 " + stamp(row.quote_source_time) : "组合收盘价";
+    return `<tr><td>${render.escapeHtml(row.rank || "—")}</td>
+      <td><span class="tier-tag">${label}</span></td>${render.marketCells(item, priceTime)}
+      <td><div class="score-stack"><span>${number(row.score)}</span><span>${scoreDetail}</span></div></td>
+      <td class="reason-cell"><div class="reason-stack"><span class="reason-tag">${render.escapeHtml(reason)}</span>
+      <span class="review-status">风险复核：—</span></div></td></tr>`;
+  }
+
+  function table(title, rows, emptyMessage) {
+    const render = window.TraderRender;
+    const board = active.board;
+    const scoreLabel = board === "v6" ? "融合分 / 本地评分" : "模型分 / 目标权重";
+    const definition = render.currentTable(null, scoreLabel);
+    const body = rows.length ? rows.map(row => researchRow(row, board)).join("")
+      : `<tr><td class="table-state" colspan="11">${render.escapeHtml(emptyMessage)}</td></tr>`;
     const grid = element("table");
     grid.setAttribute("aria-label", title);
-    const heading = element("thead");
-    const header = element("tr");
-    for (const label of columns) header.append(element("th", label));
-    heading.append(header);
-    const body = element("tbody");
-    if (!rows.length) {
-      const line = element("tr");
-      const cell = element("td", emptyMessage, "table-state");
-      cell.colSpan = columns.length;
-      line.append(cell);
-      body.append(line);
-    }
-    for (const row of rows) {
-      const line = element("tr");
-      for (const value of row) line.append(element("td", String(value)));
-      if (["受限保留", "仅观察", "执行受限"].includes(row.at(-1))) line.className = "research-restricted";
-      body.append(line);
-    }
-    grid.append(heading, body);
+    grid.innerHTML = `<colgroup>${definition.columns}</colgroup><thead>${definition.head}</thead><tbody>${body}</tbody>`;
     return grid;
   }
 
   function ranked(section, title, board) {
     notes.append(element("p", "观察时间 " + stamp(board.observed_at) + " · 共同候选 "
       + board.common_count + " / " + board.population_count + " 只"));
-    section.append(table(title, rankingColumns,
-      board.seats.map(row => [
-        row.rank, row.code, row.industry || "—", number(row.price), number(row.score),
-        number(row.local_percentile), number(row.v1_percentile), number(row.v2_percentile), number(row.v3_percentile),
-        row.disposition === "observe_only" ? "仅观察" : row.execution_gate ? "执行受限" : "—",
-      ]), "本轮没有符合条件的席位。",
-    ));
+    for (const row of board.seats) {
+      notes.append(element("p", row.code + " · 分位（本地 / V1 / V2 / V3） "
+        + [row.local_percentile, row.v1_percentile, row.v2_percentile, row.v3_percentile].map(number).join(" / ")));
+    }
+    section.append(table(title, board.seats, "本轮没有符合条件的席位。"));
   }
 
   function portfolio(section, title, board) {
     notes.append(element("p", "数据时间 " + stamp(board.observed_at) + " · 生成时间 " + stamp(board.generated_at)
       + " · " + board.universe_size + " 只股票" + (board.previous_date ? " · 上期 " + board.previous_date : "")));
-    section.append(table(title, portfolioColumns,
-      board.positions.map(row => [
-        row.rank || "—", row.code, row.industry, number(row.price), number(row.score),
-        Number.isFinite(row.weight) ? number(row.weight * 100) + "%" : "—", reasons.get(row.reason) || "待核实",
-      ]), "本期组合为空。",
-    ));
+    section.append(table(title, board.positions, "本期组合为空。"));
     if (board.exits.length) {
       const exits = board.exits.map(row => row.code + "（" + (reasons.get(row.reason) || "待核实") + "）");
       notes.append(element("p", "本期移出 " + exits.join("、"), "research-exits"));
@@ -128,8 +129,7 @@
     summaryStatus.textContent = phase || notices.get(board.status) || board.status;
     if (stale) section.append(element("p", "保留本日最近有效结果 · " + (notices.get(board.failure) || board.failure)));
     if (available) render(section, title, board);
-    else section.append(table(title, active.board === "v6" ? rankingColumns : portfolioColumns,
-      [], notices.get(board.status) || "当前不可用 · " + board.status));
+    else section.append(table(title, [], notices.get(board.status) || "当前不可用 · " + board.status));
     return section;
   }
 
@@ -161,7 +161,7 @@
       resetNotes();
       summaryDate.textContent = "—";
       summaryStatus.textContent = "暂时无法读取";
-      results.textContent = "暂时无法读取研究榜单，稍后自动重试。";
+      results.replaceChildren(table(title, [], "暂时无法读取研究榜单，稍后自动重试。"));
     } finally {
       if (request === controller) {
         request = null;
@@ -185,7 +185,7 @@
       active.session = session();
       summaryDate.textContent = "—";
       summaryStatus.textContent = "读取中";
-      results.textContent = "正在读取研究榜单…";
+      results.replaceChildren(table(active.title, [], "正在读取研究榜单…"));
       refresh();
     }
   }

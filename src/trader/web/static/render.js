@@ -343,13 +343,13 @@
     };
   }
 
-  function currentTable(snapshot) {
+  function currentTable(snapshot, researchScoreLabel) {
     const presentation = scorePresentation(snapshot);
-    const scoreLabel = presentation.tomorrowProbability
+    const scoreLabel = researchScoreLabel || (presentation.tomorrowProbability
       ? `模型排序分 / ${presentation.finalLabel}`
       : presentation.probabilityLabel ? `${presentation.finalLabel} / ${presentation.probabilityLabel}`
       : presentation.d25Probability ? `${presentation.finalLabel} / 达标概率`
-      : presentation.learnedRank ? "本地评分 / 模型排名" : "最终评分 / 加减分";
+      : presentation.learnedRank ? "本地评分 / 模型排名" : "最终评分 / 加减分");
     return {
       columns: [
         '<col style="width:48px">',
@@ -463,8 +463,18 @@
     return `<div class="score-stack"><span>${primary}</span><span title="${escapeHtml(detail)}">${local} · 基础 ${base} · ${bonus} ${penalty}</span></div>`;
   }
 
-  function currentRow(item, snapshot) {
+  function marketCells(item, priceLabel = "") {
     const change = pct(item.pct_change);
+    return `<td>${stock(item, false)}</td>
+      <td class="board-industry-cell">${boardIndustry(item)}</td>
+      <td data-field="price"${priceLabel ? ` title="${escapeHtml(priceLabel)}"` : ""}>${number(item.price, 2)}</td>
+      <td class="${change.className}">${change.text}</td>
+      <td>${valuePercent(item.turnover_rate) || "-"}</td>
+      <td>${compact(item.amount)}</td>
+      <td>${compact(item.market_cap)}</td>`;
+  }
+
+  function currentRow(item, snapshot) {
     const scores = item.scores || {};
     const action = String(item.action || "unavailable");
     const rowClass = action === "unavailable" ? "is-unavailable" : "";
@@ -472,13 +482,7 @@
     return `<tr class="${rowClass}" tabindex="0" data-code="${escapeHtml(item.code)}">
       <td>${number(item.rank, 0)}</td>
       <td>${tierTag(item)}</td>
-      <td>${stock(item, false)}</td>
-      <td class="board-industry-cell">${boardIndustry(item)}</td>
-      <td data-field="price">${number(item.price, 2)}</td>
-      <td class="${change.className}">${change.text}</td>
-      <td>${valuePercent(item.turnover_rate) || "-"}</td>
-      <td>${compact(item.amount)}</td>
-      <td>${compact(item.market_cap)}</td>
+      ${marketCells(item)}
       <td>${scoreStack(scores, snapshot, item)}</td>
       <td class="reason-cell"><div class="reason-stack"><span class="reason-tag">${escapeHtml(actionReason(item.action_reason))}</span><span class="review-status" aria-label="风险复核">风险复核：${review}</span></div></td>
     </tr>`;
@@ -1086,6 +1090,7 @@
   window.TraderRender = {
     actionReason,
     currentTable,
+    marketCells,
     drawer,
     escapeHtml,
     formatDateTime,

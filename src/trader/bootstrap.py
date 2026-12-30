@@ -942,7 +942,7 @@ def BuildProfiledSystem(
         prediction_targets=default_strategy.prediction_targets,
         config=primary.web_services.config,
         history_quotes=history_quotes,
-        boards=boards.queries.read,
+        boards=partial(boards.queries.read, cached_quotes=primary.market_data.quotes.candidate_snapshot),
     )
     return ProfiledApplicationSystem(settings, CreateApp(services=web), tuple(systems))
 

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from threading import Lock
 from typing import Generic, TypeVar
 
+from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import V6Ranking
 from trader.recommendation.domain.v8 import V8Basket
@@ -38,6 +39,7 @@ class BoardView(Generic[_T]):
 class ResearchBoards:
     v6: BoardView[V6Ranking]
     v8: BoardView[V8Result]
+    quotes: tuple[MarketQuote, ...] = ()
 
 
 class BoardQueries:
@@ -81,13 +83,21 @@ class BoardQueries:
                     return BoardView("stale", day, view.result, "v6_round_expired")
         return view
 
-    def read(self, strategy: Strategy) -> ResearchBoards:
+    def read(
+        self, strategy: Strategy, *, cached_quotes: Callable[[Sequence[str]], tuple[MarketQuote, ...]] | None = None,
+    ) -> ResearchBoards:
         if strategy not in (Strategy.TOMORROW, Strategy.D25):
             raise ValueError("unsupported_board_strategy")
         now = self._now()
         with self._lock:
             view = self._tomorrow if strategy is Strategy.TOMORROW else self._d25
-            return ResearchBoards(self._visible(self._v6_day, view, now), self._visible(self._v8_day, self._daily, now))
+            v6 = self._visible(self._v6_day, view, now)
+            v8 = self._visible(self._v8_day, self._daily, now)
+        codes = {seat.code for seat in v6.result.seats} if v6.result else set()
+        if v8.result:
+            codes.update(position.code for position in v8.result.basket.positions)
+        quotes = cached_quotes(sorted(codes)) if cached_quotes and codes else ()
+        return ResearchBoards(v6, v8, tuple(q for q in quotes if q.source_time <= now and q.received_time <= now))
 
 
 __all__ = ["BoardQueries", "BoardView", "ResearchBoards", "V8Result"]

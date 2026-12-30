@@ -9,7 +9,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.recommendation.market_data import BuildMarketQuote
 from trader.download.infra.v8_panel import V8DailyRow, V8PanelReceipt
+from trader.http_api.response.research_boards import ProjectResearchBoards
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
@@ -39,6 +41,34 @@ def _rank() -> V6Ranking:
         population_count=10, source_counts=(2, 3, 5), source_versions=("one", "two", "three"),
         weights=V6Weights(0.125, 0.125, 0.25, 0.5, 0.0),
     )
+
+
+def test_cached_market_fields_keep_board_price_and_respect_observation_time() -> None:
+    now = _DAY.replace(hour=15)
+    day = now.date()
+    queries = BoardQueries(lambda: now, 570, 120)
+    position = V8Position("600012", "C", 1, -0.2, 1.0, "new_entry", 10.0)
+    daily = V8Result(day, now, now, "a" * 64, None, V8Basket((position,), (), 1000))
+    queries.update_v6(day, BoardView("closed", day, _rank()), BoardView("starting"))
+    queries.update_v8(day, BoardView("closed", day, daily))
+    quote = replace(BuildMarketQuote("600012"), source_time=now, received_time=now)
+    cached = Mock(return_value=(quote,))
+
+    def projected():
+        return ProjectResearchBoards(Strategy.TOMORROW, queries.read(Strategy.TOMORROW, cached_quotes=cached))
+
+    result = projected()
+    cached.assert_called_once_with(["600012"])
+    for item in (result["v6"]["seats"][0], result["v8"]["positions"][0]):
+        assert item["price"] == 10.0
+        assert item["market"]["price"] == quote.price
+        assert item["market"]["market_cap"] == quote.market_cap
+    cached.return_value = (replace(quote, source_time=_DAY),)
+    assert "price" not in projected()["v8"]["positions"][0]["market"]
+    cached.return_value = (replace(quote, source_time=_DAY - timedelta(days=1)),)
+    assert projected()["v6"]["seats"][0]["market"] is None
+    cached.return_value = (replace(quote, received_time=now + timedelta(seconds=1)),)
+    assert projected()["v8"]["positions"][0]["market"] is None
 
 
 def test_session_boundaries_and_http_projection() -> None:

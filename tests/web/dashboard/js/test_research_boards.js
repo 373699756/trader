@@ -9,6 +9,7 @@ class Element {
     this.text = "";
   }
   set textContent(value) { this.children = []; this.text = value; }
+  set innerHTML(value) { this.textContent = value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "); }
   get textContent() { return this.text + this.children.map(child => child.textContent).join(" "); }
   setAttribute(key, value) { this[key] = value; }
   append(...nodes) { this.children.push(...nodes); }
@@ -37,6 +38,7 @@ global.fetch = (url, options) => new Promise(resolve => requests.push({
   url, options,
   finish: body => resolve({ ok: true, json: async () => body }),
 }));
+require("../../../../src/trader/web/static/render.js");
 require("../../../../src/trader/web/static/research_boards.js");
 
 const sync = (strategy, changes = {}) => window.TraderResearchBoards.sync(
@@ -52,6 +54,7 @@ const payload = {
     seats: [{
       code: "600123", industry: "行业甲", price: 5, rank: 1, score: 95.125,
       disposition: "observe_only", local_percentile: 90, v1_percentile: 95,
+      market: { name: "示例甲", price: 5.5, pct_change: -1.2, turnover_rate: 0.83, market_cap: 200000000 },
       v2_percentile: 96, v3_percentile: 99.5,
     }],
   },
@@ -81,7 +84,9 @@ async function run() {
   sync("d25", { researchBoard: "v6" });
   requests[2].finish(payload);
   await settled();
-  assert.match(results.textContent, /600123.*95.13.*99.50.*仅观察/);
+  assert.match(results.textContent, /今日涨跌.*换手率.*成交额.*总市值/);
+  assert.match(results.textContent, /仅观察.*示例甲.*600123.*5.50.*-1.20%.*0.83%.*2.00亿.*95.13/);
+  assert.match(notes.textContent, /600123.*99.50/);
   assert.doesNotMatch(results.textContent, /000001/);
   assert.match(notes.textContent, /400 \/ 3000/);
   timer.callback();

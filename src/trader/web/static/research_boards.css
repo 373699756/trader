@@ -7,9 +7,4 @@
 }
 .profile-tabs { flex-wrap: wrap; }
 #research-results h3, #research-results p { margin: 0; padding: 10px 12px; }
-#research-results table { width: 100%; min-width: 750px; table-layout: auto; }
-#research-results :is(th, td) { position: static; width: auto; text-align: right; box-shadow: none; }
-#research-results :is(th, td):nth-child(-n+3) { text-align: left; }
-#research-results td:nth-child(2) { font-weight: 600; }
 #research-results tr { cursor: default; }
-#research-results .research-restricted { color: var(--amber); }
