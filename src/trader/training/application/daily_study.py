@@ -26,13 +26,14 @@ from trader.training.domain.evaluation.study_factors import STUDY_FACTOR_NAMES
 from trader.training.domain.evaluation.study_inference import MINIMUM_REGIME_DAYS, EvaluateStudyFamily, StudyInference
 from trader.training.domain.evaluation.study_inputs import HEAT_GROUPS, StudyDay, StudyIndustryReceipt
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics, MeasureCandidate
-from trader.training.domain.evaluation.study_run import StudyInputCoverage, StudyRun
+from trader.training.domain.evaluation.study_run import StudyIndustryFailure, StudyInputCoverage, StudyRun
 from trader.training.domain.evaluation.study_schedule import (
     CALIBRATIONS,
     CORE_FACTORS,
     INTERACTION_FACTORS,
     RollingStudySplits,
     StudyCandidate,
+    StudyEmbargoSessions,
     StudyEvaluationDates,
     StudySplit,
     StudyWorkspaceBytes,
@@ -70,6 +71,7 @@ class StudyExecution:
     metrics: CandidateMetrics | None = None
     inference: StudyInference | None = None
     input_coverage: tuple[StudyInputCoverage, ...] = ()
+    industry_failure: StudyIndustryFailure | None = None
 
     @property
     def passed(self) -> bool:
@@ -116,6 +118,28 @@ class DailyStudyReport:
         return not self.gaps and bool(self.dates)
 
 
+def _strategies(
+    command: DailyStudyCommand, plan: ResearchExecutionPlan, profile: ScoringProfileId,
+) -> tuple[Strategy, ...]:
+    only_windows = bool(command.trials) and all(key.startswith("window_") for key in command.trials)
+    selected = []
+    for strategy in (Strategy.TOMORROW, Strategy.D25):
+        windows = plan.study_windows(profile, strategy)
+        if command.window is not None and command.window not in windows:
+            continue
+        if only_windows and not any(f"window_{size}" in command.trials for size in windows):
+            continue
+        selected.append(strategy)
+    return tuple(selected)
+
+
+def DailyStudyNeedsIndustry(command: DailyStudyCommand, plan: ResearchExecutionPlan) -> bool:
+    """The current industry publication is specific to the D25 model comparison."""
+    return command.kind == "models" and any(
+        Strategy.D25 in _strategies(command, plan, profile) for profile in command.profiles
+    )
+
+
 def _families(
     command: DailyStudyCommand, plan: ResearchExecutionPlan, runner: StudyRunnerPort,
 ) -> tuple[tuple[StudyCandidate, ...], ...]:
@@ -141,16 +165,11 @@ def _families(
     families: list[tuple[StudyCandidate, ...]] = []
     known: set[str] = set()
     registered: set[str] = set()
-    only_windows = bool(command.trials) and all(key.startswith("window_") for key in command.trials)
     for profile in command.profiles:
         before = len(families)
-        for strategy in (Strategy.TOMORROW, Strategy.D25):
+        for strategy in _strategies(command, plan, profile):
             windows = plan.study_windows(profile, strategy)
             window = windows[0]
-            if command.window is not None and command.window not in windows:
-                continue
-            if only_windows and not any(f"window_{size}" in command.trials for size in windows):
-                continue
             algorithms = ("sequence_audit",) if profile == "v5" else runner.algorithms(profile, strategy)
             known.update(algorithms)
             target = plan.prediction_targets.for_profile(profile, strategy)
@@ -239,12 +258,14 @@ def _execute_family(
             reason = "study_control_unavailable"
         elapsed = None
         metrics = None
+        industry_failure = None
         if reason is None:
             started = monotonic()
             run = runner.run(candidate, splits, required, check)
             elapsed = monotonic() - started
             check()
             reason = run.unavailable
+            industry_failure = run.industry_failure
             if reason is None:
                 metrics = MeasureCandidate(candidate, run, family[0], control, splits, source.calendar, costs)
                 if candidate == family[0]:
@@ -252,6 +273,7 @@ def _execute_family(
             del run
         results.append(StudyExecution(
             candidate, splits, required, tuple(heat.get((candidate.target, candidate.group), ())), reason, elapsed, metrics,
+            industry_failure=industry_failure,
         ))
     baseline = results[0].metrics
     if baseline is None or len(results) == 1:
@@ -276,17 +298,21 @@ def ExecuteDailyStudy(
     check()
     families = _families(command, plan, runner)
     count = plan.settings.evaluation_sessions if command.evaluation_days is None else command.evaluation_days
-    dates = StudyEvaluationDates(source.calendar, command.dates, count, plan)
+    strategies = (
+        frozenset(family[0].target.strategy for family in families) if families
+        else frozenset((Strategy.TOMORROW, Strategy.D25))
+    )
+    dates = StudyEvaluationDates(source.calendar, command.dates, count, plan, strategies=strategies)
     development = dates
     confirmation: tuple[date, ...] = ()
     if command.confirm_days:
         confirmation = dates[-command.confirm_days:]
-        gap = max(plan.settings.tomorrow_embargo_sessions, plan.settings.d25_embargo_sessions)
+        gap = StudyEmbargoSessions(plan.settings, strategies)
         development = dates[:-command.confirm_days - gap]
         if min(len(development), len(confirmation)) < command.folds:
             raise ValueError("study_confirmation_split_invalid")
     capacity = capacity_bytes
-    industry = source.industry_receipt
+    industry = source.industry_receipt if command.kind == "models" and Strategy.D25 in strategies else None
     identity = CanonicalResearchHash((
         command.kind, dates, development, confirmation, families, command.features, command.folds, command.fit,
         plan.content_hash, source.snapshot_hash, implementation_hash, diagnostics, capacity, industry,

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings.parser import (
+    Boolean,
     Integer,
     Number,
     ProfileMapping,
@@ -18,8 +20,14 @@ from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFIL
 from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostScenario
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings, StudyBaseline
+from trader.training.domain.evaluation.research_plan import (
+    RankBounds,
+    ResearchExecutionPlan,
+    ResearchSettings,
+    StudyBaseline,
+)
 from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS, SELECTION_COST_BPS
+from trader.training.domain.evaluation.sequence_plan import SequenceReturnSettings
 from trader.training.infra.fitting_settings import ParseIndustryFittingSettings
 from trader.training.infra.learned_rank_settings import ParseV1TrainingSettings
 from trader.training.infra.resource_settings import ReadTrainingConfiguration
@@ -37,12 +45,43 @@ def _study_trials(raw: object, profile: ScoringProfileId) -> tuple[str, ...]:
     return tuple(trials)
 
 
+def _sequence_study(raw: Mapping[str, object]) -> SequenceReturnSettings:
+    RequireExactKeys(
+        raw, {
+            "fit_sessions", "steps", "hidden_size", "batch_size", "epochs", "learning_rate", "seed",
+            "factors", "compare_local",
+        },
+        "sequence_study",
+    )
+    factors = raw.get("factors")
+    if not isinstance(factors, list) or any(not isinstance(key, str) for key in factors):
+        raise ValueError("sequence_study.factors must contain daily formula names")
+    return SequenceReturnSettings(
+        compare_local=Boolean(raw, "compare_local"),
+        fit_sessions=Integer(raw, "fit_sessions", minimum=1),
+        steps=Integer(raw, "steps", minimum=1),
+        hidden_size=Integer(raw, "hidden_size", minimum=1),
+        batch_size=Integer(raw, "batch_size", minimum=1),
+        epochs=Integer(raw, "epochs", minimum=1),
+        learning_rate=Number(raw, "learning_rate", minimum=0),
+        seed=Integer(raw, "seed", minimum=0),
+        factors=tuple(factors),
+    )
+
+
+def _rank_bounds(bounds: Mapping[str, object], strategy: str) -> RankBounds:
+    raw = RequireMapping(bounds, strategy)
+    RequireExactKeys(raw, {"loss", "intermediate", "upper"}, f"daily_study.rank_bounds_pct.{strategy}")
+    return RankBounds(Number(raw, "loss"), Number(raw, "intermediate"), Number(raw, "upper"))
+
+
 def LoadResearchSettings(config_dir: Path) -> ResearchSettings:
     document = ReadJsonObject(config_dir / "research.json")
     RequireExactKeys(
         document,
         {
             "terminal_holdout_sessions",
+            "sequence_study",
             "daily_study",
             "embargo_sessions",
             "fit_date_candidates",
@@ -53,8 +92,14 @@ def LoadResearchSettings(config_dir: Path) -> ResearchSettings:
     )
     study = RequireMapping(document, "daily_study")
     RequireExactKeys(
-        study, {"early_sessions", "calibration_sessions", "evaluation_sessions", "default_trials"}, "daily_study",
+        study, {
+            "early_sessions", "calibration_sessions", "evaluation_sessions", "default_trials",
+            "ridge_penalty", "rank_bounds_pct",
+        },
+        "daily_study",
     )
+    bounds = RequireMapping(study, "rank_bounds_pct")
+    RequireExactKeys(bounds, {"tomorrow", "d25"}, "daily_study.rank_bounds_pct")
     embargo = RequireMapping(document, "embargo_sessions")
     RequireExactKeys(embargo, {"tomorrow", "d25"}, "research.embargo_sessions")
     candidates = document.get("fit_date_candidates")
@@ -78,6 +123,10 @@ def LoadResearchSettings(config_dir: Path) -> ResearchSettings:
     thresholds = RequireMapping(selection, "thresholds")
     return ResearchSettings(
         terminal_holdout_sessions=Integer(document, "terminal_holdout_sessions", minimum=200),
+        sequence_study=_sequence_study(RequireMapping(document, "sequence_study")),
+        ridge_penalty=Number(study, "ridge_penalty", minimum=0),
+        tomorrow_rank_bounds=_rank_bounds(bounds, "tomorrow"),
+        d25_rank_bounds=_rank_bounds(bounds, "d25"),
         early_sessions=Integer(study, "early_sessions", minimum=1),
         calibration_sessions=Integer(study, "calibration_sessions", minimum=1),
         evaluation_sessions=Integer(study, "evaluation_sessions", minimum=1, maximum=366),

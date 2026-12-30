@@ -576,7 +576,7 @@ def ExecuteResearchEvidence(
     if isinstance(command, research_commands.CompanyCaptureCommand):
         return company_capture.CaptureCompanyInputs(command, config_dir, sqlite_policy, now, time.monotonic, cancel_requested)
     if isinstance(command, research_commands.DailyStudyCommand):
-        from trader.training.application.daily_study import ExecuteDailyStudy
+        from trader.training.application.daily_study import DailyStudyNeedsIndustry, ExecuteDailyStudy
         from trader.training.infra.implementation_identity import TrainingImplementationIdentity
         from trader.training.infra.research import study_fit, study_history, study_scoring
         plan = LoadResearchPlan(config_dir, strategy_config_path)
@@ -584,7 +584,7 @@ def ExecuteResearchEvidence(
         history = study_history.StudyHistory(
             command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
             company_policy=LoadCompanyScoringPolicy(strategy_config_path).events,
-            current_industry_at=now() if command.kind == "models" else None,
+            current_industry_at=now() if DailyStudyNeedsIndustry(command, plan) else None,
         )
         runner = study_fit.StudyFitRunner(
             history,

@@ -13,7 +13,7 @@ from trader.training.domain.evaluation.study_inputs import StudySecurity
 from trader.training.domain.evaluation.study_schedule import StudyCandidate
 
 LocalWeights = tuple[float, float, float]
-_LOCAL = ("return_5d", "return_20d", "close_location", "volatility_20d")
+LOCAL_FACTORS = ("return_5d", "return_20d", "close_location", "volatility_20d")
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +24,7 @@ class LocalRanks:
 
 
 def LocalStudyRanks(rows: tuple[StudySecurity, ...]) -> tuple[LocalRanks, ...]:
-    values = ComputeStudyFactors(rows, _LOCAL)
+    values = ComputeStudyFactors(rows, LOCAL_FACTORS)
     valid = tuple((row, scores) for row, scores in zip(rows, values, strict=True) if None not in scores)
     if not valid:
         return ()

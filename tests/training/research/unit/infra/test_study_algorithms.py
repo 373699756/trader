@@ -300,8 +300,9 @@ def test_graded_rank_rejects_a_required_day_without_returns(early_missing: bool,
 def test_ranking_labels_and_pairs_respect_day_boundaries() -> None:
     assert DailyGroups(np.array([2, 2, 3, 5, 5, 5], dtype=np.int32)) == (2, 1, 3)
     gains = np.array([-5.1, -5, 0, 0.5, 1, 3, 5, 8], dtype=np.float32)
-    assert study_trees.Relevance(Strategy.TOMORROW, gains).tolist() == [0, 1, 2, 2, 2, 3, 4, 5]
-    assert study_trees.Relevance(Strategy.D25, gains).tolist() == [0, 1, 2, 3, 4, 5, 5, 5]
+    settings = StudySettingsFixture()
+    assert study_trees.Relevance(settings.rank_edges(Strategy.TOMORROW), gains).tolist() == [0, 1, 2, 2, 2, 3, 4, 5]
+    assert study_trees.Relevance(settings.rank_edges(Strategy.D25), gains).tolist() == [0, 1, 2, 3, 4, 5, 5, 5]
     labels = np.array([1, 0, 1, 0, 1, 0, 1, 0], dtype=np.int8)
     scores = np.arange(8, dtype=np.float64)[::-1]
     good, bad = study_algorithms.HeadPairs(labels, scores)

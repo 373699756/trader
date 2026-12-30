@@ -11,6 +11,7 @@ from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.study_inference import MINIMUM_REGIME_DAYS
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics, SegmentMetrics
+from trader.training.domain.evaluation.study_run import StudyIndustryFit
 from trader.training.domain.evaluation.study_schedule import INTERACTION_PAIRS
 from trader.training.domain.evaluation.study_selection import (
     CompanyExclusions,
@@ -100,6 +101,13 @@ def _seat_comparison(days: tuple[SelectionDay, ...]) -> dict[str, object]:
     }
 
 
+def _industry_fits(fits: tuple[StudyIndustryFit, ...]) -> list[dict[str, object]]:
+    return [{
+        "industry": fit.industry, "rows": fit.rows, "positive_rows": fit.positive_rows,
+        "dates": fit.dates, "fitted": fit.fitted, "reason": fit.reason,
+    } for fit in fits]
+
+
 def ProjectStudyMetrics(metrics: CandidateMetrics) -> dict[str, object]:
     """Project the same coverage, selection and calibration evidence for each offline study."""
     days = metrics.days
@@ -117,10 +125,7 @@ def ProjectStudyMetrics(metrics: CandidateMetrics) -> dict[str, object]:
             "training_prevalence": item.training_prevalence,
             "training_dates": item.training_dates,
             "fitted_industries": sum(fit.fitted for fit in item.industry_fits),
-            "industry_fits": [{
-                "industry": fit.industry, "rows": fit.rows, "positive_rows": fit.positive_rows,
-                "dates": fit.dates, "fitted": fit.fitted, "reason": fit.reason,
-            } for fit in item.industry_fits],
+            "industry_fits": _industry_fits(item.industry_fits),
             "rolling_local_weights": list(item.rolling_local_weights) if item.rolling_local_weights else None,
             "timings": {
                 "history_seconds": item.timings.history_seconds, "features_seconds": item.timings.feature_seconds,
@@ -221,6 +226,9 @@ def _execution(item: StudyExecution) -> dict[str, object]:
             "calibration": _period(split.calibration), "evaluation": _period(split.evaluation),
         } for split in item.splits],
         "workspace_estimate_bytes": item.required_bytes, "unavailable": item.unavailable,
+        "industry_failure": {
+            "fold": item.industry_failure.fold, "industry_fits": _industry_fits(item.industry_failure.industry_fits),
+        } if item.industry_failure else None,
         "elapsed_seconds": item.elapsed_seconds, "heat": _heat(item.heat),
         "metrics": ProjectStudyMetrics(item.metrics) if item.metrics else None,
         "inference": ProjectStudyInference(item.inference) if item.inference else None,

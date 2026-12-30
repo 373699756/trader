@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
@@ -15,11 +16,14 @@ from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import EvaluateReturnClass, PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.daily_study import ExecuteDailyStudy
+from trader.training.application.research_commands import DailyStudyCommand
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
-from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
+from trader.training.domain.evaluation.study_inputs import StudyDay, StudyIndustryReceipt, StudySecurity
 from trader.training.domain.evaluation.study_run import StudyIndustryFit, StudyInputCoverage
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.domain.evaluation.study_selection import RankStudySignals, StudySignal
+from trader.training.entrypoints.daily_study_projection import ProjectDailyStudy
 from trader.training.infra.d25.v2.probability import FitD25LightGBM
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.probability_calibration import CalibratedOutcomes, FitOutcomeCalibration
@@ -37,6 +41,7 @@ from trader.training.infra.research.study_features import StudyFeatureRow, Study
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_scoring import FitStudyScores
+from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.sample_index import TrainingSampleMatrix
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
 from trader.training.infra.tomorrow.v2.model import FitTomorrowClassifier
@@ -246,6 +251,69 @@ def test_market_fits_do_not_apply_per_industry_admission() -> None:
     assert UsesStudyIndustryModels("v2", Strategy.D25, "lightgbm")
 
 
+def test_all_industries_denied_retains_fold_evidence_without_calibration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = Path(__file__).resolve().parents[5] / "config"
+    plan = LoadResearchPlan(config, config / "strategy.json")
+    window = plan.study_windows("v2", Strategy.D25)[0]
+    command = DailyStudyCommand("models", tmp_path, profiles=("v2",), window=window, evaluation_days=1, fit=True)
+    settings = StudySettingsFixture()
+    settings = replace(settings, v2=replace(settings.v2, minimum_industry_training_rows=2 * window))
+
+    def days(dates: tuple[date, ...], *, lookback: int) -> Iterator[StudyDay]:
+        for day in dates:
+            point = HistoryTrainingPoint(day, 100, 100)
+            rows = tuple(
+                StudySecurity(str(600000 + index), Board.MAIN, (point,), industry, True, None, gain)
+                for index, (industry, gain) in enumerate((("small", 0.0), ("single", 1.0), ("single", 2.0)))
+            )
+            yield StudyDay(day, rows, HistoryDayQualification(day, HistoryCoverage(3, 3, 3)))
+
+    def population(day: StudyDay, candidate: StudyCandidate, *args: object, **kwargs: object) -> StudyPopulation:
+        return StudyPopulation(tuple(StudyFeatureRow(row, (1.0,) * candidate.width, None) for row in day.rows), 0, ())
+
+    source = Mock(spec=StudyHistory)
+    source.calendar = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(1000))
+    source.universe_size = 3
+    source.snapshot_hash = "d" * 64
+    source.industry_receipt = StudyIndustryReceipt("a" * 64, "b" * 64, None, 3, 0, None)
+    source.days.side_effect = days
+    monkeypatch.setattr(study_fit, "BuildStudyPopulation", population)
+    monkeypatch.setattr(study_trees, "TreeScores", Mock(side_effect=AssertionError("unexpected fit")))
+    monkeypatch.setattr(study_fit, "CalibrateStudyScores", Mock(side_effect=AssertionError("unexpected calibration")))
+    capacity = 512 * 1024**2
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(capacity), settings=settings, monotonic=lambda: 0.0, cpu_time=lambda: 0.0,
+    )
+    report = ExecuteDailyStudy(
+        command, plan, source, runner, capacity_bytes=capacity, implementation_hash="e" * 64,
+        diagnostics=None, cancel_requested=lambda: False, monotonic=lambda: 0.0,
+    )
+    assert not report.complete and report.gaps == ("study_family_incomplete",)
+    result, = report.results
+    assert result.unavailable == "study_industry_models_unavailable"
+    assert result.metrics is None and result.inference is None and not result.passed
+    assert result.industry_failure is not None and result.industry_failure.fold == 1
+    assert result.industry_failure.industry_fits == (
+        StudyIndustryFit("single", 2 * window, 2 * window, window, "study_industry_single_class"),
+        StudyIndustryFit("small", window, 0, window, "study_industry_training_rows_insufficient"),
+    )
+    results = ProjectDailyStudy(report)["results"]
+    assert isinstance(results, list)
+    projected, = results
+    assert projected["metrics"] is None and not projected["development_passed"]
+    assert projected["industry_failure"] == {
+        "fold": 1,
+        "industry_fits": [
+            {"industry": "single", "rows": 2 * window, "positive_rows": 2 * window, "dates": window,
+             "fitted": False, "reason": "study_industry_single_class"},
+            {"industry": "small", "rows": window, "positive_rows": 0, "dates": window,
+             "fitted": False, "reason": "study_industry_training_rows_insufficient"},
+        ],
+    }
+
+
 @pytest.mark.parametrize("missing_last_day", [False, True])
 def test_only_fitted_industries_contribute_training_dates_and_prevalence(
     missing_last_day: bool, monkeypatch: pytest.MonkeyPatch,
@@ -286,6 +354,7 @@ def test_only_fitted_industries_contribute_training_dates_and_prevalence(
     )
     result = runner.run(candidate, (split,), limit, lambda: None)
     tree.assert_called_once()
+    assert result.industry_failure is None
     if missing_last_day:
         assert result.unavailable == "study_fitting_dates_incomplete"
         assert not result.forecasts and not result.receipts

@@ -65,7 +65,7 @@ def MarketPeriods(calendar: tuple[date, ...], plan: ResearchExecutionPlan) -> tu
     dates = tuple(d for d in calendar if date(2023, 4, 28) <= d <= date(2024, 7, 24))
     if len(dates) != 300 or dates[0] != date(2023, 4, 28) or dates[-1] != date(2024, 7, 24):
         raise ValueError("market_recency_calendar_incomplete")
-    StudyEvaluationDates(calendar, dates, len(dates), plan)
+    StudyEvaluationDates(calendar, dates, len(dates), plan, strategies=frozenset((Strategy.D25,)))
     if calendar[calendar.index(dates[-1]) + 5] >= date(2024, 8, 9) or plan.settings.d25_embargo_sessions != 5:
         raise ValueError("market_recency_embargo_changed")
     target = plan.prediction_targets.for_profile("v2", Strategy.D25)

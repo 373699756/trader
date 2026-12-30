@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTargets
@@ -16,6 +17,7 @@ from trader.training.domain.evaluation.selection_experiment import (
     SELECTION_COST_BPS,
     PairedSelectionSpecification,
 )
+from trader.training.domain.evaluation.sequence_plan import SequenceReturnSettings
 from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutParentState, TerminalStrategy
 
 
@@ -27,8 +29,34 @@ class StudyBaseline:
 
 
 @dataclass(frozen=True)
+class RankBounds:
+    """Non-target edges in percentage points. Zero and the profile's own target complete the grades."""
+
+    loss: float
+    intermediate: float
+    upper: float
+
+    def __post_init__(self) -> None:
+        if not (
+            isfinite(self.loss) and isfinite(self.upper)
+            and self.loss < 0 < self.intermediate < self.upper
+        ):
+            raise ValueError("study_rank_bounds_invalid")
+
+    def edges(self, target_bps: int) -> tuple[float, ...]:
+        threshold = target_bps / 100
+        if not self.intermediate < threshold < self.upper:
+            raise ValueError("study_rank_target_outside_bounds")
+        return self.loss, 0.0, self.intermediate, threshold, self.upper
+
+
+@dataclass(frozen=True)
 class ResearchSettings:
     terminal_holdout_sessions: int
+    sequence_study: SequenceReturnSettings
+    ridge_penalty: float
+    tomorrow_rank_bounds: RankBounds
+    d25_rank_bounds: RankBounds
     early_sessions: int
     calibration_sessions: int
     evaluation_sessions: int
@@ -45,7 +73,8 @@ class ResearchSettings:
 
     def __post_init__(self) -> None:
         if (
-            tuple(profile for profile, _ in self.default_trials) != DEFAULT_PROFILES
+            not isfinite(self.ridge_penalty) or self.ridge_penalty <= 0
+            or tuple(profile for profile, _ in self.default_trials) != DEFAULT_PROFILES
             or any(not keys or len(keys) > 3 or len(set(keys)) != len(keys) for _, keys in self.default_trials)
             or any(type(count) is not int or count < 1 for count in (
                 self.early_sessions, self.calibration_sessions, self.evaluation_sessions,

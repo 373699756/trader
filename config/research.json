@@ -1,6 +1,28 @@
 {
   "terminal_holdout_sessions": 200,
+  "sequence_study": {
+    "compare_local": true,
+    "fit_sessions": 120,
+    "steps": 60,
+    "hidden_size": 16,
+    "batch_size": 256,
+    "epochs": 10,
+    "learning_rate": 0.001,
+    "seed": 0,
+    "factors": [
+      "return_1d", "return_3d", "return_5d", "return_10d", "return_20d",
+      "acceleration_5d", "acceleration_10d", "breakout_deviation_pct", "log_trend_slope_20d",
+      "volume_to_5d_average", "volume_to_10d_average", "volume_to_20d_average",
+      "amount_to_5d_average", "amount_to_20d_average", "volatility_5d", "volatility_20d",
+      "atr20_pct", "amplitude_pct", "max_drawdown_20d", "body_return_pct"
+    ]
+  },
   "daily_study": {
+    "ridge_penalty": 1.0,
+    "rank_bounds_pct": {
+      "tomorrow": {"loss": -5, "intermediate": 3, "upper": 8},
+      "d25": {"loss": -5, "intermediate": 0.5, "upper": 3}
+    },
     "early_sessions": 20,
     "calibration_sessions": 20,
     "evaluation_sessions": 60,

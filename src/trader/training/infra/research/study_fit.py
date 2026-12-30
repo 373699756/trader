@@ -27,6 +27,7 @@ from trader.training.domain.evaluation.study_local import (
 )
 from trader.training.domain.evaluation.study_run import (
     CalibrationReceipt,
+    StudyIndustryFailure,
     StudyIndustryFit,
     StudyInputCoverage,
     StudyRun,
@@ -80,7 +81,7 @@ class StudyFitterPort(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class _PredictionDay:
+class StudyPredictionDay:
     trade_date: date
     regime: int
     outcomes: tuple[StudyRealization, ...]
@@ -100,12 +101,27 @@ class StudyFoldInputs:
     early: StudyMatrix
     prediction: StudyMatrix
     calibration_labels: NDArray[np.int8]
-    evaluation: tuple[_PredictionDay, ...]
+    evaluation: tuple[StudyPredictionDay, ...]
     industry_names: tuple[str, ...]
     weights: LocalWeights | None
     history_seconds: float
     feature_seconds: float
     cpu_start: float
+
+    @classmethod
+    def from_matrix(
+        cls, data: StudyMatrix, fit_end: int, early_end: int, calibration_end: int, cursor: int,
+        evaluation: tuple[StudyPredictionDay, ...], industry_names: tuple[str, ...],
+        weights: LocalWeights | None, history_seconds: float, feature_seconds: float, cpu_start: float,
+    ) -> StudyFoldInputs:
+        """Separate calibration supervision and mask all prediction targets before exposing views."""
+        labels = data.labels[early_end:calibration_end].copy()
+        data.labels[early_end:cursor] = -1
+        data.returns_pct[early_end:cursor] = np.nan
+        return cls(
+            _slice(data, 0, fit_end), _slice(data, fit_end, early_end), _slice(data, early_end, cursor),
+            labels, evaluation, industry_names, weights, history_seconds, feature_seconds, cpu_start,
+        )
 
     def freeze(self) -> None:
         """Keep a shared fold intact across fits."""
@@ -115,7 +131,7 @@ class StudyFoldInputs:
         self.calibration_labels.flags.writeable = False
 
 
-def _matrix(size: int, candidate: StudyCandidate) -> StudyMatrix:
+def AllocateStudyMatrix(size: int, candidate: StudyCandidate) -> StudyMatrix:
     width = candidate.width
     # Relative ranks need the original ordering even between two adjacent float32 values.
     returns = np.full(size, np.nan, dtype=np.float64 if candidate.profile == "v3" else np.float32)
@@ -286,7 +302,7 @@ class _MarketScan:
 
 
 def _forecast(
-    day: _PredictionDay, raw: np.ndarray, probabilities: np.ndarray, candidate: StudyCandidate,
+    day: StudyPredictionDay, raw: np.ndarray, probabilities: np.ndarray, candidate: StudyCandidate,
 ) -> StudyForecast:
     signals = []
     missing = []
@@ -306,6 +322,12 @@ def _forecast(
         day.population, tuple(missing), day.company_vetoes, day.weak_structure, day.company_exclusions,
         day.valuation_restored,
     )
+
+
+class _IndustryModelsUnavailableError(StudyAlgorithmUnavailableError):
+    def __init__(self, industry_fits: tuple[StudyIndustryFit, ...]) -> None:
+        super().__init__("study_industry_models_unavailable")
+        self.industry_fits = industry_fits
 
 
 class StudyFitRunner:
@@ -364,7 +386,7 @@ class StudyFitRunner:
                 rolling = None
                 if len(splits) > 1 and candidate.local_rule != "rolling":
                     size = max(len(split.dates) for split in splits) * self._source.universe_size
-                    rolling = _RollingFit(_matrix(size, candidate))
+                    rolling = _RollingFit(AllocateStudyMatrix(size, candidate))
                 for split in splits:
                     check()
                     receipt, days = self._fold(candidate, split, check, rolling)
@@ -372,6 +394,9 @@ class StudyFitRunner:
                     forecasts.extend(days)
         except ResearchCancelledError:
             raise
+        except _IndustryModelsUnavailableError as exc:
+            failure = StudyIndustryFailure(len(receipts) + 1, exc.industry_fits)
+            return StudyRun((), (), str(exc), industry_failure=failure)
         except StudyAlgorithmUnavailableError as exc:
             return StudyRun((), (), str(exc))
         except MemoryError:
@@ -407,7 +432,7 @@ class StudyFitRunner:
                 or positions[split.evaluation[0]] - positions[split.calibration[-1]] <= research.d25_embargo_sessions
                 for split in splits
             )
-            or any(a.evaluation[-1] >= b.evaluation[0] for a, b in zip(splits, splits[1:]))
+            or any(a.evaluation[-1] >= b.evaluation[0] for a, b in zip(splits, splits[1:], strict=False))
         ):
             raise ValueError("study_market_plan_mismatch")
         universe = self._source.universe_size
@@ -415,7 +440,7 @@ class StudyFitRunner:
         required = StudyWorkspaceBytes(universe, size, base, settings=research) + universe * size * 720
         scan = _MarketScan(splits, base, self._source, observe, check)
         with closing(scan.history), self._budget.reserve(required + scan.required_bytes, check):
-            rolling = _RollingFit(_matrix(max(len(split.dates) for split in splits) * universe, base))
+            rolling = _RollingFit(AllocateStudyMatrix(max(len(split.dates) for split in splits) * universe, base))
             for split, family in jobs:
                 check()
                 self._source.check_publication()
@@ -452,7 +477,7 @@ class StudyFitRunner:
         cpu_start = self._cpu_time()
         history_seconds = feature_seconds = 0.0
         dates = split.dates
-        data = rolling.data if rolling else _matrix(len(dates) * source.universe_size, candidate)
+        data = rolling.data if rolling else AllocateStudyMatrix(len(dates) * source.universe_size, candidate)
         daily = candidate.algorithm in DAILY_LOGISTIC_ALGORITHMS
         spreads: list[LocalWeights] = []
         weights = None
@@ -544,7 +569,7 @@ class StudyFitRunner:
                         row.realized(candidate.target.strategy) if row.hit(candidate.target) is not None else None,
                         resumed=row.resumed, resumed_after_inferred=row.resumed_after_inferred,
                     ) for row in day.rows if row.eligible)
-                    evaluation.append(_PredictionDay(
+                    evaluation.append(StudyPredictionDay(
                         expected, population.regime, outcomes,
                         tuple((item.security.code, item.security.board, item.security.industry) for item in population.rows),
                         tuple(positions), population.company_vetoes,
@@ -576,14 +601,8 @@ class StudyFitRunner:
             rolling.dates = split.fitting
             rolling.rows = fit_end
             rolling.industry_names = tuple(industries)
-        fitting, early = _slice(data, 0, fit_end), _slice(data, fit_end, early_end)
-        calibration_labels = data.labels[early_end:calibration_end].copy()
-        # Neither the calibration labels nor evaluation outcomes are passed to the scorer.
-        data.labels[early_end:cursor] = -1
-        data.returns_pct[early_end:cursor] = np.nan
-        prediction = _slice(data, early_end, cursor)
-        return StudyFoldInputs(
-            fitting, early, prediction, calibration_labels, tuple(evaluation), tuple(industries), weights,
+        return StudyFoldInputs.from_matrix(
+            data, fit_end, early_end, calibration_end, cursor, tuple(evaluation), tuple(industries), weights,
             history_seconds, feature_seconds, cpu_start,
         )
 
@@ -620,11 +639,12 @@ class StudyFitRunner:
         ):
             raise StudyAlgorithmUnavailableError("study_market_coverage_changed")
         early_rows = len(early.labels)
+        industry_fits.sort(key=lambda item: item.industry)
         if UsesStudyIndustryModels(candidate.profile, candidate.target.strategy, candidate.algorithm):
             training_rows = sum(item.rows for item in industry_fits if item.fitted)
             training_positive = sum(item.positive_rows for item in industry_fits if item.fitted)
             if not training_rows:
-                raise StudyAlgorithmUnavailableError("study_industry_models_unavailable")
+                raise _IndustryModelsUnavailableError(tuple(industry_fits))
             calendar_indices = {day: index for index, day in enumerate(self._source.calendar)}
             if fitted_dates != {calendar_indices[day] for day in split.fitting}:
                 raise StudyAlgorithmUnavailableError("study_fitting_dates_incomplete")
@@ -655,5 +675,5 @@ class StudyFitRunner:
         return CalibrationReceipt(
             calibrated.method, calibrated.raw_slope, calibrated.slope, calibrated.constant, calibrated.rows,
             training_rows, early_rows, training_positive / training_rows, tuple(coefficients), inputs.weights, timings,
-            industry_fits=tuple(sorted(industry_fits, key=lambda item: item.industry)), training_dates=len(split.fitting),
+            industry_fits=tuple(industry_fits), training_dates=len(split.fitting),
         ), tuple(_forecast(day, raw, calibrated.probabilities, candidate) for day in inputs.evaluation)

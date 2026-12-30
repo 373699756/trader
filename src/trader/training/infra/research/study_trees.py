@@ -11,7 +11,6 @@ import numpy as np
 from numpy.typing import NDArray
 
 from trader.recommendation.domain.market.factors import AverageRankPercentiles
-from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 from trader.training.infra.research.study_algorithms import (
@@ -175,6 +174,46 @@ def TreeScores(
     return _lightgbm(fitting, fitting.labels, check, tree=tree, half_life=half_life, sample_weight=sample_weight)(prediction)
 
 
+def _daily_weights(groups: tuple[int, ...]) -> Scores:
+    """Give every date the same total weight while keeping the mean row weight at one."""
+    sizes = np.asarray(groups, dtype=np.int64)
+    return np.repeat(sum(groups) / (len(groups) * sizes), sizes)
+
+
+@_tree_operation
+def RegressionScores(
+    fitting: StudyMatrix,
+    returns_pct: Scores,
+    prediction: Features,
+    check: Check,
+    *,
+    tree: LightGBMFittingParameters,
+    early: StudyMatrix | None = None,
+) -> Scores:
+    """V2 fits all rounds. V3 uses the ranker's daily weights and stops on mean daily MSE."""
+    if returns_pct.shape != (len(fitting.features),) or not np.isfinite(returns_pct).all():
+        raise StudyAlgorithmUnavailableError("study_return_invalid")
+    if early is None:
+        return _lightgbm(fitting, returns_pct, check, tree=tree, regression=True)(prediction)
+    if tree.early_stopping_rounds is None:
+        raise StudyAlgorithmUnavailableError("study_rank_early_stopping_missing")
+    if not np.isfinite(early.returns_pct).all():
+        raise StudyAlgorithmUnavailableError("study_return_invalid")
+
+    def dataset(part: StudyMatrix, labels: Features | Scores) -> lgb.Dataset:
+        return lgb.Dataset(part.features, label=labels, weight=_daily_weights(DailyGroups(part.dates)))
+
+    model = lgb.train(
+        {**_parameters(tree), "objective": "regression", "metric": "l2"},
+        dataset(fitting, returns_pct),
+        num_boost_round=tree.boosting_rounds,
+        valid_sets=[dataset(early, early.returns_pct)],
+        valid_names=["early"],
+        callbacks=[lambda _environment: check(), lgb.early_stopping(tree.early_stopping_rounds, verbose=False)],
+    )
+    return _predict(model, prediction, check)
+
+
 def _probability(scores: Scores) -> Scores:
     return np.asarray(np.exp(-np.logaddexp(0, -scores)), dtype=np.float64)
 
@@ -252,11 +291,12 @@ def TomorrowTreeScores(
     return np.asarray(np.log(bounded) - np.log1p(-bounded), dtype=np.float64)
 
 
-def Relevance(strategy: Strategy, returns_pct: Features | Scores) -> NDArray[np.int8]:
+def Relevance(edges: tuple[float, ...], returns_pct: Features | Scores) -> NDArray[np.int8]:
     if not np.isfinite(returns_pct).all():
         raise StudyAlgorithmUnavailableError("study_grade_returns_missing")
     # Each exact band edge belongs to the higher grade. D25 uses its own four-close mean.
-    edges = (-5, 0, 3, 5, 8) if strategy is Strategy.TOMORROW else (-5, 0, 0.5, 1, 3)
+    if not edges:
+        raise StudyAlgorithmUnavailableError("study_rank_bounds_missing")
     return np.searchsorted(edges, returns_pct, side="right").astype(np.int8)
 
 
@@ -299,8 +339,8 @@ def _head_objective(scores: Scores, data: lgb.Dataset) -> tuple[Scores, Scores]:
 
 @_tree_operation
 def RankScores(
-    strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix, prediction: Features, check: Check,
-    collect: RankFitCollector | None = None, *, tree: LightGBMFittingParameters,
+    algorithm: str, fitting: StudyMatrix, early: StudyMatrix, prediction: Features, check: Check,
+    collect: RankFitCollector | None = None, *, tree: LightGBMFittingParameters, edges: tuple[float, ...],
 ) -> Scores:
     if tree.early_stopping_rounds is None:
         raise StudyAlgorithmUnavailableError("study_rank_early_stopping_missing")
@@ -313,8 +353,8 @@ def RankScores(
         if algorithm == "lambdarank_percentile":
             labels = _relative_grades(part, groups, check)
         elif graded:
-            labels = Relevance(strategy, part.returns_pct)
-        weights = None if pairs else np.repeat(len(labels) / (len(groups) * np.asarray(groups)), groups)
+            labels = Relevance(edges, part.returns_pct)
+        weights = None if pairs else _daily_weights(groups)
         return lgb.Dataset(part.features, label=labels, group=np.asarray(groups, dtype=np.int32), weight=weights)
 
     level = {"lambdarank_6": 6, "lambdarank_20": 20}.get(algorithm, 10)

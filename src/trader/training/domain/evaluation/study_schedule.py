@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from trader.recommendation.domain.market.feature_contracts import V2_D25_MAX_HISTORY, BuildV2D25Features
@@ -127,15 +127,26 @@ class StudySplit:
         return self.fitting + self.early + self.calibration + self.evaluation
 
 
+def StudyEmbargoSessions(settings: ResearchSettings, strategies: frozenset[Strategy]) -> int:
+    """Only a joint evaluation needs the more restrictive gap of both strategies."""
+    if not strategies or not strategies <= {Strategy.TOMORROW, Strategy.D25}:
+        raise ValueError("study_strategy_invalid")
+    return max(
+        settings.tomorrow_embargo_sessions if strategy is Strategy.TOMORROW else settings.d25_embargo_sessions
+        for strategy in strategies
+    )
+
+
 def StudyEvaluationDates(
     calendar: tuple[date, ...], requested: tuple[date, ...], count: int, plan: ResearchExecutionPlan,
+    *, strategies: frozenset[Strategy],
 ) -> tuple[date, ...]:
     if (
         not 1 <= count <= 366 or len(requested) > 366 or tuple(sorted(set(requested))) != requested
         or tuple(sorted(set(calendar))) != calendar
     ):
         raise ValueError("study_calendar_invalid")
-    gap = max(plan.settings.tomorrow_embargo_sessions, plan.settings.d25_embargo_sessions)
+    gap = StudyEmbargoSessions(plan.settings, strategies)
     # Keep even the last evaluation's D+5 label outside the reserved terminal interval.
     available = calendar[:max(0, len(calendar) - plan.settings.terminal_holdout_sessions - gap)]
     if requested:
@@ -151,14 +162,36 @@ def RollingStudySplits(
 ) -> tuple[StudySplit, ...]:
     if not 1 <= folds <= 12 or candidate.window not in plan.study_windows(candidate.profile, candidate.target.strategy):
         raise ValueError("study_window_not_registered")
+    return _study_splits(
+        candidate.target.strategy, calendar, evaluation, folds, plan, candidate.window,
+        candidate.required_prior_sessions(plan.v3_history_sessions),
+        StudyCalibrationDays(candidate.calibration, plan.settings),
+    )
+
+
+def SequenceStudySplits(
+    strategy: Strategy, calendar: tuple[date, ...], evaluation: tuple[date, ...], plan: ResearchExecutionPlan,
+    *, extra_factors: tuple[str, ...] = (),
+) -> tuple[StudySplit, ...]:
+    """Use the separate sequence experiment window, never the production V5 fitting dates."""
+    sequence = plan.settings.sequence_study
+    combined = replace(sequence, factors=sequence.factors + extra_factors)
+    return _study_splits(
+        strategy, calendar, evaluation, 1, plan, sequence.fit_sessions,
+        combined.prior_sessions, plan.settings.calibration_sessions,
+    )
+
+
+def _study_splits(
+    strategy: Strategy, calendar: tuple[date, ...], evaluation: tuple[date, ...],
+    folds: int, plan: ResearchExecutionPlan, window: int, prior: int, calibration_days: int,
+) -> tuple[StudySplit, ...]:
     if len(evaluation) < folds:
         return ()
-    if StudyEvaluationDates(calendar, evaluation, len(evaluation), plan) != evaluation:
+    strategies = frozenset((strategy,))
+    if StudyEvaluationDates(calendar, evaluation, len(evaluation), plan, strategies=strategies) != evaluation:
         raise ValueError("study_evaluation_identity_invalid")
-    gap = (plan.settings.tomorrow_embargo_sessions if candidate.target.strategy is Strategy.TOMORROW
-           else plan.settings.d25_embargo_sessions)
-    prior = candidate.required_prior_sessions(plan.v3_history_sessions)
-    calibration_days = StudyCalibrationDays(candidate.calibration, plan.settings)
+    gap = StudyEmbargoSessions(plan.settings, strategies)
     result = []
     for index in range(folds):
         test = evaluation[len(evaluation) * index // folds:len(evaluation) * (index + 1) // folds]
@@ -167,7 +200,7 @@ def RollingStudySplits(
         early_stop = start - gap
         early_start = early_stop - plan.settings.early_sessions
         fit_stop = early_start - gap
-        fit_start = fit_stop - candidate.window
+        fit_start = fit_stop - window
         if fit_start < prior:
             return ()
         result.append(StudySplit(

@@ -393,7 +393,7 @@ def test_d25_v2_requires_prior_bars_in_addition_to_the_fitting_window_and_reserv
 
     def splits(size, count):
         calendar = _CALENDAR[:size]
-        evaluation = StudyEvaluationDates(calendar, (), count, plan)
+        evaluation = StudyEvaluationDates(calendar, (), count, plan, strategies=frozenset((Strategy.D25,)))
         return RollingStudySplits(candidate, calendar, evaluation, 1, plan)
 
     for size in (800, 820, 855):
@@ -433,7 +433,7 @@ def test_study_calendar_uses_only_real_feature_history_and_configured_validation
 def test_chronological_windows_reserve_every_embargo_and_refuse_partial_periods():
     plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
     candidate = StudyCandidate("v1", _TARGET, "logistic", 500, (), calibration="logistic_120")
-    dates = StudyEvaluationDates(_CALENDAR, (), 61, plan)
+    dates = StudyEvaluationDates(_CALENDAR, (), 61, plan, strategies=frozenset((_TARGET.strategy,)))
     splits = RollingStudySplits(candidate, _CALENDAR, dates, 3, plan)
     assert tuple(day for split in splits for day in split.evaluation) == dates
     for split in splits:
@@ -468,10 +468,10 @@ def test_inconsistent_or_future_points_cannot_supply_an_anchor_or_determinate_la
                  HistoryDayQualification(_LAST, HistoryCoverage(1, 1, 0)))
 
 
-@pytest.mark.parametrize("pending", (False, True))
-def test_heat_comparison_reranks_trainable_profiles_against_matching_controls(source, monkeypatch, capsys, pending):
-    source.pending_date = _LAST if pending else None
+@pytest.fixture
+def synthetic_fits(source, monkeypatch):
     executed = []
+
     def synthetic_run(self, candidate, splits, required, check):
         check()
         executed.append(candidate.identifier)
@@ -491,6 +491,54 @@ def test_heat_comparison_reranks_trainable_profiles_against_matching_controls(so
                 ))
         return StudyRun(tuple(forecasts), (CalibrationReceipt("production", 1, 1, False, 8, 400, 10, 0.5),) * len(splits))
     monkeypatch.setattr(StudyFitRunner, "run", synthetic_run)
+    return executed
+
+
+@pytest.mark.parametrize("options", (("--window", "250"), ("--trials", "window_250")))
+def test_tomorrow_only_never_requests_or_registers_d25_industry(
+    source, synthetic_fits, monkeypatch, capsys, options,
+):
+    def history(*args, **kwargs):
+        assert kwargs["current_industry_at"] is None
+        return source
+
+    monkeypatch.setattr(study_history, "StudyHistory", history)
+    argv = [*_ARGUMENTS, "research-models", "--profiles", "v2", "--fit", "--evaluation-days", "2", *options]
+    assert Main(argv) == 0
+    original = json.loads(capsys.readouterr().out)
+    source.industry_receipt = StudyIndustryReceipt(None, None, None, 0, 8, "industry_publication_missing")
+    assert Main(argv) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert len(synthetic_fits) == 2 and report["d25_industry_grouping"] is None
+    assert not report["gaps"] and report["results"][0]["metrics"]
+    assert report["registration_hash"] == original["registration_hash"]
+    assert report["observed_input_hash"] == original["observed_input_hash"]
+
+
+@pytest.mark.parametrize("sessions,count", ((800, 4), (856, 60)))
+def test_d25_only_ignores_longer_tomorrow_embargo(source, synthetic_fits, tmp_path, sessions, count):
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    plan = replace(plan, settings=replace(plan.settings, tomorrow_embargo_sessions=6))
+    source.calendar = _CALENDAR[:sessions]
+    command = DailyStudyCommand("models", tmp_path, profiles=("v2",), fit=True, window=500, evaluation_days=count)
+    assert daily_study.DailyStudyNeedsIndustry(command, plan)
+    runner = StudyFitRunner(source, TrainingMemoryBudget(1), settings=StudySettingsFixture(), monotonic=lambda: 0, cpu_time=lambda: 0)
+    report = ExecuteDailyStudy(
+        command, plan, source, runner, capacity_bytes=3 * 1024**3, implementation_hash="e" * 64,
+        diagnostics=None, cancel_requested=lambda: False, monotonic=lambda: 0,
+    )
+    result, = report.results
+    assert len(synthetic_fits) == 1 and result.metrics is not None and report.complete
+    assert result.splits[0].fitting[0] == source.calendar[36]
+    assert report.dates[-1] == source.calendar[-206]
+    joint = frozenset((Strategy.TOMORROW, Strategy.D25))
+    assert StudyEvaluationDates(source.calendar, (), count, plan, strategies=joint)[-1] == source.calendar[-207]
+
+
+@pytest.mark.parametrize("pending", (False, True))
+def test_heat_comparison_reranks_trainable_profiles_against_matching_controls(source, synthetic_fits, capsys, pending):
+    source.pending_date = _LAST if pending else None
+    executed = synthetic_fits
     assert Main([*_ARGUMENTS, "research-heat", "--evaluation-days", "2", "--folds", "2", "--fit"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert len(executed) == len(set(executed)) == len(report["results"]) == 36

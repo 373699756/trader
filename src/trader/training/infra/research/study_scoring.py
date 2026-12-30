@@ -12,6 +12,7 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings.parser import ProfileMapping
 from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FEATURE_NAMES
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
+from trader.recommendation.domain.outcomes.prediction_target import ProfilePredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings
@@ -43,6 +44,14 @@ class StudyFittingSettings:
     v1: V1TrainingSettings
     v2: LightGBMFittingParameters
     v3: LightGBMFittingParameters
+    v3_targets: ProfilePredictionTargets
+
+    def rank_edges(self, strategy: Strategy) -> tuple[float, ...]:
+        if strategy is Strategy.TOMORROW:
+            return self.research.tomorrow_rank_bounds.edges(self.v3_targets.tomorrow.threshold_bps)
+        if strategy is Strategy.D25:
+            return self.research.d25_rank_bounds.edges(self.v3_targets.d25.threshold_bps)
+        raise ValueError("study_rank_strategy_invalid")
 
 
 def LoadStudyFittingSettings(project_root: Path, plan: ResearchExecutionPlan) -> StudyFittingSettings:
@@ -62,7 +71,7 @@ def LoadStudyFittingSettings(project_root: Path, plan: ResearchExecutionPlan) ->
         or not isinstance(v3, LightGBMFittingParameters) or v3.early_stopping_rounds is None
     ):
         raise ValueError("study_fitting_settings_invalid")
-    return StudyFittingSettings(plan.settings, v1, v2, v3)
+    return StudyFittingSettings(plan.settings, v1, v2, v3, plan.prediction_targets.v3)
 
 
 def FitStudyScores(
@@ -142,7 +151,10 @@ def _scores(
         return output
     if profile == "v3" and algorithm != "rankglu":
         from trader.training.infra.research.study_trees import RankScores
-        return RankScores(strategy, algorithm, fitting, early, prediction.features, check, collect_rank, tree=settings.v3)
+        return RankScores(
+            algorithm, fitting, early, prediction.features, check, collect_rank, tree=settings.v3,
+            edges=settings.rank_edges(strategy) if algorithm == "lambdarank_graded" else (),
+        )
     if profile == "v2" and algorithm not in {"lightgbm", "lightgbm_recent", "catboost"}:
         from trader.training.infra.research.study_trees import TomorrowTreeScores
         return TomorrowTreeScores(

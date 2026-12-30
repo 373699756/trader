@@ -11,13 +11,13 @@ from math import inf, nextafter
 from pathlib import Path
 from unittest.mock import Mock
 
-import numpy as np
 import pytest
 
 from scripts.core.cli import ParseArguments
 from scripts.training.models import tomorrow_rank_study as study
 from scripts.training.models.tomorrow_rank_metrics import RankAdmission, RankComparison
 from tests.helpers.shared.configuration import RuntimeSettingsFixture
+from tests.training.study_settings import StudySettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
@@ -41,10 +41,11 @@ _CALENDAR = tuple(date(2025, 3, 27) + timedelta(days=i) for i in range(-570, 29)
 @pytest.mark.parametrize("edge,grade", [(-5.0, 1), (0.0, 2), (3.0, 3), (5.0, 4), (8.0, 5)])
 def test_rank_matrix_keeps_the_original_side_of_each_edge(edge: float, grade: int) -> None:
     values = [nextafter(edge, -inf), edge, nextafter(edge, inf), 4.999999772727283, 5.0000001]
-    returns = study_fit._matrix(len(values), _jobs().control, None).returns_pct
+    returns = study_fit.AllocateStudyMatrix(len(values), _jobs().control).returns_pct
     returns[:] = values
     assert returns.tolist() == values
-    assert Relevance(Strategy.TOMORROW, returns).tolist() == [grade - 1, grade, grade, 3, 4]
+    edges = StudySettingsFixture().rank_edges(Strategy.TOMORROW)
+    assert Relevance(edges, returns).tolist() == [grade - 1, grade, grade, 3, 4]
 
 
 def _jobs() -> study.RankPlan:

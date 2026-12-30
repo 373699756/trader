@@ -56,6 +56,14 @@ class StudyIndustryFit:
 
 
 @dataclass(frozen=True, slots=True)
+class StudyIndustryFailure:
+    """All industry models were denied in this one-based fold. No calibration was performed."""
+
+    fold: int
+    industry_fits: tuple[StudyIndustryFit, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class StudyTimings:
     history_seconds: float
     feature_seconds: float
@@ -86,3 +94,4 @@ class StudyRun:
     forecasts: tuple[StudyForecast, ...]
     receipts: tuple[CalibrationReceipt, ...]
     unavailable: str | None = None
+    industry_failure: StudyIndustryFailure | None = None
