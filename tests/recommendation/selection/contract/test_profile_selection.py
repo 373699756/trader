@@ -72,8 +72,11 @@ def test_selected_profiles_share_resources_and_web_shows_only_selected_buttons(t
         assert system.scheduler._dependencies.rounds is primary.scheduler._dependencies.rounds
     client = group.app.test_client()
     html = client.get("/").get_data(as_text=True)
-    assert html.count('class="profile-tab') == len(profiles) + 1  # Includes the tablist class.
     profile_buttons = [line for line in html.splitlines() if 'data-profile="' in line]
+    assert len(profile_buttons) == len(profiles)
+    for board in ("v6", "v8"):
+        assert f'data-board="{board}"' in html
+        assert f'data-profile="{board}"' not in html
     assert sum('aria-selected="true"' in line for line in profile_buttons) == 1
     for profile in SCORING_PROFILE_IDS:
         assert (f'data-profile="{profile}"' in html) == (profile in profiles)

@@ -948,7 +948,7 @@ const switchingElements = {
   longStockHeader: { hidden: false },
   longSidebar: { hidden: false },
   longScopeTabs: { hidden: false },
-  resultLayout: { classList: { toggle() {} } },
+  resultLayout: { dataset: {}, classList: { toggle() {} } },
 };
 switchingElements.budgetStatus.textContent = "旧策略预算";
 const switchState = { strategy: "d25", payload: null };

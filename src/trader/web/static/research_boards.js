@@ -4,6 +4,11 @@
   const panel = document.getElementById("research-boards");
   const results = document.getElementById("research-results");
   const scope = document.getElementById("research-scope");
+  const notes = document.getElementById("research-notes");
+  const summary = document.getElementById("research-summary");
+  const summaryTitle = document.getElementById("research-title");
+  const summaryDate = document.getElementById("research-date");
+  const summaryStatus = document.getElementById("research-status");
   // Intl rounds decimal ties away from zero, including negative model scores.
   const decimal = new Intl.NumberFormat("zh-CN", {
     minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false, roundingMode: "halfExpand",
@@ -38,6 +43,8 @@
   let request = null;
   let timer;
   let signature = "";
+  const rankingColumns = ["名次", "代码", "行业", "价格", "融合分", "本地分位", "V1 分位", "V2 分位", "V3 分位", "执行限制"];
+  const portfolioColumns = ["模型排名", "代码", "行业", "收盘价", "模型分", "目标权重", "变动原因"];
 
   function element(tag, text = "", className = "") {
     const node = document.createElement(tag);
@@ -60,8 +67,7 @@
     return value ? value.slice(0, 19).replace("T", " ") : "—";
   }
 
-  function table(title, columns, rows) {
-    const container = element("div", "", "table-scroll");
+  function table(title, columns, rows, emptyMessage) {
     const grid = element("table");
     grid.setAttribute("aria-label", title);
     const heading = element("thead");
@@ -69,6 +75,13 @@
     for (const label of columns) header.append(element("th", label));
     heading.append(header);
     const body = element("tbody");
+    if (!rows.length) {
+      const line = element("tr");
+      const cell = element("td", emptyMessage, "table-state");
+      cell.colSpan = columns.length;
+      line.append(cell);
+      body.append(line);
+    }
     for (const row of rows) {
       const line = element("tr");
       for (const value of row) line.append(element("td", String(value)));
@@ -76,41 +89,33 @@
       body.append(line);
     }
     grid.append(heading, body);
-    container.append(grid);
-    return container;
+    return grid;
   }
 
   function ranked(section, title, board) {
-    section.append(element("p", "观察时间 " + stamp(board.observed_at) + " · 共同候选 "
-      + board.common_count + " / " + board.population_count + " 只 · 四项分位数以 100 为最高"));
-    if (!board.seats.length) return section.append(element("p", "本轮没有符合条件的席位。"));
-    section.append(table(title,
-      ["名次", "代码", "行业", "价格", "融合分", "本地分位", "V1 分位", "V2 分位", "V3 分位", "执行限制"],
+    notes.append(element("p", "观察时间 " + stamp(board.observed_at) + " · 共同候选 "
+      + board.common_count + " / " + board.population_count + " 只"));
+    section.append(table(title, rankingColumns,
       board.seats.map(row => [
         row.rank, row.code, row.industry || "—", number(row.price), number(row.score),
         number(row.local_percentile), number(row.v1_percentile), number(row.v2_percentile), number(row.v3_percentile),
         row.disposition === "observe_only" ? "仅观察" : row.execution_gate ? "执行受限" : "—",
-      ]),
+      ]), "本轮没有符合条件的席位。",
     ));
   }
 
   function portfolio(section, title, board) {
-    section.append(element("p", "数据时间 " + stamp(board.observed_at) + " · 生成时间 " + stamp(board.generated_at)
+    notes.append(element("p", "数据时间 " + stamp(board.observed_at) + " · 生成时间 " + stamp(board.generated_at)
       + " · " + board.universe_size + " 只股票" + (board.previous_date ? " · 上期 " + board.previous_date : "")));
-    if (board.positions.length) {
-      section.append(table(title,
-        ["模型排名", "代码", "行业", "收盘价", "模型分", "目标权重", "变动原因"],
-        board.positions.map(row => [
-          row.rank || "—", row.code, row.industry, number(row.price), number(row.score),
-          Number.isFinite(row.weight) ? number(row.weight * 100) + "%" : "—", reasons.get(row.reason) || "待核实",
-        ]),
-      ));
-    } else {
-      section.append(element("p", "本期组合为空。"));
-    }
+    section.append(table(title, portfolioColumns,
+      board.positions.map(row => [
+        row.rank || "—", row.code, row.industry, number(row.price), number(row.score),
+        Number.isFinite(row.weight) ? number(row.weight * 100) + "%" : "—", reasons.get(row.reason) || "待核实",
+      ]), "本期组合为空。",
+    ));
     if (board.exits.length) {
       const exits = board.exits.map(row => row.code + "（" + (reasons.get(row.reason) || "待核实") + "）");
-      section.append(element("p", "本期移出 " + exits.join("、"), "research-exits"));
+      notes.append(element("p", "本期移出 " + exits.join("、"), "research-exits"));
     }
   }
 
@@ -118,22 +123,24 @@
     const section = element("section");
     const stale = board.status === "stale";
     const available = stale || board.status === "live" || board.status === "closed";
-    const phase = stale ? " · 已过期" : available ? (board.status === "live" ? " · 盘中" : " · 收盘") : "";
-    section.append(element("h3", title + (board.trade_date ? " · " + board.trade_date : "") + phase));
+    const phase = stale ? "已过期" : available ? (board.status === "live" ? "盘中" : "收盘") : "";
+    summaryDate.textContent = board.trade_date || "—";
+    summaryStatus.textContent = phase || notices.get(board.status) || board.status;
     if (stale) section.append(element("p", "保留本日最近有效结果 · " + (notices.get(board.failure) || board.failure)));
     if (available) render(section, title, board);
-    else section.append(element("p", notices.get(board.status) || "当前不可用 · " + board.status));
+    else section.append(table(title, active.board === "v6" ? rankingColumns : portfolioColumns,
+      [], notices.get(board.status) || "当前不可用 · " + board.status));
     return section;
   }
 
   function visible() {
-    return active && panel.open && document.visibilityState !== "hidden";
+    return active && document.visibilityState !== "hidden";
   }
 
   async function refresh() {
     if (!visible() || request) return;
     if (active.session !== session()) return restart();
-    const { strategy, readOptions, label } = active;
+    const { strategy, readOptions, title, board } = active;
     const controller = new AbortController();
     request = controller;
     try {
@@ -142,17 +149,18 @@
       if (controller !== request || !visible()) return;
       if (active.session !== session()) return restart();
       if (!response.ok || boards.strategy !== strategy) throw new Error("invalid board response");
-      const current = JSON.stringify(boards);
+      const current = JSON.stringify(boards[board]);
       if (current !== signature) {
-        results.replaceChildren(
-          boardSection("V6 · " + label + "融合排名", boards.v6, ranked),
-          boardSection("V8 · M²-Alpha M-2-M 日频组合", boards.v8, portfolio),
-        );
+        resetNotes();
+        results.replaceChildren(boardSection(title, boards[board], board === "v6" ? ranked : portfolio));
         signature = current;
       }
     } catch {
       if (controller !== request || !visible()) return;
       signature = "";
+      resetNotes();
+      summaryDate.textContent = "—";
+      summaryStatus.textContent = "暂时无法读取";
       results.textContent = "暂时无法读取研究榜单，稍后自动重试。";
     } finally {
       if (request === controller) {
@@ -172,26 +180,37 @@
 
   function restart() {
     stop();
+    resetNotes();
     if (visible()) {
       active.session = session();
+      summaryDate.textContent = "—";
+      summaryStatus.textContent = "读取中";
       results.textContent = "正在读取研究榜单…";
       refresh();
     }
   }
 
-  function sync({ strategy, date, view, releaseMismatch }, readOptions) {
-    const enabled = !date && view !== "history" && !releaseMismatch && ["tomorrow", "d25"].includes(strategy);
-    if (enabled ? active?.strategy === strategy && (!visible() || active.session === session()) : !active) return;
+  function resetNotes() {
+    notes.textContent = !active ? "" : active.board === "v6"
+      ? "融合榜按共同候选内的加权分位排名，分位以 100 为最高。"
+      : "两种策略共用当天的日频模拟组合，目标权重按入选席位等权分配。";
+  }
+
+  function sync({ strategy, researchBoard: board }, readOptions) {
+    if (board ? active?.strategy === strategy && active.board === board && active.session === session() : !active) return;
     const label = strategy === "tomorrow" ? "明天" : "D25";
-    active = enabled ? { strategy, readOptions, label } : null;
+    const title = board === "v6" ? "V6 · " + label + "融合排名" : "V8 · M²-Alpha M-2-M 日频组合";
+    active = board ? { strategy, board, readOptions, title, session: session() } : null;
     panel.hidden = !active;
-    scope.textContent = active ? "V6 " + label + "融合排名 · V8 日频组合" : "";
+    summary.hidden = !active;
+    summaryTitle.textContent = active ? title : "";
+    results.hidden = !active;
+    scope.textContent = active ? title + "说明" : "";
     restart();
   }
 
-  panel.addEventListener("toggle", restart);
   document.addEventListener("visibilitychange", restart);
   window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", event => { if (event.persisted) restart(); });
-  window.TraderResearchBoards = Object.freeze({ sync });
+  window.TraderResearchBoards = Object.freeze({ sync, refresh: restart });
 })();

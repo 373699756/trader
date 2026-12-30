@@ -3,6 +3,7 @@
 
   const state = {
     profile: configuredScoringProfile(),
+    researchBoard: null,
     longProfile: configuredLongProfile(),
     strategy: "tomorrow",
     view: "current",
@@ -191,7 +192,13 @@
       button.addEventListener("click", () => selectStrategy(button.dataset.strategy));
     });
     document.querySelectorAll(".profile-tab").forEach((button) => {
-      button.addEventListener("click", () => selectProfile(button.dataset.profile));
+      button.addEventListener("click", () => {
+        if (button.dataset.board) {
+          closeDrawer();
+          state.researchBoard = button.dataset.board;
+          renderModelPanel();
+        } else selectProfile(button.dataset.profile);
+      });
     });
     dom.longScopeTabs.addEventListener("click", (event) => {
       const button = event.target.closest("button[data-scope]");
@@ -215,7 +222,8 @@
     document.addEventListener("click", (event) => {
       if (!dom.datePicker.contains(event.target)) closeDateCalendar(false);
     });
-    dom.refreshButton.addEventListener("click", () => loadRecommendations("manual"));
+    dom.refreshButton.addEventListener("click", () => state.researchBoard
+      ? window.TraderResearchBoards.refresh() : loadRecommendations("manual"));
     dom.tableBody.addEventListener("click", selectRow);
     dom.tableBody.addEventListener("keydown", selectRow);
     dom.observationStageList.addEventListener("click", toggleObservationStage);
@@ -272,7 +280,12 @@
 
   function selectProfile(profile) {
     const available = Array.from(document.querySelectorAll(".profile-tab"), (button) => button.dataset.profile);
-    if (!available.includes(profile) || profile === state.profile) return;
+    if (!profile || !available.includes(profile)) return;
+    if (state.researchBoard) {
+      state.researchBoard = null;
+      renderModelPanel();
+    }
+    if (profile === state.profile) return;
     state.profile = profile;
     state.statusPayload = null;
     statusReadFailure = null;
@@ -805,7 +818,7 @@
   }
 
   function completeBatchProfiles(profiles) {
-    const expected = Array.from(document.querySelectorAll(".profile-tab"), (button) => button.dataset.profile);
+    const expected = Array.from(document.querySelectorAll(".profile-tab"), (button) => button.dataset.profile).filter(Boolean);
     return expected.length > 0 && expected.length === Object.keys(profiles).length
       && expected.every((profile) => Object.hasOwn(profiles, profile));
   }
@@ -842,8 +855,18 @@
   }
 
   function renderModelPanel() {
+    const boardsAvailable = !state.date && state.view !== "history" && !state.releaseMismatch && state.strategy !== "long";
+    if (!boardsAvailable) state.researchBoard = null;
+    const selected = state.researchBoard || state.profile;
+    document.querySelectorAll(".profile-tab").forEach(button => {
+      if (button.dataset.board) button.hidden = !boardsAvailable;
+      const current = (button.dataset.board || button.dataset.profile) === selected;
+      button.classList.toggle("is-active", current);
+      button.setAttribute("aria-selected", String(current));
+    });
+    if (dom.resultLayout) dom.resultLayout.dataset.research = state.researchBoard || "";
     window.TraderResearchBoards?.sync(state, readOptions);
-    window.TraderOutcomeAnalysis?.sync(state, readOptions);
+    window.TraderOutcomeAnalysis?.sync(state.researchBoard ? { ...state, profile: null } : state, readOptions);
     if (!dom.listModel || state.releaseMismatch) return;
     if (window.TraderModelQuality) {
       window.TraderModelQuality.render(dom, state);
