@@ -354,16 +354,16 @@
     return {
       columns: [
         '<col style="width:48px">',
-        '<col style="width:70px">',
+        '<col style="width:54px">',
         '<col style="width:120px">',
         '<col style="width:136px">',
+        '<col style="width:70px">',
         '<col style="width:74px">',
-        '<col style="width:82px">',
-        '<col style="width:74px">',
-        '<col style="width:84px">',
-        '<col style="width:88px">',
-        '<col style="width:238px">',
-        '<col style="width:210px">',
+        '<col style="width:66px">',
+        '<col style="width:80px">',
+        '<col style="width:96px">',
+        '<col style="width:320px">',
+        '<col style="width:174px">',
       ].join(""),
       head: `<tr><th>排名</th><th>状态</th><th>股票</th><th>板块行业</th><th>最新价</th><th>今日涨跌</th><th>换手率</th><th>成交额</th><th>总市值</th><th>${escapeHtml(scoreLabel)}</th><th class="reason-heading">原因 / 风险复核</th></tr>`,
     };
@@ -418,13 +418,14 @@
     const industry = String(item.industry || "").trim()
       || (item.classified_industry ? `中上协行业 ${item.classified_industry}` : "");
     const context = [BOARD_LABELS[item.board], industry].filter(Boolean).join(" · ");
-    return `<span class="stock-name">${escapeHtml(item.name || "-")}</span><span class="stock-code">${escapeHtml([item.code || "-", includeContext ? context : ""].filter(Boolean).join(" · "))}</span>`;
+    const name = escapeHtml(item.name || "-");
+    return `<span class="stock-name" title="${name}">${name}</span><span class="stock-code">${escapeHtml([item.code || "-", includeContext ? context : ""].filter(Boolean).join(" · "))}</span>`;
   }
 
   function boardIndustry(item) {
     const industry = String(item.industry || "").trim()
       || (item.classified_industry ? `中上协行业 ${item.classified_industry}` : "");
-    return `<span class="stock-name">${escapeHtml(BOARD_LABELS[item.board] || "-")}</span><span class="stock-code">${escapeHtml(industry || "-")}</span>`;
+    return `<span class="stock-name">${escapeHtml(BOARD_LABELS[item.board] || "-")}</span><span class="stock-code" title="${escapeHtml(industry)}">${escapeHtml(industry || "-")}</span>`;
   }
 
   function tierTag(item) {
@@ -438,33 +439,55 @@
     return formatted === "-" ? formatted : `${sign}${formatted}`;
   }
 
-  function scoreStack(scores, snapshot, item) {
-    const presentation = scorePresentation(snapshot, item);
+  function scoreLedger(scores, presentation) {
     const rankTitle = presentation.tomorrowProbability ? ' title="模型排序分为达标预估值换算成0–100分"'
       : presentation.learnedRank ? ' title="模型分是同轮排名百分位"' : "";
-    const d25Probability = presentation.d25Probability
-      || (snapshot && snapshot.strategy === "d25" && hasValue(scores.target_probability));
-    const targetValue = hasValue(scores.target_probability) ? valuePercent(scores.target_probability * 100) : "-";
     const finalScore = number(scores.final_score, 2);
-    const scoreLabel = presentation.modelOrder ? "模型" : "最终";
-    const score = `<b${rankTitle}>${scoreLabel} ${finalScore}</b>`;
-    const probability = presentation.tomorrowProbability ? valuePercent(scores.final_score) || "-" : targetValue;
-    const primary = presentation.probabilityLabel
-      ? `${score} · <b>${presentation.probabilityLabel} ${probability}</b>`
-      : `${score}${d25Probability ? ` · <b>达标 ${targetValue}</b>` : ""}`;
-    const local = `<b>本地 ${number(scores.local_score, 2)}</b>`;
-    const distribution = hasValue(scores.downside_probability) && hasValue(scores.neutral_probability)
-      ? `<span>下跌 ${valuePercent(scores.downside_probability * 100)} · 平盘或小涨 ${valuePercent(scores.neutral_probability * 100)}</span>`
-      : "";
+    const local = number(scores.local_score, 2);
+    const sameLocal = presentation.localScore && finalScore !== "-" && scores.final_score === scores.local_score;
+    const points = sameLocal ? `<b>最终/本地 ${local}</b>`
+      : `<b${rankTitle}>${presentation.modelOrder ? "模型" : "最终"} ${finalScore}</b> <b>本地 ${local}</b>`;
     const ledger = scores.ledger;
-    if (!ledger) {
-      return `<div class="score-stack"><span>${primary}</span>${distribution}<span>${local} · 加减分暂无</span></div>`;
-    }
+    if (!ledger) return `<span class="score-ledger">${points} · 加减分暂无</span>`;
     const base = number(ledger.weighted_base_score, 2);
     const bonus = scoreAdjustment(ledger.applied_bonus, "+");
     const penalty = scoreAdjustment(ledger.applied_risk_penalty, "−");
-    const detail = `本地评分 ${number(scores.local_score, 2)} · 基础分 ${base} · 加分 ${bonus} · 扣分 ${penalty}`;
-    return `<div class="score-stack"><span>${primary}</span>${distribution}<span title="${escapeHtml(detail)}">${local} · 基础 ${base} · ${bonus} ${penalty}</span></div>`;
+    const detail = `本地评分 ${local} · 基础分 ${base} · 加分 ${bonus} · 扣分 ${penalty}`;
+    return `<span class="score-ledger" title="${escapeHtml(detail)}">${points}（基础 ${base} ${bonus} <em>${penalty}</em>）</span>`;
+  }
+
+  const probabilityPaths = {
+    downside: "M8 2v12m-5-5 5 5 5-5",
+    neutral: "M1.5 10 14 6.5m-5-3 5 3-2.8 5",
+    target: "M8 14V2m-4.5 4.5L8 2l4.5 4.5M1.5 9.5h4M10.5 9.5h4",
+  };
+
+  function probabilityIcon(outcome, percent, label, range) {
+    const value = valuePercent(percent) || "-";
+    const description = escapeHtml(`${label} ${value}${range ? `（${range}）` : ""}`);
+    return `<span class="probability" data-outcome="${outcome}" role="img" title="${description}" aria-label="${description}">${value}<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="${probabilityPaths[outcome]}"/></svg></span>`;
+  }
+
+  function scoreProbabilities(scores, snapshot, presentation) {
+    const threshold = predictionThreshold(snapshot);
+    const distribution = [];
+    if (hasValue(scores.downside_probability) && hasValue(scores.neutral_probability)) {
+      distribution.push(probabilityIcon("downside", scores.downside_probability * 100, "下跌", "＜0%"),
+        probabilityIcon("neutral", scores.neutral_probability * 100, "平盘或小涨",
+          threshold === null ? "" : `≥0% 且＜${threshold}%`));
+    }
+    if (presentation.probabilityLabel || presentation.d25Probability || hasValue(scores.target_probability)) {
+      const target = presentation.tomorrowProbability ? scores.final_score
+        : hasValue(scores.target_probability) ? scores.target_probability * 100 : null;
+      distribution.push(probabilityIcon("target", target, presentation.probabilityLabel || "达标概率",
+        threshold === null ? "" : `≥${threshold}%`));
+    }
+    return `<span class="score-probabilities">${distribution.join(" ") || "概率暂无"}</span>`;
+  }
+
+  function scoreStack(scores, snapshot, item) {
+    const presentation = scorePresentation(snapshot, item);
+    return `<div class="score-stack">${scoreLedger(scores, presentation)}${scoreProbabilities(scores, snapshot, presentation)}</div>`;
   }
 
   function marketCells(item, priceLabel = "", origin = "", originTime = "") {
@@ -485,12 +508,13 @@
     const action = String(item.action || "unavailable");
     const rowClass = action === "unavailable" ? "is-unavailable" : "";
     const review = reviewStatus(item);
+    const reason = escapeHtml(actionReason(item.action_reason));
     return `<tr class="${rowClass}" tabindex="0" data-code="${escapeHtml(item.code)}">
       <td>${number(item.rank, 0)}</td>
       <td>${tierTag(item)}</td>
       ${marketCells(item)}
       <td>${scoreStack(scores, snapshot, item)}</td>
-      <td class="reason-cell"><div class="reason-stack"><span class="reason-tag">${escapeHtml(actionReason(item.action_reason))}</span><span class="review-status" aria-label="风险复核">风险复核：${review}</span></div></td>
+      <td class="reason-cell"><div class="reason-stack"><span class="reason-tag" title="${reason}">${reason}</span><span class="review-status" aria-label="风险复核">风险复核：${review}</span></div></td>
     </tr>`;
   }
 
@@ -539,8 +563,8 @@
     return 11;
   }
 
-  function historyThreshold(snapshot) {
-    const bps = snapshot.prediction_target?.threshold_bps;
+  function predictionThreshold(snapshot) {
+    const bps = snapshot?.prediction_target?.threshold_bps;
     return Number.isFinite(bps) ? bps / 100 : null;
   }
 
@@ -565,7 +589,7 @@
 
   function historyPeriods(item, snapshot) {
     const d25 = snapshot.strategy === "d25";
-    const threshold = historyThreshold(snapshot);
+    const threshold = predictionThreshold(snapshot);
     const settled = ["hit", "miss"].includes(item.tomorrow_outcome || item.d25_outcome);
     const path = item.performance;
     return (d25 ? [2, 3, 4, 5] : [1]).map((day, index) => {
@@ -648,7 +672,7 @@
       <td>${number(item.anchor_price, 2)}</td>
       ${gainCell(item.anchor_daily_return_pct)}
       ${cells}${d25 ? gainCell(complete ? item.actual_return_pct : null,
-        "T+2 至 T+5 相对冻结日的平均涨幅，仅显示正式结算", historyThreshold(snapshot), state === "miss") : ""}
+        "T+2 至 T+5 相对冻结日的平均涨幅，仅显示正式结算", predictionThreshold(snapshot), state === "miss") : ""}
       <td class="seat-result" data-result="${state}">${status}${warning}</td>
       <td title="${escapeHtml(origin + time)}">${number(item.price, 2)}<span class="stock-code">${escapeHtml(note)}</span>${stamp ? '<span class="stock-code">' + escapeHtml(stamp) + '</span>' : ""}</td>
       ${gainCell(item.pct_change, time)}
@@ -687,7 +711,7 @@
     const reference = periods.find(period => period.quote)?.quote;
     const path = item.performance;
     const points = path?.closes || [];
-    const threshold = historyThreshold(snapshot);
+    const threshold = predictionThreshold(snapshot);
     const d25 = snapshot.strategy === "d25";
     const target = threshold == null ? null : (d25 ? "T+2 至 T+5 平均" : "次日") + "涨幅 ≥ " + threshold + "%";
     const result = detailGrid([

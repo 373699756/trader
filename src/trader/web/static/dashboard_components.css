@@ -327,13 +327,13 @@ table.is-long-table {
 
 table:not(.is-long-table):not(.is-history) {
   --rank-width: 48px;
-  --tier-width: 70px;
+  --tier-width: 54px;
   --stock-width: 120px;
 }
 
 table:not(.is-long-table):not(.is-history) th,
 table:not(.is-long-table):not(.is-history) td {
-  padding-inline: 8px;
+  padding-inline: 5px;
 }
 
 table.is-history {
@@ -410,7 +410,7 @@ tbody tr:hover td {
   background: #171a1d;
 }
 
-tbody tr.is-unavailable td {
+tbody tr.is-unavailable td:first-child {
   color: #78818a;
 }
 
@@ -445,8 +445,9 @@ th.reason-heading {
   text-align: center;
 }
 
-table:not(.is-long-table):not(.is-history) td:nth-child(3) {
-  white-space: normal;
+table:not(.is-long-table):not(.is-history) .stock-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 table:not(.is-long-table) th:nth-child(3),
@@ -524,44 +525,74 @@ table:not(.is-long-table) thead th:nth-child(3) {
   color: var(--green);
 }
 
-tbody tr.is-unavailable td.positive {
-  color: var(--red);
-}
-
-tbody tr.is-unavailable td.negative {
-  color: var(--green);
-}
-
 .score-stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   color: var(--muted);
   font-size: 11px;
+  line-height: 17px;
   text-align: center;
 }
 
-.score-stack > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.score-stack > span:first-child {
-  font-size: 13px;
-}
-
-.score-stack b {
+.score-ledger b {
   color: var(--text);
+  font-size: 13px;
   font-weight: 650;
+}
+
+.score-ledger b + b {
+  border-left: 1px solid var(--line-strong);
+  margin-left: 5px;
+  padding-left: 8px;
+}
+
+.score-ledger em {
+  color: var(--amber);
+  font-style: normal;
+}
+
+.score-probabilities,
+.probability {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.score-probabilities {
+  gap: 18px;
+}
+
+.probability {
+  gap: 2px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.probability svg {
+  fill: none;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.probability[data-outcome="downside"] svg {
+  stroke: var(--green);
+}
+
+.probability[data-outcome="neutral"] svg {
+  stroke: var(--amber);
+}
+
+.probability[data-outcome="target"] svg {
+  stroke: var(--red);
 }
 
 .reason-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 4px;
-  white-space: normal;
 }
 
 .review-status {
@@ -570,8 +601,8 @@ tbody tr.is-unavailable td.negative {
 }
 
 .reason-tag {
-  display: inline-flex;
-  align-items: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-height: 24px;
   max-width: 100%;
   padding: 3px 7px;

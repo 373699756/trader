@@ -122,6 +122,18 @@
     if (element.innerHTML !== html) element.innerHTML = html;
   }
 
+  // Current loaders validate the algorithm for each profile. An older freeze
+  // may have used another model under the same profile name.
+  function loadedModelName(row) {
+    switch (row.profile_id) {
+      case "v1": return "全市场多项逻辑回归（L2 正则，三分类）";
+      case "v2": return row.strategy === "d25" ? "分行业 LightGBM 三分类" : "全市场 LightGBM 三分类";
+      case "v3": return "全市场 LightGBM LambdaRank 排序（按交易日分组）";
+      case "v5": return (row.strategy === "d25" ? "分行业" : "全市场") + "时序卷积网络（TCN 三分类）";
+      default: return "";
+    }
+  }
+
   function render(dom, state) {
     const historical = Boolean(state.date);
     const profile = state.profile;
@@ -143,14 +155,15 @@
     if (dom.listModel.hidden) return;
 
     const quality = snapshot ? snapshot.model_quality : row?.loaded?.quality;
-    const sameModel = Boolean(row?.loaded && (!snapshot || row.loaded.model_hash === snapshot.model_hash));
+    const sameModel = Boolean(row?.loaded?.model_hash && (!snapshot || row.loaded.model_hash === snapshot.model_hash));
     const retained = snapshot?.head_availability?.status === "retained";
     const identified = snapshot ? (!historical || snapshot.model_hash) && payloadProfile : profile;
     const name = (state.strategy === "d25" ? "D25" : "Tomorrow") + (identified ? ` · ${identified.toUpperCase()}` : "");
     const role = historical ? "冻结时使用的模型" : retained ? "上次有效榜使用的模型"
       : snapshot && snapshot !== payload ? "本轮观察草稿使用的模型" : snapshot ? "本榜使用的模型"
         : row?.loaded ? "当前加载的模型" : "模型状态";
-    dom.listModelTitle.textContent = `${name}｜${role}`;
+    const algorithm = sameModel ? loadedModelName(row) : "";
+    dom.listModelTitle.textContent = [name, algorithm, role].filter(Boolean).join("｜");
 
     dom.listModelVerdict.textContent = quality ? calibrationSummary(quality.calibration) + validationSummary(quality, state.strategy)
       : historical ? "这条历史冻结没有记录模型质量。" : snapshot ? "本榜没有记录模型质量。"

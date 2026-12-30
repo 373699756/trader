@@ -99,6 +99,7 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
   paint();
   assert(!elements.listModel.hidden);
   assert(elements.listModelTitle.textContent.includes("D25 · V3"));
+  assert.match(elements.listModelTitle.textContent, /全市场 LightGBM LambdaRank 排序（按交易日分组）/);
   assert(elements.listModelVerdict.textContent.includes("概率调过"));
   assert(elements.listModelVerdict.textContent.includes("预测误差更小"));
   assert.match(elements.listModelTimes.textContent, /比当时应有行情落后\s*1\s*个交易日/);
@@ -110,11 +111,13 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
     draft: { freeze_version: "draft-1", model_hash: "draft-model", model_quality: quality } };
   paint();
   assert(elements.listModelTitle.textContent.includes("观察草稿"));
+  assert.doesNotMatch(elements.listModelTitle.textContent, /LambdaRank/);
   assert(elements.modelFacts.innerHTML.includes("0.30000"));
   assert(!elements.listModelTimes.textContent.includes("落后 1 个交易日"));
   state.payload = { ...payload, model_hash: "older", head_availability: { status: "retained" } };
   paint();
   assert(elements.listModelTitle.textContent.includes("上次有效榜"));
+  assert.doesNotMatch(elements.listModelTitle.textContent, /LambdaRank/);
   assert(!elements.listModelTimes.textContent.includes("比当时应有行情落后"));
   state.date = payload.trade_date;
   state.payload = { ...payload, historical: true, model_hash: null, model_quality: null };
@@ -151,6 +154,7 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
   assert(!elements.listModel.hidden);
   assert(elements.listModelTitle.textContent.includes("Tomorrow · V2"));
   assert(elements.listModelTitle.textContent.includes("当前加载的模型"));
+  assert.match(elements.listModelTitle.textContent, /全市场 LightGBM 三分类/);
   assert(elements.modelFacts.innerHTML.includes("4 个已结算席位中 2 个达标"));
   assert(elements.modelTimeFacts.innerHTML.includes("06:10:00"));
   assert(!elements.modelTimeFacts.innerHTML.includes("14:59:52"));
@@ -158,6 +162,26 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
   paint();
   assert(!elements.modelFacts.innerHTML.includes("4 个已结算席位中 2 个达标"));
   const tomorrowRow = state.statusPayload.model_overview[0];
+  for (const [profile, tomorrow, d25] of [
+    ["v1", "全市场多项逻辑回归", "全市场多项逻辑回归"],
+    ["v2", "全市场 LightGBM 三分类", "分行业 LightGBM 三分类"],
+    ["v3", "全市场 LightGBM LambdaRank 排序", "全市场 LightGBM LambdaRank 排序"],
+    ["v5", "全市场时序卷积网络（TCN 三分类）", "分行业时序卷积网络（TCN 三分类）"],
+  ]) {
+    for (const [strategy, algorithm] of [["tomorrow", tomorrow], ["d25", d25]]) {
+      state.strategy = strategy;
+      state.profile = profile;
+      const head = { ...tomorrowRow, strategy, profile_id: profile };
+      state.statusPayload.model_overview = [head];
+      paint();
+      assert(elements.listModelTitle.textContent.includes(algorithm));
+      state.statusPayload.model_overview = [{ ...head, loaded: null }];
+      paint();
+      assert(!elements.listModelTitle.textContent.includes(algorithm));
+      assert.match(elements.listModelVerdict.textContent, /尚未加载模型/);
+    }
+  }
+  state.strategy = "tomorrow";
   state.profile = "v1";
   state.statusPayload.model_overview = [{ ...tomorrowRow, profile_id: "v1",
     loaded: { model_hash: "one", quality: { ...tomorrowRow.loaded.quality, hits: null, seats: null, unsettled: null } },
@@ -171,6 +195,7 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
   paint();
   assert.match(elements.modelFacts.innerHTML, /4 个已结算席位中 2 个达标/);
   assert.doesNotMatch(elements.modelFacts.innerHTML, /不适用/);
+  assert.doesNotMatch(elements.listModelTitle.textContent, /逻辑回归/);
 }
 vm.runInNewContext(fs.readFileSync(selectionPath, "utf8"), sandbox, { filename: selectionPath });
 vm.runInNewContext(fs.readFileSync(longGroupsPath, "utf8"), sandbox, { filename: longGroupsPath });
@@ -472,20 +497,25 @@ const nextCloseScore = nextCloseRow.match(/class="score-stack"[\s\S]*?<\/div>/)[
 const nextCloseHeading = sandbox.window.TraderRender.tableDefinition(nextCloseSnapshot).head;
 const threeClassItem = { ...targetItem, scores: { ...targetItem.scores,
   downside_probability: 0, neutral_probability: 0.3568 } };
-assert.match(state.tableRows([threeClassItem], nextCloseSnapshot), /下跌 0.00% · 平盘或小涨 35.68%/);
+const threeClassRow = state.tableRows([threeClassItem], nextCloseSnapshot);
+assert.deepStrictEqual(Array.from(threeClassRow.matchAll(/data-outcome="(\w+)"[^>]*>([\d.]+%)<svg/g),
+  match => match.slice(1)), [["downside", "0.00%"], ["neutral", "35.68%"], ["target", "64.32%"]]);
+assert.match(threeClassRow, /aria-label="下跌 0\.00%（＜0%）"/);
+assert.match(threeClassRow, /aria-label="平盘或小涨 35\.68%（≥0% 且＜5%）"/);
+assert.match(threeClassRow, /aria-label="收盘达标概率 64\.32%（≥5%）"/);
 assert.match(state.drawer(threeClassItem, nextCloseSnapshot), /下跌概率[\s\S]*0.00%[\s\S]*平盘或小涨概率[\s\S]*35.68%/);
 assert.doesNotMatch(nextCloseRow, /平盘或小涨/);
 assert.match(nextCloseHeading, /模型排序分 \/ 收盘达标概率/);
-assert.match(nextCloseScore, /<span><b title="模型排序分为达标预估值换算成0–100分">模型 64\.32<\/b> · <b>收盘达标概率 64\.32%<\/b><\/span>/);
-assert.match(nextCloseScore, /<b>本地 81\.00<\/b> · 基础 83\.00 · \+2\.00 −4\.00<\/span>/);
-assert.strictEqual((nextCloseScore.match(/<span\b/g) || []).length, 2);
+assert.match(nextCloseScore, /<b title="模型排序分为达标预估值换算成0–100分">模型 64\.32<\/b> <b>本地 81\.00<\/b>/);
+assert.match(nextCloseScore, /（基础 83\.00 \+2\.00 <em>−4\.00<\/em>）<\/span><span class="score-probabilities">/);
+assert.match(nextCloseScore, /data-outcome="target"[^>]*>64\.32%<svg/);
 assert.match(nextCloseScore, /title="本地评分 81\.00 · 基础分 83\.00 · 加分 \+2\.00 · 扣分 −4\.00"/);
-assert.doesNotMatch(nextCloseHeading + nextCloseScore, /≥|实际涨幅/);
+assert.doesNotMatch(nextCloseScore.replace(/<[^>]*>/g, ""), /达标|≥|实际涨幅/);
 const nextCloseDrawer = state.drawer(nextCloseItem, nextCloseSnapshot);
 assert.match(nextCloseDrawer, /收盘达标概率<\/span><strong>64\.32%/);
 assert.doesNotMatch(nextCloseDrawer, /涨幅目标|≥5%/);
 const missingTomorrowScore = { ...nextCloseItem, scores: { ...nextCloseItem.scores, final_score: null } };
-assert.match(state.tableRows([missingTomorrowScore], nextCloseSnapshot), /模型 -<\/b> · <b>收盘达标概率 -<\/b>/);
+assert.match(state.tableRows([missingTomorrowScore], nextCloseSnapshot), /模型 -<\/b>.*data-outcome="target"[^>]*>-<svg/);
 const unconfirmedSnapshot = { ...nextCloseSnapshot, input_versions: { score_scale: "tomorrow_close_gain_probability_0_100" } };
 const intradayItem = { ...nextCloseItem, anchor_source_time: "2026-08-14T06:59:59Z",
   source_time: "2026-08-14T15:00:10+08:00" };
@@ -501,8 +531,10 @@ const localTomorrow = { ...nextCloseSnapshot, scoring_profile: "v1",
   input_versions: { ...nextCloseSnapshot.input_versions, score_scale: "weighted_evidence_quality_0_100" } };
 const localItem = { ...targetItem, scores: { ...targetItem.scores, final_score: 81 } };
 assert.match(sandbox.window.TraderRender.tableDefinition(localTomorrow).head, /最终评分 \/ 收盘达标概率/);
-assert.match(state.tableRows([localItem], localTomorrow), /最终 81\.00<\/b> · <b>收盘达标概率 64\.32%/);
-assert.match(state.tableRows([{ ...localItem, scores: { final_score: 81 } }], localTomorrow), /收盘达标概率 -<\/b>/);
+assert.match(state.tableRows([localItem], localTomorrow), /最终\/本地 81\.00<\/b>.*data-outcome="target"[^>]*>64\.32%<svg/);
+assert.match(state.tableRows([{ ...localItem, scores: { final_score: 81 } }], localTomorrow), /收盘达标概率 -（≥5%）/);
+assert.match(state.tableRows([targetItem], localTomorrow), /最终 64\.32<\/b> <b>本地 81\.00<\/b>/);
+assert.match(state.tableRows([localItem], nextCloseSnapshot), /模型 81\.00<\/b> <b>本地 81\.00<\/b>/);
 const localDetail = state.drawer(localItem, { ...localTomorrow, historical: true });
 assert.match(localDetail, /最终评分<\/span><strong>81\.00/);
 assert.match(localDetail, /收盘达标概率<\/span><strong>64\.32%/);
@@ -521,7 +553,7 @@ assert.match(state.snapshotNotice({ ...nextCloseSnapshot, ...recovered }).messag
 
 const d25Target = { strategy: "d25", threshold_bps: 125 };
 for (const [profile, scale, finalScore, scoreLabel, visibleLabel] of [
-  ["v1", "weighted_evidence_quality_0_100", 81, "最终评分", "最终"],
+  ["v1", "weighted_evidence_quality_0_100", 81, "最终评分", "最终/本地"],
   ["v2", "model_prediction_percentile_0_100", 93.37, "模型排序分", "模型"],
   ["v3", "learned_rank_percentile_0_100", 93.37, "模型排序分", "模型"],
   ["v5", "model_prediction_percentile_0_100", 93.37, "模型排序分", "模型"],
@@ -533,15 +565,15 @@ for (const [profile, scale, finalScore, scoreLabel, visibleLabel] of [
   const score = row.match(/class="score-stack"[\s\S]*?<\/div>/)[0];
   const heading = sandbox.window.TraderRender.tableDefinition(d25Snapshot).head;
   assert(heading.includes(`<th>${scoreLabel} / 达标概率</th>`));
-  assert(score.includes(`>${visibleLabel} ${finalScore.toFixed(2)}</b> · <b>达标 64.32%</b></span>`));
-  assert.match(score, /<b>本地 81\.00<\/b> · 基础 83\.00 · \+2\.00 −4\.00<\/span>/);
-  assert.strictEqual((score.match(/<span\b/g) || []).length, 2);
-  assert.doesNotMatch(heading + score, /≥|实际涨幅|本地\/模型/);
+  assert(score.includes(`>${visibleLabel} ${finalScore.toFixed(2)}</b>`));
+  assert.match(score, /本地 81\.00<\/b>（基础 83\.00 \+2\.00 <em>−4\.00<\/em>）<\/span>/);
+  assert.match(score, /aria-label="达标概率 64\.32%（≥1\.25%）">64\.32%<svg/);
+  assert.doesNotMatch(score.replace(/<[^>]*>/g, ""), /≥|实际涨幅|本地\/模型/);
 }
 
 const noAdjustment = { ...targetItem, scores: { ...targetItem.scores,
   ledger: { weighted_base_score: 81, applied_bonus: 0, applied_risk_penalty: 0 } } };
-assert.match(state.tableRows([noAdjustment], nextCloseSnapshot), /基础 81\.00 · \+0\.00 −0\.00<\/span>/);
+assert.match(state.tableRows([noAdjustment], nextCloseSnapshot), /基础 81\.00 \+0\.00 <em>−0\.00<\/em>/);
 
 const oldD25 = { ...v5Snapshot, strategy: "d25" };
 assert.match(sandbox.window.TraderRender.tableDefinition(oldD25).head, /本地评分 \/ 模型排名/);
@@ -2210,7 +2242,7 @@ assert.doesNotMatch(unknownRow, /<\/b>本地|<\/b>风险复核|<\/b>最终/);
 assert.doesNotMatch(unknownRow, /<td class="action-cell">/);
 const classifiedRow = state.tableRows([{ ...unknownResearchItem,
   classified_industry: "D44电力、热力生产和供应业" }], getPayload);
-assert.match(classifiedRow, /<td class="board-industry-cell"><span class="stock-name">主板<\/span><span class="stock-code">中上协行业 D44电力、热力生产和供应业/);
+assert.match(classifiedRow, /<td class="board-industry-cell"><span class="stock-name">主板<\/span><span class="stock-code" title="中上协行业 D44电力、热力生产和供应业">中上协行业 D44电力、热力生产和供应业/);
 assert.match(state.drawer(unknownResearchItem, getPayload), /公司风险研究[\s\S]*四项资料待获取/);
 assert.match(state.drawer(unknownResearchItem, getPayload), /未进入本次 DeepSeek 复核候选/);
 assert.match(state.tableRows([{ ...unknownResearchItem, pct_change: -1.2 }], getPayload),

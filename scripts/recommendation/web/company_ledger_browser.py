@@ -90,10 +90,51 @@ def Main(arguments: list[str] | None = None) -> int:
     score_scales: dict[str, str] = {profile: D25ScoreScale(profile) for profile in SCORING_PROFILE_IDS}
     score_scales["tomorrow_v1"] = TomorrowScoreScale("v1")
     score_scales["legacy"] = WEIGHTED_EVIDENCE_SCORE_SCALE
-    script = """
+    script = r"""
 const item = FIXTURE;
 const expected = item.scores.ledger;
 const results = [];
+function lineCount(cell) {
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const lines = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent.trim()) continue;
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      const center = (rect.top + rect.bottom) / 2;
+      if (rect.width && !lines.some(line => line.top <= center && center <= line.bottom)) lines.push(rect);
+    }
+  }
+  return lines.length;
+}
+function marketStyles(row) {
+  return [...row.cells].slice(4, 9).map(cell => {
+    const {fontFamily, fontSize, fontWeight, fontVariantNumeric, color} = getComputedStyle(cell);
+    return [fontFamily, fontSize, fontWeight, fontVariantNumeric, color].join('|');
+  });
+}
+function verifyProbabilities(line, scores, target) {
+  const entries = [...line.querySelectorAll('.probability')];
+  const limit = target.threshold_bps / 100;
+  const outcomes = [['downside', '下跌', '＜0%'], ['neutral', '平盘或小涨', `≥0% 且＜${limit}%`], ['target', '达标', `≥${limit}%`]];
+  return entries.length === outcomes.length && entries.every((entry, index) => {
+    const [outcome, label, range] = outcomes[index];
+    const value = (scores[outcome + '_probability'] * 100).toFixed(2) + '%';
+    const path = entry.querySelector('svg path');
+    if (!path) return false;
+    const style = getComputedStyle(path);
+    const icon = path.getBoundingClientRect();
+    const bounds = line.getBoundingClientRect();
+    return entry.dataset.outcome === outcome && entry.textContent.trim() === value
+      && entry.title.includes(label) && entry.title.includes(value) && entry.title.includes(range)
+      && entry.getAttribute('aria-label') === entry.title
+      && icon.width > 0 && icon.height > 0 && icon.left >= bounds.left && icon.right <= bounds.right
+      && icon.top >= bounds.top && icon.bottom <= bounds.bottom
+      && path.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+      && style.stroke !== 'none' && parseFloat(style.strokeWidth) > 0;
+  });
+}
 (async () => {
 for (const [profile, score_scale] of Object.entries(SCORE_SCALES)) {
   const tomorrow = profile === 'tomorrow_v1';
@@ -106,32 +147,45 @@ for (const [profile, score_scale] of Object.entries(SCORE_SCALES)) {
     snapshot.prediction_target = {strategy: 'tomorrow', threshold_bps: 500};
     snapshot.trade_date = '2026-10-27';
     snapshot.observed_at = '2026-10-27T10:00:00+08:00';
-    current.scores.target_probability = 0;
+    Object.assign(current.scores, {downside_probability: 0.4, neutral_probability: 0.6, target_probability: 0});
   } else {
     snapshot.scoring_profile = profile;
     snapshot.prediction_target = {strategy: 'd25', threshold_bps: 125};
-    current.scores.target_probability = 0.6432;
+    Object.assign(current.scores, {downside_probability: 0.1567, neutral_probability: 0.2001, target_probability: 0.6432});
     if (profile !== 'v1') current.scores.final_score = 97;
   }
   const container = document.createElement('section');
   const table = TraderRender.tableDefinition(snapshot);
-  container.innerHTML = `<table><colgroup>${table.columns}</colgroup><thead>${table.head}</thead><tbody>${TraderRender.tableRows([current], snapshot)}</tbody></table><article>${TraderRender.drawer(current, snapshot)}</article>`;
+  const unavailable = {...current, code: '600002', tier: 'avoid', action: 'unavailable', action_reason: 'below_score_threshold'};
+  const rows = TraderRender.tableRows([current, unavailable], snapshot);
+  container.innerHTML = `<table><colgroup>${table.columns}</colgroup><thead>${table.head}</thead><tbody>${rows}</tbody></table><article>${TraderRender.drawer(current, snapshot)}</article>`;
   document.body.append(container);
   const row = container.querySelector('tbody tr');
-  const score = row.cells[9].textContent;
-  const scoreLabels = Array.from(row.cells[9].querySelectorAll('b'), node => node.textContent);
+  const unavailableStyles = marketStyles(row.nextElementSibling);
+  const lines = [...row.cells[9].querySelectorAll('.score-stack > span')];
+  const score = lines.map(line => line.textContent.trim()).join(' / ');
+  const ledger = lines[0]?.textContent.replace(/\s+/g, '') || '';
+  const local = expected.local_score.toFixed(2);
+  const legacy = profile === 'legacy';
   const detail = container.querySelector('article').textContent;
   results.push({profile, columns: row.cells.length, score, detail,
-    ledgerVisible: profile === 'legacy' ? score.includes('加减分暂无') : score.includes(`+${expected.applied_bonus.toFixed(2)}`) && score.includes(`−${expected.applied_risk_penalty.toFixed(2)}`),
-    drawerVisible: profile === 'legacy' ? detail.includes('未保存加减分账本') : detail.includes('实际加分') && detail.includes('实际扣分'),
-    evidenceButton: profile === 'legacy' || !!container.querySelector('[data-company-documents]'),
-    finiteLayout: Array.from(container.querySelectorAll('.score-stack span')).every(element => element.getBoundingClientRect().width > 0 && element.scrollWidth <= element.clientWidth + 1),
-    modelDistinct: profile === 'legacy' || (scoreLabels.includes(tomorrow ? '盘中达标预估 0.00%' : '达标 64.32%')
-      && scoreLabels.includes(`本地 ${expected.local_score.toFixed(2)}`)
+    ledgerVisible: legacy ? score.includes('加减分暂无')
+      : ledger.includes(`基础${expected.weighted_base_score.toFixed(2)}+${expected.applied_bonus.toFixed(2)}−${expected.applied_risk_penalty.toFixed(2)}`),
+    drawerVisible: legacy ? detail.includes('未保存加减分账本') : detail.includes('实际加分') && detail.includes('实际扣分'),
+    evidenceButton: legacy || !!container.querySelector('[data-company-documents]'),
+    finiteLayout: unavailableStyles.length === 5 && marketStyles(row).every((style, i) => style === unavailableStyles[i])
+      && [...row.cells].every(cell => [1, 2].includes(lineCount(cell)))
+      && lines.length === 2 && lines.every(line => line.clientWidth > 0 && line.scrollWidth <= line.clientWidth + 1
+        && line.scrollHeight <= line.clientHeight + 1 && lineCount(line) === 1)
+      && lines[0].matches('.score-ledger') && lines[1].matches('.score-probabilities')
+      && lines[0].getBoundingClientRect().bottom <= lines[1].getBoundingClientRect().top,
+    modelDistinct: legacy ? lines[1]?.textContent === '概率暂无'
+      : (lines.length === 2 && verifyProbabilities(lines[1], current.scores, snapshot.prediction_target)
+      && container.querySelector('thead th:nth-child(10)').textContent.includes(tomorrow ? '盘中达标预估' : '达标概率')
       && (!tomorrow || detail.includes('席位按本地评分排序'))
       && (snapshot.scoring_profile === 'v1'
-        ? scoreLabels.includes(`最终 ${expected.local_score.toFixed(2)}`) && detail.includes('最终评分')
-        : scoreLabels.includes('模型 97.00') && detail.includes('模型排序分')))});
+        ? ledger.includes(`最终/本地${local}`) && detail.includes('最终评分')
+        : ledger.includes(`模型97.00本地${local}`) && detail.includes('模型排序分')))});
 }
 const detailRoot = document.createElement('article');
 document.body.append(detailRoot);
