@@ -567,13 +567,25 @@ class HistoryDownloadFlow:
             previous = self._resources.prices.read_for_download(task.code, task.dates)
             read_seconds = time.monotonic() - read_started
         obtained = {cell.trade_date for cell in previous if cell.obtained}
+        read_started = time.monotonic()
+        unverified = self._resources.prices.unverified_dates(task.code, tuple(obtained))
+        read_seconds += time.monotonic() - read_started
         missing = set(task.dates) - obtained
         reread = self._resources.configuration.reread_sessions
         dates = tuple(sorted(missing.union(sorted(obtained)[-reread:]))) if missing else ()
-        if uses_baostock and missing and task.code in self._recheck_codes:
+        if uses_baostock and (missing or unverified) and task.code in self._recheck_codes:
             dates = task.dates
             HistoryPriceRepair(self._resources.configuration.history_root, sqlite_policy=self._sqlite_policy).record_tencent_check(task.code, dates[-1])
         empty = PublishedHistoryWindow(task.code, ())
+        if unverified:
+            if not uses_baostock or task.code in self._recheck_codes:
+                return self._fetch_basis_replacement(task, 0.0, read_seconds, unverified=unverified)
+            # The stock is still on BaoStock. Send the unverified dates to its
+            # whole-window repair without probing Tencent ahead of schedule.
+            price = self._failed_tencent_result(
+                _TencentResult(task, (), previous, empty), "history_qfq_basis_unverified", unverified=unverified,
+            )
+            return _PreparedResult(price, (), 0.0, read_seconds, 0.0)
         if not dates:
             started = time.monotonic()
             price = self._tencent_result(_TencentResult(task, (), previous, empty))
@@ -618,6 +630,7 @@ class HistoryDownloadFlow:
 
     def _fetch_basis_replacement(
         self, task: HistoryDownloadTask, download_seconds: float, read_seconds: float,
+        *, unverified: frozenset[date] = frozenset(),
     ) -> _PreparedResult:
         self._check()
         security = self._security(task.code)
@@ -653,8 +666,10 @@ class HistoryDownloadFlow:
                 raise
             # Never publish the already-fetched tail after a failed whole-window
             # refresh. Its prices were observed on an incompatible basis.
-            price = replace(self._failed_tencent_result(_TencentResult(full_task, dates, previous, empty), failure),
-                            diagnostic=HistoryFailureDetail(exc))
+            failed = self._failed_tencent_result(
+                _TencentResult(full_task, dates, previous, empty), failure, unverified=unverified,
+            )
+            price = replace(failed, diagnostic=HistoryFailureDetail(exc))
             validation_seconds = 0.0
         return _PreparedResult(
             price, dates, download_seconds, read_seconds, validation_seconds,
@@ -677,8 +692,10 @@ class HistoryDownloadFlow:
                 raise
             return replace(self._failed_tencent_result(result, failure), diagnostic=HistoryFailureDetail(exc))
 
-    def _failed_tencent_result(self, result: _TencentResult, failure: str) -> HistoryPriceResult:
-        previous = result.previous
+    def _failed_tencent_result(
+        self, result: _TencentResult, failure: str, *, unverified: frozenset[date] = frozenset(),
+    ) -> HistoryPriceResult:
+        previous = tuple(cell for cell in result.previous if cell.trade_date not in unverified)
         obtained = {cell.trade_date for cell in previous if cell.obtained}
         count = sum(cell.status == "complete" for cell in previous)
         suspended = sum(

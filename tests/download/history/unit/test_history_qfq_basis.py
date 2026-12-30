@@ -107,6 +107,93 @@ def test_basis_change_automatically_replaces_the_whole_current_window_and_keeps_
     assert HistoryPriceRepair(config.history_root, sqlite_policy=SQLitePolicyFixture()).source("600001", current.sequence) == "tencent"
 
 
+@pytest.mark.parametrize("batched", (False, True))
+def test_reexpansion_after_shorter_rebase_replaces_retained_prices(tmp_path, batched):
+    days = tuple(date(2022, 1, 1) + timedelta(days=index) for index in range(801))
+    supplier, config, control, reader, old, original = _seed(tmp_path, _BasisSupplier(days[:-1]))
+    supplier.dates, supplier.rebased = days, True
+    now = _now(days[-1])
+    narrow = replace(config, sessions=500)
+    assert RunHistoryFixture(narrow, supplier, clock=lambda: now).state == "completed"
+    supplier.requests.clear()
+    result = RunHistoryFixture(config, supplier, clock=lambda: now, batched_price_reads=batched)
+    assert result.state == "completed" and result.unresolved_price_cells == 0
+    assert supplier.requests == [days[1:]]
+    current = control.load_state().published_snapshot
+    cells = reader.read_published_code_window("600001", days[1:], current)
+    assert [cell.qfq.close_price for cell in cells] == [50.0] * 800
+    assert reader.read_published_code_window("600001", days[:-1], old) == original
+
+
+def test_corrected_listing_date_does_not_restore_a_pre_rebase_price(tmp_path):
+    class ListingSupplier(_BasisSupplier):
+        listed_on = _DAYS[0]
+
+        def load_context(self, as_of, sessions, **kwargs):
+            context = super().load_context(as_of, sessions, **kwargs)
+            return replace(context, universe=(replace(context.universe[0], listed_on=self.listed_on),))
+
+    supplier, config, control, reader, old, original = _seed(tmp_path, ListingSupplier(_DAYS[:-1]))
+    supplier.dates, supplier.rebased, supplier.listed_on = _DAYS, True, _DAYS[2]
+    now = _now(_DAYS[-1])
+    assert RunHistoryFixture(config, supplier, clock=lambda: now).state == "completed"
+    supplier.requests.clear()
+    supplier.listed_on = _DAYS[1]
+    result = RunHistoryFixture(config, supplier, clock=lambda: now)
+    assert result.state == "completed" and result.unresolved_price_cells == 0
+    assert supplier.requests == [_DAYS[1:]]
+    current = control.load_state().published_snapshot
+    cells = reader.read_published_code_window("600001", _DAYS[1:], current)
+    assert [cell.qfq.close_price for cell in cells] == [50.0] * 4
+    assert reader.read_published_code_window("600001", _DAYS[:-1], old) == original
+
+
+def test_reexpansion_on_baostock_replaces_the_window_without_early_tencent_recheck(tmp_path):
+    class BaoStockSupplier(_BasisSupplier):
+        def fetch_tencent_window(self, security, dates):
+            self.events.append("tencent")
+            raise RuntimeError("supplier_query_failed")
+
+        def fetch_baostock_window(self, security, dates):
+            self.events.append("baostock")
+            return super().fetch_tencent_window(security, dates)
+
+    supplier, config, control, reader, old, original = _seed(tmp_path, BaoStockSupplier(_DAYS[:-1]))
+    supplier.dates, supplier.rebased = _DAYS, True
+    now = _now(_DAYS[-1])
+    assert RunHistoryFixture(config, supplier, clock=lambda: now).state == "completed"
+    supplier.events.clear()
+    supplier.requests.clear()
+    result = RunHistoryFixture(replace(config, sessions=len(_DAYS)), supplier, clock=lambda: now)
+    assert result.state == "completed" and result.unresolved_price_cells == 0
+    assert supplier.events == ["baostock"] and supplier.requests == [_DAYS]
+    current = control.load_state().published_snapshot
+    cells = reader.read_published_code_window("600001", _DAYS, current)
+    assert [cell.qfq.close_price for cell in cells] == [50.0] * len(_DAYS)
+    assert reader.read_published_code_window("600001", _DAYS[:-1], old) == original
+
+
+def test_failed_reexpansion_keeps_short_publication_until_successful_retry(tmp_path):
+    supplier, config, control, reader, old, original = _seed(tmp_path)
+    supplier.dates, supplier.rebased = _DAYS, True
+    now = _now(_DAYS[-1])
+    assert RunHistoryFixture(config, supplier, clock=lambda: now).state == "completed"
+    narrow = control.load_state().published_snapshot
+    wide = replace(config, sessions=len(_DAYS))
+    supplier.requests.clear()
+    supplier.failure = "transport"
+    assert RunHistoryFixture(wide, supplier, clock=lambda: now).state == "failed"
+    assert control.load_state().published_snapshot == narrow
+    assert supplier.requests == [_DAYS]
+    supplier.failure = None
+    result = RunHistoryFixture(wide, supplier, clock=lambda: now)
+    assert result.state == "completed" and result.unresolved_price_cells == 0
+    current = control.load_state().published_snapshot
+    cells = reader.read_published_code_window("600001", _DAYS, current)
+    assert [cell.qfq.close_price for cell in cells] == [50.0] * len(_DAYS)
+    assert reader.read_published_code_window("600001", _DAYS[:-1], old) == original
+
+
 def test_unchanged_basis_keeps_incremental_requests_bounded(tmp_path):
     supplier, config, _control, _reader, _old_snapshot, _old_cells = _seed(tmp_path)
     supplier.dates = _DAYS

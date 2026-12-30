@@ -26,7 +26,12 @@ from trader.download.application.history_ports import (
 )
 from trader.download.application.history_progress import PublishHistoryProgress
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell
-from trader.download.domain.history_control import HistoryDiskRequirement, HistorySnapshot, HistorySnapshotPartition
+from trader.download.domain.history_control import (
+    HistoryDiskRequirement,
+    HistoryPublishedControlState,
+    HistorySnapshot,
+    HistorySnapshotPartition,
+)
 from trader.download.domain.history_download import HistoryBatchInput, HistoryDownloadBatch, HistoryPublication
 from trader.download.domain.history_maintenance import (
     HistoryMaintenanceStatus,
@@ -282,9 +287,10 @@ class HistorySyncIo:
 
     @contextmanager
     def open_batch(
-        self, inputs: HistoryBatchInput, snapshot: HistorySnapshot | None,
+        self, inputs: HistoryBatchInput, published: HistoryPublishedControlState | None,
     ) -> Iterator[HistoryPriceBatchPort]:
         root = self.configuration.history_root
+        snapshot = published.snapshot if published is not None else None
         files = tuple(
             _ReviewPriceFile(path, _review_file_stamp(path), _review_file_stamp(Path(f"{path}-wal")))
             for path in sorted(root.glob("prices_[0-9][0-9][0-9][0-9].sqlite3"))
@@ -293,7 +299,10 @@ class HistorySyncIo:
             lambda: PublishHistoryProgress(self.progress, "persisting_partitions", "waiting"), self.cancel,
         )
         prices = HistoryDirectPrices(
-            root, inputs.batch.sequence, snapshot, activity, fresh=inputs.fresh, sqlite_policy=self.sqlite_policy, verification_cache=self.resources.verification_cache,
+            root, inputs.batch.sequence, snapshot, activity, fresh=inputs.fresh,
+            published_dates=published.calendar.open_dates if published else (),
+            published_securities=published.universe.securities if published else (),
+            sqlite_policy=self.sqlite_policy, verification_cache=self.resources.verification_cache,
         )
         batch = _HistoryPriceBatch(
             self, inputs, prices, HistoryPriceRepair(root, sqlite_policy=self.sqlite_policy),
@@ -483,7 +492,11 @@ class _HistoryPriceBatch:
         self.prices.prepare_retry_pass()
 
     def reserve_repair(self, code: str, dates: tuple[date, ...], batch: str) -> bool:
-        return bool(self.repair.reserve(code, dates, batch))
+        if self.repair.reserve(code, dates, batch):
+            return True
+        # A resolved receipt covers the old missing pair, not the basis of a
+        # new publication. Keep that receipt intact during this revalidation.
+        return bool(self.prices.unverified_dates(code, dates))
 
     def repair_source(self, code: str, sequence: int) -> str:
         return self.repair.source(code, sequence)

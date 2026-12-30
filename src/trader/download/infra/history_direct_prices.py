@@ -14,10 +14,10 @@ from typing import Literal
 
 from trader.download.application.history_ports import HistoryRepairTiming
 from trader.download.domain.baostock_daily import BaoStockDailyCell
-from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
+from trader.download.domain.history_control import HistorySecurityIdentity, HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_download import HistoryDownloadTask
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
-from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyPriceOverlap
+from trader.download.domain.history_price_qualification import HistoryQfqBasisError, QualifyHistoryPairs, QualifyPriceOverlap
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.history_sync import HistorySyncProgressStage
 from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
@@ -66,6 +66,8 @@ class HistoryDirectPrices:
         current_snapshot: HistorySnapshot | None,
         activity: HistorySQLiteActivity,
         *,
+        published_dates: tuple[date, ...] = (),
+        published_securities: tuple[HistorySecurityIdentity, ...] = (),
         fresh: bool = False, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None,
     ) -> None:
         self._sqlite_policy = sqlite_policy
@@ -74,6 +76,9 @@ class HistoryDirectPrices:
         self._sequence = sequence
         self._activity = activity
         self._fresh = fresh
+        self._published_dates = frozenset(published_dates)
+        self._published_cutoff = current_snapshot.data_cutoff if current_snapshot else None
+        self._published_securities = {item.code: item for item in published_securities}
         self._written_codes: set[str] = set()
         self._write_sessions: dict[int, HistoryPriceWriteSession] = {}
         self._write_thread: int | None = None
@@ -111,9 +116,11 @@ class HistoryDirectPrices:
 
     def read(
         self, code: str, dates: tuple[date, ...], *, timing: HistoryRepairTiming | None = None,
+        through_sequence: int | None = None,
     ) -> tuple[BaoStockDailyCell, ...]:
         if self._fresh and code not in self._written_codes:
             return ()
+        sequence = self._sequence if through_sequence is None else through_sequence
         groups: dict[int, list[tuple[str, date]]] = defaultdict(list)
         for day in dates:
             groups[day.year].append((code, day))
@@ -124,9 +131,27 @@ class HistoryDirectPrices:
             if path.exists():
                 cells.extend(
                     item.cell
-                    for item in self._month(year, keys[0][1].month).read_price_keys(tuple(keys), self._sequence, timing=timing)
+                    for item in self._month(year, keys[0][1].month).read_price_keys(tuple(keys), sequence, timing=timing)
                 )
         return tuple(sorted(cells, key=lambda cell: cell.trade_date))
+
+    def unverified_dates(self, code: str, dates: tuple[date, ...]) -> frozenset[date]:
+        """Rows outside the last publication may predate a change of adjustment basis."""
+        if self._published_cutoff is None:
+            return frozenset()
+        security = self._published_securities.get(code)
+        retained = tuple(
+            day for day in dates
+            if day <= self._published_cutoff and (
+                day not in self._published_dates or security is None or day < security.listed_on
+                or (security.delisted_on is not None and day >= security.delisted_on)
+            )
+        )
+        if not retained:
+            return frozenset()
+        # Exclude first observations written by this very batch before an interruption.
+        prior = self.read(code, retained, through_sequence=self._sequence - 1)
+        return frozenset(cell.trade_date for cell in prior if cell.obtained)
 
     def read_for_download(self, code: str, dates: tuple[date, ...]) -> tuple[BaoStockDailyCell, ...]:
         # A retry reads its first durable observation, including explicit missing cells.
@@ -364,7 +389,10 @@ class HistoryDirectPrices:
 
     def record_missing(self, security: ListedSecurity, dates: tuple[date, ...]) -> None:
         """Publish explicit gaps once; a later successful batch appends a complete revision."""
-        present = {cell.trade_date for cell in self.read(security.code, dates)}
+        existing = self.read(security.code, dates)
+        if self.unverified_dates(security.code, dates):
+            raise HistoryQfqBasisError("history_qfq_basis_unverified")
+        present = {cell.trade_date for cell in existing}
         missing = tuple(day for day in dates if day not in present)
         task = HistoryDownloadTask(security.code, missing)
         self.commit(

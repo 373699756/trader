@@ -161,7 +161,7 @@ class DownloadHistoryUseCase:
                 price_review=self._review_summary(),
                 industry_readiness=inputs.industry_readiness,
             )
-        snapshot, blocked_reason = self._download(inputs, current_snapshot)
+        snapshot, blocked_reason = self._download(inputs, state)
         unresolved = self.dependencies.tasks.gap_summary(
             tuple(item.code for item in inputs.context.universe), calendar_dates=inputs.calendar.open_dates,
         )
@@ -404,11 +404,9 @@ class DownloadHistoryUseCase:
             self.dependencies.control.save_reference(reference, publication_id)
 
     def _download(
-        self, inputs: HistoryBatchInput, current_snapshot: HistorySnapshot | None,
+        self, inputs: HistoryBatchInput, published: HistoryPublishedControlState | None,
     ) -> tuple[HistorySnapshot, str | None]:
-        with self.dependencies.prices.open_batch(
-            inputs, current_snapshot,
-        ) as prices:
+        with self.dependencies.prices.open_batch(inputs, published) as prices:
             allowed_codes = frozenset(item.code for item in inputs.context.universe)
             PublishHistoryProgress(self.progress, "initializing", "started", current_item="replaying_repairs")
             prices.replay_repairs(allowed_codes)
@@ -462,14 +460,32 @@ class DownloadHistoryUseCase:
                 try:
                     candidate = None
                     if previous is not None:
-                        obtained = {cell.trade_date for cell in previous.cells if cell.status in ("complete", "supplier_marked_suspended")}
-                        missing = tuple(day for day in dates if day not in obtained)
-                        tail_dates = dates[-max(5, len(missing) + 3):]
-                        if len(missing) <= 5 and set(missing).issubset(tail_dates):
+                        obtained = tuple(
+                            cell for cell in previous.cells if cell.status in ("complete", "supplier_marked_suspended")
+                        )
+                        reread = self.configuration.reread_sessions
+                        overlap = obtained[-reread:]
+                        missing = dates[len(obtained):]
+                        # Only a contiguous prefix with an observed trading anchor can be extended.
+                        if (
+                            0 < len(missing) <= reread
+                            and len(obtained) > reread
+                            and tuple(cell.trade_date for cell in obtained) == dates[:len(obtained)]
+                            and set(eligible).issubset(missing)
+                            and any(
+                                cell.status == "complete"
+                                and cell.qfq is not None
+                                and cell.qfq.reconstructed_from is None
+                                for cell in overlap
+                            )
+                        ):
+                            tail_dates = tuple(cell.trade_date for cell in overlap) + missing
                             tail = fetch_repair(security, tail_dates)
                             if self.cancel():
                                 raise KeyboardInterrupt
-                            candidate = MergeDailyTail(previous, tail, dates)
+                            returned_dates = tuple(cell.trade_date for cell in tail.cells)
+                            if tail.code == security.code and returned_dates == tail_dates:
+                                candidate = MergeDailyTail(previous, tail, dates)
                     if candidate is None:
                         candidate = fetch_repair(security, dates)
                         if self.cancel():

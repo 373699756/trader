@@ -572,6 +572,42 @@ def test_new_history_day_uses_tencent_tail_then_same_source_bao_tail(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("reread", "overlap", "request_lengths"),
+    ((1, "complete", [2]), (7, "complete", [8]), (7, "short", [8, 11]), (1, "reconstructed", [11])),
+)
+def test_baostock_tail_rereads_configured_dates_and_requires_an_observed_anchor(
+    tmp_path, reread, overlap, request_lengths,
+):
+    days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(12))
+    requests = []
+
+    class TailSupplier(RepairHistory):
+        def fetch_baostock_window(self, security, dates):
+            requests.append(dates)
+            window = super().fetch_baostock_window(security, dates)
+            if overlap == "short" and len(dates) < 11:
+                return replace(window, cells=window.cells[1:])
+            if overlap == "reconstructed":
+                return replace(window, cells=tuple(
+                    replace(cell, qfq=replace(cell.qfq, reconstructed_from=days[-2]))
+                    if cell.trade_date == days[-2] else cell for cell in window.cells
+                ))
+            return window
+
+    supplier = TailSupplier(days[:-1])
+    config = replace(_config(tmp_path, days[:-1]), reread_sessions=reread)
+    assert RunHistoryFixture(config, supplier, clock=lambda: _now(days[-2])).unresolved_price_cells == 0
+    supplier.dates = days
+    requests.clear()
+    result = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
+    assert result.state == "completed" and result.unresolved_price_cells == 0
+    assert requests == [days[-length:] for length in request_lengths]
+    requests.clear()
+    assert RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1])).state == "already_current"
+    assert not requests
+
+
+@pytest.mark.parametrize(
     ("initial_source", "basis_changed", "incomplete"),
     (("tencent", True, False), ("baostock", False, False), ("baostock", True, False), ("baostock", True, True)),
 )
@@ -617,7 +653,7 @@ def test_one_day_gap_replaces_all_800_days_on_basis_change(tmp_path, initial_sou
 
     result = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
 
-    expected_bao_dates = [days[1:]] if initial_source == "tencent" else [days[-5:]]
+    expected_bao_dates = [days[1:]] if initial_source == "tencent" else [days[-6:]]
     if initial_source == "baostock" and basis_changed:
         expected_bao_dates.append(days[1:])
     assert supplier.calls == [("tencent", days[-6:]), *(("baostock", window) for window in expected_bao_dates)]

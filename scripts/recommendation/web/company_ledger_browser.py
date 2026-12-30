@@ -114,7 +114,7 @@ for (const [profile, score_scale] of Object.entries(SCORE_SCALES)) {
     if (profile !== 'v1') current.scores.final_score = 97;
   }
   const container = document.createElement('section');
-  const table = TraderRender.currentTable(snapshot);
+  const table = TraderRender.tableDefinition(snapshot);
   container.innerHTML = `<table><colgroup>${table.columns}</colgroup><thead>${table.head}</thead><tbody>${TraderRender.tableRows([current], snapshot)}</tbody></table><article>${TraderRender.drawer(current, snapshot)}</article>`;
   document.body.append(container);
   const row = container.querySelector('tbody tr');
