@@ -21,6 +21,7 @@ from trader.recommendation.application.ports.loaded_profile import (
     ModelPrediction,
     ProfileEvidence,
 )
+from trader.recommendation.domain.market.feature_contracts import MatchV2D25Features
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
@@ -30,8 +31,10 @@ from trader.training.domain.d25_assessment import D25Checkpoint, D25ProbabilityA
 from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISMATCH, ModelPublicationIdentity
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
 from trader.training.domain.tcn_checkpoints import MAX_TCN_CHECKPOINTS
+from trader.training.domain.training_dates import MAX_PRODUCTION_FIT_DATES
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -47,6 +50,7 @@ from trader.training.infra.d25.v3.probability import DecodeD25Ranker, LoadD25Ran
 from trader.training.infra.d25.v5.probability import ALGORITHM as V5_ALGORITHM
 from trader.training.infra.d25.v5.probability import D25TcnModel, DecodeD25Tcn, EncodeD25Tcn, LoadD25TcnScorer
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
+from trader.training.infra.fitting_settings import V2_WINDOW_FIELDS, ParseV2Window
 from trader.training.infra.learned_rank_settings import ParseV1TrainingSettings
 from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationLock,
@@ -97,6 +101,7 @@ class D25ProbabilityBinding:
     industry_snapshot: CurrentIndustrySnapshot = field(compare=False)
     training_calendar: tuple[date, ...] = field(kw_only=True)
     date_settings: V1TrainingSettings | int = field(kw_only=True)
+    v2_window: V2EvaluationWindow | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if (
@@ -115,9 +120,13 @@ class D25ProbabilityBinding:
         fitting: tuple[date, ...],
         calibration: tuple[date, ...],
         validation: tuple[date, ...],
+        *,
+        features: tuple[str, ...] = (),
     ) -> None:
         """Replay the fitted lane's split on the pinned trading calendar, including the T+5 tail."""
         settings = self.date_settings
+        if (profile == "v2") != (self.v2_window is not None):
+            raise ValueError("d25_probability_artifact_contract_mismatch")
         if profile == "v1":
             if not isinstance(settings, V1TrainingSettings) or (
                 ContentHash((LEARNED_RANK_CONTRACT, settings)) != self.training_contract_hash
@@ -128,11 +137,13 @@ class D25ProbabilityBinding:
         else:
             if type(settings) is not int:
                 raise ValueError("d25_probability_artifact_contract_mismatch")
-            lane = StandardD25Profile(profile)
+            history = MatchV2D25Features(features).history_sessions if profile == "v2" else None
+            lane = StandardD25Profile(profile, history_sessions=history)
             diagnostic = BuildProfileDiagnosticPlan(
                 self.training_calendar,
                 source_cutoff=self.source_cutoff,
                 fit_sessions=settings,
+                v2_window=self.v2_window,
                 history_sessions=lane.history_sessions,
                 algorithm=lane.algorithm,
             )
@@ -246,7 +257,7 @@ def PublishD25Probability(model_root: Path, model: D25ProbabilityModel) -> str:
         "training_calendar": binding.training_calendar,
         "date_settings": (
             asdict(binding.date_settings) if isinstance(binding.date_settings, V1TrainingSettings)
-            else {"fit_dates": binding.date_settings}
+            else {"fit_dates": binding.date_settings, **(asdict(binding.v2_window) if binding.v2_window else {})}
         ),
         "fitting_dates": tuple(day.isoformat() for day in model.fitting_dates),
         "calibration_dates": tuple(day.isoformat() for day in model.calibration_dates),
@@ -371,23 +382,33 @@ def _text(document: Mapping[str, object], name: str) -> str:
     return value
 
 
-def _date_settings(profile: ScoringProfileId, value: object) -> V1TrainingSettings | int:
+def _date_settings(
+    profile: ScoringProfileId, value: object,
+) -> tuple[V1TrainingSettings | int, V2EvaluationWindow | None]:
     if profile == "v1" and isinstance(value, dict):
-        return ParseV1TrainingSettings(value)
-    fit_dates = ParseD25ModelFields(value, {"fit_dates"})["fit_dates"]
-    if type(fit_dates) is not int or fit_dates < 1:
+        return ParseV1TrainingSettings(value), None
+    keys = {"fit_dates"} | V2_WINDOW_FIELDS if profile == "v2" else {"fit_dates"}
+    document = ParseD25ModelFields(value, keys)
+    fit_dates = document["fit_dates"]
+    if type(fit_dates) is not int or not 1 <= fit_dates <= MAX_PRODUCTION_FIT_DATES:
         raise ValueError("d25_probability_evidence_dates_invalid")
-    return fit_dates
+    return fit_dates, ParseV2Window(document) if profile == "v2" else None
 
 
 def _decode(
     documents: D25ModelDocuments, profile: ScoringProfileId, target: PredictionTarget | None,
 ) -> tuple[D25ProbabilityBinding, ModelPublicationIdentity, D25ProbabilityModel | None]:
     doc, model_hash, metadata_hash = documents.decode_metadata(_KEYS)
-    features = (
-        LEARNED_RANK_FEATURE_IDS if profile == "v1"
-        else StandardD25Profile(profile).head_for_strategy(Strategy.D25).feature_manifest.names
-    )
+    if profile == "v2":
+        names = doc["features"]
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise ValueError("d25_probability_artifact_contract_mismatch")
+        features = MatchV2D25Features(tuple(names)).model.names
+    else:
+        features = (
+            LEARNED_RANK_FEATURE_IDS if profile == "v1"
+            else StandardD25Profile(profile).head_for_strategy(Strategy.D25).feature_manifest.names
+        )
     published_target = ParsePredictionTargetIdentity(_text(doc, "target"))
     if (
         doc["profile"] != profile or doc["algorithm"] != _ALGORITHMS[profile]
@@ -396,13 +417,14 @@ def _decode(
         or doc["implementation_hash"] != LaneTrainingImplementationIdentity(Strategy.D25, profile)
     ):
         raise ValueError("d25_probability_artifact_contract_mismatch")
+    settings, window = _date_settings(profile, doc["date_settings"])
     binding = D25ProbabilityBinding(
         published_target, _text(doc, "input_hash"), _text(doc, "training_contract_hash"),
         date.fromisoformat(_text(doc, "source_cutoff")), date.fromisoformat(_text(doc, "label_cutoff")),
         _text(doc, "price_snapshot_hash"), _text(doc, "industry_content_hash"), _text(doc, "training_run_hash"),
         ParseTrainingIndustrySnapshot(doc["industry_snapshot"]),
         training_calendar=_dates(doc["training_calendar"]),
-        date_settings=_date_settings(profile, doc["date_settings"]),
+        date_settings=settings, v2_window=window,
     )
     if target is not None and target != binding.target:
         raise D25ProbabilityModelInvalidError(D25_PROBABILITY_TARGET_MISMATCH)
@@ -414,7 +436,7 @@ def _decode(
     assessment = _assessment(doc["assessment"])
     if bool(assessment.checkpoints) != (profile == "v5" and assessment.scored_rows > 0):
         raise ValueError("d25_checkpoint_assessment_invalid")
-    binding.check_dates(profile, fitting, calibration, assessment.validation_dates)
+    binding.check_dates(profile, fitting, calibration, assessment.validation_dates, features=features)
     if trained_at.utcoffset() != timedelta(hours=8):
         raise ValueError("d25_probability_evidence_dates_invalid")
     quality = ModelQuality(

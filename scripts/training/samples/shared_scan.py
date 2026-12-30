@@ -26,6 +26,7 @@ from scripts.training.samples.sample_component_timing import (
 )
 from scripts.training.samples.training_read_comparison import PrepareTrainingHistory
 from trader.download.domain.history_revision import HistoryTrainingRow
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, _with_training_industry
 from trader.infra.disk_types import DiskKind
 from trader.infra.settings.models import RuntimeSettings
@@ -110,11 +111,11 @@ def _d25_task(fixture: _Fixture, path: Path, profile_id: ScoringProfileId, *, re
 
         return SelectedTrainingTask(profile_id, readable, build_v1)
 
-    profile = StandardD25Profile(profile_id)
     settings = LoadD25TrainingSettings(fixture.checkout, profile_id)
+    profile = StandardD25Profile(profile_id, history_sessions=settings.history_sessions)
     split = BuildProfileDiagnosticPlan(
         dates, source_cutoff=cutoff, fit_sessions=settings.fit_dates,
-        history_sessions=profile.history_sessions, algorithm=profile.algorithm,
+        history_sessions=profile.history_sessions, algorithm=profile.algorithm, v2_window=settings.v2_window,
     )
     window = ProductionTrainingWindow(split, dates)
     names = profile.heads[0].feature_manifest.names
@@ -292,8 +293,8 @@ def CompareSharedScan(
         or not Path(trader.__file__).resolve().is_relative_to(checkout.resolve())
     ):
         raise ValueError("shared_scan_requires_new_output_and_selected_checkout")
-    if not 1 <= size <= 128 or sessions != 2000:
-        raise ValueError("shared_scan_requires_1_to_128_codes_and_2000_dates")
+    if not 1 <= size <= 128 or sessions != MAX_HISTORY_DOWNLOAD_SESSIONS:
+        raise ValueError(f"shared_scan_requires_1_to_128_codes_and_{MAX_HISTORY_DOWNLOAD_SESSIONS}_dates")
     if check_boundaries and size < 2:
         raise ValueError("shared_scan_industry_gap_requires_two_or_more_codes")
     policy = runtime.sqlite_policy.for_medium(medium)

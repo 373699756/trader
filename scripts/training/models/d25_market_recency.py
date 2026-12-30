@@ -68,7 +68,7 @@ def MarketPeriods(calendar: tuple[date, ...], plan: ResearchExecutionPlan) -> tu
     if calendar[calendar.index(dates[-1]) + 5] >= date(2024, 8, 9) or plan.settings.d25_embargo_sessions != 5:
         raise ValueError("market_recency_embargo_changed")
     target = plan.prediction_targets.for_profile("v2", Strategy.D25)
-    base = StudyCandidate("v2", target, "lightgbm_market", 750, ())
+    base = StudyCandidate("v2", target, "lightgbm_market", 750, (), v2_history_sessions=plan.v2_history_sessions)
     arms = tuple(replace(base, algorithm=name, change="algorithm") for name in MARKET_RECENCY_ALGORITHMS[1:])
     repeat = tuple(arm for arm in arms if arm.algorithm == "lightgbm_recent_market")
     if len(arms) != 3 or len(repeat) != 1 or MARKET_HALF_LIVES[repeat[0].algorithm] != 250:

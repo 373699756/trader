@@ -10,6 +10,7 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_TRAINING_SESSIONS = 2000
+MAX_PRODUCTION_FIT_DATES = 500
 TRAINING_POINT_IN_TIME_RESERVE = 200
 MIN_TRAINING_DATES = 1250
 

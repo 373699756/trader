@@ -12,6 +12,7 @@ from trader.training.domain.daily_training_input import DailyInputFailures, Froz
 from trader.training.domain.production_diagnostic_dates import (
     BuildProductionDiagnosticDatePlan,
     ProductionDiagnosticDatePlan,
+    V2EvaluationWindow,
 )
 from trader.training.domain.training_date_coverage import TrainingDatePartition, TrainingDateRequirement
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
@@ -42,6 +43,7 @@ class ProfileTrainingSource:
     target_matches: bool = True
     target: PredictionTarget = field(kw_only=True)
     industry_content_hash: str = field(kw_only=True)
+    v2_window: V2EvaluationWindow | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if (
@@ -82,7 +84,10 @@ def BuildProfileDiagnosticPlan(
     fit_sessions: int,
     history_sessions: int,
     algorithm: Literal["lightgbm", "lambdarank", "tcn"],
+    v2_window: V2EvaluationWindow | None = None,
 ) -> ProductionDiagnosticDatePlan:
+    if (algorithm == "lightgbm") != (v2_window is not None):
+        raise ValueError("d25_v2_evaluation_window_invalid")
     return BuildProductionDiagnosticDatePlan(
         calendar,
         source_cutoff=source_cutoff,
@@ -90,12 +95,14 @@ def BuildProfileDiagnosticPlan(
         early_stopping_sessions=20 if algorithm == "lambdarank" else 0,
         history_sessions=history_sessions,
         history_excludes_signal=True,
+        v2_window=v2_window,
     )
 
 
 def BuildProfileTrainingPlan(source: ProfileTrainingSource) -> ProfileTrainingPlan:
     failures = DailyInputFailures(
         source.descriptor, expected_manifest_hash=source.snapshot_hash, expected_source_cutoff=source.source_cutoff,
+        expected_sessions=len(source.calendar),
     )
     if failures:
         raise ValueError(failures[0])
@@ -105,6 +112,7 @@ def BuildProfileTrainingPlan(source: ProfileTrainingSource) -> ProfileTrainingPl
         fit_sessions=source.fit_sessions,
         history_sessions=source.history_sessions,
         algorithm=source.algorithm,
+        v2_window=source.v2_window,
     )
     position = source.calendar.index(source.source_cutoff)
     if any(position < head.maturity_sessions for head in source.heads):

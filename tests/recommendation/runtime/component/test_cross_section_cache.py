@@ -56,7 +56,7 @@ def test_four_builders_share_population_and_preserve_fresh_snapshot_identity(cac
     quote = BuildMarketQuote()
     history = {quote.code: BuildHistoryBars()}
     bases = {quote.code: BuildHistoryPriceBasis(10.59, 10.59)}
-    horizons = ((20, 40, 60, 120, 250), (20, 40, 60), (20, 40, 60), (20, 40, 60))
+    horizons = ((20, 40, 60), (20, 35), (20, 40, 60), (20, 40, 60))
 
     def builder(horizon, shared_cache):
         return FeatureBuilder(

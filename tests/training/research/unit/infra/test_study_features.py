@@ -111,10 +111,13 @@ def test_signal_features_and_sequence_layout_ignore_future_outcomes(profile: Sco
         assert values[8:10] == pytest.approx((0, log(1240.5)))
         width = 10
     else:
-        assert values[:5] == pytest.approx((352 / 349 - 1, 352 / 347 - 1, 0, 0, 0))
+        assert values[:4] == pytest.approx((352 / 349 - 1, 352 / 347 - 1, 0, 0))
         if profile == "v2":
-            assert values[5:9] == pytest.approx((0, 0, 347 / 232 - 1, 347 / 102 - 1))
-        width = 9 if profile == "v2" else 5
+            assert values[4:6] == pytest.approx((347 / 332 - 1, 347 / 317 - 1))
+            width = 6
+        else:
+            assert values[4] == pytest.approx(0)
+            width = 5
     assert values[width] == pytest.approx(1100 / 21)
     if profile == "v5":
         assert len(values) == width + 1 + 360
@@ -124,7 +127,7 @@ def test_signal_features_and_sequence_layout_ignore_future_outcomes(profile: Sco
 
 
 @pytest.mark.parametrize(("profile", "strategy", "sessions"), (
-    ("v1", Strategy.D25, 252), ("v2", Strategy.D25, 252), ("v3", Strategy.D25, 62),
+    ("v1", Strategy.D25, 252), ("v2", Strategy.D25, 37), ("v3", Strategy.D25, 62),
     ("v5", Strategy.D25, 62), ("v5", Strategy.TOMORROW, 62),
 ))
 def test_short_or_gapped_windows_do_not_shift_anchors(
@@ -141,6 +144,17 @@ def test_short_or_gapped_windows_do_not_shift_anchors(
     if profile == "v5":
         assert _population(candidate, row, preceding=_DATES[-61:]).rows[0].features is None
         assert _population(candidate, row, preceding=_DATES[-63:-2]).rows[0].features is None
+
+
+def test_configured_v2_history_uses_the_same_prior_minimum_and_momentum_anchors() -> None:
+    candidate = replace(_candidate("v2", Strategy.D25), v2_history_sessions=31)
+    assert study_features.StudyFitLookback(candidate) == 31
+    row = _security()
+    exact = replace(row, history=row.history[-32:])
+    values = _population(candidate, exact).rows[0].features
+    assert values is not None and len(values) == candidate.width == 6
+    assert values[4:] == pytest.approx((347 / 332 - 1, 347 / 322 - 1))
+    assert _population(candidate, replace(row, history=row.history[-31:])).rows[0].features is None
 
 
 def test_extra_batches_use_eligible_context_then_project_the_retained_positions() -> None:
@@ -182,7 +196,7 @@ def test_v5_missing_sequence_does_not_change_other_d25_residuals() -> None:
 
 
 @pytest.mark.parametrize(("profile", "sessions", "delta"), (
-    ("v2", 251, (593 / 103 - 347 / 102) / 2),
+    ("v2", 36, (593 / 533 - 347 / 317) / 2),
     ("v3", 61, (593 / 483 - 347 / 292) / 2),
 ))
 def test_d25_prior_window_removes_a_short_peer_before_residuals_regardless_of_label(
@@ -217,17 +231,18 @@ def test_d25_prior_window_removes_a_short_peer_before_residuals_regardless_of_la
 def test_d25_prior_window_distinguishes_a_missing_first_day_from_an_aligned_valuation() -> None:
     candidate = _candidate("v2", Strategy.D25)
     primary, peer = _security(), _security("600001", slope=2)
+    peer = replace(peer, history=peer.history[-37:])
     gap = replace(peer, history=(None, *peer.history[1:]), listed_sessions=len(_DATES))
     rows = _population(candidate, primary, gap).rows
     audit = study_features.CompareD25HistoryWindows(rows, candidate, _DATES, lambda: None)
     assert audit is not None and audit.removed_gaps == 1 and audit.removed_short_listing == 0
-    for invalid in (HistoryTrainingPoint(_DATES[0], None, 1000), HistoryTrainingPoint(_DATES[0], 101, None)):
+    for invalid in (HistoryTrainingPoint(_DATES[-37], None, 1000), HistoryTrainingPoint(_DATES[-37], 101, None)):
         broken = replace(gap, history=(invalid, *gap.history[1:]))
         partial = _population(candidate, primary, broken).rows
         assert study_features.CompareD25HistoryWindows(partial, candidate, _DATES, lambda: None) == audit
     empty = study_features.CompareD25HistoryWindows(_population(candidate, gap).rows, candidate, _DATES, lambda: None)
     assert empty is not None and empty.common_rows == 0 and empty.max_residual_delta is empty.max_market_delta is None
-    valuation = AlignedMarketSession(_DATES[0], 101, 0, 101, 101, 101, 0, "estimated")
+    valuation = AlignedMarketSession(_DATES[-37], 101, 0, 101, 101, 101, 0, "estimated")
     for complete in (peer, replace(gap, valuations=((0, valuation),))):
         restored = _population(candidate, primary, complete).rows
         assert restored[0].features != rows[0].features

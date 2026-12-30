@@ -17,7 +17,7 @@ def _bits(values):
     return tuple((item.feature_id.value, None if item.value is None else struct.pack("!d", item.value)) for item in values)
 
 
-@pytest.mark.parametrize("horizons", ((20, 40, 60), (20, 40, 60, 120, 250)))
+@pytest.mark.parametrize("horizons", ((20, 40, 60), (20, 35), (20, 30)))
 @pytest.mark.parametrize("price", (10.0, 0.0, -0.0, -1.0, None, float("nan"), float("inf")))
 def test_indexed_anchors_preserve_every_value_missing_mask_and_feature_identity(horizons, price):
     anchors = QfqPriceAnchors(price, tuple((h, price if h == 5 else 2.5 + h / 100) for h in (1, 3, 5, *horizons)))
@@ -129,24 +129,19 @@ def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_pa
     from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
     from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
     from trader.recommendation.domain.publication.models import Strategy
-    from trader.training.application.tomorrow_training import TomorrowTrainingWindow
-    from trader.training.domain.training_dates import BuildTrainingDateSplit
-    from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
-    from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-    from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+    from trader.training.application.tomorrow_training import ProductionTrainingWindow
+    from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
+    from trader.training.infra.d25.contracts import StandardD25Profile
     from trader.training.infra.training_settings import LoadD25TrainingSettings
 
     history = BuildTrainingHistory(tmp_path / "history")
-    profile = {"v2": V2_D25_PROFILE, "v3": V3_D25_PROFILE, "v5": V5_D25_PROFILE}[profile_id]
     settings = LoadD25TrainingSettings(Path(__file__).resolve().parents[4], profile_id)
-    split = BuildTrainingDateSplit(
-        history.snapshot.calendar.open_dates,
-        parent_manifest_hash=history.snapshot.snapshot_hash,
-        fit_dates=settings.fit_dates,
-        history_sessions=profile.history_sessions,
-        early_stopping_sessions=20,
-        recent_fit=profile.profile_id in ("v3", "v5"),
-        history_excludes_signal=True,
+    profile = StandardD25Profile(profile_id, history_sessions=settings.history_sessions)
+    dates = history.snapshot.calendar.open_dates
+    split = BuildProfileDiagnosticPlan(
+        dates, source_cutoff=history.snapshot.source_cutoff, fit_sessions=settings.fit_dates,
+        history_sessions=profile.history_sessions, algorithm=profile.algorithm,
+        v2_window=settings.v2_window,
     )
     results = []
     for label in ("baseline", "combined"):
@@ -157,7 +152,7 @@ def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_pa
             sample_settings=TrainingSampleSettingsFixture(),
         ) as index:
             sample_builder.BuildTrainingSamples(sample_builder.TrainingSampleBuildRequest(
-                history, history.snapshot.training_codes, TomorrowTrainingWindow(split), index, profile,
+                history, history.snapshot.training_codes, ProductionTrainingWindow(split, dates), index, profile,
                 d25_target=PredictionTarget(Strategy.D25, 100),
             ))
         with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as connection:
@@ -181,7 +176,7 @@ def test_existing_worker_projects_candidate_counts_without_claiming_performance(
 
     monkeypatch.setattr(sample_comparison_worker, "_construct_samples", construct)
     report = sample_comparison_worker._measure_feature_construction(
-        tmp_path, tmp_path / "output", 6, 2000, medium="ssd",
+        tmp_path, tmp_path / "output", 6, 800, medium="ssd",
         sqlite_policy=SQLitePolicyFixture(), computation_candidate="combined"
     )
     assert report["computation_candidate"] == {

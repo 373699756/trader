@@ -26,9 +26,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
 from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
-from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
-from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.training_settings import LoadRuntimeTrainingSettings
 
 
@@ -46,13 +44,14 @@ class _Predictor:
 
 
 def _profile(profile_id: ScoringProfileId) -> LoadedScoringProfile:
-    contracts = {"v2": V2_D25_PROFILE, "v3": V3_D25_PROFILE, "v5": V5_D25_PROFILE}
     strategy = Strategy.D25
     names = (
         LEARNED_RANK_FEATURE_IDS
         if profile_id == "v1"
         else tuple(
-            name for name in contracts[profile_id].head_for_strategy(strategy).feature_manifest.names
+            name for name in StandardD25Profile(
+                profile_id, history_sessions=_history_sessions(profile_id),
+            ).head_for_strategy(strategy).feature_manifest.names
             if not name.startswith("sequence_")
         )
     )

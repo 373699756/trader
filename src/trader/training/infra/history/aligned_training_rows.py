@@ -16,6 +16,7 @@ from trader.recommendation.domain.market.history_alignment import (
     SessionKind,
     ValidTradingValues,
 )
+from trader.training.domain.training_dates import MAX_TRAINING_SESSIONS
 
 _Projected = TypeVar("_Projected")
 
@@ -25,7 +26,7 @@ def AlignmentReadDates(calendar: Sequence[date], requested: frozenset[date]) -> 
     if not requested:
         return frozenset()
     cutoff = max(requested)
-    return frozenset(day for day in calendar[-2000:] if day <= cutoff)
+    return frozenset(day for day in calendar[-MAX_TRAINING_SESSIONS:] if day <= cutoff)
 
 
 def AlignTrainingRows(

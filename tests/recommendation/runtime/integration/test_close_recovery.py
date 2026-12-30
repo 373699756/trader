@@ -642,7 +642,7 @@ def test_close_limits_company_facts_before_market_and_candidate_filtering(delay,
 
 def _close_model():
     return BuildProfileScoring(
-        "v2", BuildTestProfile(_D25Predictor("v2"), Strategy.D25), history_sessions=251, model_failure="", maintenance=None,
+        "v2", BuildTestProfile(_D25Predictor("v2"), Strategy.D25), history_sessions=36, model_failure="", maintenance=None,
         tomorrow_target=PredictionTarget(Strategy.TOMORROW, 500), d25_target=PredictionTarget(Strategy.D25, 100),
         tomorrow_predictor=_ClosePredictor(),
     )

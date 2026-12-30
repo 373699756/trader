@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.recommendation.market.candidate_history_tail import NOW, HistoryInput
+from tests.helpers.recommendation.market.candidate_history_tail import NOW, BuildHistoryCell, HistoryInput
 from tests.helpers.recommendation.publication.shared_history_projection import BuildHistoryProjectionCache
 from trader.recommendation.infra.normalization.factor_history import BuildFactorHistory
 
@@ -48,7 +48,7 @@ def test_v3_completed_history_minimum_does_not_change_for_v5_read_window():
     assert cache.completed_model_inputs(("600001",), NOW)[0].quality.failure == "history_window_insufficient"
 
 
-@pytest.mark.parametrize(("profile", "required"), (("v1", 251), ("v2", 251), ("v3", 61), ("v5", 61)))
+@pytest.mark.parametrize(("profile", "required"), (("v1", 251), ("v2", 22), ("v2", 31), ("v2", 36), ("v3", 61), ("v5", 61)))
 @pytest.mark.parametrize("shortfall", (2, 1, 0))
 def test_d25_signal_day_cannot_complete_the_prior_history_window(profile: str, required: int, shortfall: int) -> None:
     observed_at = NOW.replace(hour=15, minute=3)
@@ -72,11 +72,17 @@ def test_d25_signal_day_cannot_complete_the_prior_history_window(profile: str, r
         bars = cache.cached((code,), observed_at=observed_at)
         context = cache.summaries(bars, observed_at)[code]
         factors = BuildFactorHistory(bars[code], context, signal.isoformat())
-        horizons = (1, 3, 5, 20, 40, 60, 120, 250) if required == 251 else (1, 3, 5, 20, 40, 60)
+        horizons = (1, 3, 5, 20, required - 1) if profile == "v2" else (1, 3, 5, 20, 40, 60)
+        if profile == "v1":
+            horizons = (*horizons, 120, 250)
         anchors = context.anchor_prices(horizons, signal.isoformat())
         if profile in {"v2", "v3"}:
             # A valid longest lag does not by itself satisfy the completed-session minimum.
             assert (anchors[-1][1] is not None) == (shortfall <= 1)
+            if not shortfall:
+                for lag, close in anchors:
+                    expected = BuildHistoryCell(code, prior[-lag]).qfq
+                    assert expected is not None and close == expected.close_price
         assert item.quality.failure == ("history_window_insufficient" if shortfall else None)
         assert len(item.learned_rank_values) == (10 if profile == "v1" and not shortfall else 0)
         if profile == "v5" and not shortfall:

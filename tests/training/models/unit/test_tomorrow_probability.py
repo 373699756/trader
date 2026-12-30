@@ -2,7 +2,6 @@ import json
 import math
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
-from itertools import cycle
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -13,6 +12,7 @@ import pytest
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
+from trader.infra.settings.parser import ConfigurationError
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
@@ -24,6 +24,7 @@ from trader.training.entrypoints.selected_training import _project_tomorrow
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.tomorrow import training
+from trader.training.infra.tomorrow.dates import TomorrowWindows
 from trader.training.infra.tomorrow.probability_model import (
     LoadTomorrowProbabilityModel,
     PublishTomorrowProbabilityModel,
@@ -118,18 +119,47 @@ def test_label_preserves_exact_hit_and_unknown_or_suspension() -> None:
     )), _TARGET) is None
 
 
+@pytest.mark.parametrize(
+    ("profile", "fit_dates", "reserve"),
+    (("v1", 250, 50), ("v2", 250, 50), ("v3", 250, 75), ("v5", 30, 50)),
+)
+def test_tomorrow_default_windows_and_fit_limit(tmp_path, profile, fit_dates, reserve):
+    windows = TomorrowWindows(LoadTomorrowFitSettings(_ROOT, profile))
+    assert (windows.fitting, windows.reserve) == (fit_dates, reserve)
+    config_path = tmp_path / "config/training.json"
+    config_path.parent.mkdir()
+    document = json.loads((_ROOT / "config/training.json").read_text(encoding="utf-8"))
+    selected = next(item for item in document["profiles"] if item["profile"] == profile)
+    selected["fit_dates"] = 500
+    config_path.write_text(json.dumps(document), encoding="utf-8")
+    assert LoadTomorrowFitSettings(tmp_path, profile).fit_dates == 500
+    selected["fit_dates"] = 501
+    config_path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="fit_dates must be at most 500"):
+        LoadTomorrowFitSettings(tmp_path, profile)
+
+
 @pytest.mark.parametrize("opposing_slopes", [False, True])
 def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path: Path, monkeypatch, opposing_slopes) -> None:
     pytest.importorskip("torch")
     if opposing_slopes:
-        # Hit and conditional loss are each calibrated on the appropriate rows.
-        slopes = cycle((-0.25, 0.8, 1.3, -0.125))
-        monkeypatch.setattr(
-            "trader.training.infra.probability_calibration.FitBinaryLogistic",
-            lambda *_args: (0.2, np.array([next(slopes)])),
-        )
+        # Intermediate V5 checkpoints must not change the slopes assigned to the diagnostic and production fits.
+        calibrate = training._calibrate
+
+        def calibrate_with_opposing_slopes(samples, fitted, span, check, profile, role):
+            slopes = iter((-0.25, 0.8) if role == "诊断" else (1.3, -0.125))
+            with monkeypatch.context() as scope:
+                scope.setattr(
+                    "trader.training.infra.probability_calibration.FitBinaryLogistic",
+                    lambda *_args: (0.2, np.array([next(slopes)])),
+                )
+                return calibrate(samples, fitted, span, check, profile, role)
+
+        monkeypatch.setattr(training, "_calibrate", calibrate_with_opposing_slopes)
     first = date(2023, 1, 2)
-    dates = tuple(first + timedelta(days=index) for index in range(801))
+    dates = tuple(first + timedelta(days=index) for index in range(800))
+    # Only the V3 diagnostic fitting window includes the first 25 days of this shared scan.
+    rank_start = len(dates) - 326
     codes = tuple(f"{prefix}{index:03d}" for prefix in ("300", "600") for index in range(1, 9))
     reads = []
 
@@ -147,9 +177,9 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
                     opening=current * (0.94 if close(day_index + 1, index) == 106 else 1.02),
                     preclose=close(day_index - 1, index),
                 )
-                if index == 0 and day_index == 25:
+                if index == 0 and day_index == rank_start + 5:
                     row = replace(row, point=None, cell_status="unknown_missing")
-                if index == 0 and day_index == 30:
+                if index == 0 and day_index == rank_start + 10:
                     row = replace(row, point=replace(row.point, raw_open=None))
                 yield row
 
@@ -188,15 +218,21 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     )
     fitted = TrainTomorrowProbability(history, tmp_path, reuse_sequence_steps=True, **arguments)
     assert len(reads) == 2
+    assert reads[0] == dates[-326:]
     assert tuple(head.profile for head in fitted) == SCORING_PROFILE_IDS
     assert tuple(head.result.algorithm for head in fitted) == (
         "multinomial_logistic", "lightgbm_multiclass", "lambdarank", "tcn_multiclass",
     ), fitted
     assert penalties == [13., 13.]
-    assert rank_groups == [((len(codes),) * 500, (len(codes),) * 20, 9)] * 2
+    # A missing price removes the preceding label and the current row. The missing open removes one feature row.
+    diagnostic_groups = tuple(len(codes) - int(day in (4, 5, 10)) for day in range(250))
+    assert rank_groups == [
+        (diagnostic_groups, (len(codes),) * 20, 9),
+        ((len(codes),) * 250, (len(codes),) * 20, 9),
+    ]
     assert len({head.result.model_identity for head in fitted}) == 4
     for head in fitted:
-        assert head.result.pending_labels == head.result.missing_features == int(head.profile == "v2")
+        assert head.result.pending_labels == head.result.missing_features == int(head.profile == "v3")
         head_root = tmp_path / head.profile / "tomorrow"
         assert {path.name for path in head_root.iterdir()} == {"model.json", "metadata.json"}
         metadata = json.loads((head_root / "metadata.json").read_text(encoding="utf-8"))
@@ -489,7 +525,7 @@ def test_tomorrow_reuse_precedes_backup_check_but_admission_follows_it(
     for directory in (destination, backup):
         directory.mkdir(parents=True)
         (directory / "model.json").write_bytes(directory.name.encode())
-    dates = tuple(date(2023, 1, 2) + timedelta(days=index) for index in range(576))
+    dates = tuple(date(2023, 1, 2) + timedelta(days=index) for index in range(326))
     history = Mock(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     current = Mock(identity="c" * 64)
     current.model.history_snapshot_hash = history.snapshot_hash
@@ -522,7 +558,7 @@ def test_tomorrow_reuse_precedes_backup_check_but_admission_follows_it(
 
 def test_training_respects_memory_admission_and_cancellation(tmp_path: Path) -> None:
     first = date(2023, 1, 2)
-    dates = tuple(first + timedelta(days=index) for index in range(576))
+    dates = tuple(first + timedelta(days=index) for index in range(326))
     # Reserve/check must run before touching the reader or publishing the model.
     history = SimpleNamespace(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     budget = TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu)
@@ -573,7 +609,7 @@ def test_v5_gap_features_match_serving_without_changing_raw_target(missing):
 
 
 def test_short_input_blocks_before_scanning_and_hard_capacity_isolated(tmp_path):
-    dates = tuple(date(2023, 1, 1) + timedelta(days=n) for n in range(801))
+    dates = tuple(date(2023, 1, 1) + timedelta(days=n) for n in range(800))
     scans = []
 
     def rows(selected):
@@ -584,17 +620,17 @@ def test_short_input_blocks_before_scanning_and_hard_capacity_isolated(tmp_path)
     resources = dict(
         prediction_targets=LoadPredictionTargets(_ROOT / "config/strategy.json"), project_root=_ROOT,
         cancelled=lambda: False, cpu_budget=TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu),
-        memory=TrainingMemoryBudget(2 * 575 * 360), clock=lambda: _TRAINED_AT,
+        memory=TrainingMemoryBudget(2 * 300 * 360), clock=lambda: _TRAINED_AT,
     )
     heads = TrainTomorrowProbability(history, tmp_path, profiles=("v1", "v2", "v3"), **resources)
     assert [head.result.failure for head in heads] == [
-        "tomorrow_insufficient_training_dates", "tomorrow_probability_memory_budget_insufficient", "tomorrow_insufficient_training_dates",
+        "tomorrow_insufficient_training_dates", "tomorrow_insufficient_training_dates", "tomorrow_probability_memory_budget_insufficient",
     ]
-    assert scans == [dates[-576:]]
-    history.open_dates = dates[-550:]
+    assert scans == [dates[-301:]]
+    history.open_dates = dates[-300:]
     scans.clear()
     heads = TrainTomorrowProbability(history, tmp_path, profiles=("v1", "v3"), **resources)
-    for head, required in zip(heads, (551, 576), strict=True):
+    for head, required in zip(heads, (301, 326), strict=True):
         assert head.result.failure == "tomorrow_insufficient_training_dates" and not scans
-        assert (head.result.window_shortfall.required_days, head.result.window_shortfall.available_days) == (required, 550)
+        assert (head.result.window_shortfall.required_days, head.result.window_shortfall.available_days) == (required, 300)
         assert not (tmp_path / head.profile / "tomorrow" / "model.json").exists()

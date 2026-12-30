@@ -13,7 +13,7 @@ from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.profile_training import HeadTrainingResult, TrainingRunResult
 from trader.training.domain.d25_assessment import D25Checkpoint, D25ProbabilityAssessment, D25ProbabilityReceipt
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
+from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan, V2EvaluationWindow
 from trader.training.domain.tomorrow_probability import (
     TomorrowDiagnosticAssessment,
     TomorrowEpochAssessment,
@@ -60,7 +60,8 @@ def _tomorrow(profile: ScoringProfileId, target: PredictionTarget) -> dict[str, 
 def _d25(profile: ScoringProfileId, target: PredictionTarget) -> dict[str, object]:
     split = BuildProductionDiagnosticDatePlan(
         _DAYS, source_cutoff=_TRAINED.date(), fit_sessions=61, early_stopping_sessions=20 if profile == "v3" else 0,
-        history_sessions=251 if profile in {"v1", "v2"} else 61, history_excludes_signal=True,
+        history_sessions={"v1": 251, "v2": 36, "v3": 61, "v5": 61}[profile], history_excludes_signal=True,
+        v2_window=V2EvaluationWindow(5, 18, 5, 18) if profile == "v2" else None,
     )
     validation = split.validation_dates
     evidence = D25ProbabilityAssessment(

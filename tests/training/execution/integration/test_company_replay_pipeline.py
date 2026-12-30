@@ -83,6 +83,7 @@ from trader.training.infra.research.daily_company_evidence import DailyCompanyEv
 from trader.training.infra.research.prediction_journal import PredictionJournal
 from trader.training.infra.tomorrow.probability_model import ReadTomorrowPublicationIdentity, TomorrowTrainingContract
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 _DAY = REPLAY_CLOSE.date()
 _Factory = Callable[[str, datetime], FeatureSnapshot]
@@ -103,7 +104,10 @@ def _features(
         settings.market_regime,
         settings.long_research,
         settings.feature_component_weights,
-        model_momentum_horizons=(20, 40, 60, 120, 250) if settings.scoring_profile == "v2" else (20, 40, 60),
+        model_momentum_horizons=(
+            LoadD25TrainingSettings(inputs.directory / closed_at.date().isoformat(), "v2").momentum_horizons
+            if settings.scoring_profile == "v2" else (20, 40, 60)
+        ),
     )
     quotes = tuple(
         replace(

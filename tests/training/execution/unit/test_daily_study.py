@@ -109,10 +109,10 @@ def test_default_cli_uses_only_development_dates_and_emits_no_individual_data(na
 
 def test_model_audit_preserves_the_denominator_when_a_new_listing_leaves_the_cross_section(source, capsys):
     def days(dates, *, lookback):
-        assert dates == (_LAST,) and lookback == 251
+        assert dates == (_LAST,) and lookback == 120
         history = _CALENDAR[-457:-205]
         stocks = []
-        for i, sessions in enumerate((252, 251, 61, 1)):
+        for i, sessions in enumerate((62, 61, 37, 36)):
             stock = _row(_LAST, i, change=5)
             prior = tuple(
                 HistoryTrainingPoint(day, 100 + j * (i + 1) / 100, 1000)
@@ -131,7 +131,7 @@ def test_model_audit_preserves_the_denominator_when_a_new_listing_leaves_the_cro
     report = json.loads(raw)
     assert "601500" not in raw and not report["fit_requested"] and not report["terminal_holdout_opened"]
     controls = {(r["profile"], r["strategy"]): r["input_audit"] for r in report["results"] if r["change"] == "control"}
-    for profile, required, complete in (("v2", 251, 1), ("v3", 61, 2)):
+    for profile, required, complete in (("v2", 36, 3), ("v3", 61, 1)):
         assert controls[profile, "tomorrow"]["completed_history"] is None
         audit = controls[profile, "d25"]
         assert (audit["retained"], audit["complete_features"]) == (4, complete)
@@ -142,7 +142,7 @@ def test_model_audit_preserves_the_denominator_when_a_new_listing_leaves_the_cro
         day, = comparison["daily"]
         assert day["date"] == _LAST.isoformat() and len(day["membership_hash"]) == 64
         assert comparison["residual_changed"] == day["residual_changed"] > 0
-        assert comparison["market_changed"] == (1 if profile == "v2" else None)
+        assert comparison["market_changed"] == (3 if profile == "v2" else None)
 
 
 def test_model_audit_does_not_compare_partial_calendar_coverage(source, capsys):

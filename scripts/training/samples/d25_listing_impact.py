@@ -17,7 +17,7 @@ from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection
 from trader.recommendation.domain.market.feature_contracts import DecimalReturn
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.training.infra.d25.contracts import StandardD25Profile
+from trader.training.infra.d25.contracts import D25ProfileForFeatures
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
 from trader.training.infra.history.history_training_input import HistoryTrainingInputError
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
@@ -64,7 +64,7 @@ def _validation_days(
         or assessment.unavailable_reason is not None
     ):
         raise HistoryCoverageError("listing_validation_dates_mismatch")
-    profile = StandardD25Profile(model.profile)
+    profile = D25ProfileForFeatures(model.profile, model.features)
     snapshot = history.snapshot
     calendar = snapshot.calendar.open_dates
     listings = {code: (start, end) for code, start, end in snapshot.listing_intervals}
@@ -340,7 +340,7 @@ def ListingImpact(
 ) -> dict[str, object]:
     """Audit listing age alone. A full prior-history eligibility claim requires the separate coverage bounds."""
     days = _validation_days(connection, history, model, check)
-    profile = StandardD25Profile(model.profile)
+    profile = D25ProfileForFeatures(model.profile, model.features)
     prices = None
     daily = []
     try:

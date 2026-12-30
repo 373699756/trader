@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
-from trader.training.infra.d25.contracts import StandardD25Profile
+from trader.training.infra.d25.contracts import D25ProfileForFeatures
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.sample_schema import D25_CLASS_COLUMN
@@ -255,7 +255,7 @@ def HistoryWindowCoverage(
     model: D25ProbabilityModel, minimum: int | None, check: Callable[[], None],
 ) -> dict[str, object]:
     """Bound sample and industry eligibility only. No altered features or predictions are inferred."""
-    contract = StandardD25Profile(model.profile)
+    contract = D25ProfileForFeatures(model.profile, model.features)
     days = _read_days(
         connection, history, plan, contract.history_sessions, already_prior=model.profile == "v5", check=check,
     )

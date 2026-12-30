@@ -185,8 +185,14 @@ def _d25_features(
                 result[row.code] = features
         return result
 
-    profile = StandardD25Profile(candidate.profile)
+    profile = _study_profile(candidate)
     return _d25_cross_section(rows, profile, profile.history_sessions, check)
+
+
+def _study_profile(candidate: StudyCandidate) -> TrainedProfileContract:
+    return StandardD25Profile(
+        candidate.profile, history_sessions=candidate.v2_history_sessions if candidate.profile == "v2" else None,
+    )
 
 
 def _d25_cross_section(
@@ -244,7 +250,7 @@ def CompareD25HistoryWindows(
         or candidate.change != "control" or candidate.factors
     ):
         return None
-    profile = StandardD25Profile(candidate.profile)
+    profile = _study_profile(candidate)
     prior = profile.history_sessions
     if len(dates) <= prior:
         return None
@@ -318,7 +324,7 @@ def _required_sessions(candidate: StudyCandidate) -> int:
         return 1
     if candidate.profile == "v1":
         return LEARNED_RANK_HISTORY_SESSIONS + 1
-    return StandardD25Profile(candidate.profile).history_sessions + 1
+    return _study_profile(candidate).history_sessions + 1
 
 
 def StudyFitLookback(candidate: StudyCandidate) -> int:

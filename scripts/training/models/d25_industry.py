@@ -225,7 +225,8 @@ def _replay(
     target = LoadPredictionTargets(runtime.strategy_config_path).for_profile(profile, Strategy.D25)
     loaded = LoadD25ScoringProfile(paths.models, profile, target)
     model = ReadD25ProbabilityModel(loaded)
-    contract = StandardD25Profile(profile)
+    training = LoadD25TrainingSettings(runtime.project_root, profile)
+    contract = StandardD25Profile(profile, history_sessions=training.history_sessions)
     binding = model.binding
     history = SQLiteHistoryTrainingInputSnapshot.open(
         paths.history, industry_snapshot=binding.industry_snapshot, sqlite_policy=policy,
@@ -233,13 +234,13 @@ def _replay(
     snapshot = history.snapshot
     calendar = snapshot.calendar.open_dates
     # The calibration-only rebuild needs one fit anchor. Sealed coverage needs the entire original split.
-    training = LoadD25TrainingSettings(runtime.project_root, profile) if sealed is not None else None
     plan = BuildProfileDiagnosticPlan(
-        calendar, source_cutoff=snapshot.source_cutoff, fit_sessions=training.fit_dates if training else 1,
-        history_sessions=contract.history_sessions, algorithm=contract.algorithm,
+        calendar, source_cutoff=snapshot.source_cutoff, fit_sessions=training.fit_dates if sealed is not None else 1,
+        history_sessions=contract.history_sessions, algorithm=contract.algorithm, v2_window=training.v2_window,
     )
     if (
         snapshot.training_input_hash != binding.input_hash or calendar != binding.training_calendar
+        or model.features != contract.heads[0].feature_manifest.names
         or plan.calibration_dates != model.calibration_dates or plan.validation_dates != model.assessment.validation_dates
         or (plan.fitting_dates + plan.early_stopping_dates)[-1] != model.fitting_dates[-1]
     ):
@@ -247,7 +248,7 @@ def _replay(
     layout = V5_SAMPLE_LAYOUT if profile == "v5" else None
     observed = model.assessment
     details: dict[str, object] = {}
-    if sealed is not None and training is not None:
+    if sealed is not None:
         threads = (training.fitting.compute_threads if isinstance(training.fitting, TcnFittingParameters)
                    else resources.cpu.profile_threads.for_profile(profile))
         if (
@@ -292,7 +293,7 @@ def _replay(
                 details.update(reason=str(exc), listing_impact=exc.evidence())
     else:
         with source as connection:
-            if training is not None:
+            if sealed is not None:
                 details["coverage"] = HistoryWindowCoverage(
                     connection, history, plan, model, training.fitting.minimum_industry_training_rows, progress.check,
                 )

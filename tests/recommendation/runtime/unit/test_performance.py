@@ -10,7 +10,7 @@ import pytest
 from tests.helpers.recommendation.runtime.performance import (
     BuildBaselineIdentity,
 )
-from tests.helpers.recommendation.runtime.performance_fixtures import MemoryWithGrowth, _budgets
+from tests.helpers.recommendation.runtime.performance_fixtures import MemoryWithGrowth, _budgets, _history_sessions
 from tests.helpers.recommendation.scoring.performance_models import _install_performance_models
 from trader.entrypoints import performance
 from trader.recommendation.domain.publication.models import Strategy
@@ -47,7 +47,8 @@ def test_replay_identity_binds_each_loaded_tomorrow_and_d25_model(monkeypatch) -
         identity = tomorrow_models.get(profile)
         return SimpleNamespace(identity=identity) if identity is not None else None
 
-    def bind_d25(_root, profile, _target):
+    def bind_d25(_root, profile, _target, *, history_sessions):
+        assert history_sessions == _history_sessions(profile)
         head = SimpleNamespace(predictor=SimpleNamespace(model_hash=f"bound-d25-{profile}"))
         return SimpleNamespace(profile_id=profile, heads={Strategy.D25: head})
 

@@ -34,7 +34,7 @@ from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
-from trader.training.infra.training_settings import LoadD25TrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings, ProfileTrainingSettings
 
 
 @dataclass(frozen=True)
@@ -84,14 +84,18 @@ class _Progress:
             self.last = now
 
 
-def TreeDatePlans(calendar: tuple[date, ...]) -> tuple[ProductionDiagnosticDatePlan, ...]:
-    profile = StandardD25Profile("v2")
+def TreeDatePlans(
+    calendar: tuple[date, ...], settings: ProfileTrainingSettings,
+) -> tuple[ProductionDiagnosticDatePlan, ...]:
+    window = settings.v2_window
+    if window is None or len(calendar) <= 4 * window.validation_dates:
+        raise ValueError("tree_sample_dates_invalid")
     return tuple(
         BuildProfileDiagnosticPlan(
-            calendar, source_cutoff=calendar[-1 - offset], fit_sessions=750,
-            history_sessions=profile.history_sessions, algorithm="lightgbm",
+            calendar, source_cutoff=calendar[-1 - fold * window.validation_dates], fit_sessions=settings.fit_dates,
+            history_sessions=settings.history_sessions, algorithm="lightgbm", v2_window=window,
         )
-        for offset in (80, 60, 40, 20, 0)
+        for fold in range(4, -1, -1)
     )
 
 
@@ -122,7 +126,7 @@ def PrepareTreeWindows(config: Path, samples: Path, prefix: Path, deadline: floa
     settings = LoadD25TrainingSettings(runtime.project_root, "v2")
     resources = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown")
     target = LoadPredictionTargets(runtime.strategy_config_path).for_profile("v2", Strategy.D25)
-    profile = StandardD25Profile("v2")
+    profile = StandardD25Profile("v2", history_sessions=settings.history_sessions)
 
     def verify(cache: TrainingSampleCache) -> _SealedSample:
         stamp = cache.path.stat()
@@ -149,11 +153,11 @@ def PrepareTreeWindows(config: Path, samples: Path, prefix: Path, deadline: floa
         snapshot = history.snapshot
         calendar = snapshot.calendar.open_dates
         if (
-            snapshot.training_input_hash != model.binding.input_hash or settings.fit_dates != 750
+            snapshot.training_input_hash != model.binding.input_hash or model.features != settings.d25_feature_ids
             or calendar != model.binding.training_calendar or not industry.observed_at <= now < industry.refresh_after
         ):
             raise ValueError("tree_sample_model_input_mismatch")
-        splits = TreeDatePlans(calendar)
+        splits = TreeDatePlans(calendar, settings)
         original = splits[-1]
         if (
             original.fitting_dates != model.fitting_dates or original.calibration_dates != model.calibration_dates
@@ -167,14 +171,16 @@ def PrepareTreeWindows(config: Path, samples: Path, prefix: Path, deadline: floa
         )
         source = _sample_cache_for(snapshot, original, request, sqlite_policy=policy)
         verified_source = verify(source)
-        # Construct only the missing 80 signals plus five overlapping signals and their T+5 exits.
-        # The index partitions here only drive sample creation. Each actual fit uses its own 750-day plan.
+        # Build the shortest prefix covering every earlier signal and the shared verification days.
         overlap = original.fitting_dates[:5]
+        first = calendar.index(splits[0].fitting_dates[0])
+        tail = calendar.index(original.source_cutoff) - calendar.index(original.fitting_dates[-1])
+        cutoff = max(first + tail, calendar.index(overlap[-1]) + original.maturity_sessions)
         front = BuildProfileDiagnosticPlan(
-            calendar, source_cutoff=calendar[calendar.index(overlap[-1]) + 5], fit_sessions=10,
-            history_sessions=profile.history_sessions, algorithm="lightgbm",
+            calendar, source_cutoff=calendar[cutoff], fit_sessions=cutoff - first - tail + 1,
+            history_sessions=profile.history_sessions, algorithm="lightgbm", v2_window=settings.v2_window,
         )
-        if front.fitting_dates[0] != splits[0].fitting_dates[0] or front.validation_dates[-5:] != overlap:
+        if front.fitting_dates[0] != splits[0].fitting_dates[0] or front.validation_dates[-1] < overlap[-1]:
             raise ValueError("tree_sample_prefix_dates_invalid")
         earlier = _sample_cache_for(snapshot, front, replace(request, sample_root=prefix), sqlite_policy=policy)
         if not prefix.exists():

@@ -473,8 +473,11 @@ def _prepare_profiles(
         strategy = LoadStrategySettings(settings.strategy_config_path, scoring_profile=profile_id)
         tomorrow_target = targets.for_profile(profile_id, Strategy.TOMORROW)
         d25_target = targets.for_profile(profile_id, Strategy.D25)
+        training = LoadRuntimeTrainingSettings(settings.project_root, profile_id)
         try:
-            loaded = LoadProductionD25Profile(settings.data_paths.models, profile_id, d25_target)
+            loaded = LoadProductionD25Profile(
+                settings.data_paths.models, profile_id, d25_target, history_sessions=training.history_sessions,
+            )
         except ScoringModelsUnavailableError as exc:
             profiles.append(_ProfileLoad(profile_id, exc.reason))
             continue
@@ -489,7 +492,6 @@ def _prepare_profiles(
             profiles.append(_ProfileLoad(profile_id, "tomorrow_target_model_unavailable", models=(d25_identity,)))
             continue
         started = time.perf_counter()
-        training = LoadRuntimeTrainingSettings(settings.project_root, profile_id)
         market, market_quotes, features = BuildPerformanceFixtures(
             settings.performance_budgets,
             loaded,

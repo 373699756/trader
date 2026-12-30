@@ -33,6 +33,7 @@ def BuildTrainingContractHash(
             "completed_sessions_before_signal": profile.history_sessions,
             "feature_day_axis": HISTORY_ALIGNMENT_CONTRACT,
             "fit_dates": settings.fit_dates,
+            "v2_window": settings.v2_window,
             "algorithm": profile.algorithm,
             "strategy_head": contract.strategy.value,
             "compute_threads": fitting.compute_threads

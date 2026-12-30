@@ -1,10 +1,13 @@
 """Read the native fitting settings shared by both strategy trainers."""
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from trader.infra.settings.parser import Integer, Number, ProfileMapping, RequireExactKeys, RequireMapping
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
+from trader.training.domain.training_dates import MAX_PRODUCTION_FIT_DATES
 from trader.training.infra.resource_settings import ReadTrainingConfiguration
 from trader.training.infra.tcn.configuration import ParseTcnParameters
 from trader.training.infra.tcn.settings import TcnFittingParameters
@@ -25,6 +28,16 @@ class LightGBMFittingParameters:
 
 
 ModelFittingParameters = LightGBMFittingParameters | TcnFittingParameters
+V2_WINDOW_FIELDS = {"calibration_gap_dates", "calibration_dates", "embargo_dates", "validation_dates"}
+
+
+def ParseV2Window(profile: Mapping[str, object]) -> V2EvaluationWindow:
+    return V2EvaluationWindow(
+        calibration_gap_dates=Integer(profile, "calibration_gap_dates", minimum=5),
+        calibration_dates=Integer(profile, "calibration_dates", minimum=1),
+        embargo_dates=Integer(profile, "embargo_dates", minimum=5),
+        validation_dates=Integer(profile, "validation_dates", minimum=1),
+    )
 
 
 def FittingParameterDocument(parameters: ModelFittingParameters) -> dict[str, object]:
@@ -34,17 +47,21 @@ def FittingParameterDocument(parameters: ModelFittingParameters) -> dict[str, ob
 
 def LoadIndustryFittingSettings(
     project_root: Path, profile_id: ScoringProfileId,
-) -> tuple[int, ModelFittingParameters]:
+) -> tuple[int, ModelFittingParameters, V2EvaluationWindow | None]:
     if profile_id not in {"v2", "v3", "v5"}:
         raise ValueError("fitting settings require v2, v3 or v5; V1 owns learned-rank settings")
     document = ReadTrainingConfiguration(project_root / "config" / "training.json")
     profile = ProfileMapping(document.get("profiles"), profile_id, "training.profiles")
     common_keys = {"fit_dates", "minimum_industry_training_rows"}
+    window = None
     if profile_id in {"v2", "v3"}:
         key = "lightgbm" if profile_id == "v2" else "lambdarank"
         fields = {key}
         if profile_id == "v3":
             common_keys.remove("minimum_industry_training_rows")
+        else:
+            fields.update(V2_WINDOW_FIELDS)
+            window = ParseV2Window(profile)
         RequireExactKeys(profile, common_keys | fields, f"training.{profile_id}")
         model = RequireMapping(profile, key)
         RequireExactKeys(
@@ -78,4 +95,5 @@ def LoadIndustryFittingSettings(
         RequireExactKeys(profile, common_keys | {"tcn"}, "training.v5")
         model = RequireMapping(profile, "tcn")
         fitting = ParseTcnParameters(model, Integer(profile, "minimum_industry_training_rows", minimum=1))
-    return Integer(profile, "fit_dates", minimum=30 if profile_id == "v5" else 1), fitting
+    fit_dates = Integer(profile, "fit_dates", minimum=30 if profile_id == "v5" else 1, maximum=MAX_PRODUCTION_FIT_DATES)
+    return fit_dates, fitting, window

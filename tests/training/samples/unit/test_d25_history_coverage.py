@@ -17,13 +17,15 @@ from scripts.training.samples.d25_history_coverage import (
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.infra.d25.contracts import StandardD25Profile
 
 _CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=i) for i in range(310))
 _FIRST, _SECOND, _EARLY, _CALIBRATION, _VALIDATION = (_CALENDAR[i] for i in (251, 252, 258, 283, 289))
 
 
-def _model(profile: str) -> Mock:
-    model = Mock(profile=profile)
+def _model(profile: ScoringProfileId) -> Mock:
+    model = Mock(profile=profile, features=StandardD25Profile(profile).heads[0].feature_manifest.names)
     model.industry_models = (("" if profile == "v3" else "A", object()),)
     model.assessment = Mock(
         training_rows=4,
@@ -46,8 +48,9 @@ def _measure(tmp_path: Path, model: Mock, *, shortest: bool = False, late: bool 
     )
     history = Mock()
     snapshot = history.snapshot
-    snapshot.calendar.open_dates = _CALENDAR[1:] if shortest else _CALENDAR
-    extra = _CALENDAR[0 if model.profile == "v2" else 190]
+    first = _CALENDAR.index(_FIRST) - (36 if model.profile == "v2" else 61)
+    snapshot.calendar.open_dates = _CALENDAR[first + 1:] if shortest else _CALENDAR
+    extra = _CALENDAR[first]
     listing = extra + timedelta(days=1) if late else extra
     industries = {"600000": "A", "600001": "A", "600002": "A", "600003": "A", "600004": "B"}
     snapshot.industry_snapshot.members = tuple(

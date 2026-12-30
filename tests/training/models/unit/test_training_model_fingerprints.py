@@ -13,7 +13,7 @@ from scripts.training.models.model_fingerprints import (
     ProjectLightGBMModel,
 )
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from tests.helpers.training.history_training_due import BindDiagnosticRun
+from tests.helpers.training.history_training_due import DiagnosticRunFixture
 from tests.helpers.training.scripts.training_model_fingerprints import (
     fitted_models as fitted_models,
 )
@@ -26,6 +26,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import (
@@ -44,13 +45,14 @@ def _tree_model(profile, tree):
         PredictionTarget(Strategy.D25, 100), BuildTrainingInputHash("a" * 64, snapshot.content_hash),
         "b" * 64, days[-1], days[-6], "a" * 64, snapshot.content_hash, "c" * 64, snapshot,
         training_calendar=days, date_settings=20,
+        v2_window=V2EvaluationWindow(5, 18, 5, 18) if profile == "v2" else None,
     )
     industries = ("",) if profile == "v3" else tuple(sorted(member.reference.industry_id for member in snapshot.members))
-    validation = days[-25:-5]
-    fitting = days[-100:-80] + (days[-75:-55] if profile == "v3" else ())
+    binding, split = DiagnosticRunFixture(lane, binding)
+    validation = split.validation_dates
     return D25ProbabilityModel(
-        profile, BindDiagnosticRun(profile, binding), lane.heads[0].feature_manifest.names,
-        fitting, days[-50:-30],
+        profile, binding, lane.heads[0].feature_manifest.names,
+        split.fitting_dates + split.early_stopping_dates, split.calibration_dates,
         ProbabilityCalibration(
             "fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False,
             ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 20, 10, 0.5, False),

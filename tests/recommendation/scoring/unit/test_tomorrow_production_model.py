@@ -33,11 +33,8 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
 
 
-def test_v2_market_state_reads_120_and_250_day_columns() -> None:
-    assert _market_state_values(((0.2, 0.4, 0.6, 1.2, 2.5),), (20, 40, 60, 120, 250), (120, 250)) == (
-        1.2,
-        2.5,
-    )
+def test_v2_market_state_reads_20_and_35_day_columns() -> None:
+    assert _market_state_values(((0.2, 0.35),), (20, 35), (20, 35)) == (0.2, 0.35)
 
 
 def test_model_residual_population_includes_non_candidate_peers(application_feature_factory) -> None:
@@ -678,6 +675,8 @@ def test_model_status_reads_last_complete_head_snapshots_while_prediction_is_blo
             return super().predict(inputs)
 
     predictor = BlockingPredictor()
+    if strategy is Strategy.D25:
+        predictor.feature_ids = ("qfq_return_3d", "qfq_return_5d", "qfq_residual_momentum_35d_skip5")
     service = BuildCrossSectionalScorer(
         BuildTestProfile(predictor, strategy),
         strategy,
@@ -685,6 +684,8 @@ def test_model_status_reads_last_complete_head_snapshots_while_prediction_is_blo
     )
     other_strategy = Strategy.D25 if strategy is Strategy.TOMORROW else Strategy.TOMORROW
     other_predictor = TomorrowModelPredictor()
+    if other_strategy is Strategy.D25:
+        other_predictor.feature_ids = ("qfq_return_3d", "qfq_return_5d", "qfq_residual_momentum_35d_skip5")
     other_predictor.model_hash = "b" * 64
     other = BuildStrategyModelService(other_predictor, other_strategy)
     router = ModelScoringRouter("v2", {strategy: service, other_strategy: other})

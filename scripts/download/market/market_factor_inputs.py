@@ -112,8 +112,18 @@ def LoadFactorInputs(
     manifest = cache.manifest()
     if manifest is None:
         raise RuntimeError("qfq_snapshot_unavailable")
-    windows = cache.read_windows(manifest, codes, sessions=training.history_sessions)
-    histories = {window.code: HistoryAtCut(QfqBars(window), at) for window in windows}
+    # V2 keeps the local MA60 context and counts only pre-signal bars for model eligibility.
+    lookback = max(61, training.history_sessions)
+    sessions = min(len(manifest.calendar_dates), lookback + int(profile == "v2"))
+    windows = cache.read_windows(manifest, codes, sessions=sessions)
+    signal = at.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    histories = {
+        window.code: (
+            tuple(bar for bar in QfqBars(window) if bar.trade_date < signal)[-lookback:]
+            if profile == "v2" else HistoryAtCut(QfqBars(window), at)
+        )
+        for window in windows
+    }
     price_anchors = {
         window.code: tuple(
             HistoryPriceAnchor(cell.trade_date, cell.unadjusted.close_price, cell.qfq.close_price)
@@ -150,7 +160,7 @@ def LoadFactorInputs(
     model_ms = (time.monotonic() - started) * 1000
     history_sessions = max(models.history_required_sessions(target) for target in (Strategy.TOMORROW, Strategy.D25))
     started = time.monotonic()
-    contexts = {code: BuildHistoryContext(bars, lookback_sessions=history_sessions) for code, bars in histories.items()}
+    contexts = {code: BuildHistoryContext(bars, lookback_sessions=lookback) for code, bars in histories.items()}
     context_ms = (time.monotonic() - started) * 1000
     builder = FeatureBuilder(
         strategy.news_signal,

@@ -93,7 +93,7 @@ def _measure(
             if (fault == "market_day" and lag == 40) or (fault == "missing_prefix_day" and lag == 41):
                 continue
             for i, code in enumerate(codes):
-                close = 8.0 if lag in (60, 250) else (8.0, 8.0, 11.0, 11.0 if cross_board else 9.0)[i]
+                close = 8.0 if lag == contract.momentum_horizons[-1] else (8.0, 8.0, 11.0, 11.0 if cross_board else 9.0)[i]
                 if fault == "broken_seed" and i == 2 and lag == 41:
                     close = 0.0
                 point = HistoryTrainingPoint(day, close, 100.0)
@@ -113,13 +113,13 @@ def _measure(
             connection.run(statement)
         connection.run("INSERT INTO sample_split_dates VALUES (?, 'validation')", (EncodeDate(_T),))
         for i, code in enumerate(codes):
-            # At 60 and 250 days the raw momenta are 0, 0, 3/8, 1/8.
+            # At the longest lag the raw momenta are 0, 0, 3/8, 1/8.
             # A's pending member also contributes to the original cross-section.
             residual = 0.0 if retained_only else (-0.125, -0.125, 0.25, 0.0)[i]
             values: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, residual)
             if profile == "v2":
                 market_mean = 0.1875 if cross_board else 0.125
-                values += (0.0, residual, 0.0, 0.0 if retained_only else market_mean)
+                values = (0.0, 0.0, 0.0, residual, 0.0, 0.0 if retained_only else market_mean)
             if fault == "features" and i == 2:
                 values = (*values[:4], 0.125, *values[5:])
             if layout is not None:
@@ -146,7 +146,7 @@ def _measure(
     if retained_only:
         history.iter_training_rows.assert_not_called()
     else:
-        assert report["anchor_dates"] == (6 if profile == "v2" else 4)
+        assert report["anchor_dates"] == (3 if profile == "v2" else 4)
     if suspended:
         assert report["initial_gaps"] == {"supplier_marked_suspended": 1}
         assert report["prefix_dates"] == (20 if fault == "seed_limit" else 2)

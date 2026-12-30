@@ -1,6 +1,7 @@
 """A sector's model and contribution to the fold prior depend only on fitting observations."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date, timedelta
 from unittest.mock import Mock
 
@@ -171,7 +172,7 @@ def test_only_fitted_industries_contribute_training_dates_and_prevalence(
 
     def population(day: StudyDay, *args: object, **kwargs: object) -> StudyPopulation:
         return StudyPopulation(tuple(
-            StudyFeatureRow(row, (float(int(row.code) % 2),) * 9, None, valuation_restored=row.resumed)
+            StudyFeatureRow(row, (float(int(row.code) % 2),) * candidate.width, None, valuation_restored=row.resumed)
             for row in day.rows
         ), 0, ())
 
@@ -199,7 +200,15 @@ def test_only_fitted_industries_contribute_training_dates_and_prevalence(
     assert (receipt.training_rows, receipt.training_prevalence, receipt.training_dates) == (20_002, 0.5, 5)
     assert receipt.rows == 40
     assert [item.code for item in result.forecasts[0].signals] == ["600000", "600001"]
-    day = next(days(split.evaluation, lookback=251))
-    assert runner.audit(day, candidate, lambda: None) == StudyInputCoverage(
+    day = next(days(split.evaluation, lookback=candidate.lookback))
+    # This 42-day fixture now covers the V2 audit. Match both mocked returns to the actual price anchors.
+    prior = tuple(HistoryTrainingPoint(d, 100, 100) for d in calendar[:-1])
+    day = replace(day, rows=tuple(
+        replace(row, history=(*prior, HistoryTrainingPoint(day.trade_date, 100 * (1 + int(row.code) % 2), 100)))
+        for row in day.rows
+    ))
+    audit = runner.audit(day, candidate, lambda: None)
+    assert audit.completed_history is not None and audit.completed_history.common_rows == 3
+    assert replace(audit, completed_history=None) == StudyInputCoverage(
         3, 3, 0, None, 0, resumed=1, valuation_restored=1,
     )

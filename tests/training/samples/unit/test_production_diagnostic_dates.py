@@ -12,6 +12,7 @@ from trader.training.application.tomorrow_training import ProductionTrainingWind
 from trader.training.domain.production_diagnostic_dates import (
     BuildProductionDiagnosticDatePlan,
     TrainingSampleDatePartitions,
+    V2EvaluationWindow,
 )
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
 from trader.training.domain.training_dates import BuildTrainingDateSplit
@@ -31,18 +32,42 @@ def _plan(calendar: tuple[date, ...], *, early: int = 20, excludes_signal: bool 
     )
 
 
-@pytest.mark.parametrize("algorithm, fit, prior", (("lightgbm", 750, 251), ("lambdarank", 500, 61), ("tcn", 120, 61)))
+@pytest.mark.parametrize("algorithm, fit, prior", (("lightgbm", 250, 36), ("lambdarank", 250, 61), ("tcn", 30, 61)))
 def test_d25_first_signal_requires_every_preceding_session(algorithm, fit: int, prior: int) -> None:
-    calendar = _calendar(fit + prior + 80)
+    window = V2EvaluationWindow(5, 18, 5, 18) if algorithm == "lightgbm" else None
+    calendar = _calendar(fit + prior + (51 if window else 80))
     plan = BuildProfileDiagnosticPlan(
         calendar, source_cutoff=calendar[-1], fit_sessions=fit, history_sessions=prior, algorithm=algorithm,
+        v2_window=window,
     )
     assert plan.warmup_dates == calendar[:prior]
     assert plan.fitting_dates[0] == calendar[prior]
     with pytest.raises(ValueError, match="production_diagnostic_calendar_insufficient"):
         BuildProfileDiagnosticPlan(
             calendar[1:], source_cutoff=calendar[-1], fit_sessions=fit, history_sessions=prior, algorithm=algorithm,
+            v2_window=window,
         )
+
+
+def test_v2_configured_periods_keep_both_label_gaps_and_maturity():
+    calendar = _calendar(800)
+    window = V2EvaluationWindow(6, 16, 5, 20)
+    plan = BuildProfileDiagnosticPlan(
+        calendar, source_cutoff=calendar[-1], fit_sessions=250, history_sessions=36,
+        algorithm="lightgbm", v2_window=window,
+    )
+    assert plan.warmup_dates == calendar[-338:-302]
+    assert plan.fitting_dates == calendar[-302:-52]
+    assert plan.calibration_dates == calendar[-46:-30]
+    assert plan.validation_dates == calendar[-25:-5]
+    assert plan.embargo_dates == (calendar[-52:-46], calendar[-30:-25])
+    assert ProductionTrainingWindow(plan, calendar).readable_dates
+
+
+@pytest.mark.parametrize("values", ((5, 18, 5, 19), (4, 18, 5, 18), (5, 18, 4, 18), (5, 0, 5, 18)))
+def test_v2_rejects_oversized_evaluation_or_label_leakage(values):
+    with pytest.raises(ValueError, match="d25_v2_evaluation_window_invalid"):
+        V2EvaluationWindow(*values)
 
 
 def test_d25_publication_cannot_reuse_a_run_bound_to_a_shorter_warmup() -> None:

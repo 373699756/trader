@@ -155,6 +155,8 @@ def _families(
             known.update(algorithms)
             target = plan.prediction_targets.for_profile(profile, strategy)
             base = StudyCandidate(profile, target, algorithms[0], window, command.features if command.kind == "heat" else ())
+            if profile == "v2" and strategy is Strategy.D25:
+                base = replace(base, v2_history_sessions=plan.v2_history_sessions)
             trials = [base]
             if command.kind == "heat":
                 trials.extend(replace(base, group=group, change="heat") for group in HEAT_GROUPS if group != "B")

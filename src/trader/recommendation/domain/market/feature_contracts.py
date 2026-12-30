@@ -328,7 +328,9 @@ _RESIDUAL_SPECS = tuple(
     )
     for horizon in (20, 40, 60)
 )
-_V2_MOMENTUM_HORIZONS = (20, 40, 60, 120, 250)
+V2_D25_MIN_HISTORY = 22
+V2_D25_MAX_HISTORY = 36
+_V2_MOMENTUM_HORIZONS = range(20, V2_D25_MAX_HISTORY)
 _V2_MOMENTUM_SPECS = tuple(
     _feature(
         f"qfq_momentum_{horizon}d_skip5",
@@ -360,7 +362,7 @@ _V2_MARKET_STATE_SPECS = tuple(
         semantics=_MARKET_STATE_SEMANTICS,
         dependencies=(f"qfq_momentum_{horizon}d_skip5", "market_cross_section"),
     )
-    for horizon in (120, 250)
+    for horizon in _V2_MOMENTUM_HORIZONS
 )
 _RESEARCH_FEATURE_NAMES = (
     "residual_reversal_1d",
@@ -417,22 +419,48 @@ TREND_MODEL_FEATURE_MANIFEST = FEATURE_SPEC_CATALOG.manifest(
     tuple(item.feature_id for item in (*_RETURN_SPECS[1:], *_RESIDUAL_SPECS))
 )
 D25_MODEL_FEATURE_MANIFEST = TREND_MODEL_FEATURE_MANIFEST
-V2_RAW_ALPHA_FEATURE_MANIFEST = V2_FEATURE_SPEC_CATALOG.manifest(
-    tuple(item.feature_id for item in (*_RETURN_SPECS, *_V2_MOMENTUM_SPECS))
-)
-V2_TOMORROW_MODEL_FEATURE_MANIFEST = V2_FEATURE_SPEC_CATALOG.manifest(
-    tuple(item.feature_id for item in (*_RETURN_SPECS, *_V2_RESIDUAL_SPECS, *_V2_MARKET_STATE_SPECS))
-)
-V2_TREND_MODEL_FEATURE_MANIFEST = V2_FEATURE_SPEC_CATALOG.manifest(
-    tuple(item.feature_id for item in (*_RETURN_SPECS[1:], *_V2_RESIDUAL_SPECS, *_V2_MARKET_STATE_SPECS))
-)
-V2_D25_MODEL_FEATURE_MANIFEST = V2_TREND_MODEL_FEATURE_MANIFEST
 TOMORROW_RESIDUAL_MOMENTUM_FEATURE_MANIFEST = FEATURE_SPEC_CATALOG.manifest(
     tuple(item.feature_id for item in _RESIDUAL_SPECS)
 )
 TOMORROW_RESEARCH_FEATURE_MANIFEST = FEATURE_SPEC_CATALOG.manifest(
     tuple(FeatureId(name) for name in _RESEARCH_FEATURE_NAMES)
 )
+
+
+@dataclass(frozen=True, slots=True)
+class V2D25Features:
+    history_sessions: int
+    horizons: tuple[int, int]
+    raw: FeatureVectorManifest
+    model: FeatureVectorManifest
+    computation: FeatureVectorManifest
+
+
+@lru_cache(maxsize=16, typed=True)
+def BuildV2D25Features(history_sessions: int) -> V2D25Features:
+    """Use two distinct momentum horizons and one additional completed session for eligibility."""
+    if type(history_sessions) is not int or not V2_D25_MIN_HISTORY <= history_sessions <= V2_D25_MAX_HISTORY:
+        raise ValueError("d25_v2_history_sessions_invalid")
+    horizons = (20, history_sessions - 1)
+    returns = tuple(item.feature_id for item in _RETURN_SPECS)
+    momentum = tuple(_momentum_id(h) for h in horizons)
+    residual = tuple(FeatureId(f"qfq_residual_momentum_{h}d_skip5") for h in horizons)
+    market = tuple(FeatureId(f"market_qfq_momentum_{h}d_skip5") for h in horizons)
+    return V2D25Features(
+        history_sessions, horizons,
+        V2_FEATURE_SPEC_CATALOG.manifest((*returns, *momentum)),
+        V2_FEATURE_SPEC_CATALOG.manifest((*returns[1:], *residual, *market)),
+        V2_FEATURE_SPEC_CATALOG.manifest((*returns, *residual, *market)),
+    )
+
+
+def MatchV2D25Features(names: tuple[str, ...]) -> V2D25Features:
+    """The ordered model columns uniquely identify the completed-history contract."""
+    for sessions in range(V2_D25_MIN_HISTORY, V2_D25_MAX_HISTORY + 1):
+        features = BuildV2D25Features(sessions)
+        if names == features.model.names:
+            return features
+    raise ValueError("d25_v2_feature_contract_invalid")
 
 
 __all__ = [
@@ -452,11 +480,12 @@ __all__ = [
     "TOMORROW_RESIDUAL_MOMENTUM_FEATURE_MANIFEST",
     "D25_MODEL_FEATURE_MANIFEST",
     "TREND_MODEL_FEATURE_MANIFEST",
-    "V2_D25_MODEL_FEATURE_MANIFEST",
+    "V2_D25_MIN_HISTORY",
+    "V2_D25_MAX_HISTORY",
+    "V2D25Features",
+    "BuildV2D25Features",
+    "MatchV2D25Features",
     "V2_FEATURE_SPEC_CATALOG",
-    "V2_RAW_ALPHA_FEATURE_MANIFEST",
-    "V2_TOMORROW_MODEL_FEATURE_MANIFEST",
-    "V2_TREND_MODEL_FEATURE_MANIFEST",
     "CalculateProfileQfqAlpha",
     "CalculateTomorrowQfqAlpha",
     "DecimalReturn",

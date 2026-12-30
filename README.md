@@ -54,6 +54,8 @@ Windows CMD执行run.bat。脚本按需创建.venv并安装项目，默认同进
 
 单独执行 `./run.sh train v5` 可训练 V5，默认 12 轮、30 个拟合交易日，可追加 `tomorrow` 或 `d25`。V5 不参加混合训练。Web 只显示已启动档位的按钮，切换视图不会停止其它档位。
 
+`config/download.json` 的 `history.requested_sessions` 默认为 800 个交易日，也是上限。`config/training.json` 的 `profiles[].fit_dates` 是每个策略的拟合交易日数，V1、V2、V3 默认 250 日，V5 默认 30 日，最多 500 日。D25 V2 的 `history_sessions` 在 `config/features.json` 设置，默认 36 日。其校准和验证在训练配置里各设 18 日，合计最多 36 日。调整特征后需要重新训练匹配的模型。
+
 Shell与PowerShell使用相同的精简命令和参数范围，Windows可将上表的`./run.sh`替换为`.\run.ps1`。训练JSON／诊断参数仍由独立`trader-cli`提供，不经启动脚本转发。
 
 普通 `./run.sh sync company` 持续下载公告目录、正文和结构化公司资料，直到本轮工作处理完毕。默认无半小时、调度步数或累计请求次数限制。终端显示下载页数、正式字段覆盖、累计和未确认请求数。人工中断后重跑同一命令，程序沿原请求账本和游标续传。来源尚未披露、证据不足和无法解析的内容会标出原因。历史与行情沿用各自的缺价及停牌复核流程。[下载恢复说明](docs/d_下载设计.md#1-两个模块下载什么)

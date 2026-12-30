@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.recommendation.runtime.performance_fixtures import _profile
+from tests.helpers.recommendation.runtime.performance_fixtures import _history_sessions, _profile
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
@@ -12,7 +12,7 @@ from trader.recommendation.infra.scoring.profile_factory import BuildProfileScor
 
 def _scoring(profile_id, loaded):
     return BuildProfileScoring(
-        profile_id, loaded, history_sessions=251, model_failure="d25_target_model_missing", maintenance=None,
+        profile_id, loaded, history_sessions=_history_sessions(profile_id), model_failure="d25_target_model_missing", maintenance=None,
         tomorrow_target=PredictionTarget(Strategy.TOMORROW, 500), d25_target=PredictionTarget(Strategy.D25, 100),
     )
 

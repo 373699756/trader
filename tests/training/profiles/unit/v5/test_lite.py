@@ -139,7 +139,7 @@ def test_fitting_parameters_invalidate_models_but_only_fit_window_invalidates_sa
     from trader.training.infra.training_settings import LoadD25TrainingSettings
 
     profile = V5_D25_PROFILE
-    snapshot = BuildTrainingHistory(tmp_path / "history").snapshot
+    snapshot = BuildTrainingHistory(tmp_path / "history", sessions=2000).snapshot
     settings = LoadD25TrainingSettings(ROOT, "v5")
     default_sample_settings = TrainingSampleSettingsFixture()
 

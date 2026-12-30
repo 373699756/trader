@@ -66,7 +66,7 @@ def _run_d25_head(history_root: Path, train_root: Path):
 
 
 def _cadence_history(history_root: Path) -> SimpleNamespace:
-    dates = tuple(date(2020, 1, 1) + timedelta(days=index) for index in range(2_000))
+    dates = tuple(date(2020, 1, 1) + timedelta(days=index) for index in range(800))
     snapshot = HistoryTrainingInputSnapshot(
         "complete_manifest",
         "a" * 64,
@@ -83,7 +83,7 @@ def _cadence_history(history_root: Path) -> SimpleNamespace:
         manifest_hash=snapshot.snapshot_hash,
         source_identity="baostock_daily_core",
         source_cutoff=snapshot.source_cutoff,
-        requested_sessions=2_000,
+        requested_sessions=len(dates),
         primary_key=("code", "trade_date"),
         fields=PublishedTrainingFields(),
         raw_qfq_layout="same_row",
@@ -220,8 +220,9 @@ def test_first_production_fitting_date_requires_the_full_prior_warmup(tmp_path, 
         history.snapshot.calendar.open_dates, source_cutoff=history.snapshot.source_cutoff,
         fit_sessions=settings.fit_dates, early_stopping_sessions=20 if profile.algorithm == "lambdarank" else 0,
         history_sessions=profile.history_sessions, history_excludes_signal=True,
+        v2_window=settings.v2_window,
     )
-    assert len(plan.warmup_dates) == (251 if profile.profile_id == "v2" else 61)
+    assert len(plan.warmup_dates) == (36 if profile.profile_id == "v2" else 61)
     original = history.iter_training_rows
 
     def rows(dates, progress=None):
@@ -286,7 +287,7 @@ def test_training_rejects_insufficient_industry_history_before_sample_scan(
     assert result.model_hash == result.report_hash == ""
 
 
-def test_v2_2000_day_budget_reaches_sample_scan_with_full_fit_window(
+def test_v2_800_day_budget_reaches_sample_scan_with_full_fit_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _patch_history(monkeypatch, _cadence_history(tmp_path / "history"))
@@ -404,7 +405,7 @@ def test_training_exposure_features_do_not_change_when_peer_future_label_is_miss
             ("main", "chinext", "star")[index],
             f"industry-{index}",
             100_000_000.0 + index * 1_000_000.0,
-            (0.01, 0.02, 0.03, *(value + index / 10 for value in (0.1, 0.2, 0.3, 0.4, 0.5))),
+            (0.01, 0.02, 0.03, 0.1 + index / 10, 0.2 + index / 10),
             10.0,
             [10.2] * 4,
         )

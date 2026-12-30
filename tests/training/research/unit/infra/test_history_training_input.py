@@ -928,7 +928,7 @@ def test_training_due_expands_revision_cache_invalidation_to_the_selected_profil
     _publish_exit_revision(history_root, baseline, dates[0], 10.40)
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
     bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
-    for profile, sessions in ((V2_D25_PROFILE, 251), (V3_D25_PROFILE, 61), (V5_D25_PROFILE, 61)):
+    for profile, sessions in ((V2_D25_PROFILE, 36), (V3_D25_PROFILE, 61), (V5_D25_PROFILE, 61)):
         query = HistoryTrainingDueQuery(
             history_root,
             tmp_path / "train",
@@ -1041,7 +1041,7 @@ def test_training_due_binds_current_industry_semantics_and_expected_contract(
         contract_hash = "8" * 64
     monkeypatch.setattr(due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile.profile_id == "v3" else ((), "missing"))
     expectation = HistoryTrainingExpectation(
-        industry, ((Strategy.D25, contract_hash),),
+        industry, ((Strategy.D25, contract_hash),), profile=V3_D25_PROFILE,
     )
     projection = PublishedTrainingState(
         root, tmp_path / "train", (), owned_profile="v3",
@@ -1139,7 +1139,7 @@ def test_due_identity_includes_the_old_training_population_industry_projection(t
         ("600001", "600002"), sectors=(("J66", "货币金融服务"), ("I65", "软件和信息技术服务业")), observed_at=NOW,
     )
     assert changed.project(("600001",)).content_hash == industry.project(("600001",)).content_hash
-    expectation = HistoryTrainingExpectation(changed, ((Strategy.D25, "9" * 64),))
+    expectation = HistoryTrainingExpectation(changed, ((Strategy.D25, "9" * 64),), profile=V3_D25_PROFILE)
     monkeypatch.setattr(due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile.profile_id == "v3" else ((), "missing"))
     projection = PublishedTrainingState(
         root, tmp_path / "train", (), owned_profile="v3", load_expectation=lambda _profile, _at: expectation,

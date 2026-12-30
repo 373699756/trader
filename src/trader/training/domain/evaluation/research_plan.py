@@ -67,6 +67,7 @@ class ResearchExecutionPlan:
     settings: ResearchSettings
     cost_scenarios: tuple[ExecutionCostScenario, ...]
     prediction_targets: PredictionTargets
+    v2_history_sessions: int
 
     def __post_init__(self) -> None:
         expected = tuple(ExecutionCostScenario(f"cost_{bps}bp", bps / 10_000) for bps in SELECTION_COST_BPS)

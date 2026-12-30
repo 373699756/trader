@@ -9,6 +9,9 @@ import numpy as np
 import pytest
 from threadpoolctl import ThreadpoolController
 
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.infra.d25.contracts import StandardD25Profile
+
 
 @dataclass(frozen=True)
 class _FittedModels:
@@ -19,11 +22,11 @@ class _FittedModels:
     fewer_trees: str
 
 
-def FitFingerprintModels(profile: str) -> _FittedModels:
+def FitFingerprintModels(profile: ScoringProfileId) -> _FittedModels:
     import lightgbm as lgb
 
     labels = np.tile(np.arange(3), 32)
-    width = 5 if profile == "v3" else 9
+    width = len(StandardD25Profile(profile).heads[0].feature_manifest.names)
     features = np.random.default_rng(65).normal(size=(96, width))
     features[:, 0] += labels
     features[:, 2] = np.tile(np.arange(3), 32)

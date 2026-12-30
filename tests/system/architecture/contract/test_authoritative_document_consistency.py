@@ -248,7 +248,7 @@ def test_scoring_and_download_contracts_do_not_reintroduce_retired_behavior() ->
         assert invariant in history
     profiles = json.loads(ReadSourceText(ROOT / "config/training.json"))["profiles"]
     fit_dates = {item["profile"]: item["fit_dates"] for item in profiles}
-    assert fit_dates == {"v1": 500, "v2": 750, "v3": 500, "v5": 30}
+    assert fit_dates == {"v1": 250, "v2": 250, "v3": 250, "v5": 30}
     windows = " | ".join(str(fit_dates[profile]) for profile in SCORING_PROFILE_IDS)
     for invariant in (
         "CLI的`train`通过唯一组合根 `bootstrap.ExecuteSelectedTraining`独立启动，只使用本地已发布资料，不补下载",

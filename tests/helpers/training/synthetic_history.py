@@ -16,6 +16,7 @@ from trader.download.domain.baostock_daily import (
     BaoStockDailySide,
 )
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS
 from trader.download.infra.price_columns import PublishedTrainingFields
 from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
@@ -39,9 +40,9 @@ def BuildHistoryPoint(day: date, position: int, stock: int) -> HistoryTrainingPo
     )
 
 
-def BuildTrainingHistory(root: Path) -> SimpleNamespace:
+def BuildTrainingHistory(root: Path, *, sessions: int = MAX_HISTORY_DOWNLOAD_SESSIONS) -> SimpleNamespace:
     root.mkdir()
-    dates = tuple(date(2018, 1, 1) + timedelta(days=i) for i in range(2000))
+    dates = tuple(date(2018, 1, 1) + timedelta(days=i) for i in range(sessions))
     codes = tuple(f"60000{i}" for i in range(6))
     snapshot = HistoryTrainingInputSnapshot(
         "complete_manifest",
@@ -59,7 +60,7 @@ def BuildTrainingHistory(root: Path) -> SimpleNamespace:
         manifest_hash=snapshot.snapshot_hash,
         source_identity=BAOSTOCK_RESEARCH_IDENTITY,
         source_cutoff=dates[-1],
-        requested_sessions=2000,
+        requested_sessions=len(dates),
         primary_key=("code", "trade_date"),
         fields=PublishedTrainingFields(),
         raw_qfq_layout="same_row",

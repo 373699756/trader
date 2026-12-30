@@ -8,12 +8,13 @@ from unittest.mock import Mock
 import pytest
 
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
-from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
+from trader.recommendation.domain.market.feature_contracts import CalculateProfileQfqAlpha, QfqPriceAnchors
+from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
 from trader.recommendation.domain.market.v5.features import PriceVolumePoint
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.normalization.factor_history import BuildFactorHistory
-from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE, BuildV2D25Profile
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
@@ -21,7 +22,10 @@ from trader.training.infra.sample_builder import _pending_sample, _SampleBuildSt
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 
 
-@pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE))
+@pytest.mark.parametrize(
+    "profile", (*(BuildV2D25Profile(sessions) for sessions in range(22, 37)), V3_D25_PROFILE, V5_D25_PROFILE),
+    ids=lambda profile: f"{profile.profile_id}-{profile.history_sessions}",
+)
 def test_training_amount_excludes_signal_and_keeps_signal_price(profile: TrainedProfileContract) -> None:
     days = tuple(date(2025, 1, 1) + timedelta(days=i) for i in range(profile.history_sessions + 1))
     points = tuple(
@@ -58,6 +62,12 @@ def test_training_amount_excludes_signal_and_keeps_signal_price(profile: Trained
     assert sample.average_amount_20d == online.average_amount_20d
     return_index = profile.raw_feature_manifest.names.index("qfq_return_1d")
     assert sample.features[return_index] == pytest.approx(points[-1].qfq_close_price / points[-2].qfq_close_price - 1.0)
+    if profile.profile_id == "v2":
+        for published in (bars, bars[:-1]):
+            context = BuildHistoryContext(published)
+            anchors = context.anchor_prices((1, 3, 5, *profile.momentum_horizons), days[-1].isoformat())
+            alpha = CalculateProfileQfqAlpha(QfqPriceAnchors(bars[-1].close, anchors), profile.momentum_horizons)
+            assert profile.raw_feature_manifest.bind(alpha).require_complete() == sample.features
 
 
 @pytest.mark.parametrize("fault", ("missing_oldest_completed", "zero_completed_window", "zero_signal"))

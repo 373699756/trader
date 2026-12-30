@@ -184,11 +184,7 @@ from trader.training.infra.history.history_training_expectation import HistoryTr
 from trader.training.infra.history.profile_inspection import StartupProfileInspections
 from trader.training.infra.history.training_reminder_status import ReadTrainingReminderStatus
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
-from trader.training.infra.training_settings import (
-    LoadD25TrainingSettings,
-    LoadRuntimeTrainingSettings,
-    ProfileTrainingSettings,
-)
+from trader.training.infra import training_settings as training_config
 from trader.web import CreateApp
 
 if TYPE_CHECKING:
@@ -416,7 +412,7 @@ def ExecuteSelectedTraining(
                                      TrainTomorrowProbability, reuse_sequence_steps=resources.samples.reuse_window_state,
                                  )),
         load_expectation=HistoryTrainingExpectationReader(
-            industry_reader, partial(LoadD25TrainingSettings, runtime.project_root), lambda: cpu_budget.profile_threads,
+            industry_reader, partial(training_config.LoadD25TrainingSettings, runtime.project_root), lambda: cpu_budget.profile_threads,
         ).read,
         memory_capacity_bytes=memory_budget.capacity_bytes, started_at=started_at, terminal_columns=terminal_columns, report_output=report_output,
     )
@@ -430,7 +426,7 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
     root, config_dir = runtime.project_root, runtime.config_path.parent
     v6_settings.LoadV6Settings(config_dir)
     download_settings.LoadIndustryRefreshSchedule(root)
-    v5 = LoadD25TrainingSettings(root, "v5")
+    v5 = training_config.LoadD25TrainingSettings(root, "v5")
     if not isinstance(v5.fitting, TcnFittingParameters):
         raise ValueError("V5 training requires TCN parameters")
     research = LoadResearchSettings(config_dir)
@@ -442,8 +438,8 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
         download_failure=LoadDownloadFailureConfiguration(root),
         fit_dates=(
             ("v1", LoadV1TrainingSettings(root).fit_dates),
-            ("v2", LoadD25TrainingSettings(root, "v2").fit_dates),
-            ("v3", LoadD25TrainingSettings(root, "v3").fit_dates),
+            ("v2", training_config.LoadD25TrainingSettings(root, "v2").fit_dates),
+            ("v3", training_config.LoadD25TrainingSettings(root, "v3").fit_dates),
             ("v5", v5.fit_dates),
         ),
         tcn=v5.fitting,
@@ -727,14 +723,16 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         context, shared_inputs.budget if shared_inputs else None, budget_path=budget_path,
         sqlite_policy=sqlite_policy, tomorrow_target=tomorrow_target,
     )
+    training_settings = training_config.LoadRuntimeTrainingSettings(settings.project_root, profile_id)
     model_failure = "production_model_missing"
     try:
-        loaded_profile = LoadProductionD25Profile(paths.models, profile_id, d25_target)
+        loaded_profile = LoadProductionD25Profile(
+            paths.models, profile_id, d25_target, history_sessions=training_settings.history_sessions,
+        )
     except ScoringModelsUnavailableError as exc:
         loaded_profile = None
         model_failure = exc.code
     WarnMissingLocalData(paths, profile_id, model_failure=model_failure if loaded_profile is None else None)
-    training_settings = LoadRuntimeTrainingSettings(settings.project_root, profile_id)
     market = _build_market_inputs(context, shared_inputs, training_settings, sqlite_policy, file_verification)
     calendar, run_scope, eligibility, market_data = market.calendar, market.run_scope, market.eligibility, market.market_data
     review_cache = (
@@ -762,7 +760,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         startup_inspections=configuration.startup_profile_inspections if configuration is not None else None,
         load_expectation=HistoryTrainingExpectationReader(
             partial(ReadIndustrySnapshot, paths.reference, sqlite_policy=sqlite_policy),
-            partial(LoadD25TrainingSettings, settings.project_root),
+            partial(training_config.LoadD25TrainingSettings, settings.project_root),
             lambda: LoadTrainingResourceSettings(settings.project_root, settings.disk_medium or "unknown").cpu.profile_threads,
         ).read,
     )
@@ -949,7 +947,7 @@ def BuildProfiledSystem(
 
 def _build_market_inputs(
     context: composition_inputs.RuntimeBuildContext, shared_inputs: composition_inputs.SharedRecommendationInputs | None,
-    training_settings: ProfileTrainingSettings | V1TrainingSettings, sqlite_policy: SQLiteIoPolicy,
+    training_settings: training_config.ProfileTrainingSettings | V1TrainingSettings, sqlite_policy: SQLiteIoPolicy,
     file_verification: SQLiteVerificationCache,
 ) -> composition_inputs.RuntimeMarketInputs:
     settings, strategy, workers, now = context.settings, context.strategy, context.workers, context.now
@@ -1150,7 +1148,7 @@ def _build_market_data(
     calendar: ChinaTradingCalendar,
     references: PublishedReferences,
     *,
-    training_settings: ProfileTrainingSettings | V1TrainingSettings,
+    training_settings: training_config.ProfileTrainingSettings | V1TrainingSettings,
     eligibility: CompanyEligibility,
     shared_market: market_feature_service.MarketFeatureService | None = None, sqlite_policy: SQLiteIoPolicy,
     verification_cache: SQLiteVerificationCache | None = None,

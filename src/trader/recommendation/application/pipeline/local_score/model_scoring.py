@@ -38,7 +38,7 @@ from trader.recommendation.domain.market.feature_contracts import (
     FEATURE_SPEC_CATALOG,
     TOMORROW_MODEL_FEATURE_MANIFEST,
     V2_FEATURE_SPEC_CATALOG,
-    V2_TOMORROW_MODEL_FEATURE_MANIFEST,
+    BuildV2D25Features,
 )
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, ModelIndustryReference
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -62,7 +62,6 @@ class CrossSectionalScoringPlan:
     """Input requirements and execution choices for a cross-sectional head."""
 
     profile_id: ScoringProfileId
-    supports_extended_momentum: bool = False
     sequence_eligible: Callable[[FeatureSnapshot], bool] | None = None
     parallel_industries: bool = False
 
@@ -233,6 +232,7 @@ class ProductionModelScoringService:
         strategy: Strategy,
         *,
         plan: CrossSectionalScoringPlan,
+        history_sessions: int,
         monotonic: Callable[[], float] = time.perf_counter,
         shared_features: SharedModelFeatureCache | None = None,
         prediction_target: PredictionTarget | None = None,
@@ -247,7 +247,7 @@ class ProductionModelScoringService:
         if not predictor.model_id or len(predictor.model_hash) != 64:
             raise ValueError(f"{strategy.value} production model identity is invalid")
         try:
-            self._runtime_features = _runtime_feature_contract(profile, plan)
+            self._runtime_features = _runtime_feature_contract(plan, strategy, history_sessions)
             self._feature_ids = tuple(predictor.feature_ids)
             if (
                 not self._feature_ids
@@ -265,16 +265,7 @@ class ProductionModelScoringService:
         self._prediction_target = prediction_target
         self._score_scale = D25ScoreScale(plan.profile_id)
         self._predictor = predictor
-        self._required_momentum_horizons = frozenset(
-            _feature_horizon(feature_id, prefix)
-            for feature_id in self._feature_ids
-            for prefix in ("qfq_residual_momentum_", "market_qfq_momentum_")
-            if feature_id.startswith(prefix)
-        )
-        self._history_required_sessions = max(
-            61,
-            max(self._required_momentum_horizons, default=60) + 1,
-        )
+        self._history_required_sessions = max(self._runtime_features.momentum_horizons) + 1
         self._industry_ids = frozenset(predictor.industry_ids)
         self._exposure_contract = predictor.exposure_contract
         self._row_contract = _ModelRowContract(
@@ -891,22 +882,17 @@ def _optional_finite(value: object) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
-def _runtime_feature_contract(profile: LoadedScoringProfile, plan: CrossSectionalScoringPlan) -> _RuntimeFeatureContract:
-    profile_feature_ids = tuple(
-        feature_id
-        for head in profile.heads.values()
-        for feature_id in head.predictor.feature_ids
-    )
-    uses_extended_momentum = plan.supports_extended_momentum and any(
-        horizon in feature_id for feature_id in profile_feature_ids for horizon in ("120d", "250d")
-    )
+def _runtime_feature_contract(
+    plan: CrossSectionalScoringPlan, strategy: Strategy, history_sessions: int,
+) -> _RuntimeFeatureContract:
     momentum_horizons: tuple[int, ...]
     market_state_horizons: tuple[int, ...]
-    if uses_extended_momentum:
-        manifest = V2_TOMORROW_MODEL_FEATURE_MANIFEST
+    if plan.profile_id == "v2" and strategy is Strategy.D25:
+        features = BuildV2D25Features(history_sessions)
+        manifest = features.computation
         catalog = V2_FEATURE_SPEC_CATALOG
-        momentum_horizons = (20, 40, 60, 120, 250)
-        market_state_horizons = (120, 250)
+        momentum_horizons = features.horizons
+        market_state_horizons = features.horizons
     else:
         manifest = TOMORROW_MODEL_FEATURE_MANIFEST
         catalog = FEATURE_SPEC_CATALOG
@@ -918,13 +904,6 @@ def _runtime_feature_contract(profile: LoadedScoringProfile, plan: CrossSectiona
         momentum_horizons,
         market_state_horizons,
     )
-
-
-def _feature_horizon(feature_id: str, prefix: str) -> int:
-    suffix = feature_id.removeprefix(prefix).removesuffix("d_skip5").removesuffix("d")
-    if not suffix.isdigit() or int(suffix) < 1:
-        raise ValueError("model feature horizon is invalid")
-    return int(suffix)
 
 
 def _fact_value(values: dict[str, object], fact_id: str) -> object:

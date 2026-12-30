@@ -90,7 +90,7 @@ def _scoring(predictor):
     return BuildProfileScoring(
         predictor.profile_id,
         BuildTestProfile(predictor, Strategy.D25),
-        history_sessions=251,
+        history_sessions={"v1": 251, "v2": 36, "v3": 61, "v5": 61}[predictor.profile_id],
         model_failure="",
         maintenance=None,
         tomorrow_target=PredictionTarget(Strategy.TOMORROW, 500),

@@ -8,10 +8,10 @@ from datetime import date
 
 from trader.download.domain.published_history import DailyInputField
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.training.domain.training_dates import MAX_TRAINING_SESSIONS
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SOURCE_IDENTITY = "baostock_daily_core"
-_AUTHORITATIVE_SESSIONS = 2000
 _PRIMARY_KEY = ("code", "trade_date")
 _RAW_QFQ_LAYOUT = "same_row"
 _ROW_HASH_ALGORITHM = "sha256"
@@ -67,6 +67,7 @@ def DailyInputFailures(
     *,
     expected_manifest_hash: str,
     expected_source_cutoff: date,
+    expected_sessions: int,
 ) -> tuple[str, ...]:
     """Report mismatches against the daily fields consumed by training."""
 
@@ -75,7 +76,11 @@ def DailyInputFailures(
     reasons: list[str] = []
     _append_if(descriptor.source_identity != _SOURCE_IDENTITY, "source_identity_invalid", reasons)
     _append_if(descriptor.source_cutoff != expected_source_cutoff, "source_cutoff_mismatch", reasons)
-    _append_if(descriptor.requested_sessions != _AUTHORITATIVE_SESSIONS, "requested_sessions_invalid", reasons)
+    _append_if(
+        type(expected_sessions) is not int or not 1 <= expected_sessions <= MAX_TRAINING_SESSIONS
+        or type(descriptor.requested_sessions) is not int or descriptor.requested_sessions != expected_sessions,
+        "requested_sessions_invalid", reasons,
+    )
     _append_if(descriptor.primary_key != _PRIMARY_KEY, "primary_key_invalid", reasons)
     _append_if(descriptor.raw_qfq_layout != _RAW_QFQ_LAYOUT, "raw_qfq_layout_invalid", reasons)
     _append_if(descriptor.row_hash_algorithm != _ROW_HASH_ALGORITHM, "row_hash_algorithm_invalid", reasons)

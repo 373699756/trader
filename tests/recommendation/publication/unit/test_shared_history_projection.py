@@ -39,7 +39,7 @@ def test_shared_scan_matches_independent_profile_projections_and_reuses_retained
         settings=HistoryPreloadSettings(warn_after_seconds=300.0),
         context_builder=candidate.build if candidate is not None else None,
     )
-    contracts = ((251, True, False), (251, False, False), (61, False, False), (61, False, True))
+    contracts = ((251, True, False), (36, False, False), (61, False, False), (61, False, True))
     shared = tuple(BuildHistoryProjectionCache(source, sessions, owner, rank, sequence) for sessions, rank, sequence in contracts)
     shared[0].initialize(cancelled=lambda: False)
     for profile, (sessions, rank, sequence) in zip(shared, contracts, strict=True):
@@ -56,9 +56,9 @@ def test_shared_scan_matches_independent_profile_projections_and_reuses_retained
     assert shared[0].entries()["600001"].bars is shared[-1].entries()["600001"].bars
     for code in source.current.universe_codes:
         contexts = tuple(profile.entries()[code].context for profile in shared)
-        assert contexts[0] is contexts[1]
-        assert contexts[0] is not contexts[2] and contexts[2] is contexts[3]
-        assert tuple(context.sample_count for context in contexts) == (251, 251, 61, 61)
+        assert contexts[0] is not contexts[1]
+        assert contexts[1] is contexts[2] is contexts[3]
+        assert tuple(context.sample_count for context in contexts) == (251, 61, 61, 61)
     if candidate is not None:
         assert candidate.counts.hits > 0 and candidate.counts.entries <= 2
         candidate.clear()

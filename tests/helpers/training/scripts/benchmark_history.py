@@ -148,16 +148,20 @@ def PrepareBenchmarkHistory(
 ) -> Path:
     """Prepare matching industry, Tomorrow and D25 inputs for all scheduling candidates."""
     from scripts.training.samples.training_read_comparison import PrepareTrainingHistory
+    from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS
     from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
     from trader.training.infra import selected_training
     from trader.training.infra.training_settings import LoadD25TrainingSettings
 
     _install_published_d25_history_prices(monkeypatch)
-    history = PrepareTrainingHistory(root, size=4, sessions=2000, sqlite_policy=sqlite_policy)
+    history = PrepareTrainingHistory(root, size=4, sessions=MAX_HISTORY_DOWNLOAD_SESSIONS, sqlite_policy=sqlite_policy)
     PublishBenchmarkIndustry(history, sqlite_policy)
     published = LoadPublishedHistorySnapshot(history, sqlite_policy=sqlite_policy)
-    # The 2,000 synthetic sessions can extend beyond the host date. Fit after the final close.
-    training_time = datetime.combine(published.calendar.open_dates[-1], time(8), tzinfo=timezone.utc)
+    # Both the synthetic prices and the industry snapshot must already be available.
+    training_time = max(
+        datetime.now(timezone.utc),
+        datetime.combine(published.calendar.open_dates[-1], time(8), tzinfo=timezone.utc),
+    )
     monkeypatch.setattr("trader.bootstrap._utc_now", lambda: training_time)
     InstallTomorrowHistory(monkeypatch, published.calendar.open_dates, published.snapshot.content_hash)
     settings = LoadD25TrainingSettings(Path(__file__).resolve().parents[4], "v3")

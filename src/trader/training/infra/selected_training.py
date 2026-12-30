@@ -535,9 +535,9 @@ class _TrainingTaskFactory:
     ) -> SelectedTrainingTask[SelectedProfileResult]:
         selection = self.selection
         paths = selection.paths
-        contract = StandardD25Profile(profile)
         d25_target = self.prediction_targets.for_profile(profile, Strategy.D25)
         settings = LoadD25TrainingSettings(selection.runtime.project_root, profile)
+        contract = StandardD25Profile(profile, history_sessions=settings.history_sessions)
         if isinstance(settings.fitting, TcnFittingParameters):
             # Load the optional native library before capturing job-wide thread limits.
             from trader.training.infra.tcn.network import PreserveTcnRuntime

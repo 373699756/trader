@@ -23,6 +23,7 @@ from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25P
 from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.profile_training import (
+    BuildProfileTrainingPlan,
     ProfileTrainingDateRequirements,
     ProfileTrainingHead,
     ProfileTrainingSource,
@@ -31,10 +32,10 @@ from trader.training.domain.sample_coverage import SampleCoverage
 from trader.training.entrypoints.profile_training import ProjectProfileTrainingResult
 
 
-def _source():
-    calendar = tuple(date(2018, 1, 1) + timedelta(days=index) for index in range(2000))
+def _source(sessions=800):
+    calendar = tuple(date(2018, 1, 1) + timedelta(days=index) for index in range(sessions))
     descriptor = FrozenDailyInputDescriptor(
-        "a" * 64, "baostock_daily_core", calendar[-1], 2000, ("code", "trade_date"),
+        "a" * 64, "baostock_daily_core", calendar[-1], len(calendar), ("code", "trade_date"),
         PublishedTrainingFields(), "same_row", "sha256", True,
     )
     return ProfileTrainingSource(
@@ -154,6 +155,29 @@ class _Training:
 
     def sample_peak_bytes(self):
         return 123
+
+
+@pytest.mark.parametrize("sessions", (800, 2000))
+def test_production_plan_uses_the_full_published_calendar_and_mature_labels(sessions):
+    source = replace(_source(sessions), fit_sessions=250)
+    plan = BuildProfileTrainingPlan(source)
+    assert len(plan.source.calendar) == sessions
+    assert len(plan.split.fitting_dates) == 250
+    assert plan.split.validation_dates[-1] == plan.heads[0].label_cutoff == source.calendar[-6]
+
+
+@pytest.mark.parametrize("sessions", (799, 801, 800.0))
+def test_daily_descriptor_must_match_the_actual_calendar_before_sample_reads(sessions):
+    training = _Training()
+    training.source = replace(training.source, descriptor=replace(training.source.descriptor, requested_sessions=sessions))
+    blocked = TrainProfile(training)
+    assert blocked.heads[0].failure_reasons == ("requested_sessions_invalid",)
+    assert not training.calls
+
+
+def test_matching_short_calendar_cannot_shorten_the_production_fit_window():
+    with pytest.raises(ValueError, match="production_diagnostic_calendar_insufficient"):
+        BuildProfileTrainingPlan(replace(_source(250), fit_sessions=250))
 
 
 def test_changed_daily_unit_blocks_both_d25_reuse_and_new_sample_generation():

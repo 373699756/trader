@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from trader.download.domain.history_revision import HistoryTrainingPoint, Histor
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
+from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
@@ -28,6 +30,7 @@ from trader.training.infra.sample_builder import (
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+from trader.training.infra.training_contract import BuildTrainingContractHash
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -36,7 +39,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 def test_v2_and_v3_share_engine_contract_shape_but_own_their_differences() -> None:
     assert V2_D25_PROFILE.profile_id == "v2"
     assert V2_D25_PROFILE.output_directory == "v2"
-    assert V2_D25_PROFILE.history_sessions == 251
+    assert V2_D25_PROFILE.history_sessions == 36
     assert V3_D25_PROFILE.profile_id == "v3"
     assert V3_D25_PROFILE.output_directory == "v3"
     assert V3_D25_PROFILE.history_sessions == 61
@@ -47,11 +50,11 @@ def test_v2_and_v3_share_engine_contract_shape_but_own_their_differences() -> No
     assert tuple(head.strategy for head in V3_D25_PROFILE.heads) == (
         Strategy.D25,
     )
-    assert "qfq_residual_momentum_120d_skip5" in V2_D25_PROFILE.heads[0].feature_manifest.names
-    assert "qfq_residual_momentum_250d_skip5" in V2_D25_PROFILE.heads[0].feature_manifest.names
-    assert "market_qfq_momentum_120d_skip5" in V2_D25_PROFILE.heads[0].feature_manifest.names
-    assert "market_qfq_momentum_250d_skip5" in V2_D25_PROFILE.heads[0].feature_manifest.names
-    assert "qfq_residual_momentum_120d_skip5" not in V3_D25_PROFILE.heads[0].feature_manifest.names
+    assert V2_D25_PROFILE.heads[0].feature_manifest.names[-4:] == (
+        "qfq_residual_momentum_20d_skip5", "qfq_residual_momentum_35d_skip5",
+        "market_qfq_momentum_20d_skip5", "market_qfq_momentum_35d_skip5",
+    )
+    assert "qfq_residual_momentum_35d_skip5" not in V3_D25_PROFILE.heads[0].feature_manifest.names
 
 
 def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configuration_owners() -> None:
@@ -61,11 +64,13 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     scenarios = LoadEvaluationCostScenarios(PROJECT_ROOT / "config")
     research = LoadResearchSettings(PROJECT_ROOT / "config")
 
-    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v1").fit_dates == 500
-    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v2").fit_dates == v2.fit_dates == 750
-    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v3").fit_dates == v3.fit_dates == 500
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v1").fit_dates == 250
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v2").fit_dates == v2.fit_dates == 250
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v3").fit_dates == v3.fit_dates == 250
     assert LoadTomorrowFitSettings(PROJECT_ROOT, "v5").fit_dates == v5.fit_dates == 30
-    assert (v2.history_sessions, v2.momentum_horizons) == (251, (20, 40, 60, 120, 250))
+    assert (v2.history_sessions, v2.momentum_horizons) == (36, (20, 35))
+    assert v2.v2_window == V2EvaluationWindow(5, 18, 5, 18)
+    assert v3.v2_window is v5.v2_window is None
     assert (v3.history_sessions, v3.momentum_horizons) == (61, (20, 40, 60))
     assert (v5.history_sessions, v5.fitting.minimum_industry_training_rows) == (61, 1250)
     assert isinstance(v2.fitting, LightGBMFittingParameters)
@@ -81,6 +86,29 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     assert research.deepseek_comparison_arms == ("local_only", "structured_facts_veto")
     assert research.tomorrow_embargo_sessions >= 5
     assert research.ablation_arms == ("rule_only", "rule_model_gate", "profile_model_utility", "pooled_model_utility")
+
+
+def test_v2_custom_evaluation_changes_only_the_d25_contract(tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "features.json").write_bytes((PROJECT_ROOT / "config/features.json").read_bytes())
+    document = json.loads((PROJECT_ROOT / "config/training.json").read_text(encoding="utf-8"))
+    v2 = next(p for p in document["profiles"] if p["profile"] == "v2")
+    v2.update(calibration_gap_dates=6, calibration_dates=16, validation_dates=20)
+    path = config / "training.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    settings = LoadD25TrainingSettings(tmp_path, "v2")
+    assert settings.v2_window == V2EvaluationWindow(6, 16, 5, 20)
+    head, = V2_D25_PROFILE.heads
+    original = LoadD25TrainingSettings(PROJECT_ROOT, "v2")
+    assert BuildTrainingContractHash(V2_D25_PROFILE, head, settings) != BuildTrainingContractHash(
+        V2_D25_PROFILE, head, original,
+    )
+    assert LoadTomorrowFitSettings(tmp_path, "v2") == LoadTomorrowFitSettings(PROJECT_ROOT, "v2")
+    v2["validation_dates"] = 21
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="d25_v2_evaluation_window_invalid"):
+        LoadD25TrainingSettings(tmp_path, "v2")
 
 
 def test_profile_training_modules_do_not_import_each_other() -> None:

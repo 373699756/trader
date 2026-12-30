@@ -50,6 +50,7 @@ from trader.recommendation.domain.evidence.pipeline import (
     SourceHealth,
     SourceHealthState,
 )
+from trader.recommendation.domain.market.feature_contracts import BuildV2D25Features
 from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.publication.freeze_identity import FreezeOverlay
@@ -303,7 +304,10 @@ class _ProfileReplay:
         self.scoring = workload.model.scoring()
         self.ranking = ScoringInputsReuse(cache) if scoring_candidate in {"prepared_reuse", "combined"} else None
         self.industry_prediction = industry_prediction if workload.model.profile.profile_id == "v5" else None
-        horizons = (20, 40, 60, 120, 250) if workload.model.profile.profile_id == "v2" else (20, 40, 60)
+        horizons = (
+            BuildV2D25Features(self.scoring.history_required_sessions(Strategy.D25)).horizons
+            if workload.model.profile.profile_id == "v2" else (20, 40, 60)
+        )
         builder = RawFactorReuseBuilder if factor_reuse else FeatureBuilder
         self.builder = builder.from_settings(workload.strategy, horizons, cache)
         history = BuildPerformanceHistory(workload.model.features)

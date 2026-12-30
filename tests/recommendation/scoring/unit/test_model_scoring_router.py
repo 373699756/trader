@@ -24,7 +24,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE, BuildV2D25Profile
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.sample_builder import _finalize_sample_day, _PendingSample
@@ -144,18 +144,21 @@ def _cross_section_population(application_feature_factory, profile):
             "qfq_amihud_20d": 1.0,
         }
         population.append(replace(
-            feature, values=values, history_days=251, model_sequence=sequence,
+            feature, values=values, history_days=profile.history_sessions, model_sequence=sequence,
             model_industry=ModelIndustryReference(industry, "中国上市公司协会上市公司行业分类标准", NOW.date(), "fixture", "fixture"),
         ))
         pending.append(_PendingSample(
-            code, NOW.date(), 251, board, industry, 100_000_000.0,
+            code, NOW.date(), profile.history_sessions, board, industry, 100_000_000.0,
             (*returns, *momenta, *(sequence.values if profile.profile_id == "v5" else ())),
             10.0, [10.2, 10.3, 10.4, 10.5],
         ))
     return tuple(population), tuple(pending)
 
 
-@pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE), ids=lambda item: item.profile_id)
+@pytest.mark.parametrize(
+    "profile", (BuildV2D25Profile(22), BuildV2D25Profile(31), V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE),
+    ids=lambda item: f"{item.profile_id}-{item.history_sessions}",
+)
 @pytest.mark.parametrize("strategy", (Strategy.D25,))
 def test_model_inputs_match_training_population_before_industry_prediction_filter(
     application_feature_factory, profile, strategy,
@@ -172,8 +175,12 @@ def test_model_inputs_match_training_population_before_industry_prediction_filte
         for code in modeled_codes
     }
     assert tuple(expected[code][residual_position] for code in modeled_codes) == pytest.approx((-0.01, 0.01))
-    service = BuildCrossSectionalScorer(BuildTestProfile(predictor, strategy), strategy)
+    service = BuildCrossSectionalScorer(
+        BuildTestProfile(predictor, strategy), strategy, history_sessions=profile.history_sessions,
+    )
     router = ModelScoringRouter(profile.profile_id, {strategy: service})
+    assert router.history_required_sessions(strategy) == profile.history_sessions
+    assert not service.is_input_eligible(replace(population[0], history_days=profile.history_sessions - 1))
     batch = router.score(strategy, tuple(population), context=ModelScoringContext(population_features=tuple(population)))
     assert batch is not None
     eligible = set(training) if profile.profile_id == "v3" else set(modeled_codes)
@@ -228,12 +235,13 @@ def test_d25_history_quality_alone_changes_the_residual_population(application_f
     alone = model_input(candidate)
     assert model_input(candidate, short) == alone
     together = model_input(candidate, peer)
-    residual = names.index("qfq_residual_momentum_60d_skip5")
+    horizon = profile.momentum_horizons[-1]
+    residual = names.index(f"qfq_residual_momentum_{horizon}d_skip5")
     assert alone[residual] == 0.0
-    assert together[residual] == pytest.approx(-0.06)
+    assert together[residual] == pytest.approx(-horizon / 1000)
     if profile.profile_id == "v2":
-        market = names.index("market_qfq_momentum_250d_skip5")
-        assert (alone[market], together[market]) == pytest.approx((0.25, 0.5))
+        market = names.index("market_qfq_momentum_35d_skip5")
+        assert (alone[market], together[market]) == pytest.approx((0.035, 0.07))
     assert model_input(candidate, short) == alone
 
 

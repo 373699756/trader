@@ -24,6 +24,7 @@ from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v5.plan import V5_TOMORROW_PLAN
+from trader.recommendation.domain.market.feature_contracts import BuildV2D25Features
 from trader.recommendation.domain.market.tomorrow_probability import TomorrowProbabilityPredictorPort
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
@@ -87,7 +88,7 @@ def _d25_capability(
             loaded, Strategy.D25, content_hash=ContentHash, prediction_target=target,
         )
     return ProductionModelScoringService(
-        loaded, Strategy.D25, plan=_D25_CROSS_SECTIONAL_PLANS[profile],
+        loaded, Strategy.D25, plan=_D25_CROSS_SECTIONAL_PLANS[profile], history_sessions=history_sessions,
         shared_features=shared, prediction_target=target,
     )
 
@@ -109,7 +110,7 @@ class ScoringModelsMissingError(ScoringModelsUnavailableError):
 
 
 def LoadProductionD25Profile(
-    model_root: Path, profile_id: ScoringProfileId, target: PredictionTarget,
+    model_root: Path, profile_id: ScoringProfileId, target: PredictionTarget, *, history_sessions: int,
 ) -> LoadedScoringProfile:
     """Load the current D25 model and classify expected startup failures."""
     from trader.training.infra.d25.probability_model import (
@@ -119,7 +120,12 @@ def LoadProductionD25Profile(
     )
 
     try:
-        return LoadD25ScoringProfile(model_root, profile_id, target)
+        loaded = LoadD25ScoringProfile(model_root, profile_id, target)
+        if profile_id == "v2" and (
+            loaded.heads[Strategy.D25].predictor.feature_ids != BuildV2D25Features(history_sessions).model.names
+        ):
+            raise D25ProbabilityModelInvalidError("d25_v2_feature_contract_mismatch")
+        return loaded
     except D25ProbabilityModelMissingError as exc:
         raise ScoringModelsUnavailableError("d25_target_model_missing") from exc
     except D25ProbabilityModelInvalidError as exc:

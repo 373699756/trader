@@ -24,6 +24,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
@@ -60,8 +61,8 @@ from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, Traini
 
 _TARGET = PredictionTarget(Strategy.D25, 100)
 _OTHER = PredictionTarget(Strategy.D25, 150)
-# The longest lane needs 251 completed sessions, ten fitting dates and the 80-day diagnostic tail.
 _CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=index) for index in range(-21, 320))
+_V2_WINDOW = V2EvaluationWindow(5, 18, 5, 18)
 _INDUSTRY = CurrentIndustrySnapshotFixture(tuple(f"{600000 + index:06d}" for index in range(16)))
 _BINDING = D25ProbabilityBinding(
     _TARGET, BuildTrainingInputHash("a" * 64, _INDUSTRY.content_hash), "b" * 64,
@@ -351,11 +352,15 @@ def test_d25_releases_industry_arrays_before_allocating_the_next_matrix(
     contract = profile.heads[0]
     split = BuildProfileDiagnosticPlan(
         _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10,
-        algorithm=profile.algorithm, history_sessions=profile.history_sessions,
+        algorithm=profile.algorithm, history_sessions=profile.history_sessions, v2_window=_V2_WINDOW,
     )
-    assert split.warmup_dates == _CALENDAR[:251] and split.fitting_dates[0] == _CALENDAR[251]
+    assert split.warmup_dates == _CALENDAR[-97:-61]
+    assert split.fitting_dates == _CALENDAR[-61:-51]
+    assert split.calibration_dates == _CALENDAR[-46:-28]
+    assert split.validation_dates == _CALENDAR[-23:-5]
     parameters = LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, None, 63, 16, 7)
-    request = D25EventFitRequest("v2", contract, split, parameters, 1, BindDiagnosticRun("v2", _BINDING))
+    binding = BindDiagnosticRun("v2", replace(_BINDING, v2_window=_V2_WINDOW))
+    request = D25EventFitRequest("v2", contract, split, parameters, 1, binding)
     allocate = sample_index._empty_matrix
     arrays: list[weakref.ReferenceType[np.ndarray]] = []
 
@@ -397,11 +402,12 @@ def test_d25_models_fit_publish_recover_and_score_three_classes(
     profile = StandardD25Profile(profile_id)
     contract = profile.heads[0]
     width = len(contract.feature_positions)
+    binding = replace(_BINDING, v2_window=_V2_WINDOW if profile_id == "v2" else None)
     split = BuildProfileDiagnosticPlan(
         _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10,
-        algorithm=profile.algorithm, history_sessions=profile.history_sessions,
+        algorithm=profile.algorithm, history_sessions=profile.history_sessions, v2_window=binding.v2_window,
     )
-    assert len(split.warmup_dates) == (251 if profile_id == "v2" else 61)
+    assert len(split.warmup_dates) == (36 if profile_id == "v2" else 61)
     industry = "capco:J66货币金融服务"
     labels = (0,) * 4 + (1,) * 4 + (2,) * 8
 
@@ -410,7 +416,7 @@ def test_d25_models_fit_publish_recover_and_score_three_classes(
         "v3": LightGBMFittingParameters(None, 0.1, 3, 7, 2, 8, 3, 63, 16, 7),
         "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10),
     }[profile_id]
-    request = D25EventFitRequest(profile_id, contract, split, parameters, 1, BindDiagnosticRun(profile_id, _BINDING))
+    request = D25EventFitRequest(profile_id, contract, split, parameters, 1, BindDiagnosticRun(profile_id, binding))
     if profile_id == "v5":
         pytest.importorskip("torch")
     from trader.training.infra.tcn.network import PreserveTcnRuntime

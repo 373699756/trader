@@ -12,7 +12,7 @@ import numpy as np
 
 from tests.helpers.training.company_replay import REPLAY_CALENDAR
 from tests.helpers.training.configuration import TcnFittingParametersFixture, V1TrainingSettingsFixture
-from tests.helpers.training.history_training_due import BindDiagnosticRun
+from tests.helpers.training.history_training_due import DiagnosticRunFixture
 from tests.helpers.training.profiles.v3.profile import TreeModelFixture
 from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from trader.infra.serialization.canonical import ContentHash
@@ -21,6 +21,7 @@ from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.domain.d25_assessment import D25Checkpoint
+from trader.training.domain.tcn_checkpoints import TcnCheckpointEpochs
 from trader.training.domain.tomorrow_probability import TomorrowEpochAssessment
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -87,7 +88,7 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
             unsettled=None if profile == "v1" else 0,
             checkpoints=tuple(
                 TomorrowEpochAssessment(epoch, 0.24, 0.23, 0.2, 1.1, 0, 1, 0, 0.)
-                for epoch in (6, 12, 18)
+                for epoch in TcnCheckpointEpochs(TcnFittingParametersFixture().epochs)
             ) if profile == "v5" else (),
         ),
     )
@@ -96,7 +97,7 @@ def _tomorrow_model(directory: Path, profile: ScoringProfileId) -> TomorrowProba
 def _d25_model(profile: ScoringProfileId) -> D25ProbabilityModel:
     if profile in ("v2", "v3"):
         return TreeModelFixture(StandardD25Profile(profile))
-    template = TreeModelFixture(StandardD25Profile("v2"))
+    template = TreeModelFixture(StandardD25Profile("v3"))
     if profile == "v1":
         settings = V1TrainingSettingsFixture()
         calendar = tuple(template.binding.source_cutoff - timedelta(days=i) for i in reversed(range(900)))
@@ -110,16 +111,22 @@ def _d25_model(profile: ScoringProfileId) -> D25ProbabilityModel:
             template, profile=profile, binding=binding, features=LEARNED_RANK_FEATURE_IDS,
             fitting_dates=split.fitting, calibration_dates=split.calibration, industry_models=(("", model),),
         )
-    features = StandardD25Profile(profile).head_for_strategy(Strategy.D25).feature_manifest.names
+    lane = StandardD25Profile(profile)
+    binding, diagnostic = DiagnosticRunFixture(lane, replace(template.binding, date_settings=30))
+    features = lane.head_for_strategy(Strategy.D25).feature_manifest.names
+    industry = binding.industry_snapshot.members[0].reference.industry_id
     width = len(features)
     params = TcnFittingParametersFixture()
     tcn = D25TcnModel((0.0,) * width, (1.0,) * width, params.dropout, _tensors(width), params.architecture)
     return replace(
-        template, profile=profile, binding=BindDiagnosticRun(profile, template.binding), features=features,
-        industry_models=((template.industry_models[0][0], tcn),),
+        template, profile=profile, binding=binding, features=features,
+        fitting_dates=diagnostic.fitting_dates, calibration_dates=diagnostic.calibration_dates,
+        industry_models=((industry, tcn),),
         assessment=replace(
             template.assessment,
-            checkpoints=tuple(D25Checkpoint(epoch, 0.15, 0.18, 0.2, 0.9, 20, 40) for epoch in (6, 12, 18)),
+            checkpoints=tuple(
+                D25Checkpoint(epoch, 0.15, 0.18, 0.2, 0.9, 20, 40) for epoch in TcnCheckpointEpochs(params.epochs)
+            ),
         ),
     )
 

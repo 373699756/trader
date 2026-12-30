@@ -22,9 +22,11 @@ from trader.training.application.learned_rank_training import LearnedRankTrainin
 from trader.training.application.profile_training import ProfileTrainingOperationError
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT
+from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import (
     D25ProbabilityBinding,
     D25ProbabilityModel,
@@ -63,18 +65,18 @@ _DAYS = tuple(date(2023, 1, 1) + timedelta(days=i) for i in range(580))
 
 def _tomorrow() -> TomorrowProbabilityModel:
     settings = LoadTomorrowFitSettings(_PROJECT, "v1")
-    days = _DAYS[:550]
+    days = _DAYS[:300]
     return TomorrowProbabilityModel(
         "v1", PredictionTarget(Strategy.TOMORROW, 500), "a" * 64, settings.identity,
-        days[25:525], days[530:], _CALIBRATION,
+        days[25:275], days[280:], _CALIBRATION,
         LogisticTomorrowModel((0.,) * 3, ((0.,) * 3,) * 6, (0.,) * 6, (1.,) * 6), None,
         fit_settings_hash=settings.fitting_identity, early_stopping_dates=(), windows=TomorrowWindows(settings),
         diagnostic=TomorrowDiagnosticAssessment(
-            "d" * 64, days[:500], (), days[505:525], days[530:], 40, 20, 0.25, None, None, None, _CALIBRATION, 0.25,
+            "d" * 64, days[:250], (), days[255:275], days[280:], 40, 20, 0.25, None, None, None, _CALIBRATION, 0.25,
             0.25, 0.25, 1.1,
         ),
-        training_calendar=_DAYS[:551], source_cutoff=_DAYS[550],
-        trained_at=datetime.combine(_DAYS[550], datetime.min.time(), _SHANGHAI),
+        training_calendar=_DAYS[:301], source_cutoff=_DAYS[300],
+        trained_at=datetime.combine(_DAYS[300], datetime.min.time(), _SHANGHAI),
     )
 
 
@@ -89,7 +91,7 @@ def _d25() -> D25ProbabilityModel:
     )
     validation = _DAYS[555:575]
     return D25ProbabilityModel(
-        "v1", binding, LEARNED_RANK_FEATURE_IDS, _DAYS[:500], _DAYS[530:550], _CALIBRATION,
+        "v1", binding, LEARNED_RANK_FEATURE_IDS, _DAYS[250:500], _DAYS[530:550], _CALIBRATION,
         (("", D25LogisticModel((0.,) * 10, (1.,) * 10, (0.,) * 3, ((0.,) * 3,) * 10)),),
         D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 20000, 10000, 0.25, 0.25, 0.19, 0.18, 1.04),
         datetime.combine(_DAYS[-1], datetime.min.time(), _SHANGHAI),
@@ -108,9 +110,9 @@ def test_invalid_tomorrow_backup_with_matching_digest_is_not_moved(tmp_path, dam
     elif damage == "empty_fit":
         metadata["fitting_dates"] = []
     elif damage == "embargo":
-        metadata["fitting_dates"] = metadata["training_calendar"][30:530]
+        metadata["fitting_dates"] = metadata["training_calendar"][30:280]
     elif damage == "diagnostic":
-        metadata["diagnostic"]["calibration_dates"] = metadata["training_calendar"][510:530]
+        metadata["diagnostic"]["calibration_dates"] = metadata["training_calendar"][260:280]
     elif damage == "time":
         metadata["trained_at"] = (model.trained_at - timedelta(seconds=1)).isoformat()
     elif damage == "overflow":
@@ -198,20 +200,24 @@ def test_d25_checks_early_stopping_and_gap_on_trade_dates_even_when_civil_gap_is
     binding = replace(
         _d25().binding, training_calendar=calendar, date_settings=20,
         source_cutoff=calendar[-1], label_cutoff=calendar[-6],
+        v2_window=V2EvaluationWindow(5, 18, 5, 18) if profile == "v2" else None,
     )
     binding = BindDiagnosticRun(profile, binding)
-    fitting = calendar[-100:-80] + (calendar[-75:-55] if profile == "v3" else ())
-    calibration = calendar[-50:-30]
-    validation = calendar[-25:-5]
-    binding.check_dates(profile, fitting, calibration, validation)
-    shortened = (*fitting[:-1], calendar[-55 if profile == "v3" else -80])
-    assert (calibration[0] - shortened[-1]).days > (5 if profile == "v3" else 30)
+    features = StandardD25Profile(profile).heads[0].feature_manifest.names
+    if profile == "v2":
+        fitting, calibration, validation = calendar[-71:-51], calendar[-46:-28], calendar[-23:-5]
+    else:
+        fitting = calendar[-100:-80] + (calendar[-75:-55] if profile == "v3" else ())
+        calibration, validation = calendar[-50:-30], calendar[-25:-5]
+    binding.check_dates(profile, fitting, calibration, validation, features=features)
+    shortened = (*fitting[:-1], calendar[calendar.index(fitting[-1]) + 1])
+    assert (calibration[0] - shortened[-1]).days > (30 if profile == "v5" else 5)
     with pytest.raises(ValueError, match="dates_invalid"):
-        binding.check_dates(profile, shortened, calibration, validation)
+        binding.check_dates(profile, shortened, calibration, validation, features=features)
     with pytest.raises(ValueError, match="dates_invalid"):
-        binding.check_dates(profile, fitting, calibration, (*validation[:-1], calendar[-5]))
+        binding.check_dates(profile, fitting, calibration, (*validation[:-1], calendar[-5]), features=features)
     with pytest.raises(ValueError, match="training_run_mismatch"):
-        replace(binding, date_settings=19).check_dates(profile, fitting[1:], calibration, validation)
+        replace(binding, date_settings=19).check_dates(profile, fitting[1:], calibration, validation, features=features)
 
 
 @pytest.mark.parametrize("damage", ("fit", "calibration", "time", "gap", "embargo", "maturity", "brier"))

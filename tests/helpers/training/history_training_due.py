@@ -9,6 +9,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.model_publication import ModelPublicationIdentity
+from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -19,17 +20,24 @@ from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 
 
 def HistoryTrainingExpectationFixture(
-    _profile: TrainedProfileContract, observed_at: datetime,
+    profile: TrainedProfileContract, observed_at: datetime,
 ) -> HistoryTrainingExpectation:
     return HistoryTrainingExpectation(
         CurrentIndustrySnapshotFixture(("600001",), observed_at=observed_at),
         ((Strategy.D25, "9" * 64),),
+        profile=profile,
     )
 
 
 def BindDiagnosticRun(profile: ScoringProfileId, binding: D25ProbabilityBinding) -> D25ProbabilityBinding:
     """Give a synthetic standard D25 publication the identity of its actual split."""
-    lane = StandardD25Profile(profile)
+    binding, _ = DiagnosticRunFixture(StandardD25Profile(profile), binding)
+    return binding
+
+
+def DiagnosticRunFixture(
+    lane: TrainedProfileContract, binding: D25ProbabilityBinding,
+) -> tuple[D25ProbabilityBinding, ProductionDiagnosticDatePlan]:
     assert type(binding.date_settings) is int
     split = BuildProfileDiagnosticPlan(
         binding.training_calendar,
@@ -37,15 +45,16 @@ def BindDiagnosticRun(profile: ScoringProfileId, binding: D25ProbabilityBinding)
         fit_sessions=binding.date_settings,
         history_sessions=lane.history_sessions,
         algorithm=lane.algorithm,
+        v2_window=binding.v2_window,
     )
     run_id = ProfileTrainingRunId(
-        profile,
+        lane.profile_id,
         binding.input_hash,
         binding.target,
         split,
         binding.training_contract_hash,
     )
-    return replace(binding, training_run_hash=run_id)
+    return replace(binding, training_run_hash=run_id), split
 
 
 def D25PublicationFixture(

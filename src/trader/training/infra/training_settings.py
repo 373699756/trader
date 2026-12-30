@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,7 +14,9 @@ from trader.infra.settings.parser import (
     RequireExactKeys,
     RequireMapping,
 )
+from trader.recommendation.domain.market.feature_contracts import V2_D25_MAX_HISTORY, V2_D25_MIN_HISTORY
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.fitting_settings import LoadIndustryFittingSettings, ModelFittingParameters
@@ -31,6 +34,7 @@ class ProfileTrainingSettings:
     market_state_momentum_horizons: tuple[int, ...]
     d25_feature_ids: tuple[str, ...]
     fitting: ModelFittingParameters
+    v2_window: V2EvaluationWindow | None
 
     def require_profile(self, profile: TrainedProfileContract) -> None:
         if (
@@ -46,11 +50,28 @@ class ProfileTrainingSettings:
             raise ValueError("training input settings do not match the profile feature contract")
 
 
-def LoadD25TrainingSettings(project_root: Path, profile_id: ScoringProfileId) -> ProfileTrainingSettings:
-    fit_dates, fitting = LoadIndustryFittingSettings(project_root, profile_id)
-    features = ReadJsonObject(project_root / "config" / "features.json")
+def _profile_inputs(config_dir: Path, profile_id: ScoringProfileId) -> Mapping[str, object]:
+    features = ReadJsonObject(config_dir / "features.json")
     RequireExactKeys(features, {"model_contracts", "factor_index", "factor_contract", "news_signal"}, "features")
-    inputs = ProfileMapping(features.get("model_contracts"), profile_id, "features.model_contracts")
+    return ProfileMapping(features.get("model_contracts"), profile_id, "features.model_contracts")
+
+
+def LoadV2D25HistorySessions(config_dir: Path) -> int:
+    inputs = _profile_inputs(config_dir, "v2")
+    RequireExactKeys(inputs, {"history_sessions"}, "features.model_contracts.v2")
+    return Integer(inputs, "history_sessions", minimum=V2_D25_MIN_HISTORY, maximum=V2_D25_MAX_HISTORY)
+
+
+def LoadD25TrainingSettings(project_root: Path, profile_id: ScoringProfileId) -> ProfileTrainingSettings:
+    fit_dates, fitting, window = LoadIndustryFittingSettings(project_root, profile_id)
+    if profile_id == "v2":
+        history = LoadV2D25HistorySessions(project_root / "config")
+        profile = StandardD25Profile(profile_id, history_sessions=history)
+        return ProfileTrainingSettings(
+            fit_dates, history, profile.momentum_horizons, profile.market_state_momentum_horizons,
+            profile.heads[0].feature_manifest.names, fitting, window,
+        )
+    inputs = _profile_inputs(project_root / "config", profile_id)
     RequireExactKeys(
         inputs,
         {"history_sessions", "momentum_horizons", "market_state_momentum_horizons", "heads"},
@@ -71,6 +92,7 @@ def LoadD25TrainingSettings(project_root: Path, profile_id: ScoringProfileId) ->
         ),
         _feature_ids(heads.get("d25"), f"features.model_contracts.{profile_id}.heads.d25"),
         fitting,
+        window,
     )
     settings.require_profile(StandardD25Profile(profile_id))
     return settings
@@ -104,4 +126,4 @@ def LoadRuntimeTrainingSettings(
     return LoadD25TrainingSettings(project_root, profile_id)
 
 
-__all__ = ["ProfileTrainingSettings", "LoadD25TrainingSettings", "LoadRuntimeTrainingSettings"]
+__all__ = ["ProfileTrainingSettings", "LoadD25TrainingSettings", "LoadRuntimeTrainingSettings", "LoadV2D25HistorySessions"]

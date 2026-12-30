@@ -16,6 +16,7 @@ from trader.recommendation.domain.selection.execution_cost import ExecutionCostS
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings
 from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS, SELECTION_COST_BPS
+from trader.training.infra.training_settings import LoadV2D25HistorySessions
 
 _ARMS = SELECTION_ABLATION_ARMS
 
@@ -100,6 +101,7 @@ def LoadResearchPlan(config_dir: Path, strategy_config_path: Path) -> ResearchEx
         LoadResearchSettings(config_dir),
         LoadEvaluationCostScenarios(config_dir),
         LoadPredictionTargets(strategy_config_path),
+        LoadV2D25HistorySessions(config_dir),
     )
 
 

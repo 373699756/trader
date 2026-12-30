@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from trader.recommendation.domain.market.feature_contracts import V2_D25_MAX_HISTORY, BuildV2D25Features
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
@@ -49,6 +50,7 @@ class StudyCandidate:
     group: str = "B"
     local_rule: str = "full"
     change: str = "control"
+    v2_history_sessions: int = V2_D25_MAX_HISTORY
 
     def __post_init__(self) -> None:
         if (self.window < 1 or self.group not in HEAT_GROUPS or self.calibration not in CALIBRATIONS
@@ -64,12 +66,14 @@ class StudyCandidate:
 
     @property
     def width(self) -> int:
-        base = 6 if self.target.strategy is Strategy.TOMORROW else {"v1": 10, "v2": 9, "v3": 5, "v5": 5}[self.profile]
+        base = 6 if self.target.strategy is Strategy.TOMORROW else {
+            "v1": 10, "v2": len(BuildV2D25Features(self.v2_history_sessions).model.names), "v3": 5, "v5": 5,
+        }[self.profile]
         return base + len(self.factors) + (360 if self.profile == "v5" else 0)
 
     @property
     def lookback(self) -> int:
-        return 251 if self.target.strategy is Strategy.D25 and self.profile in {"v1", "v2"} else 120
+        return 251 if self.target.strategy is Strategy.D25 and self.profile == "v1" else 120
 
     @property
     def trial_key(self) -> str:

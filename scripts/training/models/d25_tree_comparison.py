@@ -17,10 +17,10 @@ from numpy.typing import NDArray
 
 from scripts.training.samples.d25_tree_windows import PrepareTreeWindows, TreeWindows
 from trader.infra.sqlite_codec import EncodeDate
+from trader.recommendation.domain.market.feature_contracts import BuildV2D25Features
 from trader.training.domain.evaluation.selection_experiment import SELECTION_PORTFOLIO_POLICY, FixedBoardSeats
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.infra.d25.calibration import CalibrateD25Probability, CalibratedD25Probabilities
-from trader.training.infra.d25.v2.contracts import V2_D25_HEAD
 from trader.training.infra.research.study_algorithms import Check, Features, Scores, StudyMatrix
 from trader.training.infra.research.study_trees import D25TreeScores
 from trader.training.infra.sample_schema import D25_CLASS_COLUMN
@@ -66,8 +66,12 @@ class _Metrics:
     daily_hits: tuple[int | None, ...]
 
 
+def _feature_names(windows: TreeWindows) -> tuple[str, ...]:
+    return BuildV2D25Features(len(windows.splits[-1].warmup_dates)).model.names
+
+
 def _read_days(windows: TreeWindows, check: Check) -> tuple[dict[date, _Day], tuple[str, ...]]:
-    fields = V2_D25_HEAD.feature_manifest.names
+    fields = _feature_names(windows)
     query = (
         f"SELECT {','.join(fields)},COALESCE({D25_CLASS_COLUMN}=2,-1),industry,board "
         "FROM samples WHERE trade_date=? ORDER BY code"
@@ -144,7 +148,7 @@ def _predict(algorithm: str, fold: _Fold, check: Check) -> tuple[Scores, str, ND
     if np.isinf(raw).any() or raw.shape != fold.prediction.labels.shape:
         raise ValueError("tree_comparison_scores_invalid")
     usable = np.isfinite(raw[:n]) & (fold.calibration_labels >= 0)
-    if len(np.unique(fold.prediction.dates[:n][usable])) != 20:
+    if not np.array_equal(np.unique(fold.prediction.dates[:n][usable]), np.unique(fold.prediction.dates[:n])):
         raise ValueError("tree_comparison_calibration_incomplete")
     calibration = CalibrateD25Probability(
         "v2", raw[:n][usable], fold.calibration_labels[usable].astype(np.float64), check,
@@ -267,7 +271,7 @@ def Main() -> int:
     summary = {
         "input_hash": windows.input_hash, "original_identity": windows.original.identity,
         "earlier_identity": windows.earlier.identity, "overlap_rows": windows.overlap_rows,
-        "versions": versions, "features": V2_D25_HEAD.feature_manifest.names, "precision": "float32",
+        "versions": versions, "features": _feature_names(windows), "precision": "float32",
         "top_k": _POLICY.top_k, "max_per_board": _POLICY.max_per_board, "folds": results,
     }
     print(json.dumps({"status": "passed", "summary": summary}, allow_nan=False))

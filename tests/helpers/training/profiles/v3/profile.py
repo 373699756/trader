@@ -9,11 +9,12 @@ import lightgbm as lgb
 import numpy as np
 
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from tests.helpers.training.history_training_due import BindDiagnosticRun
+from tests.helpers.training.history_training_due import DiagnosticRunFixture
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.d25.probability_model import (
     D25ProbabilityBinding,
@@ -42,15 +43,16 @@ def TreeModelFixture(profile: TrainedProfileContract) -> D25ProbabilityModel:
     )
     snapshot = CurrentIndustrySnapshotFixture(("600001",))
     days = tuple(date(2026, 5, 1) + timedelta(days=offset) for offset in range(-251, 100))
-    validation = days[-25:-5]
     binding = D25ProbabilityBinding(
         D25_TARGET, BuildTrainingInputHash("a" * 64, snapshot.content_hash), "9" * 64,
-        days[-1], validation[-1], "a" * 64, snapshot.content_hash, "c" * 64, snapshot,
+        days[-1], days[-6], "a" * 64, snapshot.content_hash, "c" * 64, snapshot,
         training_calendar=days, date_settings=20,
+        v2_window=V2EvaluationWindow(5, 18, 5, 18) if profile.profile_id == "v2" else None,
     )
-    fitting = days[-100:-80] + (days[-75:-55] if rank else ())
+    binding, split = DiagnosticRunFixture(profile, binding)
+    validation = split.validation_dates
     return D25ProbabilityModel(
-        profile.profile_id, BindDiagnosticRun(profile.profile_id, binding), features, fitting, days[-50:-30],
+        profile.profile_id, binding, features, split.fitting_dates + split.early_stopping_dates, split.calibration_dates,
         ProbabilityCalibration(
             "fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False,
             ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 20, 10, 0.5, False),

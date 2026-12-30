@@ -8,6 +8,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass
 from enum import Enum
 
+from trader.recommendation.domain.market.feature_contracts import V2_D25_MAX_HISTORY
+
+_ANCHOR_HORIZONS = (1, 3, 5, 10, *range(20, V2_D25_MAX_HISTORY), 40, 60, 120, 250)
+
 
 class PriceAdjustment(str, Enum):
     RAW = "raw"
@@ -130,8 +134,8 @@ def BuildHistoryContext(
     ordered = tuple(sorted(bars, key=lambda item: item.trade_date))[-lookback_sessions:]
     offsets = {
         0,
-        *(days - 1 for days in (1, 3, 5, 10, 20, 40, 60, 120, 250)),
-        *(days for days in (1, 3, 5, 10, 20, 40, 60, 120, 250)),
+        *(days - 1 for days in _ANCHOR_HORIZONS),
+        *_ANCHOR_HORIZONS,
     }
     anchors = tuple(
         (offset, ordered[-offset - 1].close)

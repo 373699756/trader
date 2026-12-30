@@ -300,7 +300,7 @@ def test_four_profile_startup_passes_one_static_selection_and_never_reads_exclud
     owner = SharedHistoryProjection(ReadPublishedHistoryUseCase(source), monotonic=lambda: 0.0, settings=HistoryPreloadSettings(warn_after_seconds=300))
     static_cache = StaticMarketCache()
     histories = tuple(BuildHistoryProjectionCache(source, sessions, owner, rank, sequence) for sessions, rank, sequence in (
-        (251, True, False), (251, False, False), (61, False, False), (61, False, True),
+        (251, True, False), (36, False, False), (61, False, False), (61, False, True),
     ))
     for history in histories:
         _, _, _, service = BuildStaticPopulationFixture(published_references=BuildReferenceReader({"reference": reference}), published_history=history, static_cache=static_cache)

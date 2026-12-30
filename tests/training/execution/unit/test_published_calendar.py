@@ -39,7 +39,7 @@ from trader.training.infra.training_settings import LoadD25TrainingSettings
 @pytest.mark.slow_training
 def test_four_profiles_publish_and_reuse_the_real_history_calendar(tmp_path: Path, monkeypatch) -> None:
     policy = SQLitePolicyFixture()
-    history_root = PrepareTrainingHistory(tmp_path / "source", size=6, sessions=2000, sqlite_policy=policy)
+    history_root = PrepareTrainingHistory(tmp_path / "source", size=6, sessions=800, sqlite_policy=policy)
     history = LoadPublishedHistorySnapshot(history_root, sqlite_policy=policy)
     published = history.snapshot
     # The synthetic supplier publishes at 20:30 on the day after the final session.
@@ -49,6 +49,7 @@ def test_four_profiles_publish_and_reuse_the_real_history_calendar(tmp_path: Pat
     )
     source = SQLiteHistoryTrainingInputSnapshot.open(history_root, industry_snapshot=industry, sqlite_policy=policy)
     assert source.published_snapshot == published
+    assert source.describe_frozen_daily_input().requested_sessions == len(source.snapshot.calendar.open_dates) == 800
 
     def settings(project: Path, profile: str):
         result = LoadD25TrainingSettings(project, profile)

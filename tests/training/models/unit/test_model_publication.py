@@ -40,7 +40,7 @@ def test_loading_classifies_document_failures(tmp_path, damage):
         metadata["metadata_hash"] = ContentHash(metadata)
         (directory / "metadata.json").write_text(json.dumps(metadata))
     with pytest.raises(ScoringModelsUnavailableError) as raised:
-        LoadProductionD25Profile(tmp_path, "v3", target)
+        LoadProductionD25Profile(tmp_path, "v3", target, history_sessions=61)
     assert raised.value.reason == ("d25_target_model_missing" if damage == "missing" else "d25_target_model_invalid")
     assert ReadD25ProbabilityReceipt(tmp_path, "v3", replace(model.binding, target=target)) is None
 

@@ -12,6 +12,23 @@ PRODUCTION_DIAGNOSTIC_CONTRACT = "recent_production_diagnostic_common_t5"
 
 
 @dataclass(frozen=True)
+class V2EvaluationWindow:
+    calibration_gap_dates: int
+    calibration_dates: int
+    embargo_dates: int
+    validation_dates: int
+
+    def __post_init__(self) -> None:
+        sizes = (self.calibration_gap_dates, self.calibration_dates, self.embargo_dates, self.validation_dates)
+        if (
+            any(type(size) is not int or size < 1 for size in sizes)
+            or min(self.calibration_gap_dates, self.embargo_dates) < 5
+            or self.calibration_dates + self.validation_dates > 36
+        ):
+            raise ValueError("d25_v2_evaluation_window_invalid")
+
+
+@dataclass(frozen=True)
 class ProductionDiagnosticDatePlan:
     source_cutoff: date
     maturity_sessions: int
@@ -21,9 +38,16 @@ class ProductionDiagnosticDatePlan:
     validation_dates: tuple[date, ...]
     warmup_dates: tuple[date, ...]
     embargo_dates: tuple[tuple[date, ...], ...]
+    v2_window: V2EvaluationWindow | None = field(default=None, kw_only=True)
     content_hash: str = field(init=False)
 
     def __post_init__(self) -> None:
+        window = self.v2_window
+        gaps: tuple[int, ...] = (5, 5, 5) if self.early_stopping_dates else (30, 5)
+        if window is not None:
+            if self.early_stopping_dates:
+                raise ValueError("production_diagnostic_date_plan_invalid")
+            gaps = (window.calibration_gap_dates, window.embargo_dates)
         partitions = (
             self.fitting_dates, self.early_stopping_dates, self.calibration_dates,
             self.validation_dates, self.warmup_dates,
@@ -35,11 +59,11 @@ class ProductionDiagnosticDatePlan:
             or any(type(days) is not tuple or any(type(day) is not date for day in days) for days in partitions)
             or type(self.embargo_dates) is not tuple
             or any(type(days) is not tuple or any(type(day) is not date for day in days) for days in self.embargo_dates)
-            or tuple(map(len, self.embargo_dates)) != ((5, 5, 5) if self.early_stopping_dates else (30, 5))
+            or tuple(map(len, self.embargo_dates)) != gaps
             or not 1 <= len(self.fitting_dates) <= MAX_TRAINING_SESSIONS
             or len(self.early_stopping_dates) not in {0, 20}
-            or len(self.calibration_dates) != 20
-            or len(self.validation_dates) != 20
+            or len(self.calibration_dates) != (window.calibration_dates if window else 20)
+            or len(self.validation_dates) != (window.validation_dates if window else 20)
         ):
             raise ValueError("production_diagnostic_date_plan_invalid")
         groups = (
@@ -69,6 +93,7 @@ def BuildProductionDiagnosticDatePlan(
     early_stopping_sessions: int,
     history_sessions: int,
     history_excludes_signal: bool = False,
+    v2_window: V2EvaluationWindow | None = None,
 ) -> ProductionDiagnosticDatePlan:
     """End validation at the latest mature T+5 signal and isolate the fitting dates."""
     if (
@@ -95,18 +120,19 @@ def BuildProductionDiagnosticDatePlan(
         cursor -= count
         return calendar[cursor:cursor + count]
 
-    validation = take(20)
-    validation_embargo = take(5)
-    calibration = take(20)
+    validation = take(v2_window.validation_dates if v2_window else 20)
+    validation_embargo = take(v2_window.embargo_dates if v2_window else 5)
+    calibration = take(v2_window.calibration_dates if v2_window else 20)
     calibration_embargo = take(5) if early_stopping_sessions else ()
     early_stopping = take(early_stopping_sessions)
-    # Without a ranker, reserve the same calendar gap without requiring labels for stopping.
-    fitting_embargo = take(5 if early_stopping_sessions else 30)
+    fitting_gap = v2_window.calibration_gap_dates if v2_window else (5 if early_stopping_sessions else 30)
+    fitting_embargo = take(fitting_gap)
     fitting = take(fit_sessions)
     warmup = take(warmup_sessions)
     embargoes = (fitting_embargo, *((calibration_embargo,) if early_stopping_sessions else ()), validation_embargo)
     return ProductionDiagnosticDatePlan(
         source_cutoff, 5, fitting, early_stopping, calibration, validation, warmup, embargoes,
+        v2_window=v2_window,
     )
 
 
@@ -137,6 +163,7 @@ def TrainingSampleDatePartitions(
 __all__ = [
     "PRODUCTION_DIAGNOSTIC_CONTRACT",
     "ProductionDiagnosticDatePlan",
+    "V2EvaluationWindow",
     "BuildProductionDiagnosticDatePlan",
     "TrainingSamplePartitions",
     "TrainingSampleDatePartitions",

@@ -28,6 +28,7 @@ from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.labels import D25ReturnClass
 from trader.training.infra.d25.probability_model import D25ProbabilityModelInvalidError
 from trader.training.infra.sample_cache import TrainingSampleCache
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 
 @pytest.mark.parametrize("profile", ("v2", "v5"))
@@ -40,6 +41,7 @@ def test_industry_rebuild_checks_original_dates_and_probability_evidence(
     plan = BuildProfileDiagnosticPlan(
         calendar, source_cutoff=calendar[-1], fit_sessions=120,
         history_sessions=contract.history_sessions, algorithm=contract.algorithm,
+        v2_window=LoadD25TrainingSettings(RuntimeSettingsFixture().project_root, profile).v2_window,
     )
     model = Mock()
     model.features = contract.heads[0].feature_manifest.names
@@ -49,10 +51,10 @@ def test_industry_rebuild_checks_original_dates_and_probability_evidence(
     model.binding.training_calendar = calendar
     model.binding.input_hash = history.snapshot.training_input_hash
     model.assessment.validation_dates = model.assessment.scored_dates = plan.validation_dates
-    model.assessment.sample_rows = model.assessment.labeled_rows = model.assessment.scored_rows = 120
+    model.assessment.sample_rows = model.assessment.labeled_rows = model.assessment.scored_rows = 6 * len(plan.validation_dates)
     model.assessment.unavailable_reason = None
     model.assessment.brier = 0.25
-    model.calibration.rows = 120
+    model.calibration.rows = 6 * len(plan.calibration_dates)
     model.calibration.mean_probability = 0.5
     target = PredictionTarget(Strategy.D25, 100)
     for dates, record in ((plan.calibration_dates, model.calibration), (plan.validation_dates, model.assessment)):
@@ -69,7 +71,7 @@ def test_industry_rebuild_checks_original_dates_and_probability_evidence(
     def predict(inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
         nonlocal calls
         assert len(inputs) == 6
-        assert all(len(item.alpha_features) == (5 if profile == "v5" else 9) for item in inputs)
+        assert all(len(item.alpha_features) == (5 if profile == "v5" else 6) for item in inputs)
         for item in inputs:
             if profile == "v5":
                 day = (plan.calibration_dates + plan.validation_dates)[calls]
@@ -86,7 +88,8 @@ def test_industry_rebuild_checks_original_dates_and_probability_evidence(
     monkeypatch.setattr(probability_model, "ReadD25ProbabilityModel", Mock(return_value=model))
     monkeypatch.setattr(study.SQLiteHistoryTrainingInputSnapshot, "open", Mock(return_value=history))
     report = study._replay(RuntimeSettingsFixture(), profile, tmp_path / "samples.sqlite3")
-    assert calls == 40 and report["validation_scored_settled"] == 120
+    assert calls == len(plan.calibration_dates) + len(plan.validation_dates)
+    assert report["validation_scored_settled"] == model.assessment.scored_rows
     assert report["production_authority"] is report["terminal_holdout_opened"] is False
     model.binding.input_hash = "0" * 64
     with pytest.raises(ValueError, match="industry_replay_input_mismatch"):

@@ -16,6 +16,7 @@ TomorrowTrainingInputCompatibilityStatus = Literal["compatible", "incompatible"]
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _REASON = re.compile(r"^[a-z0-9_]{1,96}$")
+_RESEARCH_SESSIONS = 2000
 
 TOMORROW_TRAINING_ALPHA_NAMES = TOMORROW_MODEL_FEATURE_MANIFEST.names
 TOMORROW_TRAINING_ALPHA_UNITS = TOMORROW_MODEL_FEATURE_MANIFEST.units
@@ -71,6 +72,7 @@ def EvaluateTomorrowTrainingInput(
 
     reasons = DailyInputFailures(
         descriptor, expected_manifest_hash=expected_manifest_hash, expected_source_cutoff=expected_source_cutoff,
+        expected_sessions=_RESEARCH_SESSIONS,
     )
     return TomorrowTrainingInputCompatibility(
         status="compatible" if not reasons else "incompatible",

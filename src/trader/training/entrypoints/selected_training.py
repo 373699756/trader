@@ -69,6 +69,7 @@ from trader.training.infra.probability_calibration import EncodeProbabilityCalib
 from trader.training.infra.selected_training import (
     SelectedTrainingRequest,
 )
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 
 def RunSelectedTraining(
@@ -284,8 +285,9 @@ def _check_maintenance(
         if not isinstance(outcome.result, TrainingRunResult) or request.cancelled():
             checks.append(None)
             continue
-        contract = StandardD25Profile(outcome.profile)
         try:
+            settings = LoadD25TrainingSettings(request.runtime.project_root, outcome.profile)
+            contract = StandardD25Profile(outcome.profile, history_sessions=settings.history_sessions)
             checks.append(EvaluateAllHistoryTrainingDue(
                 request.paths.history, request.paths.models, datetime.now(ZoneInfo("Asia/Shanghai")),
                 load_expectation=load_expectation, maintenance_path=request.paths.training_maintenance,

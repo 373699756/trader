@@ -107,6 +107,14 @@ def test_extra_source_fields_do_not_break_the_consumer_contract() -> None:
     assert report.status == "compatible"
 
 
+def test_recent_production_calendar_does_not_qualify_the_research_archive() -> None:
+    descriptor = replace(_descriptor(), requested_sessions=800)
+    report = EvaluateTomorrowTrainingInput(
+        descriptor, expected_manifest_hash=descriptor.manifest_hash, expected_source_cutoff=descriptor.source_cutoff,
+    )
+    assert report.failure_reasons == ("requested_sessions_invalid",)
+
+
 def test_dynamic_consumer_cutoff_is_compatible_only_when_bound_by_the_consumer() -> None:
     descriptor = replace(_descriptor(), source_cutoff=date(2026, 9, 2))
 

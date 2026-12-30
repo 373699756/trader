@@ -29,7 +29,7 @@ from trader.training.infra.d25.v1 import samples as rank
 def _arguments(root: Path, size: int = 1) -> list[str]:
     return [
         "samples", "--checkout", str(worker.TOOL_ROOT), "--root", str(root), "--size", str(size),
-        "--sessions", "2000", "--medium", "hdd", "--compare-shared-scan",
+        "--sessions", "800", "--medium", "hdd", "--compare-shared-scan",
     ]
 
 
@@ -94,7 +94,7 @@ def published_scan(tmp_path_factory: pytest.TempPathFactory) -> tuple[shared_sca
         patch.setattr(shared_scan, "_check_boundaries", capture)
         patch.setattr(sys, "argv", [*_arguments(root, 2), "--check-shared-scan-boundaries"])
         assert worker.Main() == 0
-    assert projected == 3 * 4000 and rank.BuildLearnedRankSamples is builder
+    assert projected == 3 * 1600 and rank.BuildLearnedRankSamples is builder
     assert sorted(path.name for path in (root / "partial").glob("*.sqlite3")) == ["v1.sqlite3", "v3.sqlite3"]
     return fixtures[0], stdout.getvalue()
 
@@ -105,14 +105,14 @@ def test_shared_scan_matches_all_five_builders_on_a_published_fixture(published_
     assert report["fixture"] and report["identical_samples"] and report["models_trained"] == 0
     assert not report["performance_acceptance"] and not report["production_authority"]
     separate, shared = report["separate"], report["shared"]
-    assert (separate["history_scan_passes"], separate["history_rows_read"]) == (2, 8000)
-    assert (shared["history_scan_passes"], shared["history_rows_read"]) == (1, 4000)
+    assert (separate["history_scan_passes"], separate["history_rows_read"]) == (2, 3200)
+    assert (shared["history_scan_passes"], shared["history_rows_read"]) == (1, 1600)
     assert separate["samples"] == shared["samples"]
     assert {sample["name"] for sample in shared["samples"]} == {
         "tomorrow_v5", "d25_v1", "d25_v2", "d25_v3", "d25_v5",
     }
     assert all(sample["samples"] > 0 and len(sample["numeric_hash"]) == 64 for sample in shared["samples"])
-    assert shared["tomorrow_v5"]["prefix_days"] + shared["tomorrow_v5"]["window_days"] == 2000
+    assert shared["tomorrow_v5"]["prefix_days"] + shared["tomorrow_v5"]["window_days"] == 800
     profiles = shared["d25_components"]["profiles"]
     assert [item["profile"] for item in profiles] == ["v1", "v2", "v3", "v5"]
     for item in profiles:
@@ -127,7 +127,7 @@ def test_reopened_profiles_receive_no_batches_and_missing_industry_only_affects_
 ) -> None:
     report = json.loads(published_scan[1])
     partial = report["boundaries"]["partial_sample_reuse"]
-    assert partial["samples"] == report["separate"]["samples"] and partial["history_rows_read"] == 4000
+    assert partial["samples"] == report["separate"]["samples"] and partial["history_rows_read"] == 1600
     assert partial["d25_reopened_samples"] == ["v2", "v5"]
     assert [item["profile"] for item in partial["d25_components"]["profiles"]] == ["v1", "v3"]
     for item in partial["d25_fanout"]["profiles"]:

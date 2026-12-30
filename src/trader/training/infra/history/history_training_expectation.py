@@ -10,6 +10,7 @@ from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.resources import TrainingProfileThreads
+from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
@@ -20,6 +21,7 @@ from trader.training.infra.training_settings import ProfileTrainingSettings
 class HistoryTrainingExpectation:
     industry_snapshot: CurrentIndustrySnapshot
     contracts: tuple[tuple[Strategy, str], ...]
+    profile: TrainedProfileContract
 
     def __post_init__(self) -> None:
         if (
@@ -41,6 +43,7 @@ class HistoryTrainingExpectationReader:
 
     def read(self, profile: TrainedProfileContract, observed_at: datetime) -> HistoryTrainingExpectation:
         settings = self.load_settings(profile.profile_id)
+        profile = StandardD25Profile(profile.profile_id, history_sessions=settings.history_sessions)
         settings.require_profile(profile)
         industry = self.load_industry_snapshot(observed_at)
         if not industry.observed_at <= observed_at < industry.refresh_after:
@@ -54,6 +57,7 @@ class HistoryTrainingExpectationReader:
             tuple((head.strategy, BuildTrainingContractHash(
                 profile, head, settings, compute_threads=compute_threads,
             )) for head in profile.heads),
+            profile=profile,
         )
 
 

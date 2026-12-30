@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[5]
 def _inputs(tmp_path, monkeypatch):
     runtime = replace(LoadRuntimeSettings(ROOT / "config/runtime.json"), data_paths=DataPaths(tmp_path / "data"))
     runtime.data_paths.history.parent.mkdir(parents=True)
-    history = BuildTrainingHistory(runtime.data_paths.history)
+    history = BuildTrainingHistory(runtime.data_paths.history, sessions=2000)
     monkeypatch.setattr(
         "scripts.training.samples.v5_quality_samples.SQLiteHistoryTrainingInputSnapshot.open",
         lambda _root, *, industry_snapshot, sqlite_policy: history,

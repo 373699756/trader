@@ -59,8 +59,6 @@
       <rect x="379" width="151" height="46" rx="12" fill="currentColor"/>
       <path d="M134 23h27m-7-7 7 7-7 7M338 23h27m-7-7 7 7-7 7" class="route"/>
       <text x="61" y="31" class="pill">拟合 N 日</text>
-      <text x="250" y="31" class="pill">校准 20 日</text>
-      <text x="454" y="31" class="pill">验证 20 日</text>
     </g>
     <g id="matrix">
       <rect width="600" height="218" rx="14" fill="#f7f9fc" stroke="#dfe8f1"/>
@@ -80,8 +78,8 @@
       <text x="41" y="162" class="pill">V3</text>
       <text x="41" y="205" class="pill">V5</text>
       <g text-anchor="middle">
-        <text x="150" y="76">750</text><text x="150" y="119">1000</text>
-        <text x="150" y="162">750</text><text x="150" y="205">61</text>
+        <text x="150" y="76">250</text><text x="150" y="119">250</text>
+        <text x="150" y="162">250</text><text x="150" y="205">30</text>
       </g>
     </g>
   </defs>
@@ -138,21 +136,23 @@
   <text x="332" y="626">L2 Logistic</text>
   <text x="332" y="669">LightGBM 二分类</text>
   <text x="332" y="712">按日分组 LambdaRank</text>
-  <text x="332" y="755">TCN · 10 轮</text>
+  <text x="332" y="755">TCN · 12 轮</text>
   <text x="1018" y="626">全市场 L2 Logistic</text>
   <text x="1018" y="669">行业 LightGBM</text>
   <text x="1018" y="712">全市场 LambdaRank</text>
-  <text x="1018" y="755">行业 TCN · 10 轮</text>
+  <text x="1018" y="755">行业 TCN · 12 轮</text>
   <g text-anchor="end">
     <text x="630" y="626">6</text><text x="630" y="669">6</text>
     <text x="630" y="712">6</text><text x="630" y="755">366</text>
-    <text x="1316" y="626">10</text><text x="1316" y="669">9</text>
+    <text x="1316" y="626">10</text><text x="1316" y="669">6</text>
     <text x="1316" y="712">5</text><text x="1316" y="755">365</text>
   </g>
 
   <use href="#chart" transform="translate(77 791) scale(1.25)" color="#087f78"/>
   <text x="121" y="817" class="step">先做独立诊断，再拟合生产模型</text>
   <use href="#timeline" x="112" y="838" color="#087f78"/>
+  <text x="362" y="869" class="pill">校准 20 日</text>
+  <text x="566" y="869" class="pill">验证 20 日</text>
   <text x="77" y="922">诊断各段间隔 5 日。仅 V3 增设 20 日早停区。</text>
   <text x="77" y="956">生产模型另取 N 日拟合，固定权重后，</text>
   <text x="77" y="989">用最近 20 个成熟信号日校准概率。</text>
@@ -162,9 +162,11 @@
   <use href="#chart" transform="translate(763 791) scale(1.25)" color="#2858bc"/>
   <text x="807" y="817" class="step">只拟合达标模型，固定权重后验证</text>
   <use href="#timeline" x="798" y="838" color="#2858bc"/>
-  <text x="763" y="922">V3 在拟合后增加 20 日早停，各段间隔 5 日。</text>
-  <text x="763" y="956">V1、V2、V5 在拟合与校准间留 30 日空档，</text>
-  <text x="763" y="989">校准与验证间隔 5 日。验证后不再重拟合。</text>
+  <text x="1048" y="869" class="pill">校准</text>
+  <text x="1252" y="869" class="pill">验证</text>
+  <text x="763" y="922">V2 校准和验证各 18 日，其余各 20 日。</text>
+  <text x="763" y="956">V1、V5 校准前留 30 日，V3 另做 20 日早停。</text>
+  <text x="763" y="989">其余相邻分区各隔 5 日，验证后不再重拟合。</text>
   <rect x="763" y="1006" width="600" height="38" rx="10" fill="#edf3ff"/>
   <text x="1063" y="1033" text-anchor="middle" class="blue bold">沿用已验证的模型权重与校准参数</text>
 

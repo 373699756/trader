@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from trader.infra.disk_types import DiskKind
     from trader.infra.sqlite_policy import SQLiteIoPolicy
+    from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
     from trader.training.application.resources import TrainingSampleSettings
 
 
@@ -105,8 +106,9 @@ def _construct_samples(
     from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
     from trader.recommendation.domain.publication.models import Strategy
     from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-    from trader.training.application.tomorrow_training import TomorrowTrainingWindow
-    from trader.training.domain.training_dates import BuildTrainingDateSplit
+    from trader.training.application.tomorrow_training import ProductionTrainingWindow
+    from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
+    from trader.training.domain.training_dates import MAX_TRAINING_SESSIONS
     from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
     from trader.training.infra.d25.contracts import StandardD25Profile
     from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankSampleIndex
@@ -120,8 +122,8 @@ def _construct_samples(
 
     sample_arguments = SampleArgumentsForCheckout(checkout, medium=medium)
 
-    if not 1 <= size <= 128 or not 1800 <= sessions <= 2000:
-        raise ValueError("sample_construction_requires_1_to_128_codes_and_1800_to_2000_dates")
+    if not 1 <= size <= 128 or not 1 <= sessions <= MAX_TRAINING_SESSIONS:
+        raise ValueError("sample_construction_fixture_size_invalid")
     project = TOOL_ROOT
     if (
         not root.is_absolute()
@@ -133,6 +135,18 @@ def _construct_samples(
     ):
         raise ValueError("sample_construction_requires_new_output_and_selected_checkout")
     dates = tuple(date(2018, 1, 1) + timedelta(days=offset) for offset in range(sessions))
+    v1_settings = LoadV1TrainingSettings(checkout)
+    splits = (BuildLearnedRankDateSplit(dates, v1_settings, maturity_sessions=5),)
+    windows = []
+    profiles: tuple[ScoringProfileId, ...] = ("v2", "v3", "v5")
+    for profile_id in profiles:
+        settings = LoadD25TrainingSettings(checkout, profile_id)
+        profile = StandardD25Profile(profile_id, history_sessions=settings.history_sessions)
+        split = BuildProfileDiagnosticPlan(
+            dates, source_cutoff=dates[-1], fit_sessions=settings.fit_dates,
+            history_sessions=profile.history_sessions, algorithm=profile.algorithm, v2_window=settings.v2_window,
+        )
+        windows.append((profile, ProductionTrainingWindow(split, dates)))
     codes = tuple(f"{600000 + offset}" for offset in range(size))
     rows = tuple(
         HistoryTrainingRow(
@@ -201,17 +215,7 @@ def _construct_samples(
         profiler = Profile(timer=time.process_time)
     cases = {}
     targets = LoadPredictionTargets(checkout / "config/strategy.json")
-    for profile in (StandardD25Profile("v2"), StandardD25Profile("v3"), StandardD25Profile("v5")):
-        settings = LoadD25TrainingSettings(checkout, profile.profile_id)
-        split = BuildTrainingDateSplit(
-            dates,
-            parent_manifest_hash=snapshot.snapshot_hash,
-            fit_dates=settings.fit_dates,
-            early_stopping_sessions=20,
-            history_sessions=profile.history_sessions,
-            recent_fit=profile.profile_id in ("v3", "v5"),
-            history_excludes_signal=True,
-        )
+    for profile, window in windows:
         path = root / f"{profile.profile_id}.sqlite3"
         started = time.perf_counter()
         cpu_started = time.process_time()
@@ -227,7 +231,7 @@ def _construct_samples(
                 BuildTrainingSamples(TrainingSampleBuildRequest(
                     source,
                     codes,
-                    TomorrowTrainingWindow(split),
+                    window,
                     index,
                     profile,
                     d25_target=targets.for_profile(profile.profile_id, Strategy.D25),
@@ -238,10 +242,6 @@ def _construct_samples(
         cases[profile.profile_id] = {
             "seconds": seconds, "cpu_seconds": cpu_seconds, "numeric_hash": numeric_hash, "table_rows": count,
         }
-    v1_settings = LoadV1TrainingSettings(checkout)
-    splits = (
-        BuildLearnedRankDateSplit(dates, v1_settings, maturity_sessions=5),
-    )
     path = root / "v1.sqlite3"
     started = time.perf_counter()
     cpu_started = time.process_time()
@@ -351,9 +351,9 @@ def _measure_industry_statistics(
     from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
     from trader.training.domain.training_dates import BuildTrainingDateSplit
     from trader.training.infra import sample_index
-    from trader.training.infra.d25.contracts import StandardD25Profile
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
     from trader.training.infra.sample_schema import D25_CLASS_COLUMN
+    from trader.training.infra.training_settings import LoadD25TrainingSettings
 
     RequireIndependentOutput(root, TOOL_ROOT)
     RequireIndependentOutput(root, checkout)
@@ -366,7 +366,7 @@ def _measure_industry_statistics(
     arguments = SampleArgumentsForCheckout(checkout, medium=medium)
     calendar = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(2000))
     split = BuildTrainingDateSplit(calendar, parent_manifest_hash="a" * 64)
-    names = StandardD25Profile("v2").heads[0].feature_manifest.names
+    names = LoadD25TrainingSettings(checkout, "v2").d25_feature_ids
     stocks = tuple(
         (str(600000 + stock), f"fixture-{stock % industries:03}", tuple((stock + i) / 1000 for i in range(len(names))))
         for stock in range(size)
@@ -451,6 +451,7 @@ def MeasureSamples(
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
     from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
     from trader.training.infra.sample_sequences import SampleSequenceLayout
+    from trader.training.infra.training_settings import LoadV2D25HistorySessions
 
     counters = {"connections": 0, "closed_connections": 0, "sql_statements": 0, "transactions": 0}
     original_init, original_close = SQLiteConnection.__init__, SQLiteConnection.close
@@ -481,7 +482,8 @@ def MeasureSamples(
     )
     root.mkdir(parents=True, exist_ok=False)
     cases: dict[str, object] = {}
-    for profile in (StandardD25Profile("v2"), StandardD25Profile("v3"), StandardD25Profile("v5")):
+    v2 = StandardD25Profile("v2", history_sessions=LoadV2D25HistorySessions(checkout / "config"))
+    for profile in (v2, StandardD25Profile("v3"), StandardD25Profile("v5")):
         names = profile.heads[0].feature_manifest.names
         layout = SampleSequenceLayout(len(names) - 360, 60, 6) if profile.profile_id == "v5" else None
         channels = np.random.default_rng(289).normal(size=(size, len(selected) + 60, 6)) if layout else None

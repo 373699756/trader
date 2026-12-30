@@ -62,7 +62,10 @@ class _TomorrowFixturePredictor:
 def _install_performance_models(monkeypatch: MonkeyPatch) -> None:
     from trader.entrypoints import performance
 
-    def bind_d25(model_root: Path, profile_id: ScoringProfileId, target: PredictionTarget) -> LoadedScoringProfile:
+    def bind_d25(
+        model_root: Path, profile_id: ScoringProfileId, target: PredictionTarget, *, history_sessions: int,
+    ) -> LoadedScoringProfile:
+        assert history_sessions == _history_sessions(profile_id)
         del model_root
         assert target.strategy is Strategy.D25
         loaded = _profile(profile_id)

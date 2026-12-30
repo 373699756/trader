@@ -129,6 +129,8 @@ class PublishedHistoryCache:
         learned_rank_inputs: bool = False,
         sequence_inputs: bool = False,
     ) -> None:
+        if lookback_sessions < 1:
+            raise ValueError("model history lookback must be positive")
         self._history = history
         self._outcome_history = outcome_history
         self._outcome_cancelled = threading.Event()
@@ -138,6 +140,8 @@ class PublishedHistoryCache:
         self._require_input_binding = require_input_binding
         self._learned_rank_inputs = learned_rank_inputs
         self._sequence_inputs = sequence_inputs
+        # Shared local indicators still need MA60 even when the model uses a shorter window.
+        self._model_sessions = SEQUENCE_STEPS + 1 if sequence_inputs else lookback_sessions
         self._lookback_sessions = max(61, lookback_sessions)
         self._lock = threading.RLock()
         self._manifest: PublishedHistoryManifest | None = None
@@ -503,13 +507,12 @@ class PublishedHistoryCache:
         if entry is None:
             return ModelHistoryQuality("history_invalid_prices")
         failure = None
-        required_sessions = SEQUENCE_STEPS + 1 if self._sequence_inputs else self._lookback_sessions
         # The feature context caps at N. Keep the N+1 alignment count so a published
         # signal day neither fills a short window nor displaces a completed session.
         latest = entry.context.latest_trade_date
         signal = day.isoformat()
         completed_sessions = entry.aligned_sessions - int(latest == signal)
-        if completed_sessions < required_sessions:
+        if completed_sessions < self._model_sessions:
             failure = "history_window_insufficient"
         elif latest > signal:
             failure = "history_model_date_mismatch"
@@ -785,7 +788,7 @@ class PublishedHistoryCache:
         shared_bars: tuple[DailyBar, ...],
         context: HistoryContext,
     ) -> PublishedHistoryEntry:
-        bars = aligned.bars[-(self._lookback_sessions + 1) :]
+        bars = aligned.bars[-(self._model_sessions + 1) :]
         first = date.fromisoformat(bars[0].trade_date)
         return PublishedHistoryEntry(
             bars=shared_bars,

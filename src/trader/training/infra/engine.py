@@ -567,6 +567,7 @@ def _prepare_locked_split(
             fit_sessions=settings.fit_dates,
             history_sessions=profile.history_sessions,
             algorithm=profile.algorithm,
+            v2_window=settings.v2_window,
         )
     except ValueError as exc:
         return None, _reason(exc)
@@ -588,6 +589,7 @@ def _read_profile_source(
         ) for contract in request.contracts),
         history.describe_frozen_daily_input(), target_matches, target=request.d25_target,
         industry_content_hash=snapshot.industry_snapshot.content_hash,
+        v2_window=request.settings.v2_window,
     )
 
 
@@ -602,6 +604,7 @@ def _probability_binding(
         price_snapshot_hash=snapshot.snapshot_hash, industry_content_hash=snapshot.industry_snapshot.content_hash,
         training_run_hash=plan.run_id, industry_snapshot=snapshot.industry_snapshot,
         training_calendar=plan.source.calendar, date_settings=plan.source.fit_sessions,
+        v2_window=plan.source.v2_window,
     )
 
 

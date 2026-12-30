@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from trader.recommendation.domain.market.feature_contracts import FeatureVectorManifest
+from trader.recommendation.domain.market.feature_contracts import BuildV2D25Features, FeatureVectorManifest
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
@@ -44,7 +44,8 @@ class TrainedProfileContract:
         if (
             self.profile_id not in {"v2", "v3", "v5"}
             or self.output_directory != self.profile_id
-            or self.history_sessions < 61
+            or (self.profile_id == "v2" and self.momentum_horizons != BuildV2D25Features(self.history_sessions).horizons)
+            or (self.profile_id != "v2" and self.history_sessions < 61)
             or self.history_sessions != max(self.momentum_horizons) + 1
             or len(set(self.momentum_horizons)) != len(self.momentum_horizons)
             or not set(self.market_state_momentum_horizons).issubset(self.momentum_horizons)

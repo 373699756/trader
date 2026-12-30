@@ -367,8 +367,8 @@ Tomorrow 和 D25 均按策略、档位和目标加载达标模型。八组评分
 | Tomorrow 达标算法 | 全市场 L2 多项 Logistic | 浅层 LightGBM 三分类 | 全市场按日分组 LambdaRank | 量价序列 TCN 三分类，默认12轮 |
 | D25 达标算法 | 全市场 L2 多项 Logistic | 行业 LightGBM 三分类 | 全市场 LightGBM LambdaRank，按交易日分组 | 行业量价 TCN 三分类，默认12轮 |
 | Tomorrow 达标模型输入 | 信号日量价和板块6列 | 同6列 | 同6列 | 同6列加信号日前61个完成日生成的60×6序列，共366列 |
-| D25 特征回看 | 251个完成日 | 251个完成日 | 61个完成日 | 61个完成日 |
-| D25 模型输入 | 完成日十因子 | 3/5日收益、五个残差动量、两个市场动量，共9列 | 3/5日收益和三个残差动量，共5列 | 同5列加60×6序列 |
+| D25 特征回看 | 251个完成日 | 默认36个完成日 | 61个完成日 | 61个完成日 |
+| D25 模型输入 | 完成日十因子 | 3/5日收益、两个残差动量、两个市场动量，共6列 | 3/5日收益和三个残差动量，共5列 | 同5列加60×6序列 |
 | Tomorrow 选席前模型门 | 本档有效达标概率 | 本档有效达标概率 | 本档有效达标概率 | 本档有效达标概率 |
 | Tomorrow 排序 | 已扣本地风险的 `local_score` 降序 | 本档未舍入达标概率降序 | 同 V2 | 同 V2 |
 | D25 选席前模型门 | 本档有效达标概率 | 同左 | 同左，另需有效事件树原始分 | 同 V1 |
@@ -409,7 +409,7 @@ D25 每档按同一收益口径拟合三类。V1 只训练 Logistic。V3 用同�
 | T 当日 | Tomorrow 取完整原始日线与板别。D25 按档位使用完成日特征或当日价格锚点 | 同一观察时点核真实量价、[复权基准](#decision-prices)及[行业](#decision-industry)。盘中累计股数与收盘总股数可以不同，不能用差额直接认定处理错误 |
 | T 之后 | 用成熟的[目标标签](e_训练设计.md#training-labels)拟合和评价 | 当前决策不读未来价。固定原席位及目标后，随交易日推进另做[结算](#db-outcomes) |
 
-**D25 线上历史资格。** T 是报价对应的市场交易日。按[逐股对齐后的连续窗口](../src/trader/recommendation/infra/market_data/published_history_cache.py#L485)计数，V1、V2 至少要有 T 前 251 日，V3、V5 至少 61 日。历史已含 T 时先扣除这一日。比如 V3 已能取到 T−60 的价格，但只有 60 个前置日，仍记 `history_window_insufficient`。该股保留在覆盖统计中，不进本档模型、残差和市场动量总体，也不能入席。V2、V3 的日线训练和线上都先按上述前置日数确定当日总体，再计算残差及适用的市场均值。重新训练条件见[训练对照](e_训练设计.md#training-parity)。
+**D25 线上历史资格。** T 是报价对应的市场交易日。按[逐股对齐后的连续窗口](../src/trader/recommendation/infra/market_data/published_history_cache.py#L485)计数，V1 至少要有 T 前 251 日，V2 按 `history_sessions` 取 22–36 日，默认 36 日，V3、V5 至少 61 日。历史已含 T 时先扣除这一日。比如 V3 已能取到 T−60 的价格，但只有 60 个前置日，仍记 `history_window_insufficient`。该股保留在覆盖统计中，不进本档模型、残差和市场动量总体，也不能入席。V2、V3 的日线训练和线上都先按上述前置日数确定当日总体，再计算残差及适用的市场均值。重新训练条件见[训练对照](e_训练设计.md#training-parity)。
 
 Tomorrow 的达标模型按下表顺序读取信号日的六列。训练使用完整原始日线，盘中推断使用截至本轮的报价、累计成交股数及板块。V5 在这六列之后追加下文的信号日前历史序列。本地评分和硬过滤另有自己的历史、分钟与公司资料要求。[Tomorrow 列定义与计算](../src/trader/recommendation/domain/market/tomorrow_probability.py)
 
@@ -439,17 +439,15 @@ D25 的日线历史来自已发布的 `data/history/prices_<year>.sqlite3`，发
 | `qfq_return_3d` | 本轮锚点/前3日qfq收盘减1，小数收益 | V2/V3/V5 |
 | `qfq_return_5d` | 本轮锚点/前5日qfq收盘减1，小数收益 | V2/V3/V5 |
 | `qfq_momentum_20d_skip5` | 第5日前收盘/第20日前收盘减1 | 5基础量，V2/V3/V5 |
-| `qfq_momentum_40d_skip5` | 第5日前收盘/第40日前收盘减1 | 同上 |
-| `qfq_momentum_60d_skip5` | 第5日前收盘/第60日前收盘减1 | 同上 |
-| `qfq_momentum_120d_skip5` | 第5日前收盘/第120日前收盘减1 | 仅V2 |
-| `qfq_momentum_250d_skip5` | 第5日前收盘/第250日前收盘减1 | 仅V2 |
+| `qfq_momentum_40d_skip5` | 第5日前收盘/第40日前收盘减1 | V3/V5 |
+| `qfq_momentum_60d_skip5` | 第5日前收盘/第60日前收盘减1 | V3/V5 |
+| `qfq_momentum_35d_skip5` | 第5日前收盘/第35日前收盘减1，35 随回看日数减一联动 | 仅V2 |
+| `market_qfq_momentum_20d_skip5` | 本档完整总体20日动量均值 | 仅V2 |
 | `qfq_residual_momentum_20d_skip5` | 20日动量去除同轮市场/板块/行业/流动性暴露 | 6模型输入，V2/V3/V5 |
-| `qfq_residual_momentum_40d_skip5` | 40日动量去除相同共同暴露 | 同上 |
-| `qfq_residual_momentum_60d_skip5` | 60日动量去除相同共同暴露 | 同上 |
-| `qfq_residual_momentum_120d_skip5` | 120日动量去除相同共同暴露 | 仅V2 |
-| `qfq_residual_momentum_250d_skip5` | 250日动量去除相同共同暴露 | 仅V2 |
-| `market_qfq_momentum_120d_skip5` | 本档完整总体120日动量均值 | 仅V2 |
-| `market_qfq_momentum_250d_skip5` | 本档完整总体250日动量均值 | 仅V2 |
+| `qfq_residual_momentum_40d_skip5` | 40日动量去除相同共同暴露 | V3/V5 |
+| `qfq_residual_momentum_60d_skip5` | 60日动量去除相同共同暴露 | V3/V5 |
+| `qfq_residual_momentum_35d_skip5` | 35日动量去除相同共同暴露 | 仅V2 |
+| `market_qfq_momentum_35d_skip5` | 本档完整总体35日动量均值 | 仅V2 |
 | `qfq_average_amount_20d` | 信号日前20个完成交易日的均额，不含信号日，不是中位数 | 模型流动性参考；训练与线上使用同一端点 |
 | `model_industry` | 带来源、分类、发布凭据及原始日期的行业引用；训练固定当前映射 | 行业模型路由；V1、V3为全市场模型，仍要求引用非空且生效日不晚于市场日，缺项不进入排名；不将原始日期解释成历史区间分组 |
 
@@ -457,7 +455,7 @@ D25 的日线历史来自已发布的 `data/history/prices_<year>.sqlite3`，发
 
 <a id="decision-industry"></a>
 
-**页面有行业名称，为什么模型仍可能缺行业？** D25 从[行业库 `data/metadata/industry.sqlite3`](d_下载设计.md#db-industry)取得巨潮中上协分类，行业身份为 `capco:<大类代码及名称>`。显示的中文名称不能替代含分类、生效日和发布凭据的 `model_industry`。每轮[训练分组](e_训练设计.md#training-industry)固定最新有效映射，所有历史日期使用同一分组，缺失代码保留缺口。Tomorrow 的达标模型不使用这份行业映射。D25 V1/V2/V3/V5 的拟合窗口分别为 500/750/500/30 个交易日，V5 默认使用 12 轮方案。
+**页面有行业名称，为什么模型仍可能缺行业？** D25 从[行业库 `data/metadata/industry.sqlite3`](d_下载设计.md#db-industry)取得巨潮中上协分类，行业身份为 `capco:<大类代码及名称>`。显示的中文名称不能替代含分类、生效日和发布凭据的 `model_industry`。每轮[训练分组](e_训练设计.md#training-industry)固定最新有效映射，所有历史日期使用同一分组，缺失代码保留缺口。Tomorrow 的达标模型不使用这份行业映射。D25 V1/V2/V3/V5 的拟合窗口分别为 250/250/250/30 个交易日，V5 默认使用 12 轮方案。
 
 D25 四档都要求有有效行业映射。V1 用行业资料核对准入和统计覆盖，Logistic 覆盖全市场。V2/V3/V5 计算残差时剔除行业等共同暴露，V2 和 V5 按行业拟合并[分组推断](../src/trader/recommendation/application/pipeline/local_score/model_scoring.py#L524)。行业资料完整也可能缺该行业的模型，这两类缺口要分开查。V3 将各行业的五列特征按交易日分组，用全市场达标标签拟合一套 LambdaRank，早停沿用同样分组。校准、验证和推断使用同一事件树。
 
@@ -1084,13 +1082,13 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 
 ### 16.3 features.json完整结构与80项登记
 
-以下记录 `config/features.json` 的配置原值。文件含 `model_contracts`、`factor_index`、`factor_contract`、`news_signal`。数组 `model_contracts[]` 按档位声明历史窗口、动量期限及有序列名，V1 有独立列合同。表中 `heads.tomorrow` 的列数和因子登记中的策略标签均为配置声明。生产 Tomorrow 达标工件按第7.1节的6或366列训练和推断。D25 V2/V3/V5 采用 `heads.d25` 的辅助列，V5 另接360列历史序列。
+`config/features.json` 中 V2 只配置 `history_sessions`。回看 N 日时，20 日和 N−1 日的动量各产生一列残差和一列全市场均值，与 3、5 日收益共六列。列名跟随实际天数，线上加载须与工件一致。V3、V5 另列 `heads.d25`。Tomorrow 按第7.1节固定使用6或366列。
 
-| profile | history_sessions | momentum_horizons | market_state_momentum_horizons | 配置声明的 heads.tomorrow / heads.d25 列数 |
+| profile | history_sessions | 动量期限 | 市场动量期限 | D25 辅助列数 |
 | --- | --- | --- | --- | --- |
-| `v2` | 251 | `[20,40,60,120,250]` | `[120,250]` | 10/9 |
-| `v3` | 61 | `[20,40,60]` | `[]` | 6/5 |
-| `v5` | 61 | `[20,40,60]` | `[]` | 6/5 |
+| `v2` | 36 | `[20,35]` | `[20,35]` | 6 |
+| `v3` | 61 | `[20,40,60]` | `[]` | 5 |
+| `v5` | 61 | `[20,40,60]` | `[]` | 5 |
 
 `factor_contract` 登记单位、复权、同值排名及缺失等元数据。加载器拒绝未登记的键，并可核验显式提供的 `feature_names` 全集与 `feature_schema_expected` 列数。公式由各自计算模块实现。`news_signal` 由 `DeriveNewsSignals` 生成辅助证据。
 

@@ -101,7 +101,7 @@ def test_sample_worker_library_boundaries_reject_output_before_checkout_reads(tm
     with pytest.raises(ValueError, match="overlaps_product_checkout"):
         if construct_features:
             sample_comparison_worker._construct_samples(
-                checkout, output, 4, 2000, medium="ssd", sqlite_policy=SQLitePolicyFixture(),
+                checkout, output, 4, 800, medium="ssd", sqlite_policy=SQLitePolicyFixture(),
             )
         else:
             sample_comparison_worker.MeasureSamples(
@@ -124,7 +124,7 @@ def test_sample_worker_cli_rejects_output_before_loading_product_configuration(t
 def test_sample_worker_requires_explicit_medium(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", [
         "samples", "--checkout", str(tmp_path / "checkout"), "--root", str(tmp_path / "output"),
-        "--size", "1", "--sessions", "1800", "--construct-features",
+        "--size", "1", "--sessions", "800", "--construct-features",
     ])
     with pytest.raises(SystemExit) as failure:
         sample_comparison_worker.Main()
@@ -161,7 +161,7 @@ def test_function_profile_requires_feature_construction_before_configuration_rea
 def test_tomorrow_timing_requires_an_unprofiled_sample_build(tmp_path, monkeypatch, flags):
     monkeypatch.setattr(sys, "argv", [
         "samples", "--checkout", str(tmp_path / "checkout"), "--root", str(tmp_path / "output"),
-        "--size", "1", "--sessions", "2000", "--medium", "ssd", "--include-tomorrow-v5", *flags,
+        "--size", "1", "--sessions", "800", "--medium", "ssd", "--include-tomorrow-v5", *flags,
     ])
     with pytest.raises(ValueError, match="tomorrow_v5_requires_unprofiled_feature_construction"):
         sample_comparison_worker.Main()
@@ -169,17 +169,22 @@ def test_tomorrow_timing_requires_an_unprofiled_sample_build(tmp_path, monkeypat
 
 
 def test_sample_worker_separates_tomorrow_prefix_from_the_signal_window(tmp_path, monkeypatch, capsys):
+    from trader.training.infra.tomorrow.dates import TomorrowWindows
+    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+
     monkeypatch.setattr(sys, "argv", [
         "samples", "--checkout", str(sample_comparison_worker.TOOL_ROOT), "--root", str(tmp_path / "output"),
-        "--size", "1", "--sessions", "2000", "--medium", "ssd", "--construct-features", "--include-tomorrow-v5",
+        "--size", "1", "--sessions", "800", "--medium", "ssd", "--construct-features", "--include-tomorrow-v5",
     ])
     assert sample_comparison_worker.Main() == 0
     report = json.loads(capsys.readouterr().out)
     assert report["models_trained"] == 0 and report["fixture"]
     assert set(report["cases"]) == {"v1", "v2", "v3", "v5"}
     measured = report["tomorrow_v5"]
-    assert measured["prefix_days"] == measured["prefix_rows"] == 1768
-    assert measured["window_days"] == 232 and measured["samples"] == 170
+    window = TomorrowWindows(LoadTomorrowFitSettings(sample_comparison_worker.TOOL_ROOT, "v5"))
+    assert measured["samples"] == window.fitting + window.reserve
+    assert measured["window_days"] == measured["samples"] + 61 + 1
+    assert measured["prefix_days"] == measured["prefix_rows"] == 800 - measured["window_days"]
     assert len(measured["numeric_hash"]) == 64
     assert measured["prefix_seconds"] + measured["window_seconds"] == pytest.approx(measured["seconds"])
 
@@ -239,7 +244,7 @@ def test_function_profile_rejects_existing_profiler_without_changing_it(tmp_path
         checkout, output = tmp_path / "unread-checkout", tmp_path / "output"
         with pytest.raises(ValueError, match="sample_function_profile_already_running"):
             sample_comparison_worker._construct_samples(
-                checkout, output, 1, 2000,
+                checkout, output, 1, 800,
                 medium="ssd", sqlite_policy=SQLitePolicyFixture(), profile_functions=True,
             )
         assert sys.getprofile() is installed_hook
@@ -269,7 +274,7 @@ def test_function_profile_releases_its_state_when_sample_builder_fails(tmp_path,
     monkeypatch.setattr(sample_builder, "BuildTrainingSamples", fail_builder)
     with pytest.raises(type(failure)) as observed:
         sample_comparison_worker._construct_samples(
-            sample_comparison_worker.TOOL_ROOT, tmp_path / "output", 1, 2000,
+            sample_comparison_worker.TOOL_ROOT, tmp_path / "output", 1, 800,
             medium="ssd", sqlite_policy=SQLitePolicyFixture(), profile_functions=True,
         )
     assert observed.value is failure
@@ -326,7 +331,7 @@ def test_function_profile_is_bounded_and_omits_external_paths(tmp_path):
 def test_real_sample_profiler_preserves_all_four_numeric_results_and_is_opt_in(tmp_path, monkeypatch):
     import cProfile
 
-    arguments = (sample_comparison_worker.TOOL_ROOT, 1, 2000)
+    arguments = (sample_comparison_worker.TOOL_ROOT, 1, 800)
     with monkeypatch.context() as scope:
         scope.setattr(cProfile, "Profile", lambda **_: pytest.fail("default mode must not enable cProfile"))
         baseline = sample_comparison_worker._construct_samples(

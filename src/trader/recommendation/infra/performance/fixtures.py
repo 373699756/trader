@@ -17,7 +17,11 @@ from trader.recommendation.application.pipeline.candidate_pool.candidate_builder
 )
 from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile
 from trader.recommendation.application.runtime.schedule import SHANGHAI
-from trader.recommendation.domain.market.feature_contracts import CalculateProfileQfqAlpha, QfqPriceAnchors
+from trader.recommendation.domain.market.feature_contracts import (
+    BuildV2D25Features,
+    CalculateProfileQfqAlpha,
+    QfqPriceAnchors,
+)
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.history_metrics import (
     BuildHistoryContext,
@@ -171,7 +175,7 @@ def _model_feature(
     history_sessions: int,
 ) -> FeatureSnapshot:
     points = _history_points(quote, position, days)
-    horizons = (20, 40, 60, 120, 250) if profile.profile_id == "v2" else (20, 40, 60)
+    horizons = BuildV2D25Features(history_sessions).horizons if profile.profile_id == "v2" else (20, 40, 60)
     anchors = QfqPriceAnchors(quote.price, tuple((horizon, points[-horizon].close) for horizon in (1, 3, 5, *horizons)))
     alpha = CalculateProfileQfqAlpha(anchors, horizons)
     if any(item.value is None for item in alpha):

@@ -206,7 +206,7 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
     assert after["items"][0]["code"] == original.freeze.items[0].code
 
 
-@pytest.mark.parametrize("profile,sessions", (("v2", 251), ("v3", 61)))
+@pytest.mark.parametrize("profile,sessions", (("v2", 36), ("v3", 61)))
 def test_unavailable_model_cannot_admit_or_fabricate_predictions(application_feature_factory, profile, sessions):
     capability = UnavailableModelCapability(profile, sessions)
     router = ModelScoringRouter(profile, {strategy: capability for strategy in (Strategy.TOMORROW, Strategy.D25)})

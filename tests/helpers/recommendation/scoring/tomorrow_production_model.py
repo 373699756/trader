@@ -69,6 +69,7 @@ def BuildModelFeature(feature: FeatureSnapshot, *, offset: float, amihud: float)
             "qfq_return_3d": 0.02 + offset,
             "qfq_return_5d": 0.03 + offset,
             "qfq_momentum_20d_skip5": 0.04 + offset,
+            "qfq_momentum_35d_skip5": 0.045 + offset,
             "qfq_momentum_40d_skip5": 0.05 + offset,
             "qfq_momentum_60d_skip5": 0.06 + offset,
             "qfq_amihud_20d": amihud,
