@@ -422,6 +422,7 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
     from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
     from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchSettings
     from trader.training.infra.tcn.settings import TcnFittingParameters
+    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
     root, config_dir = runtime.project_root, runtime.config_path.parent
     v6_settings.LoadV6Settings(config_dir)
@@ -438,10 +439,11 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
         download_failure=LoadDownloadFailureConfiguration(root),
         fit_dates=(
             ("v1", LoadV1TrainingSettings(root).fit_dates),
-            ("v2", training_config.LoadD25TrainingSettings(root, "v2").fit_dates),
+            ("v2", LoadTomorrowFitSettings(root, "v2").fit_dates),
             ("v3", training_config.LoadD25TrainingSettings(root, "v3").fit_dates),
             ("v5", v5.fit_dates),
         ),
+        d25_v2_fit_dates=training_config.LoadD25TrainingSettings(root, "v2").fit_dates,
         tcn=v5.fitting,
         research_arm_count=len(research.ablation_arms),
         terminal_holdout_sessions=research.terminal_holdout_sessions,
@@ -697,7 +699,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     d25_target = targets.for_profile(profile_id, Strategy.D25)
     paths = settings.data_paths
     from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
-    from trader.training.infra.tomorrow.settings import TomorrowFitSettings
+    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
     tomorrow_predictor: LoadedTomorrowProbabilityModel | None = None
     try:
@@ -753,10 +755,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         paths.history, paths.models, loaded_publications,
         maintenance_path=paths.training_maintenance, owned_profile=profile_id, wall_clock=ShanghaiClock(now).now,
         sqlite_policy=sqlite_policy, prediction_targets=targets,
-        tomorrow_settings=TomorrowFitSettings(
-            profile_id, training_settings.fit_dates,
-            training_settings if isinstance(training_settings, V1TrainingSettings) else training_settings.fitting,
-        ),
+        tomorrow_settings=LoadTomorrowFitSettings(settings.project_root, profile_id),
         startup_inspections=configuration.startup_profile_inspections if configuration is not None else None,
         load_expectation=HistoryTrainingExpectationReader(
             partial(ReadIndustrySnapshot, paths.reference, sqlite_policy=sqlite_policy),

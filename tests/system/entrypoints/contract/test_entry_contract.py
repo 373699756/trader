@@ -91,7 +91,8 @@ def test_validate_config_reports_each_configuration_boundary(tmp_path, capsys, m
     payload = json.loads(capsys.readouterr().out)
     if missing is None:
         assert result == 0 and payload["status"] == "ok"
-        assert set(payload["training_fit_dates"]) == {"v1", "v2", "v3", "v5"}
+        assert payload["training_fit_dates"] == {"v1": 250, "v2": 250, "v3": 250, "v5": 30}
+        assert payload["d25_v2_fit_dates"] == 500
     else:
         assert result == 2 and payload["failure"] == "configuration_invalid"
         assert payload["category"]

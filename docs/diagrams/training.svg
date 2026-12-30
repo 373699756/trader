@@ -78,7 +78,7 @@
       <text x="41" y="162" class="pill">V3</text>
       <text x="41" y="205" class="pill">V5</text>
       <g text-anchor="middle">
-        <text x="150" y="76">250</text><text x="150" y="119">250</text>
+        <text x="150" y="76">250</text>
         <text x="150" y="162">250</text><text x="150" y="205">30</text>
       </g>
     </g>
@@ -133,8 +133,10 @@
 
   <use href="#matrix" x="77" y="550" color="#087f78"/>
   <use href="#matrix" x="763" y="550" color="#2858bc"/>
+  <text x="227" y="669" text-anchor="middle">250</text>
+  <text x="913" y="669" text-anchor="middle">500</text>
   <text x="332" y="626">L2 Logistic</text>
-  <text x="332" y="669">LightGBM 二分类</text>
+  <text x="332" y="669">LightGBM 三分类</text>
   <text x="332" y="712">按日分组 LambdaRank</text>
   <text x="332" y="755">TCN · 12 轮</text>
   <text x="1018" y="626">全市场 L2 Logistic</text>

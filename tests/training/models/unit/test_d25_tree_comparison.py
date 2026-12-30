@@ -57,7 +57,7 @@ def test_five_windows_are_adjacent_and_reserve_t5_at_each_cutoff() -> None:
     splits = TreeDatePlans(calendar, LoadD25TrainingSettings(Path.cwd(), "v2"))
     assert tuple(day for split in splits for day in split.validation_dates) == calendar[-95:-5]
     for split in splits:
-        assert (len(split.fitting_dates), len(split.calibration_dates), len(split.validation_dates)) == (250, 18, 18)
+        assert (len(split.fitting_dates), len(split.calibration_dates), len(split.validation_dates)) == (500, 18, 18)
         assert calendar.index(split.calibration_dates[0]) - calendar.index(split.fitting_dates[-1]) == 6
         assert calendar.index(split.validation_dates[0]) - calendar.index(split.calibration_dates[-1]) == 6
         assert calendar.index(split.source_cutoff) - calendar.index(split.validation_dates[-1]) == 5
@@ -77,7 +77,7 @@ def _fixture() -> _Fold:
 
 def test_unknown_industry_in_unsettled_row_does_not_enter_training_or_predictions() -> None:
     fold = _fixture()
-    assert len(fold.fitting.labels) == 250 * 7
+    assert len(fold.fitting.labels) == 500 * 7
     np.testing.assert_array_equal(fold.fitting.industries[:7], [1, 1, 1, 1, 0, 0, 0])
     assert np.all(fold.prediction.labels == -1)
     assert np.all(fold.prediction.industries[7::8] == -1)

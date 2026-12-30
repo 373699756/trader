@@ -15,6 +15,7 @@ from trader.infra.settings.parser import (
     RequireMapping,
 )
 from trader.recommendation.domain.market.feature_contracts import V2_D25_MAX_HISTORY, V2_D25_MIN_HISTORY
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
@@ -63,7 +64,7 @@ def LoadV2D25HistorySessions(config_dir: Path) -> int:
 
 
 def LoadD25TrainingSettings(project_root: Path, profile_id: ScoringProfileId) -> ProfileTrainingSettings:
-    fit_dates, fitting, window = LoadIndustryFittingSettings(project_root, profile_id)
+    fit_dates, fitting, window = LoadIndustryFittingSettings(project_root, profile_id, strategy=Strategy.D25)
     if profile_id == "v2":
         history = LoadV2D25HistorySessions(project_root / "config")
         profile = StandardD25Profile(profile_id, history_sessions=history)

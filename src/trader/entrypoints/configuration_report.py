@@ -21,6 +21,7 @@ class ValidatedConfiguration:
     download: HistorySyncConfiguration
     download_failure: DownloadFailureConfiguration
     fit_dates: tuple[tuple[str, int], ...]
+    d25_v2_fit_dates: int
     tcn: TcnFittingParameters
     research_arm_count: int
     terminal_holdout_sessions: int
@@ -71,6 +72,7 @@ def ProjectValidatedConfiguration(report: ValidatedConfiguration) -> dict[str, o
             },
         },
         "training_fit_dates": fit_dates,
+        "d25_v2_fit_dates": report.d25_v2_fit_dates,
         "v5_training_configuration": TcnConfigurationDocument(fit_dates["v5"], report.tcn),
         "research_arms": report.research_arm_count,
         "terminal_holdout_sessions": report.terminal_holdout_sessions,

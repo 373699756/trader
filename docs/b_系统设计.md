@@ -39,7 +39,7 @@ Bash 启动器对直接指向虚拟环境 `bin/python3` 的入口检查解释器
 
 ## 2. 模块与依赖
 
-`trader-cli` 的 `validate-config` 经组合根检查运行、策略、下载、训练和研究配置。校验失败时返回退出码 2，标准输出包含 JSON 失败类别。`training-reminder-status` 读取已保存的训练到期与提醒状态。
+`trader-cli` 的 `validate-config` 经组合根检查运行、策略、下载、训练和研究配置。`training_fit_dates` 列出各档基础拟合日数，`d25_v2_fit_dates` 单列 D25 V2 的实际拟合日数。校验失败时返回退出码 2，标准输出包含 JSON 失败类别。`training-reminder-status` 读取已保存的训练到期与提醒状态。
 
 `research-baseline` 默认读取四档双策略的正式冻结及结算。默认使用配置数据根，`--evidence-dir` 可指定另一份已有数据根的绝对路径。`--dates` 接受升序、不重复的 1 至 366 个信号日，省略时先取本次范围内冻结日期并集的最近 366 天，整组都缺榜的日期需显式列入。`--training-diagnostics` 可指定已有合训回执的绝对路径。传入回执时按其完整三档或四档确定双策略范围，逐节核对档位一致。该命令不下载、不拟合、不启动服务、不打开终端留出。
 

@@ -249,14 +249,19 @@ def test_scoring_and_download_contracts_do_not_reintroduce_retired_behavior() ->
     profiles = json.loads(ReadSourceText(ROOT / "config/training.json"))["profiles"]
     fit_dates = {item["profile"]: item["fit_dates"] for item in profiles}
     assert fit_dates == {"v1": 250, "v2": 250, "v3": 250, "v5": 30}
+    v2 = next(item for item in profiles if item["profile"] == "v2")
+    assert v2["d25_fit_dates"] == 500
     windows = " | ".join(str(fit_dates[profile]) for profile in SCORING_PROFILE_IDS)
+    d25_dates = {**fit_dates, "v2": v2["d25_fit_dates"]}
+    d25_windows = " | ".join(str(d25_dates[profile]) for profile in SCORING_PROFILE_IDS)
     for invariant in (
         "CLI的`train`通过唯一组合根 `bootstrap.ExecuteSelectedTraining`独立启动，只使用本地已发布资料，不补下载",
         "推定停牌或缺行情保留待定，待定行从拟合和校准的标签分母剔除",
         "异常单侧价格不能补造，不能向后借值",
         "新股不要求上市前有数据",
         "| 项目 | V1 | V2 | V3 | V5 |",
-        f"| 拟合窗口（交易日） | {windows} |",
+        f"| Tomorrow 拟合窗口（交易日） | {windows} |",
+        f"| D25 拟合窗口（交易日） | {d25_windows} |",
         "LightGBM",
         "四档按策略各训练一个三分类预测器",
         "样本唯一的标签列是可空的 `target_d25_class`",

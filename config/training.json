@@ -77,6 +77,7 @@
     {
       "profile": "v2",
       "fit_dates": 250,
+      "d25_fit_dates": 500,
       "calibration_gap_dates": 5,
       "calibration_dates": 18,
       "embargo_dates": 5,

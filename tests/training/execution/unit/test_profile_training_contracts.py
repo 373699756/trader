@@ -65,7 +65,8 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     research = LoadResearchSettings(PROJECT_ROOT / "config")
 
     assert LoadTomorrowFitSettings(PROJECT_ROOT, "v1").fit_dates == 250
-    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v2").fit_dates == v2.fit_dates == 250
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v2").fit_dates == 250
+    assert v2.fit_dates == 500
     assert LoadTomorrowFitSettings(PROJECT_ROOT, "v3").fit_dates == v3.fit_dates == 250
     assert LoadTomorrowFitSettings(PROJECT_ROOT, "v5").fit_dates == v5.fit_dates == 30
     assert (v2.history_sessions, v2.momentum_horizons) == (36, (20, 35))
@@ -86,6 +87,24 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     assert research.deepseek_comparison_arms == ("local_only", "structured_facts_veto")
     assert research.tomorrow_embargo_sessions >= 5
     assert research.ablation_arms == ("rule_only", "rule_model_gate", "profile_model_utility", "pooled_model_utility")
+
+
+def test_v2_fit_lengths_are_independent_and_bounded(tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "features.json").write_bytes((PROJECT_ROOT / "config/features.json").read_bytes())
+    document = json.loads((PROJECT_ROOT / "config/training.json").read_text(encoding="utf-8"))
+    v2 = next(p for p in document["profiles"] if p["profile"] == "v2")
+    path = config / "training.json"
+    v2.update(fit_dates=210, d25_fit_dates=425)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert LoadTomorrowFitSettings(tmp_path, "v2").fit_dates == 210
+    assert LoadD25TrainingSettings(tmp_path, "v2").fit_dates == 425
+    for invalid in (0, 501, True):
+        v2["d25_fit_dates"] = invalid
+        path.write_text(json.dumps(document), encoding="utf-8")
+        with pytest.raises(ValueError, match="d25_fit_dates"):
+            LoadD25TrainingSettings(tmp_path, "v2")
 
 
 def test_v2_custom_evaluation_changes_only_the_d25_contract(tmp_path: Path) -> None:

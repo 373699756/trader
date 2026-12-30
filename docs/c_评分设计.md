@@ -455,7 +455,7 @@ D25 的日线历史来自已发布的 `data/history/prices_<year>.sqlite3`，发
 
 <a id="decision-industry"></a>
 
-**页面有行业名称，为什么模型仍可能缺行业？** D25 从[行业库 `data/metadata/industry.sqlite3`](d_下载设计.md#db-industry)取得巨潮中上协分类，行业身份为 `capco:<大类代码及名称>`。显示的中文名称不能替代含分类、生效日和发布凭据的 `model_industry`。每轮[训练分组](e_训练设计.md#training-industry)固定最新有效映射，所有历史日期使用同一分组，缺失代码保留缺口。Tomorrow 的达标模型不使用这份行业映射。D25 V1/V2/V3/V5 的拟合窗口分别为 250/250/250/30 个交易日，V5 默认使用 12 轮方案。
+**页面有行业名称，为什么模型仍可能缺行业？** D25 从[行业库 `data/metadata/industry.sqlite3`](d_下载设计.md#db-industry)取得巨潮中上协分类，行业身份为 `capco:<大类代码及名称>`。显示的中文名称不能替代含分类、生效日和发布凭据的 `model_industry`。每轮[训练分组](e_训练设计.md#training-industry)固定最新有效映射，所有历史日期使用同一分组，缺失代码保留缺口。Tomorrow 的达标模型不使用这份行业映射。D25 V1/V2/V3/V5 的拟合窗口分别为 250/500/250/30 个交易日，V5 默认使用 12 轮方案。
 
 D25 四档都要求有有效行业映射。V1 用行业资料核对准入和统计覆盖，Logistic 覆盖全市场。V2/V3/V5 计算残差时剔除行业等共同暴露，V2 和 V5 按行业拟合并[分组推断](../src/trader/recommendation/application/pipeline/local_score/model_scoring.py#L524)。行业资料完整也可能缺该行业的模型，这两类缺口要分开查。V3 将各行业的五列特征按交易日分组，用全市场达标标签拟合一套 LambdaRank，早停沿用同样分组。校准、验证和推断使用同一事件树。
 

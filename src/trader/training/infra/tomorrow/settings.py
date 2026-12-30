@@ -71,5 +71,5 @@ def LoadTomorrowFitSettings(project_root: Path, profile: ScoringProfileId) -> To
     if profile == "v1":
         settings = LoadV1TrainingSettings(project_root)
         return TomorrowFitSettings(profile, settings.fit_dates, settings)
-    fit_dates, fitting, _ = LoadIndustryFittingSettings(project_root, profile)
+    fit_dates, fitting, _ = LoadIndustryFittingSettings(project_root, profile, strategy=Strategy.TOMORROW)
     return TomorrowFitSettings(profile, fit_dates, fitting)

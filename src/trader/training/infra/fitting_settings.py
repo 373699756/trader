@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from trader.infra.settings.parser import Integer, Number, ProfileMapping, RequireExactKeys, RequireMapping
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.production_diagnostic_dates import V2EvaluationWindow
 from trader.training.domain.training_dates import MAX_PRODUCTION_FIT_DATES
@@ -46,7 +47,7 @@ def FittingParameterDocument(parameters: ModelFittingParameters) -> dict[str, ob
 
 
 def LoadIndustryFittingSettings(
-    project_root: Path, profile_id: ScoringProfileId,
+    project_root: Path, profile_id: ScoringProfileId, *, strategy: Strategy,
 ) -> tuple[int, ModelFittingParameters, V2EvaluationWindow | None]:
     if profile_id not in {"v2", "v3", "v5"}:
         raise ValueError("fitting settings require v2, v3 or v5; V1 owns learned-rank settings")
@@ -60,6 +61,7 @@ def LoadIndustryFittingSettings(
         if profile_id == "v3":
             common_keys.remove("minimum_industry_training_rows")
         else:
+            fields.add("d25_fit_dates")
             fields.update(V2_WINDOW_FIELDS)
             window = ParseV2Window(profile)
         RequireExactKeys(profile, common_keys | fields, f"training.{profile_id}")
@@ -95,5 +97,6 @@ def LoadIndustryFittingSettings(
         RequireExactKeys(profile, common_keys | {"tcn"}, "training.v5")
         model = RequireMapping(profile, "tcn")
         fitting = ParseTcnParameters(model, Integer(profile, "minimum_industry_training_rows", minimum=1))
-    fit_dates = Integer(profile, "fit_dates", minimum=30 if profile_id == "v5" else 1, maximum=MAX_PRODUCTION_FIT_DATES)
+    key = "d25_fit_dates" if profile_id == "v2" and strategy is Strategy.D25 else "fit_dates"
+    fit_dates = Integer(profile, key, minimum=30 if profile_id == "v5" else 1, maximum=MAX_PRODUCTION_FIT_DATES)
     return fit_dates, fitting, window

@@ -32,7 +32,7 @@ def _plan(calendar: tuple[date, ...], *, early: int = 20, excludes_signal: bool 
     )
 
 
-@pytest.mark.parametrize("algorithm, fit, prior", (("lightgbm", 250, 36), ("lambdarank", 250, 61), ("tcn", 30, 61)))
+@pytest.mark.parametrize("algorithm, fit, prior", (("lightgbm", 500, 36), ("lambdarank", 250, 61), ("tcn", 30, 61)))
 def test_d25_first_signal_requires_every_preceding_session(algorithm, fit: int, prior: int) -> None:
     window = V2EvaluationWindow(5, 18, 5, 18) if algorithm == "lightgbm" else None
     calendar = _calendar(fit + prior + (51 if window else 80))

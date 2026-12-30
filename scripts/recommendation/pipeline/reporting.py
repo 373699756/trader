@@ -121,6 +121,7 @@ def _configuration_details(_result: DiagnosticResult, source: Mapping[str, objec
             "strategy_version",
             "history_sessions",
             "training_fit_dates",
+            "d25_v2_fit_dates",
             "research_arms",
             "failure",
             "category",
