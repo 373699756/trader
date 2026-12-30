@@ -45,11 +45,11 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
         "status": views.v8.status, "trade_date": views.v8.trade_date.isoformat() if views.v8.trade_date else None,
     }
     ranking = views.v6.result
-    quotes = {quote.code: quote for quote in views.quotes}
     issuers = {issuer.code: issuer for issuer in views.issuers}
     if views.v6.failure:
         v6["failure"] = views.v6.failure
     if ranking is not None:
+        quotes = {quote.code: quote for quote in views.v6.quotes}
         if views.v6.status == "closed":
             v6.update(frozen=True, frozen_at=ranking.observed_at.isoformat())
         v6.update({
@@ -63,6 +63,7 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
     if views.v8.missing_days:
         v8["missing_days"] = dict(views.v8.missing_days)
     if daily is not None:
+        quotes = {quote.code: quote for quote in views.v8.quotes}
         close = datetime.combine(daily.trade_date, time(15), tzinfo=daily.generated_at.tzinfo)
         anchors = {item.code: item for item in daily.close.anchors} if daily.close else {}
         quote_times = dict(views.v8.quote_times)

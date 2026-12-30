@@ -48,8 +48,13 @@ def test_capture_is_idempotent_and_never_repairs_a_conflicting_file(tmp_path: Pa
     assert path.stat().st_ino == before.st_ino
     restored = ReadReplayCapture(tmp_path, _DAY, prepared.digest)
     assert restored == capture
+    assert replay_capture.ReadReplayQuotes(tmp_path, _DAY, prepared.digest) == (
+        capture.market_quotes, capture.directed_quotes,
+    )
     assert restored.discovery_at.tzinfo == restored.native.evaluated_at.tzinfo == ZoneInfo("Asia/Shanghai")
     path.write_bytes(b"wrong capture")
+    with pytest.raises(ValueError, match="digest_mismatch"):
+        replay_capture.ReadReplayQuotes(tmp_path, _DAY, prepared.digest)
     with pytest.raises(ValueError, match="digest_mismatch"):
         WriteCapture(tmp_path, _DAY, prepared)
     assert path.read_bytes() == b"wrong capture"

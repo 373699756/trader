@@ -19,7 +19,8 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
     ProjectCommittedFreezeItem,
 )
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
-from trader.recommendation.domain.market.models import Board
+from trader.recommendation.application.research_boards import V8Result
+from trader.recommendation.domain.market.models import Board, MarketQuote
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord, HistoricalFreezeSnapshot
@@ -36,7 +37,7 @@ from trader.recommendation.infra.persistence.freeze_trace_index import (
     ResearchTraceConflictError,
     SQLiteFreezeTraceIndex,
 )
-from trader.recommendation.infra.persistence.replay_capture import ReadReplayCapture
+from trader.recommendation.infra.persistence.replay_capture import ReadReplayCapture, ReadReplayQuotes
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
     HistoricalResearchAudit,
@@ -353,6 +354,44 @@ def RankV6Observations(
         raise V6SourceError("v6_invalid_live_observation") from exc
 
 
+def _match_quotes(
+    result: V6Ranking | V8Result, market: tuple[MarketQuote, ...], directed: tuple[MarketQuote, ...],
+) -> tuple[MarketQuote, ...]:
+    expected: dict[str, tuple[datetime, float, float | None]]
+    if isinstance(result, V6Ranking):
+        expected = {row.code: (row.quote_source_time, row.price, row.amount) for row in result.seats}
+    elif result.close is not None:
+        expected = {
+            position.code: (anchor.source_time, position.price, None)
+            for position, anchor in zip(result.basket.positions, result.close.anchors, strict=True)
+        }
+    else:
+        raise ValueError("v8_close_capture_missing")
+    matched: dict[str, MarketQuote] = {}
+    for quote in (*market, *directed):
+        key = expected.get(quote.code)
+        if key is None:
+            continue
+        stamp, price, amount = key
+        if (
+            quote.source_time == stamp and quote.price == price
+            and stamp <= quote.received_time <= result.observed_at
+            and (amount is None or quote.amount == amount)
+        ):
+            matched[quote.code] = quote
+    return tuple(matched.values())
+
+
+def LiveV6Quotes(observation: FreezeObservation, ranking: V6Ranking) -> tuple[MarketQuote, ...]:
+    audit = observation.research_audit
+    if not isinstance(audit, CommittedResearchAudit) or audit.freeze_version != ranking.source_versions[0]:
+        return ()
+    capture = audit.replay_capture
+    if capture is None:
+        return ()
+    return _match_quotes(ranking, capture.market_quotes, capture.directed_quotes)
+
+
 class V6SourceReader:
     """Read matched immutable daily records and their local research traces only."""
 
@@ -386,6 +425,28 @@ class V6SourceReader:
     def rank(self, target: PredictionTarget, trade_date: date, *, as_of: datetime, weights: V6Weights) -> V6Ranking:
         sources = tuple(self._formal(profile, target, trade_date, as_of)[0] for profile in weights.profiles)
         return _rank(sources, target, trade_date, weights)
+
+    def closing_quotes(self, result: V6Ranking | V8Result) -> tuple[MarketQuote, ...]:
+        """Bind display fields to the exact V1 quotation used by each frozen seat."""
+        root = self._paths.research("v1")
+        day = result.trade_date
+        if isinstance(result, V6Ranking):
+            traces = SQLiteFreezeTraceIndex(root, sqlite_policy=self._sqlite_policy)
+            version = result.source_versions[0]
+            observation = traces.get(version, trade_date=day)
+            if (
+                observation is None or not observation.replay_digest or observation.event.freeze_version != version
+                or observation.event.strategy is not result.strategy or observation.event.stage != "local"
+                or observation.event.observed_at > result.observed_at
+            ):
+                raise V6SourceError("v6_trace_missing")
+            digest = observation.replay_digest
+        else:
+            if result.close is None:
+                raise ValueError("v8_close_capture_missing")
+            digest = result.close.capture_digest
+        market, directed = ReadReplayQuotes(root, day, digest)
+        return _match_quotes(result, market, directed)
 
     def eligible_industries(
         self, target: PredictionTarget, trade_date: date, *, as_of: datetime,
@@ -426,4 +487,4 @@ class V6SourceReader:
         return capture, digest, tuple(industries)
 
 
-__all__ = ["LiveV1Industries", "RankV6Observations", "V6SourceReader"]
+__all__ = ["LiveV1Industries", "LiveV6Quotes", "RankV6Observations", "V6SourceReader"]

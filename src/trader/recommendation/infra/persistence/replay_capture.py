@@ -16,6 +16,7 @@ from trader.infra.serialization.fields import IsSha256Text
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.parser import Integer, RequireExactKeys, RequireMapping, Text
 from trader.recommendation.domain.market.epochs import CompanyAdoption
+from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.infra.persistence.replay_native import (
     MAX_REPLAY_NATIVE_BYTES,
     MAX_SOURCE_QUOTE_BYTES,
@@ -150,11 +151,26 @@ def CopyReplayCapture(source: Path, target: Path, day: date, digest: str, *, che
     WriteCapture(target, day, capture)
 
 
-def ReadReplayCapture(root: Path, day: date, digest: str) -> ReplayCapture:
-    original = _read(_file(root, day, digest), digest)
+def _quote_bounds(original: bytes) -> tuple[int, int]:
     offset = original.find(b"\n", 0, _MAX_HEADER + 1)
     if offset < 1:
         raise ValueError("invalid_replay_header")
+    boundary = original.find(b"\n", offset + 1, offset + MAX_SOURCE_QUOTE_BYTES + 2)
+    if boundary < 0:
+        raise ValueError("invalid_replay_source_quotes")
+    return offset, boundary
+
+
+def ReadReplayQuotes(root: Path, day: date, digest: str) -> tuple[tuple[MarketQuote, ...], tuple[MarketQuote, ...]]:
+    """Authenticate the whole capture, decoding only its two original quote sets."""
+    original = _read(_file(root, day, digest), digest)
+    offset, boundary = _quote_bounds(original)
+    return DecodeSourceQuotes(original[offset + 1:boundary])
+
+
+def ReadReplayCapture(root: Path, day: date, digest: str) -> ReplayCapture:
+    original = _read(_file(root, day, digest), digest)
+    offset, boundary = _quote_bounds(original)
     try:
         raw = RequireMapping({"header": json.loads(original[:offset])}, "header")
     except RecursionError as exc:
@@ -169,9 +185,6 @@ def ReadReplayCapture(root: Path, day: date, digest: str) -> ReplayCapture:
             InShanghaiTime(datetime.fromisoformat(Text(fields, "adopted_at"))),
         )
     discovery_at = InShanghaiTime(datetime.fromisoformat(Text(raw, "discovery_at")))
-    boundary = original.find(b"\n", offset + 1, offset + MAX_SOURCE_QUOTE_BYTES + 2)
-    if boundary < 0:
-        raise ValueError("invalid_replay_source_quotes")
     market, directed = DecodeSourceQuotes(original[offset + 1:boundary])
     native = DecodeReplayNative(original[boundary + 1:])
     if native.trade_date != day:

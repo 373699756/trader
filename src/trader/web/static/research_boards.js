@@ -156,6 +156,9 @@
       ? [active.board.toUpperCase(), source, rows.length + " 席", "生成 " + stamp(board.generated_at || board.observed_at), quoteTime].filter(Boolean).join(" · ")
       : title;
     if (stale) section.append(element("p", "保留本日最近有效结果 · " + (gaps || notices.get(board.failure) || board.failure)));
+    if (board.failure === "board_quotes_unavailable") {
+      notes.append(element("p", "部分入榜行情未能核验，保留冻结名单，缺失的行情字段显示为短横线。"));
+    }
     if (board.frozen) notes.append(element("p", "冻结时间 " + stamp(board.frozen_at)
       + (board.signal_at ? " · 盘中选席 " + stamp(board.signal_at) : "")));
     if (available) render(section, title, board);

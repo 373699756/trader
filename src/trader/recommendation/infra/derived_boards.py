@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 
 from trader.download.infra.market_factors import MarketFactors
@@ -22,6 +22,7 @@ from trader.recommendation.application.board_history import BoardHistory
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation
 from trader.recommendation.application.ports.runtime import TradingCalendarUnavailableError
 from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Anchor, V8Close, V8Result
+from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
@@ -34,7 +35,7 @@ from trader.recommendation.infra.market_data.published_company_research import P
 from trader.recommendation.infra.policy_settings import BuildCadencePolicy
 from trader.recommendation.infra.settings.models import StrategySettings
 from trader.recommendation.infra.v6_settings import LoadV6Settings, V6Settings
-from trader.recommendation.infra.v6_sources import LiveV1Industries, RankV6Observations, V6SourceReader
+from trader.recommendation.infra.v6_sources import LiveV1Industries, LiveV6Quotes, RankV6Observations, V6SourceReader
 from trader.recommendation.infra.v8_inference import RunV8Inference
 from trader.recommendation.infra.v8_local import CaptureV8Inputs, ReadV8Financials, ReadV8LocalHistory, V8LocalHistory
 from trader.recommendation.infra.v8_panel import ReadV8Panel
@@ -78,6 +79,8 @@ class BoardEngine:
             # Invalid research weights block new V6 rankings only.
             self._weights = None
         self._sources = V6SourceReader(settings.data_paths, sqlite_policy=policy)
+        # Two V6 strategy cuts and one shared V8 basket. Retain only matched rows.
+        self._load_closing_quotes = lru_cache(maxsize=3)(self._sources.closing_quotes)
         self._records = BoardRecords(self.root)
         self.queries = BoardQueries(now, self._open, settings.pipeline.round_timeout_seconds)
         self.history = BoardHistory(now, self.queries)
@@ -282,6 +285,13 @@ class BoardEngine:
             raise ValueError("v8_clock_regressed")
         return V8Result(day, panel.observed_at, generated, panel.source_hash, prior.trade_date if prior else None, basket)
 
+    def _closing_quotes(self, result: V6Ranking | V8Result) -> tuple[MarketQuote, ...]:
+        try:
+            return self._load_closing_quotes(result)
+        except _FAILURES:
+            # An unavailable attachment must not remove an immutable winner. Retry next tick.
+            return ()
+
     def _v6(self, strategy: Strategy, window: _Window, now: datetime) -> BoardView[V6Ranking]:
         day = window.day
         inputs = self._tomorrow if strategy is Strategy.TOMORROW else self._d25
@@ -295,11 +305,15 @@ class BoardEngine:
                     return BoardView("preopen", day)
                 result = self.closed_v6(strategy, day, save=True)
                 self.history.install_v6(result, self._targets.for_profile("v1", strategy))
-            return BoardView(window.phase, day, result)
+            if window.phase == "closed":
+                quotes = self._closing_quotes(result)
+                failure = "board_quotes_unavailable" if len(quotes) < len(result.seats) else None
+                return BoardView("closed", day, result, failure, quotes=quotes)
+            return BoardView(window.phase, day, result, quotes=inputs.quotes)
         except _FAILURES as error:
             previous = inputs.previous(day)
             if window.phase == "live" and previous is not None:
-                return BoardView("stale", day, previous, BoardFailure(error))
+                return BoardView("stale", day, previous, BoardFailure(error), quotes=inputs.quotes)
             return BoardView(BoardFailure(error), day)
 
     def refresh_v6(self, calendar: _Calendar) -> None:
@@ -364,7 +378,9 @@ class BoardEngine:
         if (generated - event.observed_at).total_seconds() >= self._timeout:
             raise ValueError("v8_round_expired")
         result = V8Result(day, now, generated, digest, prior.trade_date if prior else None, basket)
-        self._last_live = BoardView("live", day, result, quote_times=times)
+        self._last_live = BoardView(
+            "live", day, result, quote_times=times, quotes=tuple(q for q in quotes if q.code in codes),
+        )
         self._last_version = event.freeze_version
         return self._last_live
 
@@ -388,7 +404,9 @@ class BoardEngine:
             else:
                 result = self.closed_v8(window.dates, save=True)
                 self.history.install_v8(result)
-                view = BoardView("closed", window.day, result)
+                quotes = self._closing_quotes(result)
+                failure = "board_quotes_unavailable" if len(quotes) < len(result.basket.positions) else None
+                view = BoardView("closed", window.day, result, failure, quotes=quotes)
                 self._last_live = None
                 self._live_history = None
         except _FAILURES as error:
@@ -396,7 +414,7 @@ class BoardEngine:
             gaps = error.days if isinstance(error, V8MissingBatches) else ()
             prior = self._last_live
             if window.phase == "live" and prior is not None and prior.trade_date == window.day:
-                view = BoardView("stale", window.day, prior.result, failure, gaps, prior.quote_times)
+                view = replace(prior, status="stale", failure=failure, missing_days=gaps)
             else:
                 view = BoardView(failure, window.day, missing_days=gaps)
         self.queries.update_v8(now.date(), view)
@@ -424,10 +442,12 @@ class _Inputs:
         self._v3: FreezeObservation | None = None
         self._v5: FreezeObservation | None = None
         self._result: V6Ranking | None = None
+        self.quotes: tuple[MarketQuote, ...] = ()
 
     def clear(self) -> None:
         with self._lock:
             self._v1 = self._v2 = self._v3 = self._v5 = self._result = None
+            self.quotes = ()
 
     def add(self, profile: ScoringProfileId, observation: FreezeObservation) -> None:
         with self._lock:
@@ -458,6 +478,7 @@ class _Inputs:
         self._result = RankV6Observations(
             first, second, third, target=target, trade_date=day, as_of=now, weights=weights, v5=tcn,
         )
+        self.quotes = LiveV6Quotes(first, self._result)
         return self._result
 
 

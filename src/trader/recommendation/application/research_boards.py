@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from threading import Lock
 from typing import Generic, TypeVar
@@ -57,13 +57,13 @@ class BoardView(Generic[_T]):
     failure: str | None = None
     missing_days: tuple[tuple[str, int], ...] = ()
     quote_times: tuple[tuple[str, datetime], ...] = ()
+    quotes: tuple[MarketQuote, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class ResearchBoards:
     v6: BoardView[V6Ranking]
     v8: BoardView[V8Result]
-    quotes: tuple[MarketQuote, ...] = ()
     issuers: tuple[StaticIssuer, ...] = ()
 
 
@@ -117,8 +117,33 @@ class BoardQueries:
                     return BoardView("starting", day)
                 if age >= self._timeout:
                     reason = "v8_round_expired" if isinstance(view.result, V8Result) else "v6_round_expired"
-                    return BoardView("stale", day, view.result, reason, quote_times=view.quote_times)
+                    return replace(view, status="stale", failure=reason)
         return view
+
+    @staticmethod
+    def _with_quotes(view: BoardView[_T], current: tuple[MarketQuote, ...], now: datetime) -> BoardView[_T]:
+        if view.result is None:
+            return view
+        # Keep the two source cuts independent even if a stock occurs in both boards.
+        if isinstance(view.result, V6Ranking):
+            cutoffs = {row.code: row.quote_source_time for row in view.result.seats}
+        elif view.result.close is not None:
+            cutoffs = {anchor.code: anchor.source_time for anchor in view.result.close.anchors}
+        else:
+            cutoffs = dict(view.quote_times)
+        merged: dict[str, MarketQuote] = {}
+        for quote in (*view.quotes, *current):
+            if (
+                (cutoffs and (quote.code not in cutoffs or quote.source_time < cutoffs[quote.code]))
+                or quote.source_time.astimezone(now.tzinfo).date() != view.trade_date
+                or quote.received_time > now or quote.source_time > now
+                or quote.price is None or quote.price <= 0
+            ):
+                continue
+            previous = merged.get(quote.code)
+            if previous is None or quote.source_time > previous.source_time:
+                merged[quote.code] = quote
+        return replace(view, quotes=tuple(merged.values()))
 
     def read(self, strategy: Strategy) -> ResearchBoards:
         if strategy not in (Strategy.TOMORROW, Strategy.D25):
@@ -132,7 +157,9 @@ class BoardQueries:
         if v8.result:
             codes.update(position.code for position in v8.result.basket.positions)
         quotes = self.snapshot(sorted(codes), now)
-        return ResearchBoards(v6, v8, quotes, self.issuers(codes, now))
+        return ResearchBoards(
+            self._with_quotes(v6, quotes, now), self._with_quotes(v8, quotes, now), self.issuers(codes, now),
+        )
 
     def issuers(self, codes: set[str], now: datetime) -> tuple[StaticIssuer, ...]:
         reference = self._reference().reference if self._reference and codes else None

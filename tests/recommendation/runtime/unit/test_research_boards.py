@@ -92,6 +92,39 @@ def test_cached_market_fields_keep_board_price_and_respect_observation_time() ->
         assert item["price"] == 10.0
 
 
+def test_frozen_boards_restore_their_own_quotes_after_restart_and_accept_newer_market_data() -> None:
+    day = _DAY.date()
+    close = _DAY.replace(hour=15)
+    now = close + timedelta(minutes=10)
+    queries = BoardQueries(lambda: now, 570, 180)
+    quote = replace(
+        BuildMarketQuote("600012"), price=10, source_time=close, received_time=close, market_cap=300000000,
+        turnover_rate=6.72, amount=10000, pct_change=11.94,
+    )
+    rank = replace(_rank(), observed_at=close, seats=(replace(_rank().seats[0], quote_source_time=close),))
+    position = V8Position("600012", "C", 1, -0.2, 1.0, "new_entry", 10.0)
+    daily = V8Result(day, close, close, "a" * 64, None, V8Basket((position,), (), 1000))
+    queries.update_v6(day, BoardView("closed", day, rank, quotes=(quote,)), BoardView("starting"))
+    queries.update_v8(day, BoardView("closed", day, daily, quotes=(replace(quote, turnover_rate=6.71),)))
+    cached = Mock(return_value=())
+    queries.bind_market(cached, lambda: StaticReferenceRead(None, "empty", False, 1))
+
+    def markets():
+        boards = ProjectResearchBoards(Strategy.TOMORROW, queries.read(Strategy.TOMORROW))
+        return boards["v6"]["seats"][0]["market"], boards["v8"]["positions"][0]["market"]
+
+    saved = markets()
+    assert [item["turnover_rate"] for item in saved] == [6.72, 6.71]
+    for item in saved:
+        assert (item["pct_change"], item["amount"], item["market_cap"]) == (11.94, 10000, 300000000)
+    cached.return_value = (replace(quote, price=11, source_time=_DAY),)
+    assert markets() == saved
+    cached.return_value = (replace(quote, price=12, source_time=now, received_time=now),)
+    assert all(item["price"] == 12 for item in markets())
+    cached.return_value = (replace(quote, price=13, source_time=now, received_time=now + timedelta(seconds=1)),)
+    assert markets() == saved
+
+
 def test_v8_intraday_reports_require_adoption_freshness_and_positive_per_share_values() -> None:
     cache = Mock()
     code = "600001"
