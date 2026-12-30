@@ -23,10 +23,8 @@ from trader.recommendation.domain.market.quote_freshness import (
     QuoteSessionTimes,
     QuoteSnapshotTime,
 )
-from trader.recommendation.domain.outcomes.models import D25CloseEvidence, TomorrowCloseEvidence
 from trader.recommendation.domain.publication.freeze_identity import VisibleScoredSeats
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
-from trader.recommendation.domain.publication.model_use import PredictionDates
 from trader.recommendation.domain.publication.models import Strategy
 
 _PRICE_BATCH_SIZE = 16
@@ -34,19 +32,10 @@ _DESKTOP_LEASE_SECONDS = 120
 
 
 @dataclass(frozen=True, slots=True)
-class FrozenSeatPrices:
-    """Chart points and mature target evidence from the same publication."""
-
-    points: tuple[HistoryPriceAnchor, ...]
-    tomorrow: TomorrowCloseEvidence | None = None
-    d25: D25CloseEvidence | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class FrozenPriceSource:
     snapshot_hash: str
     data_cutoff: date
-    read: Callable[[tuple[str, ...], date, date, Callable[[], None]], Mapping[str, FrozenSeatPrices]]
+    read: Callable[[tuple[str, ...], date, date, Callable[[], None]], Mapping[str, tuple[HistoryPriceAnchor, ...]]]
 
 
 @dataclass(frozen=True, order=True)
@@ -109,7 +98,7 @@ class _Prices:
     through: date
     snapshot_hash: str
     data_cutoff: date
-    evidence: FrozenSeatPrices | None
+    points: tuple[HistoryPriceAnchor, ...]
 
 
 @dataclass(frozen=True)
@@ -132,10 +121,8 @@ class HistoryQuotes:
                  sessions: QuoteSessionTimes, settings: HistoryQuoteSettings | None = None,
                  monotonic: Callable[[], float] = time.monotonic, *,
                  price_source: Callable[[], FrozenPriceSource] | None = None,
-                 board_seats: Callable[[HistoryQuoteMonth], tuple[tuple[date, str], ...]] | None = None,
                  ) -> None:
         self._records, self._source, self._now = records, source, now
-        self._board_seats = board_seats
         self._directories = tuple(
             (index, strategy) for index in range(len(records)) for strategy in (Strategy.TOMORROW, Strategy.D25)
         )
@@ -210,36 +197,20 @@ class HistoryQuotes:
     def price_path(
         self, day: date, code: str, anchor: float | None, now: datetime, quote: MarketQuote | None = None,
     ) -> FrozenPerformance:
-        return self.price_evidence(day, code, anchor, now, quote)[0]
-
-    def prediction_dates(self, strategy: Strategy, day: date) -> tuple[date, ...]:
-        return PredictionDates(strategy, day, self._open_dates())
-
-    def price_evidence(
-        self, day: date, code: str, anchor: float | None, now: datetime, quote: MarketQuote | None,
-    ) -> tuple[FrozenPerformance, FrozenSeatPrices | None]:
-        """Read the chart and settlement inputs from the same immutable publication."""
+        """Use only the trading calendar and cached observations on the request thread."""
         with self._lock:
             prices = self._prices.get((day, code))
             failed = bool(self._price_error) or (day, code) in self._price_retries
         dates = tuple(d for d in _closed_days(self._open_dates(), now) if day <= d)
         if not dates or dates[0] != day:
-            return FrozenPerformance((), None, None, "missing"), None
+            return FrozenPerformance((), None, None, "missing")
         if prices is None:
-            return FrozenPerformance((), None, None, "unavailable" if failed else "loading"), None
-        evidence = prices.evidence
+            return FrozenPerformance((), None, None, "unavailable" if failed else "loading")
         path = FrozenClosePerformance(
-            dates, evidence.points if evidence else (), anchor, observed_at=now, snapshot_hash=prices.snapshot_hash,
+            dates, prices.points, anchor, observed_at=now, snapshot_hash=prices.snapshot_hash,
             quote=quote if quote is not None and quote.code == code and dates[-1] > prices.data_cutoff else None,
         )
-        if failed:
-            return replace(path, retained_through=min(prices.through, prices.data_cutoff)), None
-        if evidence and any(
-            item.publication_hash != prices.snapshot_hash or item.code != code or item.signal_date != day
-            for item in (evidence.tomorrow, evidence.d25) if item is not None
-        ):
-            raise ValueError("history_price_identity_mismatch")
-        return path, evidence
+        return replace(path, retained_through=min(prices.through, prices.data_cutoff)) if failed else path
 
     def diagnostic(self) -> tuple[str, int, int]:
         with self._lock:
@@ -317,9 +288,6 @@ class HistoryQuotes:
                 break
             self._month_seats[month] = (self._monotonic() + self.settings.interval_seconds, monthly)
         seats = {seat for _, monthly_seats in self._month_seats.values() for seat in monthly_seats}
-        if self._board_seats is not None:
-            for month in months:
-                seats.update(self._board_seats(month))
         seats.update(priority)
         codes = {code for _, code in seats}
         with self._lock:
@@ -395,7 +363,7 @@ class HistoryQuotes:
                     return
                 batch = batches.pop(0)
                 try:
-                    evidence = source.read(batch, day, through, check)
+                    points = source.read(batch, day, through, check)
                 except MarketDataPendingError:
                     # The startup snapshot has not been bound yet. Retry on the next worker tick.
                     return
@@ -404,20 +372,20 @@ class HistoryQuotes:
                         # Isolate a bad code without delaying the other seats for a full refresh interval.
                         batches[:0] = [(code,) for code in batch]
                         continue
-                    evidence = None
+                    points = None
                 with self._lock:
                     self._expire()
                     if self._stop.is_set() or not any(month in watch.months for watch in self._watches.values()):
                         return
                     tick = self._monotonic()
                     for code in batch:
-                        if tick >= deadline or evidence is None:
+                        if tick >= deadline or points is None:
                             retry_at = tick if len(batch) > 1 else tick + self.settings.interval_seconds
                             self._price_retries[day, code] = _PriceRetry(through, source.snapshot_hash, retry_at)
                         else:
                             self._price_retries.pop((day, code), None)
                             self._prices[day, code] = _Prices(
-                                through, source.snapshot_hash, source.data_cutoff, evidence.get(code),
+                                through, source.snapshot_hash, source.data_cutoff, points.get(code, ()),
                             )
 
     def _refresh_quotes(self, codes: set[str], months: set[HistoryQuoteMonth], now: datetime) -> None:

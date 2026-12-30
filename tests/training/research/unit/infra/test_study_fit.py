@@ -3,19 +3,18 @@
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import date, timedelta
-from typing import cast
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from tests.training.study_settings import StudySettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.application.research_commands import KronosEvidence
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
@@ -23,19 +22,15 @@ from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecuri
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import (
     INTERACTION_FACTORS,
-    TCN_BATCH_ROWS,
     StudyCandidate,
-    StudySequenceOffsets,
     StudySplit,
-    StudyWorkspaceBytes,
 )
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.research import study_algorithms, study_fit
-from trader.training.infra.research.study_algorithms import FrozenKronosMini, IndustryFitCollector, StudyMatrix
-from trader.training.infra.research.study_features import BuildStudyPopulation
+from trader.training.infra.research import study_algorithms, study_fit, study_trees
+from trader.training.infra.research.study_algorithms import IndustryFitCollector, StudyMatrix
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
-from trader.training.infra.research.study_kronos import LocalKronosMini
+from trader.training.infra.research.study_scoring import StudyFittingSettings
 
 _CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=i) for i in range(206))
 _SPLIT = StudySplit(_CALENDAR[65:67], _CALENDAR[72:74], _CALENDAR[79:199], _CALENDAR[204:])
@@ -78,7 +73,7 @@ def _source(
 
 def _blind_scores(
     profile: ScoringProfileId, strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix,
-    prediction: StudyMatrix, *, check: Callable[[], None], kronos: FrozenKronosMini | None,
+    prediction: StudyMatrix, *, settings: StudyFittingSettings, check: Callable[[], None],
     collect_coefficients: Callable[[StudyCoefficients], None],
     collect_industry: IndustryFitCollector,
 ) -> NDArray[np.float64]:
@@ -128,7 +123,10 @@ def test_rolling_fit_matches_fresh_folds_and_rebuilds_industry_order_and_blind_r
         assert np.all(prediction.labels == -1) and np.all(np.isnan(prediction.returns_pct))
         return np.tile(np.array([1.0, -1.0]), 122)
 
-    runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.0, fit=fit)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.0, fit=fit,
+    )
     rolling = runner.run(_CANDIDATE, splits, _LIMIT, Mock())
     assert rolling.unavailable is None
     assert [len(dates) - 124 for dates in reads] == [60, 1, 1, 0]
@@ -140,7 +138,10 @@ def test_rolling_fit_matches_fresh_folds_and_rebuilds_industry_order_and_blind_r
 
 def test_blind_scoring_uses_only_calibration_outcomes_and_preserves_code_positions() -> None:
     source = _source(pending_day=_SPLIT.evaluation[0], pending_codes=("600001", "600002", "600003"))
-    runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=_blind_scores)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=_blind_scores,
+    )
     result = runner.run(_CANDIDATE, (_SPLIT,), _LIMIT, Mock())
     source.days.assert_called_once_with(_SPLIT.dates, lookback=1)
     assert result.unavailable is None
@@ -156,6 +157,45 @@ def test_blind_scoring_uses_only_calibration_outcomes_and_preserves_code_positio
     assert second.outcomes[0].hit is True
 
 
+@pytest.mark.parametrize("algorithm", ("lambdarank_graded", "lambdarank_percentile", "lambdarank"))
+def test_suspended_misses_only_leave_return_supervision(algorithm: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _source()
+    raw_days = source.days.side_effect
+    suspended = {_SPLIT.fitting[0], _SPLIT.early[-1], _SPLIT.calibration[0], _SPLIT.evaluation[0]}
+
+    def days(dates: tuple[date, ...], *, lookback: int) -> Iterator[StudyDay]:
+        for day in raw_days(dates, lookback=lookback):
+            if day.trade_date in suspended:
+                last = replace(day.rows[-1], confirmed_suspended=True, tomorrow_return_pct=None)
+                day = replace(day, rows=(*day.rows[:-1], last))
+            yield day
+
+    source.days.side_effect = days
+    train = Mock()
+    train.return_value.predict.return_value = np.tile(np.array([1.0, -1.0]), 122)
+    monkeypatch.setattr(study_trees.lgb, "train", train)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.0,
+    )
+    candidate = replace(_CANDIDATE, profile="v3", algorithm=algorithm)
+    result = runner.run(candidate, (_SPLIT,), _LIMIT, Mock())
+    assert result.unavailable is None
+    binary = algorithm == "lambdarank"
+    fitting = train.call_args.args[1]
+    early, = train.call_args.kwargs["valid_sets"]
+    assert fitting.group.tolist() == ([2, 2] if binary else [1, 2])
+    assert early.group.tolist() == ([2, 2] if binary else [2, 1])
+    if binary:
+        assert fitting.label.tolist() == early.label.tolist() == [1, 0, 1, 0]
+    receipt, = result.receipts
+    rows = 4 if binary else 3
+    assert (receipt.training_rows, receipt.early_rows, receipt.rows) == (rows, rows, 240)
+    assert receipt.training_prevalence == pytest.approx(2 / rows)
+    outcome = result.forecasts[0].outcomes[-1]
+    assert outcome.code == "600003" and outcome.hit is False and outcome.return_pct is None
+
+
 @pytest.mark.parametrize("algorithm", ("logistic_daily_zscore", "logistic_daily_percentile"))
 def test_daily_transform_uses_all_features_but_fits_only_settled_rows(
     algorithm: str, monkeypatch: pytest.MonkeyPatch,
@@ -167,7 +207,10 @@ def test_daily_transform_uses_all_features_but_fits_only_settled_rows(
 
     def run(*pending_codes: str) -> StudyRun:
         source = _source(pending_day=_SPLIT.fitting[0], pending_codes=pending_codes)
-        runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1)
+        runner = StudyFitRunner(
+            source, TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+            monotonic=lambda: 1.0, cpu_time=lambda: 0.1,
+        )
         return runner.run(candidate, (_SPLIT,), _LIMIT, Mock())
 
     assert run().receipts[0].training_rows == 4
@@ -196,7 +239,8 @@ def test_missing_future_price_does_not_change_other_calibration_scores(
 
     def run(*pending_codes: str) -> StudyRun:
         runner = StudyFitRunner(
-            _source(pending_codes=pending_codes), TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1,
+            _source(pending_codes=pending_codes), TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+            monotonic=lambda: 1.0, cpu_time=lambda: 0.1,
         )
         return runner.run(candidate, (_SPLIT,), _LIMIT, Mock())
 
@@ -217,7 +261,10 @@ def test_missing_future_price_does_not_change_other_calibration_scores(
 def test_unlabelled_required_day_rejects_before_fitting(day: date, reason: str) -> None:
     source = _source(pending_day=day, pending_codes=("600001", "600003"))
     scorer = Mock(return_value=np.ones(244))
-    runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer,
+    )
     candidate = replace(_CANDIDATE, profile="v1", algorithm="logistic_daily_zscore")
     result = runner.run(candidate, (_SPLIT,), _LIMIT, Mock())
     assert result.unavailable == reason
@@ -227,14 +274,20 @@ def test_unlabelled_required_day_rejects_before_fitting(day: date, reason: str) 
 def test_missing_training_or_calibration_sessions_cannot_be_silently_dropped() -> None:
     scorer = Mock()
     source = _source(missing_session=_SPLIT.fitting[0])
-    unavailable = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer).run(
+    unavailable = StudyFitRunner(
+        source, TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer,
+    ).run(
         _CANDIDATE, (_SPLIT,), _LIMIT, Mock(),
     )
     assert unavailable.unavailable == "study_required_date_without_model_rows"
     scorer.assert_not_called()
     scores = np.ones(244)
     scores[:2] = np.nan
-    runner = StudyFitRunner(_source(), TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=Mock(return_value=scores))
+    runner = StudyFitRunner(
+        _source(), TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=Mock(return_value=scores),
+    )
     result = runner.run(_CANDIDATE, (_SPLIT,), _LIMIT, Mock())
     assert result.unavailable == "study_calibration_dates_incomplete"
     assert not result.forecasts and not result.receipts
@@ -242,7 +295,10 @@ def test_missing_training_or_calibration_sessions_cannot_be_silently_dropped() -
 
 def test_one_day_history_cannot_supply_the_interaction_factor_window() -> None:
     scorer = Mock()
-    runner = StudyFitRunner(_source(), TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer)
+    runner = StudyFitRunner(
+        _source(), TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer,
+    )
     candidate = replace(_CANDIDATE, profile="v1", algorithm="logistic_interactions", factors=INTERACTION_FACTORS)
     result = runner.run(candidate, (_SPLIT,), _LIMIT, Mock())
     assert result.unavailable == "study_required_date_without_model_rows"
@@ -251,14 +307,20 @@ def test_one_day_history_cannot_supply_the_interaction_factor_window() -> None:
 
 @pytest.mark.parametrize("scores", (np.ones(243), np.ones((244, 1)), np.full(244, np.inf), np.ones(244, dtype=np.float32)))
 def test_invalid_scorer_output_cannot_shift_evaluation_rows(scores: NDArray[np.float64] | NDArray[np.float32]) -> None:
-    runner = StudyFitRunner(_source(), TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=Mock(return_value=scores))
+    runner = StudyFitRunner(
+        _source(), TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=Mock(return_value=scores),
+    )
     result = runner.run(_CANDIDATE, (_SPLIT,), _LIMIT, Mock())
     assert result.unavailable == "study_scores_invalid" and not result.forecasts
 
 
 def test_missing_partition_is_rejected_before_reading_market_rows() -> None:
     source, scorer = _source(), Mock()
-    runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer,
+    )
     for split in (
         replace(_SPLIT, fitting=()), replace(_SPLIT, early=()),
         replace(_SPLIT, calibration=()), replace(_SPLIT, evaluation=()),
@@ -269,23 +331,15 @@ def test_missing_partition_is_rejected_before_reading_market_rows() -> None:
     scorer.assert_not_called()
 
 
-def test_untrusted_kronos_never_opens_history_or_invokes_injected_scorer() -> None:
+def test_v5_only_supports_input_audits_and_never_opens_a_fitting_matrix() -> None:
     source, scorer = _source(), Mock()
-    candidate = replace(_CANDIDATE, profile="v5", algorithm="kronos_mini", window=61)
-    evidence = KronosEvidence("a" * 64, _CALENDAR[64], "b" * 64, 0.1, 1024, 512)
-    frozen = FrozenKronosMini(Mock(), "a" * 64, evidence, 64)
-    for encoder, reason in (
-        (None, "kronos_artifact_missing"),
-        (replace(frozen, last_pretraining_day=None), "kronos_cutoff_unverified"),
-        (replace(frozen, last_pretraining_day=65), "kronos_cutoff_unverified"),
-        (replace(frozen, evidence=cast(KronosEvidence, None)), "kronos_resources_unverified"),
-        (replace(frozen, encoder_sha256="b" * 64), "kronos_artifact_untrusted"),
-    ):
-        local = Mock(spec=LocalKronosMini) if encoder is not None else None
-        if local is not None:
-            local.load.return_value = encoder
-        runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer, kronos=local)
-        assert runner.run(candidate, (_SPLIT,), _LIMIT, Mock()).unavailable == reason
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(_LIMIT), settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer,
+    )
+    candidate = replace(_CANDIDATE, profile="v5", algorithm="sequence_audit", window=30)
+    result = runner.run(candidate, (_SPLIT,), _LIMIT, Mock())
+    assert result.unavailable == "study_profile_unavailable"
     source.days.assert_not_called()
     scorer.assert_not_called()
 
@@ -293,7 +347,10 @@ def test_untrusted_kronos_never_opens_history_or_invokes_injected_scorer() -> No
 def test_cancelled_or_memory_constrained_fit_releases_the_entire_reservation() -> None:
     budget = TrainingMemoryBudget(_LIMIT)
     scorer = Mock(side_effect=[ResearchCancelledError("research_cancelled"), MemoryError()])
-    runner = StudyFitRunner(_source(), budget, monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer)
+    runner = StudyFitRunner(
+        _source(), budget, settings=StudySettingsFixture(),
+        monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer,
+    )
     with pytest.raises(ResearchCancelledError):
         runner.run(_CANDIDATE, (_SPLIT,), _LIMIT, Mock())
     with budget.reserve(_LIMIT, Mock(side_effect=[None])):
@@ -302,102 +359,3 @@ def test_cancelled_or_memory_constrained_fit_releases_the_entire_reservation() -
     assert result.unavailable == "study_memory_unavailable" and not result.forecasts
     with budget.reserve(_LIMIT, Mock(side_effect=[None])):
         assert scorer.call_count == 2
-
-
-def test_v5_workspace_reserves_the_largest_actual_span_and_caps_disjoint_windows() -> None:
-    calendar = tuple(_CALENDAR[0] + timedelta(days=i) for i in range(500))
-    candidate = replace(_CANDIDATE, profile="v5", algorithm="tcn", window=250, calibration="production")
-    split = StudySplit(calendar[:250], calendar[255:275], calendar[280:300], calendar[305:335])
-    sparse = replace(split, evaluation=(*split.evaluation[:-1], calendar[450]))
-    assert StudySequenceOffsets(calendar, split.dates)[-1] == 334
-    assert StudySequenceOffsets(calendar, sparse.dates)[-1] == 333 + 60
-    contiguous = StudyWorkspaceBytes(4400, 30, candidate, splits=(split,), calendar=calendar)
-    mixed = StudyWorkspaceBytes(4400, 30, candidate, splits=(sparse, split), calendar=calendar)
-    assert mixed - contiguous == 4400 * 59 * 6 * 4
-    assert mixed < StudyWorkspaceBytes(4400, 30, candidate)
-    with pytest.raises(ValueError, match="study_capacity_input_invalid"):
-        StudyWorkspaceBytes(4400, 29, candidate, splits=(split,), calendar=calendar)
-    with pytest.raises(ValueError, match="study_sequence_dates_invalid"):
-        StudySequenceOffsets(calendar, split.dates[::-1])
-
-
-def test_sequence_windows_check_bits_and_preserve_industry_order_across_skipped_stocks() -> None:
-    pytest.importorskip("torch")
-    from trader.training.infra.research import study_networks
-
-    days = tuple(_CALENDAR[i] for i in (0, 1, 8, 100))
-    writer = study_fit._SequenceWriter(_CALENDAR, days, 2)
-    raw = np.random.default_rng(17).standard_normal((2, 160, 6))
-    dense = []
-    for row, (stock, offset) in enumerate(((0, 0), (1, 0), (0, 1), (1, 8), (0, 8), (0, 100))):
-        values = raw[stock, offset:offset + 60].reshape(-1)
-        writer.append(_CALENDAR[offset], str(stock), row, tuple(values))
-        dense.append(values)
-    prefix = np.arange(6 * 5, dtype=np.float32).reshape(6, 5)
-    indices = np.array([1, 3, 4, 5], dtype=np.intp)
-    rows = study_networks._SequenceRows(
-        prefix, np.zeros(6, dtype=np.int8), np.zeros(6, dtype=np.int32), indices, writer.windows,
-    )
-    reconstructed = rows.context(0, "tcn", None, Mock())
-    expected = np.column_stack((prefix, np.asarray(dense, dtype=np.float32)))[indices]
-    np.testing.assert_array_equal(reconstructed.view(np.uint32), expected.view(np.uint32))
-    assert writer.windows.steps.shape == (2 * (60 + 1 + 7 + 60), 6)
-    with pytest.raises(study_algorithms.StudyAlgorithmUnavailableError, match="study_sequence_batch_too_large"):
-        writer.windows.batch(prefix, np.zeros(TCN_BATCH_ROWS + 1, dtype=np.intp))
-
-    writer = study_fit._SequenceWriter(_CALENDAR, days[:2], 1)
-    writer.append(days[0], "0", 0, (0.0,) * 360)
-    with pytest.raises(study_algorithms.StudyAlgorithmUnavailableError, match="study_sequence_evidence_changed"):
-        writer.append(days[1], "0", 1, (-0.0,) + (0.0,) * 359)
-
-
-def test_tomorrow_v5_native_batches_and_transforms_match_full_price_volume_sequences(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pytest.importorskip("torch")
-    from trader.training.infra.research import study_networks
-    from trader.training.infra.sample_index import TrainingSampleMatrix
-    from trader.training.infra.tcn.transforms import FitTcnFeatureTransforms
-
-    source = _source()
-    original = source.days.side_effect
-    history = tuple(
-        HistoryTrainingPoint(day, 100 + i, 10000 + i, 99 + i, 101 + i, 98 + i, 2000 + i)
-        for i, day in enumerate(_CALENDAR)
-    )
-
-    def days(dates: tuple[date, ...], *, lookback: int) -> Iterator[StudyDay]:
-        for day in original(dates, lookback=lookback):
-            i = _CALENDAR.index(day.trade_date)
-            middle = replace(day.rows[0], code=day.rows[1].code)
-            yield replace(day, rows=tuple(
-                replace(row, history=(*history[i - 61:i], row.history[-1])) for row in (day.rows[0], middle, day.rows[2])
-            ))
-
-    source.days.side_effect = days
-    candidate = replace(_CANDIDATE, profile="v5", algorithm="tcn", window=2)
-    dense: list[tuple[float, ...]] = []
-    for day in days(_SPLIT.dates, lookback=120):
-        i = _CALENDAR.index(day.trade_date)
-        rows = BuildStudyPopulation(day, candidate, _CALENDAR[i - 61:i], Mock()).rows
-        dense.extend(row.features for row in rows if row.features is not None)
-    expected = np.asarray(dense, dtype=np.float32)
-    np.testing.assert_array_equal(expected[0, 12:], expected[3, 6:-6])
-    native = Mock()
-    native.return_value.logits.side_effect = lambda batch: np.repeat(batch[:, :1].astype(np.float64), 3, axis=1)
-    monkeypatch.setattr(study_networks, "FitMulticlassTcn", native)
-    runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1)
-    result = runner.run(candidate, (_SPLIT,), _LIMIT, Mock())
-    assert result.unavailable is None and result.receipts[0].rows == 360
-    source.days.assert_called_once_with(_SPLIT.dates, lookback=61)
-    training, parameters, threads, check = native.call_args.args
-    assert parameters.epochs == 18 and threads == 1 and training.features.shape == (6, 366)
-    np.testing.assert_array_equal(training.features[:256].view(np.uint32), expected[:6].view(np.uint32))
-    batches = [call.args[0] for call in native.return_value.logits.call_args_list]
-    assert [len(batch) for batch in batches] == [256, 110]
-    np.testing.assert_array_equal(np.vstack(batches).view(np.uint32), expected[12:].view(np.uint32))
-    baseline = TrainingSampleMatrix(expected[:6], training.labels)
-    np.testing.assert_array_equal(
-        FitTcnFeatureTransforms(training, 6, TCN_BATCH_ROWS, check),
-        FitTcnFeatureTransforms(baseline, 6, TCN_BATCH_ROWS, check),
-    )

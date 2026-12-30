@@ -3,33 +3,43 @@
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from tests.training.study_settings import StudySettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.models import Board
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.outcomes.prediction_target import EvaluateReturnClass, PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
 from trader.training.domain.evaluation.study_run import StudyIndustryFit, StudyInputCoverage
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
+from trader.training.domain.evaluation.study_selection import RankStudySignals, StudySignal
+from trader.training.infra.d25.v2.probability import FitD25LightGBM
 from trader.training.infra.memory_admission import TrainingMemoryBudget
+from trader.training.infra.probability_calibration import CalibratedOutcomes, FitOutcomeCalibration
 from trader.training.infra.research import study_fit, study_trees
 from trader.training.infra.research.study_algorithms import (
     MARKET_RECENCY_ALGORITHMS,
     StudyAlgorithms,
+    StudyAlgorithmUnavailableError,
     StudyIndustryGroups,
     StudyMatrix,
     UsesStudyIndustryModels,
 )
+from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import StudyFeatureRow, StudyPopulation
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_scoring import FitStudyScores
+from trader.training.infra.sample_index import TrainingSampleMatrix
+from trader.training.infra.tomorrow.tree import TomorrowTreeScores
+from trader.training.infra.tomorrow.v2.model import FitTomorrowClassifier
 
 
 def _matrix(industries: NDArray[np.int32], day: int, *, blind: bool = False) -> StudyMatrix:
@@ -46,6 +56,93 @@ def _matrix(industries: NDArray[np.int32], day: int, *, blind: bool = False) -> 
         industries,
         np.zeros(size, dtype=np.int8),
     )
+
+
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_binary_study_and_three_class_head_share_inputs_but_keep_separate_targets(strategy: Strategy) -> None:
+    settings = StudySettingsFixture()
+    tree = settings.v2
+    target = PredictionTarget(strategy, 500 if strategy is Strategy.TOMORROW else 100)
+    candidate = StudyCandidate("v2", target, "lightgbm", 500, ())
+    horizon = 1 if strategy is Strategy.TOMORROW else 4
+    classes = tuple(
+        EvaluateReturnClass(target, Decimal(100), (close,) * horizon)
+        for close in (Decimal(99), Decimal(100) + Decimal(target.threshold_bps) / 100, Decimal(100))
+    )
+    assert classes == (0, 2, 1)
+    # Exactly 500 dates x 40 rows in one industry, then six previously unseen signals.
+    def matrix(size: int, start: int, *, blind: bool = False) -> StudyMatrix:
+        index = np.arange(size)
+        return StudyMatrix(
+            np.repeat((index % 31).astype(np.float32)[:, None], 6, axis=1),
+            np.full(size, -1, dtype=np.int8) if blind else (index % 2).astype(np.int8),
+            np.full(size, np.nan, dtype=np.float32) if blind else np.resize(
+                np.array([-1.0, target.threshold_bps / 100, 0.0, target.threshold_bps / 100], dtype=np.float32), size,
+            ),
+            (start + index // 40).astype(np.int32), np.zeros(size, dtype=np.int32), np.zeros(size, dtype=np.int8),
+        )
+
+    fitting, early, six = matrix(20_000, 0), matrix(40, 505), matrix(6, 511, blind=True)
+    check = Mock()
+    scores = FitStudyScores(
+        "v2", strategy, "lightgbm", fitting, early, six, settings=settings, check=check,
+    )
+    assert scores.shape == (6,) and np.isfinite(scores).all()
+    # Calibrate each head from the same later sessions. No prediction outcome enters either fit.
+    n = settings.research.calibration_sessions * 40
+    calibration = matrix(n, 511)
+    prediction = matrix(n + 6, 511, blind=True)
+    binary = FitStudyScores(
+        "v2", strategy, "lightgbm", fitting, early, prediction, settings=settings, check=check,
+    )
+    outcomes = np.resize(np.array([*classes, 2], dtype=np.int8), len(fitting.labels))
+    validation = np.where(calibration.labels == 1, 2, calibration.returns_pct >= 0).astype(np.int8)
+    np.testing.assert_array_equal(outcomes == 2, fitting.labels)
+    np.testing.assert_array_equal(validation == 2, calibration.labels)
+    calibrated = CalibrateStudyScores(
+        "production", binary[:n], calibration.labels, binary[n:], check, settings.research,
+    )
+    if strategy is Strategy.D25:
+        _, predict = FitD25LightGBM(TrainingSampleMatrix(fitting.features, outcomes), tree, 1, check)
+        raw = predict(prediction.features)
+    else:
+        classifier = FitTomorrowClassifier(fitting.features, outcomes, tree, 1, check)
+        raw = TomorrowTreeScores(classifier, prediction.features)
+    assert raw.shape == (n + 6, 3)
+    coefficients = FitOutcomeCalibration(raw[:n], validation, check)
+    probabilities = CalibratedOutcomes(raw[n:], coefficients)
+    assert probabilities.shape == (6, 3)
+    np.testing.assert_allclose(probabilities.sum(axis=1), 1)
+    for hits in (calibrated.probabilities, probabilities[:, 2]):
+        assert hits.shape == (6,) and np.all((0 <= hits) & (hits <= 1))
+        signals = tuple(
+            StudySignal(str(i), Board.MAIN if i < 3 else Board.STAR, "sector", float(value), float(value), None)
+            for i, value in enumerate(hits)
+        )
+        assert len(RankStudySignals(candidate, signals).selected) == 6
+
+
+def test_binary_tree_rejects_class_labels_multicolumn_outputs_and_unregistered_industries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = StudySettingsFixture()
+    fitting = _matrix(np.zeros(4, dtype=np.int32), 0)
+    prediction = _matrix(np.zeros(6, dtype=np.int32), 510, blind=True)
+    train = Mock()
+    train.return_value.predict.return_value = np.zeros((6, 3))
+    monkeypatch.setattr(study_trees.lgb, "train", train)
+    malformed = replace(fitting, labels=np.array([0, 1, 2, 1], dtype=np.int8))
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_unsettled_labels"):
+        study_trees.TreeScores("lightgbm", malformed, prediction.features, Mock(), tree=settings.v2)
+    threshold = replace(settings.v2, minimum_industry_training_rows=5)
+    missing = study_trees.D25TreeScores("lightgbm", fitting, prediction, Mock(), tree=threshold)
+    assert np.isnan(missing).all()
+    train.assert_not_called()
+    tree = replace(threshold, minimum_industry_training_rows=4, boosting_rounds=3, seed=17)
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_scores_invalid"):
+        study_trees.D25TreeScores("lightgbm", fitting, prediction, Mock(), tree=tree)
+    assert train.call_args.args[0]["objective"] == "binary"
+    assert train.call_args.args[0]["seed"] == 17 and train.call_args.kwargs["num_boost_round"] == 3
 
 
 @pytest.mark.parametrize("minimum", [20_000, 5_000])
@@ -79,7 +176,7 @@ def test_industry_present_only_in_fitting_still_gets_a_model(
     monkeypatch.setattr(study_trees, "TreeScores", tree)
     collect = Mock()
     scores = FitStudyScores(
-        "v2", Strategy.D25, algorithm, fitting, early, blind, check=lambda: None, collect_industry=collect,
+        "v2", Strategy.D25, algorithm, fitting, early, blind, settings=StudySettingsFixture(), check=lambda: None, collect_industry=collect,
     )
     np.testing.assert_allclose(scores, [4, np.nan, np.nan, np.nan, 3])
     assert [len(call.args[2]) for call in tree.call_args_list] == [0, 2]
@@ -94,7 +191,7 @@ def test_recent_lightgbm_halves_weight_per_250_market_sessions(monkeypatch: pyte
     dataset = Mock()
     monkeypatch.setattr(study_trees.lgb, "Dataset", dataset)
     monkeypatch.setattr(study_trees.lgb, "train", Mock())
-    study_trees.TreeScores("lightgbm_recent", fitting, fitting.features[:0], lambda: None)
+    study_trees.TreeScores("lightgbm_recent", fitting, fitting.features[:0], lambda: None, tree=StudySettingsFixture().v2)
     weights = dataset.call_args.kwargs["weight"]
     np.testing.assert_allclose(weights / weights[0], [1, 2, 4])
     assert weights.mean() == pytest.approx(1.0)
@@ -128,7 +225,7 @@ def test_market_weights_stay_aligned_after_excluding_unknown_industries(
     train.return_value.predict.return_value = np.array([0.2, 0.4, 0.6])
     monkeypatch.setattr(study_trees.lgb, "Dataset", dataset)
     monkeypatch.setattr(study_trees.lgb, "train", train)
-    scores = FitStudyScores("v2", Strategy.D25, algorithm, fitting, early, blind, check=lambda: None)
+    scores = FitStudyScores("v2", Strategy.D25, algorithm, fitting, early, blind, settings=StudySettingsFixture(), check=lambda: None)
     np.testing.assert_allclose(scores, [0.2, np.nan, 0.6])
     np.testing.assert_array_equal(dataset.call_args.args[0][:, -1], [0, 1, 0])
     np.testing.assert_array_equal(dataset.call_args.kwargs["label"], [0, 1, 1])
@@ -145,8 +242,8 @@ def test_market_fits_do_not_apply_per_industry_admission() -> None:
     assert not UsesStudyIndustryModels("v3", Strategy.D25, "lambdarank")
     assert not UsesStudyIndustryModels("v2", Strategy.D25, "lightgbm_market")
     assert not UsesStudyIndustryModels("v2", Strategy.TOMORROW, "lightgbm_recent")
-    assert not UsesStudyIndustryModels("v5", Strategy.TOMORROW, "tcn")
-    assert UsesStudyIndustryModels("v5", Strategy.D25, "tcn")
+    assert not UsesStudyIndustryModels("v5", Strategy.D25, "sequence_audit")
+    assert UsesStudyIndustryModels("v2", Strategy.D25, "lightgbm")
 
 
 @pytest.mark.parametrize("missing_last_day", [False, True])
@@ -181,10 +278,12 @@ def test_only_fitted_industries_contribute_training_dates_and_prevalence(
     source.universe_size = 5_001
     source.days.side_effect = days
     monkeypatch.setattr(study_fit, "BuildStudyPopulation", population)
-    tree = Mock(side_effect=lambda algorithm, fitting, features, check: features[:, 0].astype(np.float64))
+    tree = Mock(side_effect=lambda algorithm, fitting, features, check, *, tree: features[:, 0].astype(np.float64))
     monkeypatch.setattr(study_trees, "TreeScores", tree)
     limit = 32 * 1024**2
-    runner = StudyFitRunner(source, TrainingMemoryBudget(limit), monotonic=lambda: 0.0, cpu_time=lambda: 0.0)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(limit), settings=StudySettingsFixture(), monotonic=lambda: 0.0, cpu_time=lambda: 0.0,
+    )
     result = runner.run(candidate, (split,), limit, lambda: None)
     tree.assert_called_once()
     if missing_last_day:

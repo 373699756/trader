@@ -5,14 +5,13 @@ from threading import Event
 
 import pytest
 
-from tests.helpers.recommendation.market.candidate_history_tail import HistoryInput
+from tests.helpers.recommendation.market.candidate_history_tail import BuildHistoryCell, HistoryInput
 from tests.helpers.recommendation.publication.freeze_queries import NOW, BuildHistoryFreeze, FreezeQueryRecords
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
 from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.application.history_quotes import (
     FrozenPriceSource,
-    FrozenSeatPrices,
     HistoryQuoteMonth,
     HistoryQuotes,
 )
@@ -90,10 +89,10 @@ def test_watched_closes_preserve_missing_trade_days_and_never_read_on_get():
     def prices(codes, signal, through, check):
         check()
         calls.append((codes, signal, through))
-        return {"600000": FrozenSeatPrices((
+        return {"600000": (
             HistoryPriceAnchor(day, 10, 5), HistoryPriceAnchor(dates[1], 6, 6),
             HistoryPriceAnchor(dates[3], 5.4, 5.4),
-        ))}
+        )}
 
     def source(*args):
         assert owner.price_path(day, "600000", 10, now[0]).status == "incomplete"
@@ -122,7 +121,7 @@ def test_watched_closes_preserve_missing_trade_days_and_never_read_on_get():
     assert owner.price_path(day, "600000", 10, now[0]).status == "loading"
 
 
-def test_prioritized_price_read_already_covers_the_previous_close_for_shared_research_seats():
+def test_prioritized_official_price_path_reads_once_from_the_signal_day():
     source = HistoryInput(61, 0, ("600000",))
     publication = ReadPublishedHistoryUseCase(source)
     cache = PublishedHistoryCache(
@@ -137,17 +136,16 @@ def test_prioritized_price_read_already_covers_the_previous_close_for_shared_res
     records = FreezeQueryRecords(record)
     owner = HistoryQuotes(
         (records,), lambda *_: (), lambda: NOW, lambda: days, DEFAULT_QUOTE_SESSION_TIMES,
-        price_source=cache.frozen_price_source, board_seats=lambda _: ((day, "600000"),),
+        price_source=cache.frozen_price_source,
     )
     owner.watch("a", (HistoryQuoteMonth(day.year, day.month),))
     owner.prioritize(records.load_history(Strategy.TOMORROW, day))
     owner.refresh()
     owner.refresh()
     assert source.reads == [("600000",)]
-    _, evidence = owner.price_evidence(day, "600000", None, NOW, None)
-    assert tuple(point.trade_date for point in evidence.points) == days
-    assert evidence.tomorrow.next_date == days[2] and evidence.d25.dates == days[3:]
-    chart = owner.price_path(day, "600000", evidence.points[1].raw_close, NOW)
+    anchor = BuildHistoryCell("600000", day).unadjusted
+    assert anchor is not None and anchor.close_price is not None
+    chart = owner.price_path(day, "600000", anchor.close_price, NOW)
     assert chart.status == "complete" and tuple(point.trade_date for point in chart.closes) == days[1:]
 
 
@@ -174,7 +172,7 @@ def test_local_prices_retry_after_startup_and_isolate_one_bad_code(expire_batch)
             check()
         if "600001" in codes:
             raise ValueError("invalid observation")
-        return {"600000": FrozenSeatPrices((HistoryPriceAnchor(signal, 10, 10),))}
+        return {"600000": (HistoryPriceAnchor(signal, 10, 10),)}
 
     states = []
 
@@ -204,7 +202,7 @@ def test_price_timeout_drops_late_results_and_retries_at_refresh_interval():
         calls.extend(codes)
         if len(calls) == 1:
             tick[0] += 11
-        return {codes[0]: FrozenSeatPrices((HistoryPriceAnchor(signal, 10, 10),))}
+        return {codes[0]: (HistoryPriceAnchor(signal, 10, 10),)}
 
     day = NOW.date()
     now = NOW.replace(hour=15)
@@ -230,7 +228,7 @@ def test_closing_quote_requires_verified_previous_trading_day_and_keeps_daily_ga
         BuildHistoryFreeze(trade_date=thursday), datetime.combine(thursday, close.timetz()), "scheduled",
     ))
     points = (HistoryPriceAnchor(thursday, 10, 5), HistoryPriceAnchor(friday, 6, 6))
-    source = FrozenPriceSource("first", friday, lambda *_: {"600000": FrozenSeatPrices(points)})
+    source = FrozenPriceSource("first", friday, lambda *_: {"600000": points})
     owner = HistoryQuotes((records,), lambda *_: (), lambda: now, lambda: dates,
                           DEFAULT_QUOTE_SESSION_TIMES, price_source=lambda: source)
     owner.watch("a", (HistoryQuoteMonth(2026, 12),))
@@ -272,11 +270,11 @@ def test_history_api_preserves_quote_reference_until_new_publication_replaces_it
     def prices(codes, signal, through, check):
         calls.append(source.snapshot_hash)
         if len(calls) == 1:
-            return {"600000": FrozenSeatPrices((HistoryPriceAnchor(friday, 10.25, 5),))}
+            return {"600000": (HistoryPriceAnchor(friday, 10.25, 5),)}
         if len(calls) == 2:
             raise OSError("reading the new publication failed")
         pair = (HistoryPriceAnchor(friday, 10.25, 10), HistoryPriceAnchor(monday, 10.76, 10.5))
-        return {"600000": FrozenSeatPrices(pair)}
+        return {"600000": pair}
 
     class Clock:
         def now(self):
@@ -579,7 +577,7 @@ def test_history_watch_and_get_report_only_accepted_quote_coverage_until_recover
     assert client.put(watch, json=months).status_code == 202
     initial = client.get(url)
     etag = initial.headers["ETag"]
-    for rows, error, status, changed in (
+    for response_rows, error, status, changed in (
         ((), "partial", "missing", True),
         ((_quote(NOW - timedelta(days=1)),), "partial", "missing", False),
         ((_quote(NOW + timedelta(seconds=61)),), "partial", "missing", False),
@@ -590,6 +588,7 @@ def test_history_watch_and_get_report_only_accepted_quote_coverage_until_recover
         ((), "partial", "live", True),
         ((live,), "", "live", True),
     ):
+        rows = response_rows
         owner.refresh()
         diagnostic = client.put(watch, json=months)
         assert diagnostic.status_code == 202

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.training.study_settings import StudySettingsFixture
 from trader import bootstrap
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.entrypoints.cli import Main
@@ -97,11 +98,16 @@ def test_default_cli_uses_only_development_dates_and_emits_no_individual_data(na
         assert report["results"][0]["heat"]["rejected"] == {"hits": 2, "rows": 2, "pending": 0, "mature_hit_rate": 1}
     elif name == "research-models":
         results = report["results"]
-        assert {item["window"] for item in results if item["profile"] == "v5"} == {61, 120, 250}
-        assert {item["window"] for item in results if item["profile"] == "v1"} == {500, 750, 1000}
+        sequence = [item for item in results if item["profile"] == "v5"]
+        assert len(sequence) == 2
+        assert all(item["window"] == 30 and item["change"] == "control" for item in sequence)
+        assert {item["window"] for item in results if item["profile"] == "v1"} == {250, 500, 750, 1000}
         assert len([item for item in results if item["change"] == "control"]) == 8
         assert all(item["input_audit"]["retained"] == 14 for item in results if item["change"] == "control")
-        assert all(item["epochs"] == 18 for item in results if item["profile"] == "v5")
+        assert all(
+            item["algorithm"] == "sequence_audit" and "epochs" not in item
+            for item in results if item["profile"] == "v5"
+        )
         assert not any(item["algorithm"] == "tree_equal" and item["strategy"] == "d25" for item in results)
     elif name == "research-factors":
         assert report["factors"] and not report["results"]
@@ -180,7 +186,7 @@ def test_window_study_stops_all_registered_trials_before_fit_when_market_states_
     assert result["qualification"]["totals"]["eligible_label_evidence"] is None
     assert result["d25_industry_grouping"]["content_hash"] == "a" * 64
     assert not result["d25_industry_grouping"]["point_in_time"]
-    assert len(result["results"]) == 10
+    assert len(result["results"]) == 12
     assert all(item["unavailable"] == "regime_days_insufficient" and len(item["splits"]) == 6
                for item in result["results"])
     source.industry_receipt = replace(source.industry_receipt, content_hash="b" * 64)
@@ -211,7 +217,7 @@ def test_natural_distribution_allows_fitting_and_preserves_the_evidence_gap(sour
     ]) == 1
     result = json.loads(capsys.readouterr().out)
     assert source.read == [(_CALENDAR[-570:-390], 120)]
-    assert fits == [("v1", 750, 6)] * 2 + [("v2", 1000, 6)] * 2 + [("v3", 750, 6)] * 2
+    assert fits == [("v1", 250, 6)] * 2 + [("v2", 250, 6), ("v2", 500, 6)] + [("v3", 250, 6)] * 2
     assert result["development_regimes"] == {
         "declining": 36, "neutral": 90, "rising": 54, "minimum_days_each": 40,
         "sufficient": False, "signal_only_no_labels": False,
@@ -245,7 +251,7 @@ def test_regime_gate_allows_exactly_forty_days_and_keeps_confirmation_sealed(sou
     result = json.loads(capsys.readouterr().out)
     assert result["development_regimes"]["sufficient"]
     assert source.read == [(_CALENDAR[-450:-330], 0), (_CALENDAR[-450:-330], 120)]
-    assert fits == [("v1", 750)] * 2 + [("v3", 750)] * 2
+    assert fits == [("v1", 250)] * 2 + [("v3", 250)] * 2
     assert result["confirmation_registration_hash"] is None
     assert Main([*_ARGUMENTS, "research-models", "--require-regimes"]) == 2
 
@@ -283,7 +289,7 @@ def test_reject_invalid_registration_before_reading_any_label(options, source, c
 def test_memory_and_cancellation_block_input_scan(source, tmp_path):
     plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
     command = DailyStudyCommand("heat", tmp_path, profiles=("v1", "v2", "v3"), fit=True)
-    runner = StudyFitRunner(source, TrainingMemoryBudget(1), monotonic=lambda: 0, cpu_time=lambda: 0)
+    runner = StudyFitRunner(source, TrainingMemoryBudget(1), settings=StudySettingsFixture(), monotonic=lambda: 0, cpu_time=lambda: 0)
     def execute(cancel):
         return ExecuteDailyStudy(
             command, plan, source, runner, capacity_bytes=1, implementation_hash="1" * 64,
@@ -295,11 +301,11 @@ def test_memory_and_cancellation_block_input_scan(source, tmp_path):
     assert not source.read
 
 
-def test_combination_freezes_only_passing_dimensions_before_reading_reserved_days(source, tmp_path, monkeypatch):
+def test_confirmation_freezes_separate_passing_trials_before_reading_reserved_days(source, tmp_path, monkeypatch):
     plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
     command = DailyStudyCommand("models", tmp_path, profiles=("v1",), trials=("equal", "window_500", "features"),
                                 fit=True, confirm_days=10)
-    runner = StudyFitRunner(source, TrainingMemoryBudget(1), monotonic=lambda: 0, cpu_time=lambda: 0)
+    runner = StudyFitRunner(source, TrainingMemoryBudget(1), settings=StudySettingsFixture(), monotonic=lambda: 0, cpu_time=lambda: 0)
     consumed = []
 
     def compare(family, dates, identity, *unused, blocked=False):
@@ -308,9 +314,11 @@ def test_combination_freezes_only_passing_dimensions_before_reading_reserved_day
             assert len(source.read) == 1 and dates == _CALENDAR[-265:-220]
         else:
             assert len(source.read) == 2 and dates == _CALENDAR[-215:-205]
-            combined = family[-1]
-            assert combined.change == "combined" and combined.window == 500
-            assert combined.local_rule == "equal" and not combined.factors
+            assert {(item.change, item.window, item.local_rule) for item in family} == {
+                ("confirmation_control", 250, "full"),
+                ("confirm_window", 500, "full"),
+                ("confirm_local_rule", 250, "equal"),
+            }
         consumed.append(identity)
         return tuple(daily_study.StudyExecution(item, (), 0, (), None) for item in family)
 
@@ -338,11 +346,15 @@ def test_rolling_weights_use_only_mature_fitting_spreads_and_stay_inside_bounds(
 def test_model_trial_budget_and_frozen_window_controls(source, tmp_path):
     plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
     command = DailyStudyCommand("models", tmp_path, profiles=("v1", "v2", "v3"), fit=True)
-    runner = StudyFitRunner(source, TrainingMemoryBudget(1), monotonic=lambda: 0, cpu_time=lambda: 0)
+    runner = StudyFitRunner(source, TrainingMemoryBudget(1), settings=StudySettingsFixture(), monotonic=lambda: 0, cpu_time=lambda: 0)
     families = daily_study._families(command, plan, runner)
     assert len(families) == 6
     assert all(family[0].change == "control" and len(family) <= 4 for family in families)
-    assert tuple(family[0].window for family in families) == (750, 750, 1000, 1000, 750, 750)
+    assert tuple(family[0].window for family in families) == (250, 250, 250, 500, 250, 250)
+    v2 = replace(command, profiles=("v2",))
+    for request in (replace(v2, window=500), replace(v2, trials=("window_500",))):
+        (control,), = daily_study._families(request, plan, runner)
+        assert (control.target.strategy, control.window, control.change) == (Strategy.D25, 500, "control")
     with pytest.raises(ValueError, match="study_registration_invalid"):
         daily_study._families(replace(command, profiles=("v3", "v5")), plan, runner)
     candidate = replace(command, profiles=("v1",), trials=("logistic_interactions", "rolling", "heat_structure"))
@@ -369,6 +381,53 @@ def test_an_unverified_company_publication_keeps_counts_and_disables_fitting(sou
     assert "company_publication_checksum_mismatch" in report["gaps"]
     assert report["qualification"]["requested_days"] == 1
     assert not any(row["metrics"] for row in report["results"])
+
+
+def test_d25_v2_requires_prior_bars_in_addition_to_the_fitting_window_and_reserved_tail():
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    candidate = StudyCandidate(
+        "v2", plan.prediction_targets.for_profile("v2", Strategy.D25), "lightgbm",
+        plan.study_windows("v2", Strategy.D25)[0], (), v2_history_sessions=plan.v2_history_sessions,
+    )
+    assert candidate.window == 500 and candidate.v2_history_sessions == 36
+
+    def splits(size, count):
+        calendar = _CALENDAR[:size]
+        evaluation = StudyEvaluationDates(calendar, (), count, plan)
+        return RollingStudySplits(candidate, calendar, evaluation, 1, plan)
+
+    for size in (800, 820, 855):
+        assert not splits(size, 60)
+    first, = splits(856, 60)
+    assert first.fitting[0] == _CALENDAR[36] and len(first.fitting) == 500
+    assert len(first.evaluation) == 60 and first.evaluation[-1] == _CALENDAR[650]
+    assert not splits(800, 5) and len(splits(800, 4)) == 1
+
+
+@pytest.mark.parametrize(("profile", "strategy", "factors", "prior"), (
+    ("v1", Strategy.D25, (), 251),
+    ("v2", Strategy.TOMORROW, (), 0),
+    ("v2", Strategy.TOMORROW, ("market_breadth",), 0),
+    ("v2", Strategy.TOMORROW, ("return_20d",), 20),
+    ("v2", Strategy.D25, (), 31),
+    ("v3", Strategy.D25, (), 61),
+    ("v5", Strategy.TOMORROW, (), 61),
+))
+def test_study_calendar_uses_only_real_feature_history_and_configured_validation_periods(
+    profile, strategy, factors, prior,
+):
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    plan = replace(plan, settings=replace(plan.settings, early_sessions=7, calibration_sessions=12))
+    window = plan.study_windows(profile, strategy)[0]
+    candidate = StudyCandidate(
+        profile, plan.prediction_targets.for_profile(profile, strategy), "audit",
+        window, factors, v2_history_sessions=31,
+    )
+    day = prior + window + 7 + 12 + 3 * 5
+    split, = RollingStudySplits(candidate, _CALENDAR, (_CALENDAR[day],), 1, plan)
+    assert split.fitting[0] == _CALENDAR[prior]
+    assert len(split.early) == 7 and len(split.calibration) == 12
+    assert not RollingStudySplits(candidate, _CALENDAR, (_CALENDAR[day - 1],), 1, plan)
 
 
 def test_chronological_windows_reserve_every_embargo_and_refuse_partial_periods():

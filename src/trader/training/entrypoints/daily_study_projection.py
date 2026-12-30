@@ -199,7 +199,8 @@ def _execution(item: StudyExecution) -> dict[str, object]:
         "candidate": c.identifier, "change": c.change, "trial_key": c.trial_key, "profile": c.profile,
         "strategy": c.target.strategy.value, "target": c.target.identity, "algorithm": c.algorithm,
         "window": c.window, "calibration": c.calibration, "heat_group": c.group, "local_rule": c.local_rule,
-        "feature_width": c.width, "additional_factors": list(c.factors), "epochs": 18 if c.profile == "v5" else None,
+        "feature_width": c.width, "additional_factors": list(c.factors),
+        "study_output": {"v1": "binary_hit", "v2": "binary_hit", "v3": "rank", "v5": "input_audit"}[c.profile],
         "interactions": [list(pair) for pair in INTERACTION_PAIRS] if c.algorithm == "logistic_interactions" else [],
         "input_audit": {
             "days": len(item.input_coverage),
@@ -241,7 +242,6 @@ def _observed_input_hash(report: DailyStudyReport) -> str:
 
 def ProjectDailyStudy(report: DailyStudyReport) -> dict[str, object]:
     training = report.training
-    kronos = report.kronos
     industry = report.industry_receipt
     regimes = report.development_regimes
     return {
@@ -264,11 +264,6 @@ def ProjectDailyStudy(report: DailyStudyReport) -> dict[str, object]:
         } if industry else None,
         "dates": [day.isoformat() for day in report.dates], "costs_bps": [20, 50, 100],
         "memory_capacity_bytes": report.capacity_bytes, "scan_estimate_bytes": report.scan_bytes,
-        "kronos_evidence": {
-            "encoder_sha256": kronos.encoder_sha256, "cutoff": kronos.cutoff.isoformat(),
-            "probe_sha256": kronos.probe_sha256, "cpu_seconds": kronos.cpu_seconds,
-            "peak_rss_bytes": kronos.peak_rss_bytes, "disk_bytes": kronos.disk_bytes,
-        } if kronos else None,
         "gaps": list(report.gaps), "qualification": ProjectHistoryQualification(
             report.qualification, labels_observed=regimes is None or not regimes.signal_only_no_labels,
         ),

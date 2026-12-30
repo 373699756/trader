@@ -156,7 +156,7 @@ def _evidence(
 
 
 @pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
-@pytest.mark.parametrize("profile_id,fit_dates", [("v1", 750), ("v2", 1000), ("v3", 1000), ("v5", 61), ("v5", 120), ("v5", 250)])
+@pytest.mark.parametrize("profile_id,fit_dates", [("v1", 750), ("v2", 1000), ("v3", 1000)])
 def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_path, monkeypatch, profile_id, fit_dates, strategy):
     config_dir = tmp_path / "project/config"
     shutil.copytree(PROJECT_ROOT / "config", config_dir)
@@ -195,7 +195,6 @@ def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_
             "v1": "weighted_evidence_quality_0_100",
             "v2": "model_prediction_percentile_0_100",
             "v3": "learned_rank_percentile_0_100",
-            "v5": "model_prediction_percentile_0_100",
         }[profile_id]
         assert contract["production_preselection"] == "eligible_probability"
         assert not any(key.startswith("pooled_") for key in expected["parents"])
@@ -222,7 +221,7 @@ def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_
 @pytest.mark.parametrize(
     "conflict", [
         "profile", "components", "d25_return_model", "candidate_family", "fit_dates", "dates", "cost", "missing_v1",
-        "registration", "qualification", "population", "future_registration",
+        "registration", "qualification", "population", "future_registration", "unregistered_v5",
     ],
 )
 def test_invalid_preregistered_metadata_is_rejected_before_any_outcome_read(tmp_path, monkeypatch, conflict):
@@ -234,6 +233,8 @@ def test_invalid_preregistered_metadata_is_rejected_before_any_outcome_read(tmp_
     spec, prerequisite = plan["specification"], plan["prerequisite"]
     if conflict == "profile":
         spec["profile_id"] = "v3"
+    elif conflict == "unregistered_v5":
+        spec["profile_id"] = spec["registration"]["profile_id"] = "v5"
     elif conflict == "components":
         spec["registration"]["candidate_components"][0]["family"] = "logistic"
     elif conflict == "d25_return_model":
@@ -257,7 +258,7 @@ def test_invalid_preregistered_metadata_is_rejected_before_any_outcome_read(tmp_
         spec["registration"]["registered_at"] = "2030-01-01T00:00:00+08:00"
     path = root / "plan.json"
     path.write_text(json.dumps(plan))
-    if conflict not in {"profile", "components", "d25_return_model", "candidate_family"}:
+    if conflict not in {"profile", "components", "d25_return_model", "candidate_family", "unregistered_v5"}:
         specification, _prerequisite = SelectionEvidenceReader(root).load_plan()
         prerequisite["specification_hash"] = specification.content_hash
         path.write_text(json.dumps(plan))
@@ -277,6 +278,7 @@ def test_invalid_preregistered_metadata_is_rejected_before_any_outcome_read(tmp_
     else:
         reason = {
             "profile": "profile/strategy mismatch", "components": "research_profile_components_mismatch",
+            "unregistered_v5": "research_candidates_unregistered",
             "d25_return_model": "research_registration_array_invalid",
             "candidate_family": "research_registration_budget_or_time_invalid", "fit_dates": "configured research plan",
             "dates": "configured research plan", "cost": "configured research plan",

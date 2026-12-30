@@ -387,10 +387,8 @@ def test_frozen_prices_read_one_batch_and_tomorrow_only_uses_mature_sessions():
     prices = cache.frozen_price_source().read(codes, first, NOW.date(), lambda: None)
     assert source.reads == [codes]
     assert set(prices) == set(codes)
-    for seat in prices.values():
-        assert tuple(point.trade_date for point in seat.points) == source.current.calendar_dates[-4:]
-        assert seat.tomorrow.next_date == signal and seat.tomorrow.next_raw_reference is not None
-        assert seat.d25 is None
+    for points in prices.values():
+        assert tuple(point.trade_date for point in points) == (first, signal, last)
     targets = tuple(
         OutcomeTarget(code, Strategy.TOMORROW, day.isoformat(), code, 10.0, None)
         for code, day in zip(codes, (first, signal), strict=True)
@@ -482,11 +480,11 @@ def test_watched_prices_follow_a_verified_publication_without_changing_scoring_i
     assert latest.data_cutoff == source.current.data_cutoff > first.data_cutoff
     assert latest.snapshot_hash == source.identity and cache.frozen_price_source() is latest
     assert cache.status().outcome_snapshot_hash == initial.snapshot_hash
-    for reader, count in ((first, 2), (latest, 3)):
+    for reader, count in ((first, 1), (latest, 2)):
         rows = reader.read(("600001",), initial.data_cutoff, latest.data_cutoff, lambda: None)
-        assert len(rows["600001"].points) == count
-        assert rows["600001"].points[0].trade_date == initial.calendar_dates[-2]
-        assert (rows["600001"].tomorrow is not None) == (reader is latest)
+        assert len(rows["600001"]) == count
+        assert rows["600001"][0].trade_date == initial.data_cutoff
+        assert rows["600001"][-1].trade_date == reader.data_cutoff
     source.identity = None
     cache.observe_publication(lambda: False)
     with pytest.raises(MarketDataUnavailableError, match="history_snapshot_unavailable"):

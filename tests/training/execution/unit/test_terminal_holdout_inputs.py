@@ -750,7 +750,7 @@ def test_a_blocked_strategy_with_the_same_profile_preserves_the_qualified_strate
     assert set(json.loads((tmp_path / _FIRST_OPENING).read_text())["partitions"]) == {"tomorrow"}
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3"])
 def test_ready_bootstrap_consumes_real_fixture_rows_and_only_publication_can_repeat(tmp_path, profile_id):
     from tests.helpers.shared.configuration import SQLitePolicyFixture
     from trader.bootstrap import ExecuteResearchEvidence
@@ -763,7 +763,7 @@ def test_ready_bootstrap_consumes_real_fixture_rows_and_only_publication_can_rep
         configuration = json.loads(path.read_text())
         next(item for item in configuration["fit_date_candidates"] if item["profile"] == "v1")["dates"] = [750]
         path.write_text(json.dumps(configuration))
-    parents = _Parents(profile_id=profile_id, fit_dates=61 if profile_id == "v5" else 750, vary_state=True)
+    parents = _Parents(profile_id=profile_id, vary_state=True)
     holdout_source, _plan = _inputs(tmp_path / "inputs", parents, config_dir=config_dir, vary_state=True)
     parent_root, output = tmp_path / "parents", tmp_path / "out"
     _seal_parents(parent_root, parents)

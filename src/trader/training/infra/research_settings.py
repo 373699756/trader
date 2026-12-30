@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings.parser import (
     Integer,
     Number,
@@ -12,13 +13,28 @@ from trader.infra.settings.parser import (
     RequireExactKeys,
     RequireMapping,
 )
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostScenario
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings
+from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings, StudyBaseline
 from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS, SELECTION_COST_BPS
-from trader.training.infra.training_settings import LoadV2D25HistorySessions
+from trader.training.infra.fitting_settings import ParseIndustryFittingSettings
+from trader.training.infra.learned_rank_settings import ParseV1TrainingSettings
+from trader.training.infra.resource_settings import ReadTrainingConfiguration
+from trader.training.infra.training_settings import LoadD25TrainingSettings, LoadV2D25HistorySessions
 
-_ARMS = SELECTION_ABLATION_ARMS
+
+def _study_trials(raw: object, profile: ScoringProfileId) -> tuple[str, ...]:
+    if not isinstance(raw, list) or len(raw) != len(DEFAULT_PROFILES):
+        raise ValueError("daily_study.default_trials must define the available fitting profiles")
+    values = ProfileMapping(raw, profile, "daily_study.default_trials")
+    RequireExactKeys(values, {"trials"}, f"daily_study.default_trials.{profile}")
+    trials = values.get("trials")
+    if not isinstance(trials, list) or any(not isinstance(key, str) or not key for key in trials):
+        raise ValueError("daily_study.default_trials must contain named trials")
+    return tuple(trials)
 
 
 def LoadResearchSettings(config_dir: Path) -> ResearchSettings:
@@ -27,6 +43,7 @@ def LoadResearchSettings(config_dir: Path) -> ResearchSettings:
         document,
         {
             "terminal_holdout_sessions",
+            "daily_study",
             "embargo_sessions",
             "fit_date_candidates",
             "ablation_arms",
@@ -34,23 +51,24 @@ def LoadResearchSettings(config_dir: Path) -> ResearchSettings:
         },
         "research",
     )
+    study = RequireMapping(document, "daily_study")
+    RequireExactKeys(
+        study, {"early_sessions", "calibration_sessions", "evaluation_sessions", "default_trials"}, "daily_study",
+    )
     embargo = RequireMapping(document, "embargo_sessions")
     RequireExactKeys(embargo, {"tomorrow", "d25"}, "research.embargo_sessions")
     candidates = document.get("fit_date_candidates")
-    v2_profile = ProfileMapping(candidates, "v2", "research.fit_date_candidates")
-    v3_profile = ProfileMapping(candidates, "v3", "research.fit_date_candidates")
-    v1_profile = ProfileMapping(candidates, "v1", "research.fit_date_candidates")
-    v5_profile = ProfileMapping(candidates, "v5", "research.fit_date_candidates")
-    RequireExactKeys(v2_profile, {"dates"}, "research.fit_date_candidates.v2")
-    RequireExactKeys(v3_profile, {"dates"}, "research.fit_date_candidates.v3")
-    RequireExactKeys(v1_profile, {"dates"}, "research.fit_date_candidates.v1")
-    RequireExactKeys(v5_profile, {"dates"}, "research.fit_date_candidates.v5")
-    v2 = _positive_integers(v2_profile.get("dates"), "research.fit_date_candidates.v2")
-    v3 = _positive_integers(v3_profile.get("dates"), "research.fit_date_candidates.v3")
-    v1 = _positive_integers(v1_profile.get("dates"), "research.fit_date_candidates.v1")
-    v5 = _positive_integers(v5_profile.get("dates"), "research.fit_date_candidates.v5")
+    if not isinstance(candidates, list) or len(candidates) != len(DEFAULT_PROFILES):
+        raise ValueError("research.fit_date_candidates must define the available fitting profiles")
+
+    def windows(profile: ScoringProfileId) -> tuple[int, ...]:
+        values = ProfileMapping(candidates, profile, "research.fit_date_candidates")
+        label = f"research.fit_date_candidates.{profile}"
+        RequireExactKeys(values, {"dates"}, label)
+        return _positive_integers(values.get("dates"), label)
+
     arms_raw = document.get("ablation_arms")
-    if not isinstance(arms_raw, list) or tuple(arms_raw) != _ARMS:
+    if not isinstance(arms_raw, list) or tuple(arms_raw) != SELECTION_ABLATION_ARMS:
         raise ValueError("research.ablation_arms must match the full-population four-arm contract")
     deepseek_raw = document.get("deepseek_comparison_arms")
     deepseek_arms = ("local_only", "structured_facts_veto")
@@ -60,15 +78,18 @@ def LoadResearchSettings(config_dir: Path) -> ResearchSettings:
     thresholds = RequireMapping(selection, "thresholds")
     return ResearchSettings(
         terminal_holdout_sessions=Integer(document, "terminal_holdout_sessions", minimum=200),
+        early_sessions=Integer(study, "early_sessions", minimum=1),
+        calibration_sessions=Integer(study, "calibration_sessions", minimum=1),
+        evaluation_sessions=Integer(study, "evaluation_sessions", minimum=1, maximum=366),
+        default_trials=tuple((profile, _study_trials(study.get("default_trials"), profile)) for profile in DEFAULT_PROFILES),
         tomorrow_embargo_sessions=Integer(embargo, "tomorrow", minimum=5),
         d25_embargo_sessions=Integer(embargo, "d25", minimum=5),
-        v2_fit_date_candidates=v2,
-        v3_fit_date_candidates=v3,
-        v1_fit_date_candidates=v1,
-        v5_fit_date_candidates=v5,
+        v1_fit_date_candidates=windows("v1"),
+        v2_fit_date_candidates=windows("v2"),
+        v3_fit_date_candidates=windows("v3"),
         tomorrow_action_threshold=Number(thresholds, "tomorrow"),
         d25_action_threshold=Number(thresholds, "d25"),
-        ablation_arms=_ARMS,
+        ablation_arms=tuple(arms_raw),
         deepseek_comparison_arms=deepseek_arms,
     )
 
@@ -97,11 +118,24 @@ def LoadEvaluationCostScenarios(config_dir: Path) -> tuple[ExecutionCostScenario
 
 
 def LoadResearchPlan(config_dir: Path, strategy_config_path: Path) -> ResearchExecutionPlan:
+    profiles = ReadTrainingConfiguration(config_dir / "training.json")["profiles"]
+    baselines = []
+    for profile in SCORING_PROFILE_IDS:
+        values = ProfileMapping(profiles, profile, "training.profiles")
+        if profile == "v1":
+            tomorrow = d25 = ParseV1TrainingSettings(values).fit_dates
+        else:
+            tomorrow, _, _ = ParseIndustryFittingSettings(values, profile, strategy=Strategy.TOMORROW)
+            d25, _, _ = ParseIndustryFittingSettings(values, profile, strategy=Strategy.D25)
+        baselines.append(StudyBaseline(profile, tomorrow, d25))
     return ResearchExecutionPlan(
-        LoadResearchSettings(config_dir),
-        LoadEvaluationCostScenarios(config_dir),
-        LoadPredictionTargets(strategy_config_path),
-        LoadV2D25HistorySessions(config_dir),
+        settings=LoadResearchSettings(config_dir),
+        cost_scenarios=LoadEvaluationCostScenarios(config_dir),
+        prediction_targets=LoadPredictionTargets(strategy_config_path),
+        v2_history_sessions=LoadV2D25HistorySessions(config_dir),
+        v3_history_sessions=LoadD25TrainingSettings(config_dir.parent, "v3").history_sessions,
+        study_baselines=tuple(baselines),
+        training_profiles_hash=CanonicalDigest(profiles),
     )
 
 

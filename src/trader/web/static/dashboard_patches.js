@@ -226,9 +226,6 @@
     if (payload?.status !== "ready" || !payload.frozen) {
       return payload?.historical ? "所选日期没有评分榜单" : "等待当前策略快照";
     }
-    if (window.TraderRender.scorePresentation(payload).researchScoreTitle) {
-      return "所选日期的研究榜已冻结，没有股票入选。";
-    }
     const method = payload.freeze_kind === "close_fallback" ? "经收盘补算后已冻结" : "已正式冻结";
     const summary = payload.selection_diagnostics?.empty_reason === "score_below_observation_floor"
       ? scoredEmptySummary(payload, payload) : "";
@@ -409,13 +406,6 @@
     }
     const presentation = window.TraderRender.scorePresentation(payload);
     const degraded = reasons.length ? reasonLabels(reasons, payload.frozen === true, payload) : "";
-    if (presentation.researchScoreTitle) {
-      const time = payload.frozen_at ? window.TraderRender.formatDateTime(payload.frozen_at) : "未知";
-      return {
-        level: reading ? "warning" : "ok",
-        message: `${payload.scoring_profile.toUpperCase()} 研究榜 · 冻结时间 ${time} · 结果仅供观察，未扣交易成本${reading ? " · " + reading : ""}`,
-      };
-    }
     if (presentation.preview) {
       return {
         level: degraded ? "warning" : "idle",

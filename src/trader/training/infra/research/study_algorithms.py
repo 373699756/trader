@@ -11,15 +11,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from trader.recommendation.domain.market.factors import AverageRankPercentiles
-from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.application.research_commands import KronosEvidence
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_schedule import (
     INTERACTION_PAIRS,
     LOGISTIC_BATCH_ROWS,
-    TCN_BATCH_ROWS,
 )
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 
@@ -30,6 +27,7 @@ IndustryFitCollector: TypeAlias = Callable[[int, NDArray[np.intp], str | None], 
 RankFitCollector: TypeAlias = Callable[[int, tuple[float, ...]], None]
 CoefficientCollector: TypeAlias = Callable[[StudyCoefficients], None]
 DAILY_LOGISTIC_ALGORITHMS = ("logistic_daily_zscore", "logistic_daily_percentile")
+RETURN_RANK_ALGORITHMS = ("lambdarank_graded", "lambdarank_percentile")
 RECENT_HALF_LIFE = 250
 MARKET_HALF_LIVES: MappingProxyType[str, int | None] = MappingProxyType({
     "lightgbm_market": None,
@@ -42,7 +40,6 @@ MARKET_RECENCY_ALGORITHMS = tuple(MARKET_HALF_LIVES)
 _ADDITIONAL_MARKET_TRIALS = tuple(
     name for name, days in MARKET_HALF_LIVES.items() if days is not None and days != RECENT_HALF_LIFE
 )
-SEQUENCE_WIDTH = SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
 
 
 class StudyAlgorithmUnavailableError(ValueError):
@@ -50,33 +47,7 @@ class StudyAlgorithmUnavailableError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class StudySequenceWindows:
-    """Each row points into a stock's contiguous float32 steps. Only an optimizer batch is gathered."""
-
-    steps: Features
-    offsets: NDArray[np.int64]
-
-    def __post_init__(self) -> None:
-        if (
-            self.steps.ndim != 2 or self.steps.shape[1] != len(SEQUENCE_CHANNELS)
-            or self.steps.dtype != np.float32 or not self.steps.flags.c_contiguous
-            or self.offsets.ndim != 1 or self.offsets.dtype != np.int64
-            or np.any(self.offsets < 0) or np.any(self.offsets > len(self.steps) - SEQUENCE_STEPS)
-        ):
-            raise StudyAlgorithmUnavailableError("study_sequence_layout_invalid")
-
-    def batch(self, prefix: Features, positions: slice | NDArray[np.intp]) -> Features:
-        selected = self.offsets[positions]
-        if len(selected) > TCN_BATCH_ROWS:
-            raise StudyAlgorithmUnavailableError("study_sequence_batch_too_large")
-        windows = np.lib.stride_tricks.sliding_window_view(self.steps.ravel(), SEQUENCE_WIDTH)
-        return np.column_stack((prefix[positions], windows[::len(SEQUENCE_CHANNELS)][selected]))
-
-
-@dataclass(frozen=True, slots=True)
 class StudyMatrix:
-    """V5 rows put their auxiliary fields before the time-major history, optionally indexed separately."""
-
     features: Features
     labels: NDArray[np.int8]
     returns_pct: NDArray[np.float32] | NDArray[np.float64]
@@ -84,7 +55,6 @@ class StudyMatrix:
     industries: NDArray[np.int32]
     regimes: NDArray[np.int8]
     factor_names: tuple[str, ...] = ()
-    sequences: StudySequenceWindows | None = None
 
     def __post_init__(self) -> None:
         if self.features.ndim != 2 or self.features.shape[1] == 0 or self.features.dtype != np.float32:
@@ -92,8 +62,6 @@ class StudyMatrix:
         if len(self.factor_names) > self.features.shape[1] or len(set(self.factor_names)) != len(self.factor_names):
             raise StudyAlgorithmUnavailableError("study_factor_names_invalid")
         shape = (len(self.features),)
-        if self.sequences is not None and self.sequences.offsets.shape != shape:
-            raise StudyAlgorithmUnavailableError("study_sequence_layout_invalid")
         # Inspect only metadata here. The prediction outcomes are never model inputs.
         if self.returns_pct.shape != shape or self.returns_pct.dtype not in (np.float32, np.float64):
             raise StudyAlgorithmUnavailableError("study_column_invalid")
@@ -110,22 +78,25 @@ class StudyMatrix:
             raise StudyAlgorithmUnavailableError("study_coordinates_invalid")
 
 
-@dataclass(frozen=True, slots=True)
-class FrozenKronosMini:
-    """Locally loaded, frozen CPU encoder and the independently pinned identity of its weights and tokenizer."""
+def StudyReturnMask(part: StudyMatrix) -> NDArray[np.bool_] | None:
+    """Confirmed suspended misses have a binary label but no observed return."""
+    missing = np.isnan(part.returns_pct)
+    if np.isinf(part.returns_pct).any() or np.any(part.labels[missing] != 0):
+        raise StudyAlgorithmUnavailableError("study_return_invalid")
+    return ~missing if missing.any() else None
 
-    encoder: Callable[[Features], Features]
-    encoder_sha256: str
-    evidence: KronosEvidence
-    last_pretraining_day: int | None
 
-    def verify(self, first_fit_day: int) -> None:
-        if not isinstance(self.evidence, KronosEvidence):
-            raise StudyAlgorithmUnavailableError("kronos_resources_unverified")
-        if self.encoder_sha256 != self.evidence.encoder_sha256:
-            raise StudyAlgorithmUnavailableError("kronos_artifact_untrusted")
-        if type(self.last_pretraining_day) is not int or self.last_pretraining_day >= first_fit_day:
-            raise StudyAlgorithmUnavailableError("kronos_cutoff_unverified")
+def StudyReturnRows(part: StudyMatrix) -> StudyMatrix:
+    keep = StudyReturnMask(part)
+    if keep is None:
+        return part
+    dates = part.dates[keep]
+    if not np.array_equal(np.unique(dates), np.unique(part.dates)):
+        raise StudyAlgorithmUnavailableError("study_required_date_without_model_rows")
+    return StudyMatrix(
+        part.features[keep], part.labels[keep], part.returns_pct[keep],
+        dates, part.industries[keep], part.regimes[keep], part.factor_names,
+    )
 
 
 def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str, ...]:
@@ -144,9 +115,7 @@ def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str,
             ("lambdarank_pairs", "lambdarank_percentile", "rank_xendcg") if tomorrow else ()
         )
     if profile == "v5":
-        return ("tcn", "tcn_multiscale", "tcn_attention", "tcn_regime", "kronos_mini") + (
-            ("tcn_auxiliary",) if tomorrow else ("tcn_no_sequence",)
-        )
+        return ()
     raise StudyAlgorithmUnavailableError("study_profile_invalid")
 
 
@@ -165,23 +134,20 @@ def HeadPairs(labels: NDArray[np.int8], scores: Scores) -> tuple[NDArray[np.int6
 
 
 def ValidateStudySplits(
-    profile: ScoringProfileId, strategy: Strategy, algorithm: str,
+    strategy: Strategy, algorithm: str,
     fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check,
 ) -> None:
     shape = fitting.features.shape[1:]
-    indexed = fitting.sequences is not None
-    if (indexed and profile != "v5") or (profile == "v5" and not indexed and shape[0] < SEQUENCE_WIDTH):
-        raise StudyAlgorithmUnavailableError("study_feature_shape_invalid")
     for part in (fitting, early, prediction):
-        if part.features.shape[1:] != shape or not len(part.features) or (part.sequences is not None) != indexed:
+        if part.features.shape[1:] != shape or not len(part.features):
             raise StudyAlgorithmUnavailableError("study_partition_invalid")
         if part.factor_names != fitting.factor_names:
             raise StudyAlgorithmUnavailableError("study_partition_factor_mismatch")
-        batch = TCN_BATCH_ROWS if indexed else 4096
+        batch = 4096
         for start in range(0, len(part.features), batch):
             check()
             rows = slice(start, start + batch)
-            values = part.features[rows] if part.sequences is None else part.sequences.batch(part.features, rows)
+            values = part.features[rows]
             if not np.isfinite(values).all():
                 raise StudyAlgorithmUnavailableError("study_features_nonfinite")
     horizon = 5 if strategy is Strategy.D25 else 1
@@ -204,7 +170,7 @@ def _both_labels(labels: NDArray[np.int8]) -> bool:
 
 
 def UsesStudyIndustryModels(profile: ScoringProfileId, strategy: Strategy, algorithm: str) -> bool:
-    return strategy is Strategy.D25 and (profile == "v5" or profile == "v2" and not algorithm.endswith("_market"))
+    return strategy is Strategy.D25 and profile == "v2" and not algorithm.endswith("_market")
 
 
 def StudyIndustryGroups(
@@ -271,7 +237,7 @@ def _settled_design(design: Scores, labels: NDArray[np.int8], check: Check) -> t
 
 def StudyLogisticScores(
     algorithm: str, fitting: StudyMatrix, prediction: Features,
-    prediction_dates: NDArray[np.int32], check: Check, collect: CoefficientCollector | None,
+    prediction_dates: NDArray[np.int32], check: Check, collect: CoefficientCollector | None, l2_penalty: float,
 ) -> Scores:
     width = fitting.features.shape[1]
     offset = width - len(fitting.factor_names)
@@ -307,7 +273,7 @@ def StudyLogisticScores(
     if algorithm == "elastic_net":
         intercept, weights = _elastic_net(x, y, check)
     else:
-        intercept, weights = FitBinaryLogistic(x, y, 10.0, check)
+        intercept, weights = FitBinaryLogistic(x, y, l2_penalty, check)
     if collect is not None:
         regime = int(fitting.regimes[0]) if algorithm == "logistic_experts" else None
         collect(StudyCoefficients(regime, tuple(float(weight) for weight in weights)))

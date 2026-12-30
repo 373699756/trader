@@ -8,18 +8,12 @@ import pytest
 
 from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
 from tests.helpers.recommendation.market_data import (
-    FEATURE_WEIGHT_POLICY,
-    LONG_POLICY,
-    MARKET_REGIME_POLICY,
-    NEWS_POLICY,
     NOW,
-    TAIL_POLICY,
     BlockingMarketClient,
     BoundedExecutor,
     BuildHistoryBars,
     BuildHistoryPriceBasis,
     BuildMarketQuote,
-    BuildMarketService,
     CountingHistoryClient,
     CountingMarketClient,
     EastmoneyClient,
@@ -27,7 +21,6 @@ from tests.helpers.recommendation.market_data import (
     FakeResponse,
     FakeSession,
     FallbackHistoryClient,
-    FeatureBuilder,
     MarketDataFailedError,
     MarketDataGateway,
     MarketDataNoDataError,
@@ -35,7 +28,6 @@ from tests.helpers.recommendation.market_data import (
     Route,
     SinaClient,
     SourceLaneScheduler,
-    StaticHistoryClient,
     StaticMarketClient,
     StaticTencentClient,
     TencentClient,
@@ -50,7 +42,6 @@ from tests.helpers.recommendation.market_data import (
     timedelta,
     timezone,
 )
-from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.infra.http_contracts import (
     HttpCancelled,
     HttpConnectionError,
@@ -64,7 +55,6 @@ from trader.infra.http_transport import RequestsHttpTransport
 from trader.recommendation.domain.candidate.filters import HardFilter
 from trader.recommendation.domain.outcomes.models import OutcomeBar, OutcomePrice, OutcomeTradingStatus
 from trader.recommendation.infra.market_data.providers.tencent import TencentFullMarketSource
-from trader.recommendation.infra.market_data.published_references import PublishedReferences
 
 
 def test_eastmoney_normalizes_history() -> None:
@@ -1156,45 +1146,6 @@ def test_late_primary_does_not_overwrite_sina_backup_quote() -> None:
     assert gateway.current_quotes((market_quote.code,))[0].source == "sina"
     assert gateway.reference_observations((market_quote.code,)) == ()
     assert tencent_market.calls == 1
-
-
-def test_candidate_feature_service_prefers_newer_tencent_quote_over_market_quote() -> None:
-    market_quote = replace(BuildMarketQuote(), source="tencent", price=12.0, data_version="z-market")
-    sina = replace(BuildMarketQuote(), source="sina", price=12.01, data_version="z-sina")
-    tencent = replace(
-        BuildMarketQuote(),
-        source="tencent",
-        price=12.02,
-        source_time=NOW + timedelta(seconds=1),
-        received_time=NOW + timedelta(seconds=1),
-        data_version="a-tencent",
-    )
-    gateway = MarketDataGateway(
-        StaticMarketClient((market_quote,)),
-        StaticMarketClient((sina,)),
-        StaticTencentClient((tencent,)),
-        minimum_market_rows=1,
-        circuit_breaker_failures=3,
-        circuit_breaker_seconds=60,
-        wall_clock=lambda: NOW + timedelta(seconds=1),
-    )
-    reference = PreparedFixture(NOW)
-    service = BuildMarketService(
-        gateway,
-        StaticHistoryClient(),
-        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
-        wall_clock=lambda: NOW,
-        published_references=PublishedReferences(
-            lambda: reference, lambda: reference.identity, lambda _: (), max_age_seconds=86400,
-        ),
-    )
-    service.fetch_market_features(NOW)
-
-    refreshed = tuple(service.refresh_candidate_quotes(("600001",), NOW + timedelta(seconds=1)))
-
-    assert refreshed[0].quote.source == "tencent"
-    assert refreshed[0].quote.price == 12.02
-    assert refreshed[0].quote.data_version == "a-tencent"
 
 
 pytestmark = [pytest.mark.slow_supplier]

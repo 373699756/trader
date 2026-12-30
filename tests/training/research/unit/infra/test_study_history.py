@@ -21,6 +21,7 @@ from tests.helpers.download.published_history import PublishHistoryFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.training.study_settings import StudySettingsFixture
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockDailyCell,
@@ -508,7 +509,8 @@ def test_pre_heat_company_risks_keep_outcomes_separate_from_selected_stocks(tmp_
     # Calibration includes the as-yet unaffected stock. Only the last two dates have exclusions.
     scores = np.array([1.0, 1.0, -1.0] * 20 + [1.0, -1.0] * 2)
     runner = StudyFitRunner(
-        reader, TrainingMemoryBudget(1024**2), monotonic=lambda: 0, cpu_time=lambda: 0, fit=Mock(return_value=scores),
+        reader, TrainingMemoryBudget(1024**2), settings=StudySettingsFixture(),
+        monotonic=lambda: 0, cpu_time=lambda: 0, fit=Mock(return_value=scores),
     )
     run = runner.run(candidate, (split,), 1024**2, lambda: None)
     assert run.unavailable is None

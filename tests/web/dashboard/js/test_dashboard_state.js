@@ -645,39 +645,6 @@ assert.match(fridayD25, /2026-12-22 · 等待对应交易日收盘">未到期<sp
 assert.doesNotMatch(fridayD25, /收盘参考|缺日线/);
 const finalDaily = { ...dailyItem, d25_outcome: "miss", d25_returns_pct: [2, -1, 0, 1], actual_return_pct: 0.5 };
 assert.match(state.tableRows([finalDaily], dailySnapshot), /\+2\.00%[\s\S]*-1\.00%[\s\S]*\+0\.50%[\s\S]*未命中/);
-for (const [profile, reason, scoreTitle] of [
-  ["v6", "v6_fusion", "融合分"], ["v8", "new_entry", "模型分"], ["v9", "v9_price_volume", "量价分"],
-]) {
-  const votes = profile === "v6" ? { downside_votes: 1, voters: [
-    { profile: "v1", downside_probability: 0.6, neutral_probability: 0.3, target_probability: 0.1 },
-    { profile: "v2", downside_probability: 0, neutral_probability: 0.8, target_probability: 0.2 },
-    { profile: "v3", downside_probability: 0.4, neutral_probability: 0.3, target_probability: 0.3 },
-  ] } : {};
-  const signals = profile === "v9" ? { price_volume: {
-    predicted_return: 0.015, risk_probability: 0.2, return_percentile: 95, rank_percentile: 80, safety_percentile: 98,
-  } } : {};
-  const item = { ...finalDaily, action: "observe", action_reason: reason, scores: { final_score: 90.5, ...votes, ...signals } };
-  const frozen = profile === "v6" ? null : "2026-12-18T15:03:24+08:00";
-  const snapshot = { ...dailySnapshot, items: [item], scoring_profile: profile, frozen: true, frozen_at: frozen,
-    status: "ready", view: "history", freeze_kind: frozen ? "close_fallback" : null };
-  const row = state.tableRows([item], snapshot);
-  assert.match(sandbox.window.TraderRender.tableDefinition(snapshot).head, /状态.*研究结果/);
-  assert.match(row, /仅观察[\s\S]*研究榜日线观察[\s\S]*未命中/);
-  const detail = state.drawer(item, snapshot);
-  assert.match(detail, /研究席位[\s\S]*仅观察[\s\S]*研究结果[\s\S]*未扣交易成本/);
-  assert.ok(detail.includes(scoreTitle + "</span><strong>90.50"));
-  if (profile === "v9") assert.match(detail, /预测相对收益[\s\S]*1.50%[\s\S]*严重亏损概率[\s\S]*20.00%/);
-  if (profile === "v6") assert.match(detail, /冻结时间<\/span><strong>未知[\s\S]*看跌票 1 \/ 3[\s\S]*60.00% \/ 30.00% \/ 10.00%/);
-  const summary = summaryFixture();
-  state.renderSummary(summary, snapshot, snapshot.items, "closed", snapshot.items,
-    sandbox.window.TraderSelection, sandbox.window.TraderRender, {});
-  assert.match(summary.inputQualityScoreTime.textContent, frozen ? /冻结时间 .*15:03:24/ : /冻结时间 未知/);
-  const seats = sandbox.window.TraderDashboardTest.renderSettlementTest(snapshot);
-  assert.match(seats.sixSeatMeta.textContent, /研究榜.*仅观察/);
-  const notice = state.snapshotNotice(snapshot).message;
-  assert.match(notice, /研究榜.*冻结时间/);
-  assert.doesNotMatch(detail + row + notice, /正式结算|推荐动作|本地评分排序|推荐结论/);
-}
 {
   const snapshot = { ...dailySnapshot, prediction_target: { strategy: "d25", threshold_bps: 100 } };
   const gain = (101.01 / 100.01 - 1) * 100;

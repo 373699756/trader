@@ -8,6 +8,7 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostScenario
 from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
 from trader.training.domain.evaluation.selection_experiment import (
@@ -19,20 +20,38 @@ from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutPa
 
 
 @dataclass(frozen=True)
+class StudyBaseline:
+    profile: ScoringProfileId
+    tomorrow: int
+    d25: int
+
+
+@dataclass(frozen=True)
 class ResearchSettings:
     terminal_holdout_sessions: int
+    early_sessions: int
+    calibration_sessions: int
+    evaluation_sessions: int
+    default_trials: tuple[tuple[ScoringProfileId, tuple[str, ...]], ...]
     tomorrow_embargo_sessions: int
     d25_embargo_sessions: int
     v2_fit_date_candidates: tuple[int, ...]
     v3_fit_date_candidates: tuple[int, ...]
     v1_fit_date_candidates: tuple[int, ...]
-    v5_fit_date_candidates: tuple[int, ...]
     tomorrow_action_threshold: float
     d25_action_threshold: float
     ablation_arms: tuple[str, ...]
     deepseek_comparison_arms: tuple[str, str]
 
     def __post_init__(self) -> None:
+        if (
+            tuple(profile for profile, _ in self.default_trials) != DEFAULT_PROFILES
+            or any(not keys or len(keys) > 3 or len(set(keys)) != len(keys) for _, keys in self.default_trials)
+            or any(type(count) is not int or count < 1 for count in (
+                self.early_sessions, self.calibration_sessions, self.evaluation_sessions,
+            ))
+        ):
+            raise ValueError("invalid daily study settings")
         if (
             type(self.terminal_holdout_sessions) is not int or self.terminal_holdout_sessions < 200
             or type(self.tomorrow_embargo_sessions) is not int or self.tomorrow_embargo_sessions < 5
@@ -41,7 +60,7 @@ class ResearchSettings:
             or self.deepseek_comparison_arms != ("local_only", "structured_facts_veto")
         ):
             raise ValueError("research parameters do not meet the preregistered constraints")
-        for candidates in (self.v1_fit_date_candidates, self.v2_fit_date_candidates, self.v3_fit_date_candidates, self.v5_fit_date_candidates):
+        for candidates in (self.v1_fit_date_candidates, self.v2_fit_date_candidates, self.v3_fit_date_candidates):
             if (
                 candidates != tuple(sorted(set(candidates))) or len(candidates) > 3
                 or any(type(value) is not int or value < 1 for value in candidates)
@@ -58,7 +77,7 @@ class ResearchSettings:
         if profile_id == "v3":
             return self.v3_fit_date_candidates
         if profile_id == "v5":
-            return self.v5_fit_date_candidates
+            return ()
         raise ValueError("research_profile_invalid")
 
 
@@ -68,8 +87,19 @@ class ResearchExecutionPlan:
     cost_scenarios: tuple[ExecutionCostScenario, ...]
     prediction_targets: PredictionTargets
     v2_history_sessions: int
+    v3_history_sessions: int
+    study_baselines: tuple[StudyBaseline, ...]
+    training_profiles_hash: str
+
+    def study_windows(self, profile: ScoringProfileId, strategy: Strategy) -> tuple[int, ...]:
+        """Put the configured control first, keeping explicit research alternatives separate."""
+        baseline = next(item for item in self.study_baselines if item.profile == profile)
+        window = baseline.tomorrow if strategy is Strategy.TOMORROW else baseline.d25
+        return (window, *(size for size in self.settings.candidates_for(profile) if size != window))
 
     def __post_init__(self) -> None:
+        if tuple(item.profile for item in self.study_baselines) != SCORING_PROFILE_IDS:
+            raise ValueError("study_baselines_invalid")
         expected = tuple(ExecutionCostScenario(f"cost_{bps}bp", bps / 10_000) for bps in SELECTION_COST_BPS)
         if self.cost_scenarios != expected:
             raise ValueError("research costs must preserve the preregistered scenarios")

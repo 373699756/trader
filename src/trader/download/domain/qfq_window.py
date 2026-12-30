@@ -27,7 +27,7 @@ class QfqWindowConfiguration:
     workers: int
     source_timeout_seconds: float
     source_retries: int
-    price_review: PriceReviewConfiguration = field(default_factory=PriceReviewConfiguration)
+    price_review: PriceReviewConfiguration
 
     def __post_init__(self) -> None:
         if (

@@ -29,6 +29,7 @@ from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, ReadD25ProbabilityModel
 from trader.training.infra.engine import ProfileTrainingRequest, _sample_cache_for
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
@@ -68,6 +69,7 @@ class TreeWindows:
     original: _SealedSample
     input_hash: str
     overlap_rows: int
+    tree: LightGBMFittingParameters
 
 
 class _Progress:
@@ -124,6 +126,8 @@ def PrepareTreeWindows(config: Path, samples: Path, prefix: Path, deadline: floa
     if not prefix.is_absolute() or not samples.is_absolute() or prefix.is_symlink() or samples.is_symlink():
         raise ValueError("tree_sample_path_invalid")
     settings = LoadD25TrainingSettings(runtime.project_root, "v2")
+    if not isinstance(settings.fitting, LightGBMFittingParameters):
+        raise ValueError("tree_comparison_settings_invalid")
     resources = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown")
     target = LoadPredictionTargets(runtime.strategy_config_path).for_profile("v2", Strategy.D25)
     profile = StandardD25Profile("v2", history_sessions=settings.history_sessions)
@@ -202,4 +206,5 @@ def PrepareTreeWindows(config: Path, samples: Path, prefix: Path, deadline: floa
         overlap_rows = _verify_overlap(verified_earlier, verified_source, overlap)
         return TreeWindows(
             calendar, splits, overlap[0], verified_earlier, verified_source, snapshot.training_input_hash, overlap_rows,
+            settings.fitting,
         )

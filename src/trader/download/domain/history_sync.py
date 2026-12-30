@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Literal, Protocol, get_args
@@ -107,14 +107,14 @@ class HistorySyncConfiguration:
     cancellation_grace_seconds: float
     progress_heartbeat_seconds: float
     write_batches: HistoryWriteBatchPolicy
-    price_review: PriceReviewConfiguration = field(default_factory=PriceReviewConfiguration)
-    tencent_timeout_seconds: float = 15.0
-    tencent_retries: int = 2
+    price_review: PriceReviewConfiguration
+    tencent_timeout_seconds: float
+    tencent_retries: int
 
     def __post_init__(self) -> None:
         if (
             type(self.sessions) is not int or not 1 <= self.sessions <= MAX_HISTORY_DOWNLOAD_SESSIONS
-            or not 1 <= self.reread_sessions <= self.sessions
+            or type(self.reread_sessions) is not int or not 1 <= self.reread_sessions <= self.sessions
             or not 1 <= self.download_batch_size <= 256
             or not 1 <= self.history_workers <= 12
             or self.minimum_free_bytes < 0

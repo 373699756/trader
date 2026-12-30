@@ -18,6 +18,7 @@ from scripts.core.projections import BuildReport
 from scripts.training.models import d25_market_recency as study
 from scripts.training.models.d25_market_recency import MarketPeriod, MarketPeriods, _Arm, _period_report
 from tests.helpers.shared.configuration import RuntimeSettingsFixture
+from tests.training.study_settings import StudySettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -184,7 +185,9 @@ def test_market_folds_share_read_only_blind_scores_and_forbid_new_industries(mon
         assert np.all(prediction.industries[7::8] == -1)
         assert fitting.dates[0] == len(matrices) // 2
         matrices.append(prediction)
-        return FitStudyScores(profile, strategy, algorithm, fitting, early, prediction, check=lambda: None)
+        return FitStudyScores(
+            profile, strategy, algorithm, fitting, early, prediction, settings=StudySettingsFixture(), check=lambda: None,
+        )
 
     def consume(split: StudySplit, candidate: StudyCandidate, run: StudyRun, control: StudyRun | None) -> None:
         assert (candidate == base) == (control is None)
@@ -196,7 +199,10 @@ def test_market_folds_share_read_only_blind_scores_and_forbid_new_industries(mon
     source.universe_size = 8
     source.days.side_effect = days
     monkeypatch.setattr(study_fit, "BuildStudyPopulation", population)
-    runner = StudyFitRunner(source, TrainingMemoryBudget(256 * 1024**2), monotonic=lambda: 0.0, cpu_time=lambda: 0.0, fit=fit)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(256 * 1024**2), settings=StudySettingsFixture(),
+        monotonic=lambda: 0.0, cpu_time=lambda: 0.0, fit=fit,
+    )
     runner.run_market_folds(tuple((s, family) for s in splits), Mock(), observations.append, consume)
     union = sorted(set(splits[0].dates + splits[1].dates))
     assert [item.trade_date for item in observations] == computed == union
@@ -265,7 +271,10 @@ def test_market_replay_rebuilds_labels_and_industry_codes_for_later_partitions(
     source.universe_size = 4
     source.days.side_effect = days
     monkeypatch.setattr(study_fit, "BuildStudyPopulation", population)
-    runner = StudyFitRunner(source, TrainingMemoryBudget(256 * 1024**2), monotonic=lambda: 0.0, cpu_time=lambda: 0.0, fit=fit)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(256 * 1024**2), settings=StudySettingsFixture(),
+        monotonic=lambda: 0.0, cpu_time=lambda: 0.0, fit=fit,
+    )
     jobs = tuple((split, (base,)) for split in splits)
     runner.run_market_folds(jobs, Mock(), Mock(), consume)
     assert len(closed) == 1

@@ -29,7 +29,6 @@ from trader.training.application.research_commands import (
     DailyStudyCommand,
     HoldoutCommand,
     IndustryAuditCommand,
-    KronosRequest,
     QualificationCommand,
     ResearchEvidenceCommand,
     SelectionCommand,
@@ -96,16 +95,11 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 parser.add_argument("--profiles", help="comma-separated profiles, V5 is available for audits only")
                 parser.add_argument("--algorithms", nargs="+")
                 parser.add_argument("--trials", nargs="+", help="up to three comparison keys listed in the study audit")
-                parser.add_argument("--confirm-days", type=int, default=0, help="reserve trailing development days for combinations")
+                parser.add_argument("--confirm-days", type=int, default=0, help="reserve trailing development days for independent confirmation")
                 parser.add_argument("--require-regimes", action="store_true",
                                     help="check development market states before fitting a confirmation study")
-                parser.add_argument("--window", type=int, help="registered fitting sessions for the selected profile")
+                parser.add_argument("--window", type=int, help="select strategies with this registered fit window in each profile")
                 parser.add_argument("--training-diagnostics", type=Path)
-                parser.add_argument("--kronos-encoder", type=Path, help="trusted local CPU TorchScript with tokenizer")
-                parser.add_argument("--kronos-sha256", help="independently pinned encoder SHA-256")
-                parser.add_argument("--kronos-cutoff", type=date.fromisoformat, help="last day of pretraining data")
-                parser.add_argument("--kronos-probe", type=Path, help="external CPU, peak RSS and disk measurements")
-                parser.add_argument("--kronos-probe-sha256", help="independently pinned measurement SHA-256")
         elif name == "research-baseline":
             parser.add_argument("--evidence-dir", type=Path, help="absolute data root, defaults to configured data")
             parser.add_argument("--training-diagnostics", type=Path, help="existing joint train --diagnostics file")
@@ -214,14 +208,13 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         history = args.history_root.expanduser().resolve()
         if not args.history_root.expanduser().is_absolute() or history.name != "history":
             raise ValueError("offline history root must name the history directory under the data root")
-        return DailyStudyCommand("qualification", history.parent, tuple(args.dates or ()),
-                                 60 if args.evaluation_days is None else args.evaluation_days)
+        return DailyStudyCommand("qualification", history.parent, tuple(args.dates or ()), args.evaluation_days)
     if args.command in {"research-heat", "research-models", "research-factors"}:
         root = data_root if args.evidence_dir is None else args.evidence_dir.expanduser()
         if not root.is_absolute() or args.evidence_dir is not None and not root.is_dir():
             raise ValueError("study requires an absolute existing data directory")
         dates, features = tuple(args.dates or ()), tuple(args.features or ())
-        count = 60 if args.evaluation_days is None else args.evaluation_days
+        count = args.evaluation_days
         if args.command == "research-factors":
             return DailyStudyCommand("factors", root.resolve(), dates, count, features)
         profiles = DEFAULT_PROFILES if args.fit else SCORING_PROFILE_IDS
@@ -234,22 +227,11 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         diagnostics = args.training_diagnostics
         if diagnostics is not None and not diagnostics.is_absolute():
             raise ValueError("diagnostics path must be absolute")
-        kronos = None
-        inputs = (args.kronos_encoder, args.kronos_sha256, args.kronos_cutoff, args.kronos_probe, args.kronos_probe_sha256)
-        if any(value is not None for value in inputs):
-            if None in inputs:
-                raise ValueError("kronos_request_incomplete")
-            kronos = KronosRequest(*inputs)
-        study = DailyStudyCommand(
+        return DailyStudyCommand(
             "models", root.resolve(), dates, count, features,
             profiles, tuple(args.algorithms or ()), args.fit, args.window, args.folds, diagnostics,
-            args.confirm_days, tuple(args.trials or ()), kronos, require_regimes=args.require_regimes,
+            args.confirm_days, tuple(args.trials or ()), require_regimes=args.require_regimes,
         )
-        if kronos is not None:
-            for path in (kronos.encoder, kronos.probe):
-                if ExternalPath(path, project_root=project_root, option="Kronos") != path:
-                    raise ValueError("kronos_path_invalid")
-        return study
     if args.command == "research-baseline":
         root = data_root if args.evidence_dir is None else args.evidence_dir.expanduser()
         if not root.is_absolute() or args.evidence_dir is not None and not root.is_dir():
@@ -463,8 +445,6 @@ def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path 
             roots += (command.output_dir,)
     elif isinstance(command, (BaselineCommand, DailyStudyCommand)):
         roots = (command.evidence_dir,)
-        if isinstance(command, DailyStudyCommand) and command.kronos is not None:
-            roots += (command.kronos.encoder, command.kronos.probe)
         if command.diagnostics is not None:
             roots += (command.diagnostics.resolve(),)
     elif isinstance(command, (SelectionCommand, CompanyReplayCommand)):

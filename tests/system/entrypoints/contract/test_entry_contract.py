@@ -81,7 +81,7 @@ def test_default_runtime_config_uses_the_canonical_namespace() -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", [None, "runtime.json", "training.json", "download.json", "industry.json", "research.json", "v6.json"],
+    "missing", [None, "runtime.json", "training.json", "download.json", "industry.json", "research.json"],
 )
 def test_validate_config_reports_each_configuration_boundary(tmp_path, capsys, missing):
     path = _runtime_config(tmp_path)
@@ -222,9 +222,8 @@ def test_run_script_help_lists_retained_download_and_training_commands(tmp_path:
         "./run.sh train", "./run.sh train v1,v2", "./run.sh train v5",
         "./run.sh train tomorrow", "./run.sh train d25",
         "./run.sh train v3 tomorrow", "./run.sh train v2 d25",
-        "./run.sh train v9 tomorrow", "./run.sh train v9 d25",
     ]
-    assert "不启动 V8 计算" in completed.stdout and "--root <目录>" in completed.stdout
+    assert "--root <目录>" not in completed.stdout
     assert "./run.sh train v3 tomorrow       只训练 V3 的 Tomorrow 策略" in commands
     assert "./run.sh train v2 d25            只训练 V2 的 D25 策略" in commands
     assert "./run.sh train v5 " in commands
@@ -273,12 +272,8 @@ def test_run_script_unknown_command_fails_before_environment_setup_with_concise_
         ("train", "--diagnostics", "report.json"),
         ("train", "v1", "v5"),
         ("train", "v1,v1"),
-        ("train", "v9"),
-        ("train", "v9", "long"),
-        ("train", "v9", "tomorrow", "--root"),
-        ("train", "v9", "tomorrow", "--unknown", "path"),
-        ("train", "v9", "d25", "--root", ""),
-        ("train", "v9,v2", "d25"),
+        ("train", "v9", "tomorrow"),
+        ("train", "v9", "d25", "--root", "output"),
         ("sync", "fill"),
         ("sync", "history", "fill"),
         ("sync", "market", "fill"),
@@ -358,7 +353,7 @@ def test_run_script_without_arguments_still_starts_the_dashboard(tmp_path: Path)
     )
 
     assert completed.returncode == 0
-    assert completed.stdout == f"server:--config {config} --no-v8\n"
+    assert completed.stdout == f"server:--config {config}\n"
 
 
 @pytest.mark.parametrize("arguments", [(), ("sync", "history"), ("train", "v2", "d25")])
@@ -384,8 +379,7 @@ def test_run_script_invokes_installed_command_only_once(tmp_path: Path, argument
         text=True, capture_output=True, timeout=10, check=False,
     )
     assert result.returncode == 17, result.stderr
-    forwarded = arguments or ("--no-v8",)
-    assert calls.read_text().splitlines() == [" ".join(("--config", str(config), *forwarded))]
+    assert calls.read_text().splitlines() == [" ".join(("--config", str(config), *arguments))]
 
 
 @pytest.mark.parametrize("old_interpreter_exists", (False, True))
@@ -431,7 +425,7 @@ exit 99""",
     )
 
     assert completed.returncode == 0
-    assert completed.stdout == f"server:--config {config} --no-v8\n"
+    assert completed.stdout == f"server:--config {config}\n"
 
 
 @pytest.mark.parametrize(
@@ -466,7 +460,7 @@ def test_run_script_accepts_an_explicit_profile_without_a_serve_alias(
     )
 
     assert completed.returncode == 0
-    assert completed.stdout == f"server:--config {config} --no-v8 {profile}\n"
+    assert completed.stdout == f"server:--config {config} {profile}\n"
 
 
 @pytest.mark.parametrize("arguments", (
@@ -619,8 +613,7 @@ def test_train_reports_local_failure_without_exposing_details(tmp_path, monkeypa
 
 @pytest.mark.parametrize(("arguments", "forwarded"), [
     ((), ("train",)),
-    (("v9", "tomorrow"), ("train-v9", "tomorrow")),
-    (("v9", "d25", "--root", "研究 目录"), ("train-v9", "d25", "--root", "研究 目录")),
+    (("v2", "d25"), ("train", "v2", "d25")),
 ])
 def test_train_uses_one_bounded_linux_scope(tmp_path: Path, arguments, forwarded) -> None:
     venv_bin = tmp_path / "venv" / "bin"
@@ -656,8 +649,7 @@ def test_train_uses_one_bounded_linux_scope(tmp_path: Path, arguments, forwarded
 
 @pytest.mark.parametrize(("arguments", "command"), [
     ((), "train"),
-    (("v9", "tomorrow"), "train-v9 tomorrow"),
-    (("v9", "d25", "--root", "output"), "train-v9 d25 --root output"),
+    (("v2", "d25"), "train v2 d25"),
 ])
 def test_run_script_warns_when_training_scope_is_unavailable(tmp_path: Path, arguments, command) -> None:
     venv_bin = tmp_path / "venv" / "bin"
@@ -706,7 +698,10 @@ def test_run_script_rejects_an_unknown_profile_before_environment_setup(tmp_path
     assert not missing_venv.exists()
 
 
-@pytest.mark.parametrize("command", ("check", "download_train", "download_qfq", "download_risk", "download_scheduled"))
+@pytest.mark.parametrize("command", (
+    "train-v9", "research-boards", "v8-panel", "v8-weights", "check", "download_train",
+    "download_qfq", "download_risk", "download_scheduled",
+))
 def test_removed_data_commands_are_rejected_before_configuration(command):
     with pytest.raises(SystemExit) as error:
         Main(["--config", "/unavailable/runtime.json", command])
@@ -721,11 +716,7 @@ def test_powershell_help_uses_the_same_command_groups() -> None:
     ).stdout.rstrip("\n")
     powershell_help = powershell.split('    @"\n', 1)[1].split('\n"@ | Write-Host', 1)[0]
 
-    shared_help = "\n".join(
-        line for line in shell_help.splitlines()
-        if not line.startswith(("  ./run.sh train v9 ", "本脚本不启动 V8 计算"))
-    )
-    assert powershell_help.replace(".\\run.ps1", "./run.sh") == shared_help
+    assert powershell_help.replace(".\\run.ps1", "./run.sh") == shell_help
     assert "日常使用（不做离线研究）:" in powershell
     assert "下载与训练:" in powershell
     assert ".\\run.ps1                         默认启动 V1、V2、V3\n" in powershell

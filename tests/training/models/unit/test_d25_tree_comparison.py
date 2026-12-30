@@ -17,6 +17,7 @@ from scripts.training.models import d25_tree_comparison as comparison
 from scripts.training.models.d25_tree_comparison import _Day, _Fold, _fold, _metrics
 from scripts.training.samples.d25_tree_windows import TreeDatePlans, _SealedSample, _verify_overlap
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.training.study_settings import StudySettingsFixture
 from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.training.infra.training_settings import LoadD25TrainingSettings
@@ -30,7 +31,7 @@ def test_tree_worker_retains_all_fold_results_in_the_public_report(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     settings = LoadD25TrainingSettings(Path.cwd(), "v2")
-    windows = Mock(input_hash="input", overlap_rows=8, splits=TreeDatePlans(_calendar(), settings))
+    windows = Mock(tree=settings.fitting, input_hash="input", overlap_rows=8, splits=TreeDatePlans(_calendar(), settings))
     windows.original.identity = "original"
     windows.earlier.identity = "earlier"
     folds = [{"fold": index} for index in range(5)]
@@ -116,7 +117,7 @@ def test_recency_pair_does_not_change_default_comparison(
     scores = Mock(return_value=np.tile(np.array([0.9, 0.1, 0.3, 0.2, 0.7, 0.1, 0.8, np.nan]), 36))
     monkeypatch.setattr(comparison, "D25TreeScores", scores)
     split = TreeDatePlans(_calendar(), LoadD25TrainingSettings(Path.cwd(), "v2"))[0]
-    result = comparison._compare(split, _fixture(), lambda: None, industry_recency=industry_recency)
+    result = comparison._compare(split, _fixture(), lambda: None, tree=StudySettingsFixture().v2, industry_recency=industry_recency)
     algorithms = tuple(call.args[0] for call in scores.call_args_list)
     if industry_recency:
         assert algorithms == ("lightgbm", "lightgbm_recent")
@@ -138,7 +139,7 @@ def test_recency_pair_rejects_different_rows_even_for_equal_coverage_counts(
     monkeypatch.setattr(comparison, "D25TreeScores", Mock(side_effect=[control, recent]))
     with pytest.raises(ValueError, match="tree_comparison_industry_coverage_changed"):
         split = TreeDatePlans(_calendar(), LoadD25TrainingSettings(Path.cwd(), "v2"))[0]
-        comparison._compare(split, _fixture(), lambda: None, industry_recency=True)
+        comparison._compare(split, _fixture(), lambda: None, tree=StudySettingsFixture().v2, industry_recency=True)
 
 
 def _sealed_sample(path: Path) -> _SealedSample:

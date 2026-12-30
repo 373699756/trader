@@ -10,12 +10,8 @@ from datetime import date
 from pathlib import Path
 
 from trader.download.domain.baostock_daily import BaoStockDailyCell
-from trader.download.domain.history_sync import HistorySupplierContext
-from trader.download.domain.price_review import (
-    PriceReviewBudgetExhausted,
-    PriceReviewBudgetPort,
-    PriceReviewConfiguration,
-)
+from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncConfiguration
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewBudgetPort
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
@@ -130,14 +126,15 @@ class HistoryInferredReviewIndex:
         self,
         context: HistorySupplierContext,
         sequence: int,
-        configuration: PriceReviewConfiguration,
+        configuration: HistorySyncConfiguration,
         budget: PriceReviewBudgetPort,
         cancel: Callable[[], bool],
     ) -> tuple[HistoryInferredReviewTask, ...]:
         """Select overdue recorded facts within the shared review budget."""
         calendar = context.calendar.open_dates
         eligible = {item.code: item for item in context.universe}
-        threshold = calendar[-1 - configuration.interval_sessions] if len(calendar) > configuration.interval_sessions else date.min
+        interval = configuration.price_review.interval_sessions
+        threshold = calendar[-1 - interval] if len(calendar) > interval else date.min
         grouped: dict[str, list[date]] = {}
         with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             with _watch_budget(connection, budget):
@@ -158,7 +155,7 @@ class HistoryInferredReviewIndex:
         tasks = []
         for code, days in grouped.items():
             expected = context.calendar.expected_dates(eligible[code])
-            dates = tuple(sorted(set(days) | set(expected[-5:])))
+            dates = tuple(sorted(set(days).union(expected[-configuration.reread_sessions:])))
             tasks.append(HistoryInferredReviewTask(code, dates, tuple(sorted(set(days)))))
         return tuple(tasks)
 

@@ -21,6 +21,7 @@ from trader.recommendation.domain.market.feature_contracts import BuildV2D25Feat
 from trader.training.domain.evaluation.selection_experiment import SELECTION_PORTFOLIO_POLICY, FixedBoardSeats
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.infra.d25.calibration import CalibrateD25Probability, CalibratedD25Probabilities
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.research.study_algorithms import Check, Features, Scores, StudyMatrix
 from trader.training.infra.research.study_trees import D25TreeScores
 from trader.training.infra.sample_schema import D25_CLASS_COLUMN
@@ -141,9 +142,11 @@ def _fold(days: dict[date, _Day], names: tuple[str, ...], split: ProductionDiagn
     )
 
 
-def _predict(algorithm: str, fold: _Fold, check: Check) -> tuple[Scores, str, NDArray[np.bool_]]:
+def _predict(
+    algorithm: str, fold: _Fold, check: Check, tree: LightGBMFittingParameters,
+) -> tuple[Scores, str, NDArray[np.bool_]]:
     check()
-    raw = D25TreeScores(algorithm, fold.fitting, fold.prediction, check)
+    raw = D25TreeScores(algorithm, fold.fitting, fold.prediction, check, tree=tree)
     n = len(fold.calibration_labels)
     if np.isinf(raw).any() or raw.shape != fold.prediction.labels.shape:
         raise ValueError("tree_comparison_scores_invalid")
@@ -203,7 +206,7 @@ def _paired_days(control: _Metrics, recent: _Metrics) -> dict[str, int]:
 
 
 def _compare(
-    split: ProductionDiagnosticDatePlan, fold: _Fold, check: Check, *, industry_recency: bool,
+    split: ProductionDiagnosticDatePlan, fold: _Fold, check: Check, *, industry_recency: bool, tree: LightGBMFittingParameters,
 ) -> dict[str, object]:
     probabilities: dict[str, Scores] = {}
     methods: dict[str, str] = {}
@@ -212,7 +215,7 @@ def _compare(
     for algorithm in (_INDUSTRY_PAIR if industry_recency else _ALGORITHMS):
         started = time.monotonic()
         print(split.validation_dates[0], algorithm, "started", file=sys.stderr, flush=True)
-        probabilities[algorithm], methods[algorithm], coverage = _predict(algorithm, fold, check)
+        probabilities[algorithm], methods[algorithm], coverage = _predict(algorithm, fold, check, tree)
         if industry_recency:
             if control_coverage is None:
                 control_coverage = coverage
@@ -266,9 +269,12 @@ def Main() -> int:
     results = []
     for split in windows.splits:
         check()
-        results.append(_compare(split, _fold(days, names, split), check, industry_recency=args.industry_recency))
+        results.append(_compare(
+            split, _fold(days, names, split), check, industry_recency=args.industry_recency, tree=windows.tree,
+        ))
     check()
     summary = {
+        "tree_settings": asdict(windows.tree), "objective": "binary",
         "input_hash": windows.input_hash, "original_identity": windows.original.identity,
         "earlier_identity": windows.earlier.identity, "overlap_rows": windows.overlap_rows,
         "versions": versions, "features": _feature_names(windows), "precision": "float32",

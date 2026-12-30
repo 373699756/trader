@@ -383,7 +383,7 @@ class HistorySyncIo:
             review = HistoryInferredReviewIndex(
                 self.configuration.history_root / "catalog.sqlite3", sqlite_policy=self.sqlite_policy,
             )
-            planned = review.plan(inputs.context, inputs.batch.sequence, self.configuration.price_review, budget, self.cancel)
+            planned = review.plan(inputs.context, inputs.batch.sequence, self.configuration, budget, self.cancel)
             results = flow.prepare_inferred_reviews(planned, budget, inputs.batch.sequence)
             flow.commit_inferred_reviews(results, inputs.batch.sequence, budget)
         except PriceReviewBudgetExhausted:
@@ -438,7 +438,7 @@ class _CurrentHistoryReview:
             owner.configuration.history_root / "catalog.sqlite3", sqlite_policy=owner.sqlite_policy,
         )
         planned = review.plan(
-            inputs.context, self.snapshot.sequence, owner.configuration.price_review, budget, owner.cancel,
+            inputs.context, self.snapshot.sequence, owner.configuration, budget, owner.cancel,
         )
         self.results = self.flow.prepare_inferred_reviews(planned, budget, inputs.batch.sequence)
         revised_dates = tuple(sorted({

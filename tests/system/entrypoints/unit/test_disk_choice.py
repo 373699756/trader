@@ -113,15 +113,13 @@ def test_train_entrypoint_saves_choice_before_running(tmp_path, monkeypatch):
     assert LoadRuntimeSettings(path).disk_medium == "ssd"
 
 
-@pytest.mark.parametrize("options,expected_v8", [((), True), (("--no-v8",), False)])
-def test_server_entrypoint_saves_choice_before_build(tmp_path, monkeypatch, options, expected_v8):
+def test_server_entrypoint_saves_choice_before_build(tmp_path, monkeypatch):
     path = _config(tmp_path, monkeypatch)
     monkeypatch.setattr(disk_runtime.sys, "stdin", _Terminal("2\n"))
 
-    def build(config_path, *, profiles, runtime, v8_enabled):
+    def build(config_path, *, profiles, runtime):
         assert config_path == path
         assert profiles == ("v2",)
-        assert v8_enabled is expected_v8
         assert runtime.disk_medium == "hdd"
         assert LoadRuntimeSettings(path).disk_medium == "hdd"
         return SimpleNamespace(settings=SimpleNamespace(pipeline=SimpleNamespace(shutdown_timeout_seconds=30)))
@@ -129,4 +127,4 @@ def test_server_entrypoint_saves_choice_before_build(tmp_path, monkeypatch, opti
     monkeypatch.setattr(bootstrap, "BuildProfiledSystem", build)
     monkeypatch.setattr(server, "_run_system", lambda _system, *, timeout_seconds: 0)
 
-    assert server.Main(["--config", str(path), *options, "v2"]) == 0
+    assert server.Main(["--config", str(path), "v2"]) == 0

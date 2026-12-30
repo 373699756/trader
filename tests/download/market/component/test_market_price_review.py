@@ -18,7 +18,6 @@ from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_repair import PriceIssue
 from trader.download.domain.price_review import (
     PriceReviewBudgetExhausted,
-    PriceReviewConfiguration,
     PriceReviewRequestBudgetPort,
 )
 from trader.download.domain.published_history import PublishedHistoryWindow
@@ -138,7 +137,7 @@ def test_confirmed_suspension_survives_next_day_tail_and_full_without_inferred_r
     supplier.days = _DAYS[:16]
     supplier.revision = revised_qfq
     before = len(supplier.calls)
-    budget = TencentRequestBudget(monotonic=lambda: 0.0)
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: 0.0)
     result = replace(updater, price_review_budget=budget).execute(_observed(_DAYS[15]))
     assert result.completed_codes == 1 and result.pending_codes == 0
     assert len(supplier.calls) - before == (2 if revised_qfq or halt_days == 3 else 1)
@@ -148,14 +147,16 @@ def test_confirmed_suspension_survives_next_day_tail_and_full_without_inferred_r
     assert budget.request_count == result.price_review.examined_codes == 0
     assert result.price_review.remaining_inferred_codes == 0
     calls = len(supplier.calls)
-    assert replace(updater, price_review_budget=TencentRequestBudget(monotonic=lambda: 0.0)).execute(_observed(_DAYS[15])).skipped_codes == 1
+    repeated = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: 0.0)
+    assert replace(updater, price_review_budget=repeated).execute(_observed(_DAYS[15])).skipped_codes == 1
     assert len(supplier.calls) == calls
 
     # A later actual price is still adopted through the existing whole-window
     # replacement path, and removes the earlier nontrading observation.
     supplier.historical_halts = ()
     supplier.days = _DAYS[:17]
-    completed = replace(updater, price_review_budget=TencentRequestBudget(monotonic=lambda: 0.0)).execute(_observed(_DAYS[16]))
+    next_budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: 0.0)
+    completed = replace(updater, price_review_budget=next_budget).execute(_observed(_DAYS[16]))
     assert completed.completed_codes == 1 and completed.pending_codes == 0
     assert updater.v2.planning_snapshot(frozenset(supplier.codes)).metadata[0].nontrading == ()
     assert _DAYS[14] in {cell.trade_date for cell in updater.v2.read_code("600001").cells}
@@ -174,18 +175,19 @@ def test_future_confirmed_observation_is_not_reused(tmp_path: Path) -> None:
 
 def test_inferred_review_waits_five_sessions_and_follows_ordinary_download(tmp_path: Path) -> None:
     supplier = _Supplier(inferred_on=_DAYS[10], resolve_on_review=True)
-    updater = _updater(tmp_path, supplier, price_review_budget=TencentRequestBudget())
+    updater = _updater(tmp_path, supplier, price_review_budget=TencentRequestBudget(QFQ_CONFIGURATION.price_review))
     updater.execute(_observed(_DAYS[14]))
     assert updater.execute(_observed(_DAYS[14])).skipped_codes == 1
     assert len(supplier.calls) == 1
     supplier.days = _DAYS[:19]
-    replace(updater, price_review_budget=TencentRequestBudget()).execute(_observed(_DAYS[18]))
+    next_budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review)
+    replace(updater, price_review_budget=next_budget).execute(_observed(_DAYS[18]))
     assert len(supplier.calls) == 2
     assert not any(review for _, _, review in supplier.calls)
     facts = updater.v2.planning_snapshot(frozenset(supplier.codes)).metadata[0].nontrading
     assert facts[0].checked_on == _DAYS[14]
     supplier.days = _DAYS[:20]
-    budget = TencentRequestBudget()
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review)
     result = replace(updater, price_review_budget=budget).execute(_observed(_DAYS[19]))
     assert result.pending_codes == 0 and result.completed_codes == 1
     assert [review for _, _, review in supplier.calls] == [False, False, False, True]
@@ -201,7 +203,7 @@ def test_ordinary_tail_observation_prevents_duplicate_inferred_review(tmp_path: 
     updater = _updater(tmp_path, supplier)
     updater.execute(_observed(_DAYS[14]))
     supplier.days = _DAYS[:20]
-    budget = TencentRequestBudget()
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review)
     result = replace(updater, price_review_budget=budget).execute(_observed(_DAYS[19]))
     assert result.completed_codes == 1 and result.pending_codes == 0
     assert len(supplier.calls) == 2 and budget.request_count == 0
@@ -216,7 +218,7 @@ def test_budget_exhaustion_preserves_facts_without_supplier_failure(tmp_path: Pa
     updater = _updater(tmp_path, supplier, failures=lambda context, error: failures.append((context, error)))
     updater.execute(_observed(_DAYS[14]))
     supplier.days = _DAYS[:20]
-    budget = TencentRequestBudget(PriceReviewConfiguration(maximum_requests=1))
+    budget = TencentRequestBudget(replace(QFQ_CONFIGURATION.price_review, maximum_requests=1))
     result = replace(updater, price_review_budget=budget).execute(_observed(_DAYS[19]))
     assert result.completed_codes == 1 and result.pending_codes == 0
     assert failures == [] and updater.v2.price_issues() == ()
@@ -235,7 +237,7 @@ def test_review_caps_codes_and_physical_requests(tmp_path: Path) -> None:
     updater.v2.replace_paired_windows(updater.v3, windows, _SOURCE, QFQ_CONFIGURATION, calendar=supplier.days, completed_day=_DAYS[19], nontrading_facts=facts)
     supplier.calls.clear()
     # Code/request limits are deterministic; the separate SQL test advances time.
-    budget = TencentRequestBudget(monotonic=lambda: 0.0)
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: 0.0)
     result = replace(updater, price_review_budget=budget).execute(_observed(_DAYS[19]))
     assert result.completed_codes == 10 and result.pending_codes == 0
     assert len(supplier.calls) == len(budget.reviewed_codes) == 8
@@ -290,7 +292,7 @@ def test_discovery_sql_deadline_is_not_a_supplier_failure(tmp_path: Path, monkey
     updater = _updater(tmp_path, supplier, failures=lambda context, error: failures.append((context, error)))
     updater.execute(_observed(_DAYS[14]))
     clock = [0.0]
-    budget = TencentRequestBudget(monotonic=lambda: clock[0])
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: clock[0])
     original = SQLiteConnection.observe_progress
 
     def expire_during_sql(connection, callback, steps) -> None:
@@ -315,7 +317,7 @@ def test_exhausted_shared_requests_skip_market_discovery(tmp_path: Path, monkeyp
     supplier = _Supplier(inferred_on=_DAYS[10])
     updater = _updater(tmp_path, supplier)
     updater.execute(_observed(_DAYS[14]))
-    budget = TencentRequestBudget()
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review)
     for _ in range(16):
         budget.reserve_request(10.0)
     budget.pause()
@@ -344,12 +346,14 @@ def test_successful_review_of_existing_all_inferred_updates_check_age(tmp_path: 
             return PublishedHistoryWindow(security.code, tuple(QfqNonTradingFact(security.code, day, "inferred", _DAYS[19], _SOURCE).cell() for day in dates))
 
     reviewing = _AllInferred(days=supplier.days)
-    result = replace(updater, supplier=reviewing, price_review_budget=TencentRequestBudget()).execute(_observed(_DAYS[19]))
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review)
+    result = replace(updater, supplier=reviewing, price_review_budget=budget).execute(_observed(_DAYS[19]))
     assert result.price_review.examined_codes == result.price_review.physical_requests == 1
     assert result.price_review.remaining_inferred_codes == 1
     assert all(fact.checked_on == _DAYS[19] for fact in updater.v2.planning_snapshot(frozenset(supplier.codes)).metadata[0].nontrading)
     assert updater.v2.read_code("600001").cells == ()
-    replace(updater, supplier=reviewing, price_review_budget=TencentRequestBudget()).execute(_observed(_DAYS[19]))
+    repeated = TencentRequestBudget(QFQ_CONFIGURATION.price_review)
+    replace(updater, supplier=reviewing, price_review_budget=repeated).execute(_observed(_DAYS[19]))
     assert len(reviewing.calls) == 1
 
 
@@ -361,7 +365,7 @@ def test_baostock_inferred_review_cannot_use_unbudgeted_cooling_probe(tmp_path: 
     source = f"baostock:{_SOURCE}"
     updater.v2.replace_paired_windows(updater.v3, (window,), source, QFQ_CONFIGURATION, calendar=supplier.days, completed_day=_DAYS[19], nontrading_facts=(QfqNonTradingFact("600001", _DAYS[10], "inferred", _DAYS[14], source),))
     supplier.calls.clear()
-    budget = TencentRequestBudget(PriceReviewConfiguration(maximum_requests=1))
+    budget = TencentRequestBudget(replace(QFQ_CONFIGURATION.price_review, maximum_requests=1))
     result = replace(updater, price_review_budget=budget).execute(_observed(_DAYS[19]))
     assert len(supplier.calls) == 1 and supplier.calls[0][2]
     assert budget.request_count == 1 and result.price_review.exhaustion_reason == "request_limit"
@@ -384,7 +388,7 @@ def test_review_write_deadline_rolls_back_facts_and_completion(tmp_path: Path, m
     _seed_current_inferred(updater, supplier)
     previous = updater.v2.read_code("600001")
     clock = [0.0]
-    budget = TencentRequestBudget(monotonic=lambda: clock[0])
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: clock[0])
     original = SQLiteConnection.run_many
 
     def expire_after_fact_write(connection, sql, parameters):
@@ -432,7 +436,8 @@ def test_review_lock_contention_uses_one_millisecond_busy_wait_and_keeps_window(
 
     locked = _LockedSupplier(days=supplier.days, inferred_on=_DAYS[10], resolve_on_review=True)
     try:
-        result = replace(updater, supplier=locked, price_review_budget=TencentRequestBudget(monotonic=lambda: 0.0)).execute(_observed(_DAYS[19]))
+        budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: 0.0)
+        result = replace(updater, supplier=locked, price_review_budget=budget).execute(_observed(_DAYS[19]))
     finally:
         transaction.rollback()
         locker.close()
@@ -454,7 +459,7 @@ def test_review_expiry_after_open_closes_connection_without_fallback(tmp_path: P
     updater = _updater(tmp_path, supplier)
     _seed_current_inferred(updater, supplier)
     clock = [0.0]
-    budget = TencentRequestBudget(monotonic=lambda: clock[0])
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: clock[0])
     opened = []
     original_open = module.OpenSQLiteConnection
 

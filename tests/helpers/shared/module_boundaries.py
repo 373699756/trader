@@ -304,11 +304,6 @@ def _forbidden_target(module: str, imported: SourceImport, target: str) -> bool:
         if target_owner in {"infra", "bootstrap", "entrypoints", "download", "training"}:
             return True
         if target_owner == "recommendation":
-            if imported.module == "trader.recommendation.application.research_boards":
-                return imported.member != "ResearchBoards" or module not in {
-                    "trader.http_api.route_services",
-                    "trader.http_api.response.research_boards",
-                }
             if imported.module == "trader.recommendation.application.history_quotes":
                 return (module, imported.member) not in {
                     ("trader.http_api.handlers.product_handler", "HistoryQuoteMonth"),

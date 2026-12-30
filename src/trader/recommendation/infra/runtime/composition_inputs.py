@@ -12,10 +12,7 @@ from trader.recommendation.application.pipeline.freeze_publish.draft_index impor
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import ScoredFreezeCoordinator
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation
-from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import (
-    AsyncFreezeObserver,
-    FreezeEventConsumer,
-)
+from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
 from trader.recommendation.application.pipeline.freeze_publish.history_views import HistoryReadViews
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
@@ -144,7 +141,6 @@ class RuntimePublicationDependencies:
     records: FreezeRecordPort
     market_data: MarketFeatureService
     outcomes: SQLiteOutcomeEvidenceIndex
-    additional_observers: tuple[FreezeEventConsumer[FreezeObservation], ...] = ()
 
 
 __all__ = [

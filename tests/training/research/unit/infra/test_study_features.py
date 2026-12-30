@@ -40,7 +40,7 @@ def _security(code: str = "600000", *, change: float = 1.0, slope: float = 1.0) 
 
 
 def _candidate(profile: ScoringProfileId, strategy: Strategy, *factors: str) -> StudyCandidate:
-    algorithm = {"v1": "logistic", "v2": "lightgbm", "v3": "lambdarank", "v5": "tcn"}[profile]
+    algorithm = {"v1": "logistic", "v2": "lightgbm", "v3": "lambdarank", "v5": "sequence_audit"}[profile]
     return StudyCandidate(profile, PredictionTarget(strategy, 500), algorithm, 750, factors)
 
 
@@ -263,20 +263,6 @@ def test_d25_window_audit_only_compares_unmodified_tree_controls(candidate: Stud
     assert study_features.CompareD25HistoryWindows(rows, candidate, _DATES, lambda: None) is None
 
 
-def test_d25_window_ranking_rebuilds_residuals_without_changing_selected_inputs() -> None:
-    primary, hot = _security(), _security("600001", change=9, slope=2)
-    candidate = _candidate("v5", Strategy.D25)
-    day = StudyDay(_DATES[-1], (primary, hot), HistoryDayQualification(_DATES[-1], HistoryCoverage(2, 2, 2)))
-    admitted = _population(candidate, primary, hot)
-    full = study_features.BuildV5RankingRows(day, candidate, _PRECEDING, admitted, lambda: None)
-    assert admitted.rows == _population(candidate, primary).rows
-    assert full == _population(replace(candidate, group="E"), primary, hot).rows
-    before, after = full[0].features, admitted.rows[0].features
-    assert before and after and before[:5] != after[:5] and before[5:] == after[5:]
-    missing = replace(day, rows=(primary, replace(hot, industry=None)))
-    assert not study_features.BuildV5RankingRows(missing, candidate, _PRECEDING, admitted, lambda: None)
-
-
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 def test_local_industry_ranks_use_the_same_pre_heat_strength_as_model_features(strategy: Strategy) -> None:
     first = _security("600001", change=1)
@@ -352,59 +338,3 @@ def test_missing_inputs_stay_missing_for_the_affected_head_only() -> None:
         for unavailable in (missing_qfq, missing_industry):
             assert _population(d25, unavailable).rows[0].features is None
             assert _population(_candidate(profile, Strategy.TOMORROW), unavailable).rows[0].features is not None
-
-
-def test_sequence_cache_reuses_only_identical_consecutive_observations(monkeypatch: pytest.MonkeyPatch) -> None:
-    stock = _security()
-    cache = study_features.StudySequenceCache()
-    project = Mock(wraps=study_features.ProjectSequencePoint)
-    monkeypatch.setattr(study_features, "ProjectSequencePoint", project)
-
-    def verify(index: int, expected_projections: int, source: StudySecurity = stock) -> None:
-        preceding = _DATES[index - 61:index]
-        row = replace(source, history=source.history[:index + 1])
-        baseline = study_features._sequence(row, preceding)
-        project.reset_mock()
-        cache.advance(preceding)
-        actual = study_features._sequence(row, preceding, cache)
-        assert actual is not None and baseline is not None
-        assert pack("360d", *actual) == pack("360d", *baseline)
-        assert project.call_count == expected_projections
-        assert project.call_args.args[0] is row.history[-2]
-
-    verify(180, 61)
-    verify(181, 1)
-    verify(182, 1)
-    point = stock.history[160]
-    assert point is not None
-    changed = replace(stock, history=(*stock.history[:160], replace(point, qfq_close_price=260.5), *stock.history[161:]))
-    verify(183, 61, changed)
-    verify(184, 61)
-    verify(190, 61)
-    cache.advance(_DATES[130:191])  # No retained row on this signal day.
-    verify(192, 61)
-
-
-@pytest.mark.parametrize("kind", ("missing", "invalid", "estimated", "suspended"))
-def test_sequence_cache_respects_previous_day_gaps_and_valuations(kind: str) -> None:
-    stock = _security()
-    cache = study_features.StudySequenceCache()
-    cache.advance(_DATES[-63:-2])
-    previous = replace(stock, history=stock.history[:-1])
-    assert study_features._sequence(previous, _DATES[-63:-2], cache) is not None
-    yesterday = stock.history[-2]
-    assert yesterday is not None
-    replacement = replace(yesterday, qfq_open=None) if kind == "invalid" else None
-    row = replace(stock, history=(*stock.history[:-2], replacement, stock.history[-1]))
-    if kind in ("estimated", "suspended"):
-        valuation = AlignedMarketSession(
-            yesterday.trade_date, 350, 0, 350, 350, 350, 0, "estimated" if kind == "estimated" else "suspended",
-        )
-        row = replace(row, valuations=((len(row.history) - 2, valuation),))
-    cache.advance(_PRECEDING)
-    actual = study_features._sequence(row, _PRECEDING, cache)
-    assert actual == study_features._sequence(row, _PRECEDING)
-    if kind in ("estimated", "suspended"):
-        assert actual is not None and actual[-6:] == (0.0,) * 6
-    else:
-        assert actual is None

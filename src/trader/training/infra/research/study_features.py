@@ -20,12 +20,8 @@ from trader.recommendation.domain.market.v1.features import (
     LearnedRankWindow,
 )
 from trader.recommendation.domain.market.v5.features import (
-    SEQUENCE_CHANNELS,
     SEQUENCE_STEPS,
     CalculatePriceVolumeSequence,
-    CalculatePriceVolumeStep,
-    ModelPriceVolumeSequence,
-    PriceVolumePoint,
 )
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
@@ -56,67 +52,23 @@ class StudyPopulation:
     company_vetoes: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class _SequenceTail:
-    points: tuple[HistoryTrainingPoint | None, ...]
-    last: PriceVolumePoint
-    sequence: ModelPriceVolumeSequence
-
-
-class StudySequenceCache:
-    """Share only verified windows from the immediately preceding signal day of one scan."""
-
-    def __init__(self) -> None:
-        self._dates: tuple[date, ...] = ()
-        self._previous: dict[str, _SequenceTail] = {}
-        self._current: dict[str, _SequenceTail] = {}
-
-    def advance(self, preceding: tuple[date, ...]) -> None:
-        consecutive = len(preceding) == SEQUENCE_STEPS + 1 and self._dates[1:] == preceding[:-1]
-        self._previous = self._current if consecutive else {}
-        self._current = {}
-        self._dates = preceding
-
-    def take(self, code: str, calendar: tuple[date, ...]) -> _SequenceTail | None:
-        return self._previous.pop(code, None) if calendar == self._dates else None
-
-    def remember(self, tail: _SequenceTail) -> None:
-        if tail.sequence.dates == self._dates:
-            self._current[tail.sequence.code] = tail
-
-
-def _sequence(
-    row: StudySecurity, calendar: tuple[date, ...], cache: StudySequenceCache | None = None,
-) -> tuple[float, ...] | None:
+def _sequence(row: StudySecurity, calendar: tuple[date, ...]) -> tuple[float, ...] | None:
     current = row.history[-1]
     if len(calendar) != SEQUENCE_STEPS + 1 or current is None or calendar[-1] >= current.trade_date:
         return None
     points = row.model_history()[-SEQUENCE_STEPS - 2:-1]
     if len(points) != len(calendar):
         return None
-    prior = cache.take(row.code, calendar) if cache is not None else None
-    if prior is not None and all(a is b for a, b in zip(prior.points[1:], points[:-1], strict=True)):
-        point = points[-1]
-        if point is None or (last := ProjectSequencePoint(point)) is None or last.trade_date != calendar[-1]:
+    observed = []
+    for point in points:
+        if point is None or (price := ProjectSequencePoint(point)) is None:
             return None
-        values = prior.sequence.values[len(SEQUENCE_CHANNELS):] + CalculatePriceVolumeStep(prior.last, last)
-        sequence = ModelPriceVolumeSequence(row.code, calendar, values, prior.sequence.source_identity)
-    else:
-        observed = []
-        for point in points:
-            if point is None or (price := ProjectSequencePoint(point)) is None:
-                return None
-            observed.append(price)
-        if tuple(item.trade_date for item in observed) != calendar:
-            return None
-        last = observed[-1]
-        sequence = CalculatePriceVolumeSequence(
-            row.code, tuple(observed), expected_dates=calendar, source_identity="published_history",
-        )
-    # Valuations are projected anew by model_history. Keep only immutable points owned by the rolling scan.
-    if cache is not None and (not row.valuations or row.valuations[-1][0] < len(row.history) - len(points) - 1):
-        cache.remember(_SequenceTail(points, last, sequence))
-    return sequence.values
+        observed.append(price)
+    if tuple(item.trade_date for item in observed) != calendar:
+        return None
+    return CalculatePriceVolumeSequence(
+        row.code, tuple(observed), expected_dates=calendar, source_identity="published_history",
+    ).values
 
 
 def _d25_input_available(row: StudySecurity) -> bool:
@@ -318,13 +270,7 @@ def CompareD25HistoryWindows(
 
 
 def _required_sessions(candidate: StudyCandidate) -> int:
-    if candidate.profile == "v5":
-        return SEQUENCE_STEPS + 2  # Sequence base close, completed steps and signal day.
-    if candidate.target.strategy is Strategy.TOMORROW:
-        return 1
-    if candidate.profile == "v1":
-        return LEARNED_RANK_HISTORY_SESSIONS + 1
-    return _study_profile(candidate).history_sessions + 1
+    return candidate.required_prior_sessions(StandardD25Profile("v3").history_sessions) + 1
 
 
 def StudyFitLookback(candidate: StudyCandidate) -> int:
@@ -348,52 +294,13 @@ def StudyAdmission(
     return tuple(i for i in passed if population[i].code not in excluded), vetoes
 
 
-def BuildV5RankingRows(
-    day: StudyDay,
-    candidate: StudyCandidate,
-    preceding: tuple[date, ...],
-    admitted: StudyPopulation,
-    check: Callable[[], None],
-) -> tuple[StudyFeatureRow, ...]:
-    """Build a separate D25 cross-section only when a full pre-filter ranking is possible."""
-    if candidate.profile != "v5" or candidate.target.strategy is not Strategy.D25 or candidate.factors:
-        raise ValueError("study_v5_ranking_candidate_invalid")
-    # A missing sequence or raw input cannot be fixed by changing the residual population.
-    if any(item.features is None for item in admitted.rows):
-        return ()
-    rows = day.population(Strategy.D25)
-    known = {item.security.code: item.features for item in admitted.rows}
-    width = SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
-    sequences = []
-    for index, row in enumerate(rows):
-        if index % 128 == 0:
-            check()
-        if not _d25_input_available(row):
-            return ()
-        features = known.get(row.code)
-        sequence = features[-width:] if features is not None else _sequence(row, preceding)
-        if sequence is None:
-            return ()
-        sequences.append(sequence)
-    # Reusing the admitted residuals would let heat and vetoes change this diagnostic.
-    auxiliary = _d25_features(rows, candidate, check)
-    if len(auxiliary) != len(rows):
-        return ()
-    return tuple(
-        StudyFeatureRow(row, (*auxiliary[row.code], *sequence), None)
-        for row, sequence in zip(rows, sequences, strict=True)
-    )
-
-
 def BuildStudyPopulation(
     day: StudyDay, candidate: StudyCandidate, preceding: tuple[date, ...], check: Callable[[], None],
     *, local_weights: LocalWeights | None = None, include_local: bool = True,
-    sequence_cache: StudySequenceCache | None = None, rank_cache: StudyRankCache | None = None,
+    rank_cache: StudyRankCache | None = None,
     before_filters: bool = False,
 ) -> StudyPopulation:
     check()
-    if sequence_cache is not None:
-        sequence_cache.advance(preceding)
     if rank_cache is not None:
         rank_cache.advance()
     population = day.population(candidate.target.strategy)
@@ -421,7 +328,7 @@ def BuildStudyPopulation(
         for index, row in enumerate(rows):
             if index % 128 == 0:
                 check()
-            if (sequence := _sequence(row, preceding, sequence_cache)) is not None:
+            if (sequence := _sequence(row, preceding)) is not None:
                 sequences[row.code] = sequence
     # Match the D25 sampler: incomplete sequence rows cannot affect other rows' residuals.
     base = _d25_features(tuple(

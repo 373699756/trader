@@ -128,7 +128,7 @@ from trader.recommendation.application.tomorrow_outcome_settlement import Tomorr
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring import profile_selection
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.infra import derived_boards, policy_settings, v6_settings
+from trader.recommendation.infra import policy_settings
 from trader.recommendation.infra.deepseek.cache import BuildSharedReviewCacheIdentity, ReviewCache
 from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
 from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
@@ -425,7 +425,6 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
     from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
     root, config_dir = runtime.project_root, runtime.config_path.parent
-    v6_settings.LoadV6Settings(config_dir)
     download_settings.LoadIndustryRefreshSchedule(root)
     v5 = training_config.LoadD25TrainingSettings(root, "v5")
     if not isinstance(v5.fitting, TcnFittingParameters):
@@ -579,8 +578,7 @@ def ExecuteResearchEvidence(
     if isinstance(command, research_commands.DailyStudyCommand):
         from trader.training.application.daily_study import ExecuteDailyStudy
         from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-        from trader.training.infra.research import study_fit, study_history, study_kronos
-        kronos = study_kronos.LocalKronosMini(command.kronos) if command.kronos is not None else None
+        from trader.training.infra.research import study_fit, study_history, study_scoring
         plan = LoadResearchPlan(config_dir, strategy_config_path)
         budget = TrainingMemoryBudget(FittingMemoryCapacity(LoadTrainingResourceSettings(config_dir.parent, "unknown").memory))
         history = study_history.StudyHistory(
@@ -588,7 +586,13 @@ def ExecuteResearchEvidence(
             company_policy=LoadCompanyScoringPolicy(strategy_config_path).events,
             current_industry_at=now() if command.kind == "models" else None,
         )
-        runner = study_fit.StudyFitRunner(history, budget, monotonic=time.monotonic, cpu_time=time.process_time, kronos=kronos)
+        runner = study_fit.StudyFitRunner(
+            history,
+            budget,
+            settings=study_scoring.LoadStudyFittingSettings(config_dir.parent, plan),
+            monotonic=time.monotonic,
+            cpu_time=time.process_time,
+        )
         return ExecuteDailyStudy(
             command, plan, history, runner, capacity_bytes=budget.capacity_bytes,
             implementation_hash=TrainingImplementationIdentity(), monotonic=time.monotonic, cancel_requested=cancel_requested,
@@ -662,14 +666,6 @@ def ExecuteResearchEvidence(
     raise TypeError("unsupported research evidence command")
 
 
-def BuildBoardReplay(settings: RuntimeSettings, root: Path | None) -> tuple[derived_boards.BoardEngine, tuple[date, ...]]:
-    policy = BuildSQLitePolicy(settings)
-    reference = SQLiteReferenceIndex(settings.data_paths.reference_database, sqlite_policy=policy).read()
-    strategy = LoadStrategySettings(settings.strategy_config_path)
-    engine = derived_boards.BoardEngine(settings, strategy, policy, ShanghaiClock(_utc_now).now, root=root)
-    return engine, reference.open_dates if reference else ()
-
-
 def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires runtime resource owners
     config_path: str | Path,
     *,
@@ -681,7 +677,6 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     publication_lock: threading.RLock | None = None,
     freeze_events: UnifiedFreezeEventStream | None = None,
     configuration: composition_inputs.RecommendationConfiguration | None = None,
-    boards: derived_boards.BoardEngine | None = None,
 ) -> ApplicationSystem[SQLiteFreezeTraceIndex, SQLiteOutcomeEvidenceIndex, UnifiedWebServices, Flask]:
     settings = configuration.runtime if configuration is not None else LoadRuntimeSettings(config_path)
     sqlite_policy = BuildSQLitePolicy(settings)
@@ -778,7 +773,6 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         context,
         composition_inputs.RuntimePublicationDependencies(
             partial(run_scope.next_sequence, persistence.sequence.allocate), persistence.records, market_data, persistence.outcomes,
-            additional_observers=boards.observers(profile_id) if boards else (),
         ),
         publication_io=publication_io,
         authorized_strategies=authorized_strategies,
@@ -865,7 +859,6 @@ def _build_input_preloader(
 def BuildProfiledSystem(
     config_path: str | Path, *, profiles: tuple[ScoringProfileId, ...] | None = None,
     runtime: RuntimeSettings | None = None,
-    v8_enabled: bool = True,
 ) -> ProfiledApplicationSystem[Flask]:
     """Build the selected profiles with one shared resource owner and read-only surface."""
     settings = runtime if runtime is not None else LoadRuntimeSettings(config_path)
@@ -888,21 +881,15 @@ def BuildProfiledSystem(
         round_timeout_seconds=settings.pipeline.round_timeout_seconds,
         publish_batch_event=freeze_events.publish_batch,
     )
-    boards = derived_boards.BoardEngine(
-        settings, default_strategy, BuildSQLitePolicy(settings), ShanghaiClock(_utc_now).now,
-        v8_enabled=v8_enabled,
-    )
     build_profile = partial(
         BuildSystem,
         config_path,
-        boards=boards,
         recommendation_rounds=rounds,
         publication_lock=publication_lock,
         freeze_events=freeze_events,
     )
     primary = build_profile(runtime_scope=default_profile, configuration=configuration)
     shared = composition_inputs.SharedRecommendationInputs.from_primary(primary)
-    boards.bind_market(primary.market_data)
     systems = [primary]
     for strategy in strategies:
         if strategy.scoring_profile != default_profile:
@@ -924,14 +911,13 @@ def BuildProfiledSystem(
         ShanghaiClock(_utc_now).now, calendar.open_dates,
         policy_settings.BuildCadencePolicy(settings.pipeline).sessions,
         history_settings, price_source=primary.market_data.history.frozen_price_source,
-        board_seats=boards.history.seats,
     )
     for system in systems:
         system.freeze_queries.bind_history_quotes(history_quotes, history_quotes.price_path)
         for runtime_resource in system.history_runtimes:
             if isinstance(runtime_resource, history_views.HistoryReadViews):
                 runtime_resource.bind_board_observer(history_quotes.prioritize)
-    resources = (*primary.history_runtimes, history_quotes, *boards.workers(calendar.open_dates))
+    resources = (*primary.history_runtimes, history_quotes)
     systems[0] = replace(primary, history_runtimes=resources)
     web = ProfiledWebServices(
         profiles={profile: web_profiles[profile] for profile in profiles},
@@ -940,8 +926,6 @@ def BuildProfiledSystem(
         prediction_targets=default_strategy.prediction_targets,
         config=primary.web_services.config,
         history_quotes=history_quotes,
-        boards=boards.queries.read,
-        board_history=boards.history,
     )
     return ProfiledApplicationSystem(settings, CreateApp(services=web), tuple(systems))
 
@@ -1354,7 +1338,7 @@ def _build_publication(
         limits=ResearchTraceLimits(events_per_trade_date=max(2048, settings.pipeline.event_queue_size * 4)), sqlite_policy=sqlite_policy,
     )
     observer = AsyncFreezeObserver[FreezeObservation](
-        (*dependencies.additional_observers, research_trace.record),
+        (research_trace.record,),
         capacity=max(1, min(16, settings.pipeline.event_queue_size)),
         thread_name="trader-freeze-observer",
         prepare=FreezeObservation.materialize,

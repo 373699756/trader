@@ -25,10 +25,13 @@ from tests.helpers.recommendation.market_data import (
     FeatureBuilder,
     HistoryAdjustmentError,
     LoadStrategySettings,
+    MarketDataGateway,
     Path,
     PriceAdjustment,
     StaticGateway,
     StaticHistoryClient,
+    StaticMarketClient,
+    StaticTencentClient,
     json,
     pytest,
     replace,
@@ -78,6 +81,46 @@ def test_profile_candidate_features_share_one_quote_cut_without_hot_database_con
     assert gateway.requests == [("600001", "600002", "600003")]
     assert tuple(tuple(feature.quote.code for feature in group) for group in features) == requested
     assert features[1][0].quote == features[2][0].quote
+
+
+@pytest.mark.slow_supplier
+def test_candidate_feature_service_prefers_newer_tencent_quote_over_market_quote() -> None:
+    market_quote = replace(BuildMarketQuote(), source="tencent", price=12.0, data_version="z-market")
+    sina = replace(BuildMarketQuote(), source="sina", price=12.01, data_version="z-sina")
+    tencent = replace(
+        BuildMarketQuote(),
+        source="tencent",
+        price=12.02,
+        source_time=NOW + timedelta(seconds=1),
+        received_time=NOW + timedelta(seconds=1),
+        data_version="a-tencent",
+    )
+    gateway = MarketDataGateway(
+        StaticMarketClient((market_quote,)),
+        StaticMarketClient((sina,)),
+        StaticTencentClient((tencent,)),
+        minimum_market_rows=1,
+        circuit_breaker_failures=3,
+        circuit_breaker_seconds=60,
+        wall_clock=lambda: NOW + timedelta(seconds=1),
+    )
+    reference = PreparedFixture(NOW)
+    service = BuildMarketService(
+        gateway,
+        StaticHistoryClient(),
+        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+        wall_clock=lambda: NOW,
+        published_references=PublishedReferences(
+            lambda: reference, lambda: reference.identity, lambda _: (), max_age_seconds=86400,
+        ),
+    )
+    service.fetch_market_features(NOW)
+
+    refreshed = tuple(service.refresh_candidate_quotes(("600001",), NOW + timedelta(seconds=1)))
+
+    assert refreshed[0].quote.source == "tencent"
+    assert refreshed[0].quote.price == 12.02
+    assert refreshed[0].quote.data_version == "a-tencent"
 
 
 @pytest.mark.parametrize("stop_at", ("raw", "cross_section", "snapshot"))

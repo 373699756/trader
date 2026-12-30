@@ -153,7 +153,7 @@ packaging/install 在隔离 venv 安装指定 wheel，验证资源、公开命�
 
 `training resources memory` 在隔离目录实际训练 D25 V3，核对重复拟合的模型值和峰值内存。历史输入及同级的 `metadata`、`.history.lock` 与训练、样本、输出路径必须分离。原生 `--output` 必须是新文件，和公共 `--report` 分开。发布结果使用同目录硬链接，文件系统不支持时明确失败，已有文件不覆盖。
 
-运行 `training models d25-market-recency` 或 `training models d25-window-study` 前，用对应命令的 `-- --help` 核对参数。需要实时查看进度时，在 `--` 后传入 `--progress-file` 和仓库外的新文件绝对路径。公共入口不转发工作进程的原始标准错误。JSON 工作进程参数解析失败且只返回用法时报告 `command_arguments_invalid`，非零退出且没有结果时报告 `command_failed_without_output`。中断会跳过余下诊断，损坏的 JSON 另报 `invalid_json`。
+运行 `training models d25-market-recency` 前，用对应命令的 `-- --help` 核对参数。需要实时查看进度时，在 `--` 后传入 `--progress-file` 和仓库外的新文件绝对路径。公共入口不转发工作进程的原始标准错误。JSON 工作进程参数解析失败且只返回用法时报告 `command_arguments_invalid`，非零退出且没有结果时报告 `command_failed_without_output`。中断会跳过余下诊断，损坏的 JSON 另报 `invalid_json`。
 
 isolated比较可读取明确指定的旧checkout；只在隔离演练内处理旧持久化格式，不给产品增加双读或兼容层。数据库和样本比较使用当前绝对路径工具入口及明确的旧产品PYTHONPATH，避免调用旧checkout中的入口；不尝试旧命令fallback。
 
@@ -417,32 +417,27 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/jobs/history_inputs.py` | Inspect published inputs and prepare independently verified external copies. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/jobs/training_alignment.py` |
 | `training/jobs/training_alignment.py` | 组织隔离训练作业并核对执行结果 | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`tooling/cli/unit/test_check_entrypoint.py`、`training/commands.py`、`training/execution/unit/test_scheduling_candidates.py`、`training/execution/unit/test_training_alignment.py`、`training/execution/unit/test_training_execution_candidates.py`、`training/execution/unit/test_training_execution_performance.py`、`training/execution/unit/test_training_output_isolation.py`、`training/execution/unit/test_training_performance.py`、`training/jobs/training_performance.py` |
 | `training/jobs/training_performance.py` | Plan fresh, directly supervised training processes for comparable benchmark rounds. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `helpers/training/scripts/training_execution_performance.py`、`training/commands.py`、`training/execution/unit/test_training_benchmark_records.py`、`training/execution/unit/test_training_execution_options.py`、`training/execution/unit/test_training_execution_performance.py`、`training/execution/unit/test_training_execution_selection_cli.py`、`training/execution/unit/test_training_output_isolation.py`、`training/execution/unit/test_training_performance.py`、`training/jobs/benchmark_records.py`、`training/jobs/training_alignment.py`、`training/jobs/workload_measurement.py`、`training/models/unit/test_training_model_fingerprints.py`、`training/reporting.py` |
-| `training/jobs/training_source_guard.py` | Keep diagnostic fitting on published history read-only, including due projections. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `training/execution/unit/test_training_alignment.py`、`training/jobs/training_alignment.py`、`training/models/v5_windows.py`、`training/samples/v5_quality_samples.py` |
+| `training/jobs/training_source_guard.py` | Keep diagnostic fitting on published history read-only, including due projections. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `training/execution/unit/test_training_alignment.py`、`training/jobs/training_alignment.py`、`training/samples/v5_quality_samples.py` |
 | `training/jobs/workload_measurement.py` | Measure fit and controlled sample preparation after the product checkout is selected. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/jobs/training_alignment.py` |
 | `training/models/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
 | `training/models/d25_industry.py` | 依已发布模型核行业与封存总体 | 只读历史、模型和样本，使用发布锁及临时库 | `core/catalog.py` 的 d25-industry |
 | `training/models/d25_industry_metrics.py` | 分区计算跨行业校准与排序 | 内存聚合 | `d25_industry.py`、`d25_industry_returns.py` |
 | `training/models/d25_industry_returns.py` | 按同板等量对照封存验证日的换席 | 读封存输入，输出逐日对照 | `d25_industry.py` |
-| `training/models/d25_market_metrics.py` | 分开统计命中、可比价格和基准分母 | 内存聚合 | `d25_market_recency.py`、`d25_window_metrics.py`、`d25_window_seats.py`、`tomorrow_rank_metrics.py`、`tomorrow_selection_metrics.py` |
+| `training/models/d25_market_metrics.py` | 分开统计命中、可比价格和基准分母 | 内存聚合 | `d25_market_recency.py`、`tomorrow_rank_metrics.py`、`tomorrow_selection_metrics.py` |
 | `training/models/d25_market_recency.py` | 对照全市场模型的近期权重 | 读历史和公司资料，隔离拟合，可写外部进度 | `core/catalog.py` 的 d25-market-recency |
 | `training/models/d25_tree_comparison.py` | 在五个滚动窗口比较 V2 树模型 | 读取封存样本，可写独立前缀样本，隔离拟合 | `core/catalog.py` 的 d25-tree-comparison |
-| `training/models/d25_window_metrics.py` | 汇总 V5 窗口和序列对照 | 不保存逐股预测 | `d25_window_study.py`、`d25_window_seats.py` |
-| `training/models/d25_window_seats.py` | 区分排序总体并保留入选席位 | 内存选席和汇总 | `d25_window_study.py` |
-| `training/models/d25_window_study.py` | 固定开发分区比较 V5 窗口 | 读历史和公司资料，隔离拟合，可写外部进度 | `core/catalog.py` 的 d25-window-study |
-| `training/models/tomorrow_breadth.py` | V5 市场宽度与过热交互 | 只计算开发特征 | `tomorrow_selection_study.py` |
 | `training/models/tomorrow_downside.py` | V2 次日亏损概率对照 | 隔离估计，不发布模型 | `tomorrow_selection_study.py` |
 | `training/models/tomorrow_failure_analysis.py` | 复核对照组的漏选和大跌 | 内存统计 | `tomorrow_selection_metrics.py` |
 | `training/models/tomorrow_loss_weight.py` | V2 拟合时对亏损样本加权 | 校验信号输入，生成研究权重 | `tomorrow_selection_study.py`、`tomorrow_selection_metrics.py` |
-| `training/models/tomorrow_rank_metrics.py` | 比较换席、首次排除与同分 | 内存聚合 | `tomorrow_rank_study.py`、`tomorrow_selection_study.py`、`tomorrow_selection_metrics.py`、`tomorrow_failure_analysis.py`、`d25_window_seats.py` |
+| `training/models/tomorrow_rank_metrics.py` | 比较换席、首次排除与同分 | 内存聚合 | `tomorrow_rank_study.py`、`tomorrow_selection_study.py`、`tomorrow_selection_metrics.py`、`tomorrow_failure_analysis.py` |
 | `training/models/tomorrow_rank_study.py` | V3 排序目标对照 | 只读历史、公司资料，隔离拟合，可写外部信号文件 | `core/catalog.py` 的 tomorrow-rank-study |
-| `training/models/tomorrow_selection_metrics.py` | 按日配对 V1/V2/V5 的选股决策 | 内存统计 | `tomorrow_selection_study.py` |
+| `training/models/tomorrow_selection_metrics.py` | 按日配对 V1/V2 的选股决策 | 内存统计 | `tomorrow_selection_study.py` |
 | `training/models/tomorrow_selection_study.py` | 按独立拟合窗口比较选股方案 | 只读历史和公司资料，隔离拟合 | `core/catalog.py` 的 tomorrow-selection-study |
-| `training/models/study_implementation.py` | 计算研究入口、指标脚本与训练源码的联合摘要。 | 按各研究声明的顺序核对脚本，复核时重新读取 | `d25_market_recency.py`、`d25_window_study.py`、`tomorrow_rank_study.py`、`tomorrow_selection_study.py` |
+| `training/models/study_implementation.py` | 计算研究入口、指标脚本与训练源码的联合摘要。 | 按各研究声明的顺序核对脚本，复核时重新读取 | `d25_market_recency.py`、`tomorrow_rank_study.py`、`tomorrow_selection_study.py` |
 | `training/models/model_fingerprints.py` | Reload both strategy heads and compare model values independently of fit-only metadata. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/execution/unit/test_training_performance.py`、`training/jobs/workload_measurement.py`、`training/models/unit/test_training_model_fingerprints.py` |
 | `training/models/v5_kernels.py` | Bounded synthetic float64 comparison against a frozen Conv1d reference. | 显式有界纯计算；不读取生产模型 | `training/models/v5_training.py`、`training/profiles/unit/v5/test_network.py` |
 | `training/models/v5_lite.py` | Bounded paired V5 lightweight compute and real-sample acceptance diagnostic. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py`、`training/execution/unit/test_resource_settings.py`、`training/models/unit/test_v5_lite.py`、`training/profiles/unit/v5/test_v5_lifecycle.py` |
 | `training/models/v5_training.py` | Real bounded-industry V5 fit with read-only source and external disposable outputs. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py` |
-| `training/models/v5_windows.py` | D25 V5 同行业配对窗口、序列及校准误差诊断。 | 只读已发布历史，仅在仓库外构样，不发布模型 | `training/models/v5_training.py`、`training/models/unit/test_v5_diagnostic.py` |
 | `training/options.py` | Immutable inputs owned by the training diagnostic adapter. | 业务参数/类型/命令；所选动作持有副作用 | `helpers/shared/tool_cli.py`、`helpers/training/scripts/training_execution_performance.py`、`training/cli.py`、`training/commands.py`、`training/execution/unit/test_training_execution_options.py`、`training/execution/unit/test_training_execution_selection_cli.py`、`training/execution/unit/test_training_output_isolation.py`、`training/jobs/training_performance.py` |
 | `training/output_paths.py` | Keep diagnostic outputs separate from every selected product checkout. | 路径隔离预检；不创建或清理目录 | `training/cli.py`、`training/execution/unit/test_training_output_isolation.py`、`training/jobs/training_alignment.py`、`training/jobs/training_performance.py`、`training/samples/sample_comparison_worker.py`、`training/samples/training_samples.py` |
 | `training/reporting.py` | Training diagnostic evidence and benchmark completion projections. | 所选业务状态/字段投影；无独立I/O | `core/catalog.py` |
@@ -465,7 +460,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/samples/training_read_comparison.py` | Published-history fixtures and end-to-end SQLite/Parquet preparation probes. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`download/history/unit/test_history_parquet.py`、`helpers/training/scripts/benchmark_history.py`、`training/execution/unit/test_published_calendar.py`、`training/execution/unit/test_training_alignment.py`、`training/samples/training_samples.py`、`training/samples/unit/test_training_sample_options.py` |
 | `training/samples/training_samples.py` | Five alternating sample-layout and columnar-read experiments on external fixed fixtures. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py`、`training/execution/unit/test_training_output_isolation.py`、`training/samples/unit/test_training_sample_options.py` |
 | `training/samples/v5_quality_samples.py` | Retain explicit V5 quality inputs under samples without fitting or publishing models. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `training/models/v5_lite.py`、`training/profiles/unit/v5/test_v5_quality_samples.py` |
-| `training/samples/v5_samples.py` | Isolated exact-value comparison of V5 wide columns and compact sequence blocks. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py`、`training/models/v5_windows.py`、`training/models/unit/test_v5_diagnostic.py`、`training/samples/unit/test_v5_samples.py` |
+| `training/samples/v5_samples.py` | Isolated exact-value comparison of V5 wide columns and compact sequence blocks. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py`、`training/samples/unit/test_v5_samples.py` |
 
 Makefile、根 README、启用的 Python 工程规范、测试和子进程统一使用位置参数。产品 CLI 负责配置、状态和性能用例，产品包不得反向导入脚本。
 

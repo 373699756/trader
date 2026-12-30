@@ -197,8 +197,8 @@ def test_model_history_is_isolated_from_future_outcomes_and_signal_only_models(
     for candidate in (
         StudyCandidate("v1", _TARGET, "logistic", 750, ()),
         StudyCandidate("v3", _TARGET, "lambdarank", 750, ()),
-        StudyCandidate("v5", _TARGET, "tcn", 61, ()),
-        StudyCandidate("v5", PredictionTarget(Strategy.TOMORROW, 500), "tcn", 61, ()),
+        StudyCandidate("v5", _TARGET, "sequence_audit", 61, ()),
+        StudyCandidate("v5", PredictionTarget(Strategy.TOMORROW, 500), "sequence_audit", 61, ()),
     ):
         rows = BuildStudyPopulation(day, candidate, _PRECEDING, lambda: None).rows
         assert all(item.valuation_restored for item in rows[:2])

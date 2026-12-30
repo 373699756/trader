@@ -49,7 +49,7 @@ from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavai
 from trader.training.infra.research.study_features import StudyAdmission
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
-from trader.training.infra.research.study_scoring import FitStudyScores
+from trader.training.infra.research.study_scoring import FitStudyScores, LoadStudyFittingSettings, StudyFittingSettings
 from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
@@ -70,7 +70,7 @@ class RankPlan:
 def BuildRankPlan(
     calendar: tuple[date, ...], plan: ResearchExecutionPlan, challenger_algorithm: str = _CHALLENGERS[0],
 ) -> RankPlan:
-    """Reserve the terminal period and require the exact registered 500/20/20/30 fold."""
+    """Reserve the terminal period and require the registered 500-day fit and 30-day evaluation."""
     first, last = date(2025, 3, 27), date(2025, 5, 13)
     dates = tuple(day for day in calendar if first <= day <= last)
     if len(dates) != 30 or dates[0] != first or dates[-1] != last:
@@ -85,7 +85,7 @@ def BuildRankPlan(
         raise _RankRejected("tomorrow_rank_challenger_invalid")
     challenger = replace(control, algorithm=challenger_algorithm, change="algorithm")
     splits = RollingStudySplits(control, calendar, dates, 1, plan)
-    if not splits or calendar.index(splits[0].fitting[0]) < 1:
+    if not splits:
         raise _RankRejected("tomorrow_rank_history_insufficient")
     if splits != RollingStudySplits(challenger, calendar, dates, 1, plan):
         raise _RankRejected("tomorrow_rank_split_changed")
@@ -164,7 +164,8 @@ class _RankInput:
 
 
 class _RankFit:
-    def __init__(self, algorithm: str, implementation: str, expected: _RankInput | None) -> None:
+    def __init__(self, algorithm: str, implementation: str, expected: _RankInput | None, split: StudySplit) -> None:
+        self.split = split
         self.algorithm = algorithm
         self.implementation = implementation
         self.expected = expected
@@ -186,6 +187,7 @@ class _RankFit:
         prediction: StudyMatrix,
         *,
         check: Callable[[], None],
+        settings: StudyFittingSettings,
         **kwargs: object,
     ) -> NDArray[np.float64]:
         check()
@@ -198,7 +200,11 @@ class _RankFit:
         ):
             raise _RankRejected("tomorrow_rank_blind_fit_invalid")
         digest = sha256()
-        for part, count in ((fitting, 500), (early, 20), (prediction, 50)):
+        for part, count in (
+            (fitting, len(self.split.fitting)),
+            (early, len(self.split.early)),
+            (prediction, len(self.split.calibration) + len(self.split.evaluation)),
+        ):
             check()
             if part.features.shape[1] != 6 or len(np.unique(part.dates)) != count:
                 raise _RankRejected("tomorrow_rank_partition_incomplete")
@@ -217,7 +223,8 @@ class _RankFit:
         if self.expected is not None and self.observed != self.expected:
             raise _RankRejected("tomorrow_rank_matrix_changed")
         return FitStudyScores(
-            profile, strategy, algorithm, trained, stopping, prediction, check=check, collect_rank=self._record,
+            profile, strategy, algorithm, trained, stopping, prediction,
+            settings=settings, check=check, collect_rank=self._record,
         )
 
 
@@ -253,7 +260,10 @@ def _run(
     split = jobs.split
     size = len(split.evaluation)
     # Both full forecasts plus the admitted views and their membership evidence.
-    required = StudyWorkspaceBytes(source.universe_size, size, jobs.control) + source.universe_size * size * 1080
+    settings = LoadStudyFittingSettings(runtime.project_root, plan)
+    required = StudyWorkspaceBytes(
+        source.universe_size, size, jobs.control, settings=plan.settings,
+    ) + source.universe_size * size * 1080
     if required > capacity:
         raise _RankRejected("tomorrow_rank_memory_insufficient")
     versions = {name: version(name) for name in ("numpy", "lightgbm")}
@@ -276,10 +286,10 @@ def _run(
         source.observations.clear()
         source.calibration.clear()
         source.admissions.clear()
-        fit = _RankFit(arm.algorithm, implementation, inputs[0] if inputs else None)
+        fit = _RankFit(arm.algorithm, implementation, inputs[0] if inputs else None, split)
         runner = StudyFitRunner(
             source, TrainingMemoryBudget(capacity), monotonic=time.monotonic, cpu_time=time.process_time, fit=fit,
-            evaluate_before_filters=True,
+            settings=settings, evaluate_before_filters=True,
         )
         print(arm.identifier, file=sys.stderr, flush=True)
         run = runner.run(arm, (split,), required, check)

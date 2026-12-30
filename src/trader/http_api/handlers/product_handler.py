@@ -10,7 +10,6 @@ from flask import Blueprint, Flask, Response, jsonify, render_template, request
 from trader.http_api.freeze_sse import FreezeEventResponse
 from trader.http_api.response.freeze_projection import SerializeError, SerializeFreezeView, SerializeOutcomeSummary
 from trader.http_api.response.model_quality import ProjectModelOverview
-from trader.http_api.response.research_boards import ProjectResearchBoards
 from trader.http_api.response.status_projection import SerializeRuntimeStatus
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebServices
 from trader.recommendation.application.history_quotes import HistoryQuoteMonth
@@ -34,7 +33,7 @@ def _create_product_blueprint(services: WebServices | None) -> Blueprint:
 
     @blueprint.after_request
     def prevent_outcome_caching(response: Response) -> Response:
-        if request.endpoint in ("product.freeze_outcomes", "product.research_boards"):
+        if request.endpoint == "product.freeze_outcomes":
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -63,19 +62,9 @@ def _create_product_blueprint(services: WebServices | None) -> Blueprint:
         partial(_dates, services),
     )
     blueprint.add_url_rule("/api/status", "status", partial(_status, services))
-    blueprint.add_url_rule("/api/research/boards/<strategy_name>", "research_boards", partial(_boards, services))
     blueprint.add_url_rule("/api/company/<code>/documents", "company_documents", partial(_company_documents, services))
     blueprint.add_url_rule("/api/events", "events", partial(_events, services))
     return blueprint
-
-
-def _boards(services: WebServices | None, strategy_name: str) -> RouteResponse:
-    strategy = _strategy(strategy_name)
-    if strategy is None or strategy is Strategy.LONG or request.args:
-        return _error("invalid_board", "expected tomorrow or d25 without query parameters", 400)
-    if not isinstance(services, ProfiledWebServices) or services.boards is None:
-        return _not_ready()
-    return jsonify(ProjectResearchBoards(strategy, services.boards(strategy)))
 
 
 def _root(services: WebServices | None) -> str:
@@ -188,12 +177,6 @@ def _history(services: WebServices | None, strategy_name: str) -> RouteResponse:
     summary = request.args.getlist("include_summary")
     if summary and summary not in (["0"], ["1"]):
         return _error("invalid_include_summary", "include_summary must be 0 or 1 and supplied only once", 400)
-    profile = request.args.get("profile")
-    if profile in ("v6", "v8", "v9") and isinstance(services, ProfiledWebServices) and services.board_history:
-        view = services.board_history.history(profile, strategy, trade_date, services.history_quotes)
-        if view is None:
-            return _error("snapshot_not_found", "No frozen board for this date.", 404)
-        return _view_response(view, profile_id=profile)
     selected = _select_services(services, strategy=strategy)
     if selected is None:
         return _not_ready()
@@ -240,14 +223,6 @@ def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:
         selected_month = _strict_month(years[0], months[0])
         if selected_month is None:
             return _error("invalid_month", "year and month must use YYYY and 1–12", 400)
-    profile = request.args.get("profile")
-    if profile in ("v6", "v8", "v9") and isinstance(services, ProfiledWebServices) and services.board_history:
-        days = services.board_history.dates(profile, strategy, selected_month)
-        if selected_month is None:
-            days = days[:31]
-        response = jsonify(strategy=strategy.value, scoring_profile=profile, dates=[day.isoformat() for day in days])
-        response.headers["Cache-Control"] = "no-store"
-        return response
     selected = _select_services(services, strategy=strategy)
     if selected is None:
         return _not_ready()
@@ -417,12 +392,6 @@ def _invalid_profile_response(services: WebServices | None) -> RouteResponse | N
         return None
     profiles = tuple(services.profiles) if isinstance(services, ProfiledWebServices) else (services.profile_id,)
     if requested[0] in profiles:
-        return None
-    if (
-        requested[0] in ("v6", "v8", "v9") and isinstance(services, ProfiledWebServices) and services.board_history
-        and request.endpoint in ("product.freeze_history", "product.freeze_dates")
-        and (request.view_args or {}).get("strategy_name") in ("tomorrow", "d25")
-    ):
         return None
     return _error("invalid_profile", f"profile must be one of {', '.join(profiles)}", 400)
 

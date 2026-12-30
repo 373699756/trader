@@ -11,7 +11,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.study_schedule import StudyCalibrationDays
 from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyMatrix
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
-from trader.training.infra.research.study_scoring import FitStudyScores
+from trader.training.infra.research.study_scoring import FitStudyScores, StudyFittingSettings
 
 
 def DownsideLabel(realized: float | None) -> int:
@@ -75,7 +75,7 @@ def FitDownside(
     early: StudyMatrix,
     prediction: StudyMatrix,
     calibration_labels: NDArray[np.int8],
-    check: Callable[[], None],
+    check: Callable[[], None], *, settings: StudyFittingSettings,
 ) -> DownsideEstimate:
     """Fit a separate classifier and calibrate only against observed downside labels."""
     check()
@@ -83,32 +83,31 @@ def FitDownside(
     if (
         not 0 < boundary < len(prediction.labels)
         or np.any(prediction.labels != -1) or not np.isnan(prediction.returns_pct).all()
-        or any(part.sequences is not None for part in (fitting, early, prediction))
     ):
         raise StudyAlgorithmUnavailableError("downside_blind_prediction_invalid")
     calibration = _sample(calibration_labels, prediction.dates[:boundary])
     if (
-        calibration.dates != StudyCalibrationDays("production")
-        or int(prediction.dates[boundary]) - int(prediction.dates[boundary - 1]) <= 5
+        calibration.dates != StudyCalibrationDays("production", settings.research)
+        or int(prediction.dates[boundary]) - int(prediction.dates[boundary - 1]) <= settings.research.tomorrow_embargo_sessions
     ):
         raise StudyAlgorithmUnavailableError("downside_calibration_dates_invalid")
     train = _sample(fitting.labels, fitting.dates)
     stop = _sample(early.labels, early.dates)
     if (
-        int(early.dates[0]) - int(fitting.dates[-1]) <= 5
-        or int(prediction.dates[0]) - int(early.dates[-1]) <= 5
+        int(early.dates[0]) - int(fitting.dates[-1]) <= settings.research.tomorrow_embargo_sessions
+        or int(prediction.dates[0]) - int(early.dates[-1]) <= settings.research.tomorrow_embargo_sessions
     ):
         raise StudyAlgorithmUnavailableError("downside_fitting_dates_invalid")
     check()
     raw = FitStudyScores(
         "v2", Strategy.TOMORROW, "lightgbm", _known_rows(fitting, train), _known_rows(early, stop),
-        prediction, check=check,
+        prediction, settings=settings, check=check,
     )
     if raw.shape != prediction.labels.shape or raw.dtype != np.float64 or not np.isfinite(raw).all():
         raise StudyAlgorithmUnavailableError("downside_scores_invalid")
     known = calibration_labels >= 0
     calibrated = CalibrateStudyScores(
-        "production", raw[:boundary][known], calibration_labels[known], raw[boundary:], check,
+        "production", raw[:boundary][known], calibration_labels[known], raw[boundary:], check, settings.research,
     )
     values = calibrated.probabilities
     evaluation_rows = len(raw) - boundary

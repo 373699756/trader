@@ -16,6 +16,7 @@ from tests.helpers.training.research.registrations import (
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.research_registration import (
     ResearchModelFamily,
+    ResearchNotReadyError,
     ResearchParameter,
     ResearchStateRule,
     ResearchStrategy,
@@ -29,13 +30,13 @@ from trader.training.infra.research.registration_codec import DecodeCandidateReg
 
 
 @pytest.mark.parametrize("profile_id,family", [
-    ("v1", "logistic"), ("v2", "lightgbm"), ("v3", "lambdarank"), ("v5", "tcn"),
+    ("v1", "logistic"), ("v2", "lightgbm"), ("v3", "lambdarank"),
 ])
 @pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
-def test_all_profile_strategy_registrations_round_trip_without_changing_hash(
+def test_supported_profile_strategy_registrations_round_trip_without_changing_hash(
     profile_id: ScoringProfileId, family: ResearchModelFamily, strategy: ResearchStrategy,
 ) -> None:
-    registration = CandidateRegistrationFixture(profile_id, strategy, fit_dates=61 if profile_id == "v5" else 750)
+    registration = CandidateRegistrationFixture(profile_id, strategy)
     decoded = DecodeCandidateRegistration(RegistrationPayloadFixture(registration))
     assert decoded == registration
     assert decoded.content_hash == registration.content_hash
@@ -44,9 +45,28 @@ def test_all_profile_strategy_registrations_round_trip_without_changing_hash(
     probability, = decoded.candidate_components
     assert (probability.role, probability.family) == ("target_probability", family)
     assert decoded.control_components == (probability,)
-    if profile_id == "v5":
-        assert decoded.candidate_components[0].sequence_length == 60
-        assert decoded.candidate_components[0].epochs == 18
+
+
+@pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
+def test_v5_rejects_missing_or_borrowed_research_components(strategy: ResearchStrategy) -> None:
+    with pytest.raises(ResearchNotReadyError, match="research_candidates_unregistered"):
+        CandidateRegistrationFixture("v5", strategy)
+    payload = RegistrationPayloadFixture(CandidateRegistrationFixture(strategy=strategy))
+    payload["profile_id"] = "v5"
+    with pytest.raises(ResearchNotReadyError, match="research_candidates_unregistered"):
+        DecodeCandidateRegistration(payload)
+
+
+@pytest.mark.parametrize("side", ["candidate_components", "control_components"])
+def test_model_registration_only_accepts_role_family_and_identity_hashes(side: str) -> None:
+    payload = RegistrationPayloadFixture(CandidateRegistrationFixture())
+    components = payload[side]
+    assert isinstance(components, list)
+    component, = components
+    assert set(component) == {"role", "family", "model_hash", "training_hash", "feature_hash"}
+    component["epochs"] = 0
+    with pytest.raises(ValueError, match="research_model contains unknown keys"):
+        DecodeCandidateRegistration(payload)
 
 
 @pytest.mark.parametrize("profile_id,family", [("v2", "catboost"), ("v3", "rankglu")])

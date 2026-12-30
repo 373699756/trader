@@ -7,6 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 from threadpoolctl import threadpool_limits
 
+from trader.training.domain.evaluation.research_plan import ResearchSettings
 from trader.training.domain.evaluation.study_schedule import CALIBRATIONS, StudyCalibrationDays
 from trader.training.infra.d25.calibration import CalibratedD25Probabilities
 from trader.training.infra.probability_calibration import FitProbabilityCalibration
@@ -25,7 +26,7 @@ class StudyCalibration:
 
 def CalibrateStudyScores(
     method: str, scores: NDArray[np.float64], labels: NDArray[np.int8], evaluation: NDArray[np.float64],
-    check: Callable[[], None],
+    check: Callable[[], None], settings: ResearchSettings,
 ) -> StudyCalibration:
     """The caller enforces distinct calendar sessions and passes only covered calibration rows."""
     check()
@@ -37,7 +38,7 @@ def CalibrateStudyScores(
         or not np.isfinite(scores).all() or not np.isin(labels, (0, 1)).all() or np.isinf(evaluation).any()
     ):
         raise StudyAlgorithmUnavailableError("study_calibration_inputs_invalid")
-    if len(labels) < StudyCalibrationDays(method):
+    if len(labels) < StudyCalibrationDays(method, settings):
         raise StudyAlgorithmUnavailableError("study_calibration_rows_insufficient")
     if not np.any(labels == 0) or not np.any(labels == 1):
         raise StudyAlgorithmUnavailableError("study_calibration_single_class")

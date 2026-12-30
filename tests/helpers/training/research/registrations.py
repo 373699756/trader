@@ -32,14 +32,11 @@ def CandidateRegistrationFixture(
         "v1": "logistic",
         "v2": "lightgbm",
         "v3": "lambdarank",
-        "v5": "tcn",
     }
-    probability = ResearchModelComponent(
-        "target_probability", probability_families[profile_id], model_hash,
-        "4" * 64, "5" * 64,
-        60 if profile_id == "v5" else 0, 18 if profile_id == "v5" else 0,
+    family = probability_families.get(profile_id)
+    components = () if family is None else (
+        ResearchModelComponent("target_probability", family, model_hash, "4" * 64, "5" * 64),
     )
-    components = (probability,)
     default_threshold = 500 if strategy == "tomorrow" else 100
     return CandidateResearchRegistration(
         profile_id, strategy, "window_candidate", ("window_candidate",), "fit_dates",

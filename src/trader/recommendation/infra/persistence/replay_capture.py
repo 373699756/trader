@@ -16,7 +16,6 @@ from trader.infra.serialization.fields import IsSha256Text
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.parser import Integer, RequireExactKeys, RequireMapping, Text
 from trader.recommendation.domain.market.epochs import CompanyAdoption
-from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.infra.persistence.replay_native import (
     MAX_REPLAY_NATIVE_BYTES,
     MAX_SOURCE_QUOTE_BYTES,
@@ -159,13 +158,6 @@ def _quote_bounds(original: bytes) -> tuple[int, int]:
     if boundary < 0:
         raise ValueError("invalid_replay_source_quotes")
     return offset, boundary
-
-
-def ReadReplayQuotes(root: Path, day: date, digest: str) -> tuple[tuple[MarketQuote, ...], tuple[MarketQuote, ...]]:
-    """Authenticate the whole capture, decoding only its two original quote sets."""
-    original = _read(_file(root, day, digest), digest)
-    offset, boundary = _quote_bounds(original)
-    return DecodeSourceQuotes(original[offset + 1:boundary])
 
 
 def ReadReplayCapture(root: Path, day: date, digest: str) -> ReplayCapture:

@@ -13,10 +13,11 @@ from tests.helpers.download.history.infra.history_sync import (
     FakeSupplier,
 )
 from tests.helpers.download.history_fixtures import PublishedHistorySupplier
+from tests.helpers.download.qfq import QFQ_CONFIGURATION
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.bootstrap import ExecuteHistorySync
 from trader.download.domain.history_download import HistoryDownloadBatch, HistoryDownloadCompletion, HistoryDownloadTask
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration
+from trader.download.domain.price_review import PriceReviewBudgetExhausted
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
 from trader.download.infra import history_sqlite_read_connection, history_sync_io
 from trader.download.infra.history_control_index import HistoryControlIndex
@@ -78,7 +79,7 @@ def _run(root, supplier, *, budget=None, now=NOW):
 
 
 def _budget():
-    return TencentRequestBudget(monotonic=lambda: 0.0)
+    return TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=lambda: 0.0)
 
 
 def _age_review_receipts(root, days=DAYS):
@@ -171,7 +172,7 @@ def test_incomplete_review_keeps_only_the_unresolved_date_due_for_same_day_retry
     ]
     retry = _InferredSupplier(inferred=False)
     assert _run(tmp_path, retry, budget=_budget()).state == "completed"
-    assert retry.review_calls == [("600001", (DAYS[0], *DAYS[-5:]))]
+    assert retry.review_calls == [("600001", (DAYS[0], *DAYS[-2:]))]
     assert reader.read_code_window("600001", DAYS[:1], _snapshot(tmp_path))[0].cell.status == "complete"
     assert reader.read_code_window("600001", DAYS[:1], before)[0].cell.status == "tencent_inferred_suspended"
 
@@ -253,7 +254,7 @@ def test_plan_reserves_only_due_recorded_facts_within_code_budget(tmp_path):
         review.checked(security.code, (inferred,), 1, DAYS[-6], _budget())
 
     budget = _budget()
-    tasks = review.plan(context, 1, PriceReviewConfiguration(), budget, lambda: False)
+    tasks = review.plan(context, 1, BuildHistoryConfiguration(tmp_path), budget, lambda: False)
 
     assert budget.reviewed_codes == tuple(security.code for security in universe[1:9])
     assert tuple((task.code, task.inferred_dates) for task in tasks) == tuple(
@@ -313,9 +314,11 @@ def test_review_due_uses_five_exchange_sessions_instead_of_old_price_date(tmp_pa
     review.checked("600001", (cell,), 1, DAYS[4], _budget())
     four_sessions = FakeSupplier(DAYS[:9]).load_context(DAYS[8], 9)
     five_sessions = FakeSupplier(DAYS).load_context(DAYS[-1], len(DAYS))
-    assert review.plan(four_sessions, 1, PriceReviewConfiguration(), _budget(), lambda: False) == ()
-    tasks = review.plan(five_sessions, 1, PriceReviewConfiguration(), _budget(), lambda: False)
+    configuration = replace(BuildHistoryConfiguration(tmp_path), sessions=len(DAYS), reread_sessions=3)
+    assert review.plan(four_sessions, 1, configuration, _budget(), lambda: False) == ()
+    tasks = review.plan(five_sessions, 1, configuration, _budget(), lambda: False)
     assert [(task.code, task.inferred_dates) for task in tasks] == [("600001", (DAYS[0],))]
+    assert tasks[0].dates == (DAYS[0], *DAYS[-3:])
 
 
 @pytest.mark.parametrize("returned_failure", [False, True])

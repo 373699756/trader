@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date
-from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
@@ -90,56 +89,14 @@ class BaselineCommand:
     dates: tuple[date, ...]
 
 
-def _valid_pins(encoder: str, probe: str) -> bool:
-    return all(isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{64}", pin) for pin in (encoder, probe))
-
-
-@dataclass(frozen=True)
-class KronosRequest:
-    encoder: Path
-    encoder_sha256: str
-    cutoff: date
-    probe: Path
-    probe_sha256: str
-
-    def __post_init__(self) -> None:
-        if (
-            not self.encoder.is_absolute() or not self.probe.is_absolute() or self.encoder == self.probe
-            or not _valid_pins(self.encoder_sha256, self.probe_sha256)
-            or type(self.cutoff) is not date
-        ):
-            raise ValueError("kronos_request_invalid")
-
-
-@dataclass(frozen=True)
-class KronosEvidence:
-    """Independent pins and verified measurements for one CPU batch."""
-
-    encoder_sha256: str
-    cutoff: date
-    probe_sha256: str
-    cpu_seconds: float
-    peak_rss_bytes: int
-    disk_bytes: int
-
-    def __post_init__(self) -> None:
-        if (
-            not _valid_pins(self.encoder_sha256, self.probe_sha256) or type(self.cutoff) is not date
-            or type(self.cpu_seconds) not in (int, float) or not isfinite(self.cpu_seconds) or self.cpu_seconds <= 0
-            or type(self.peak_rss_bytes) is not int or self.peak_rss_bytes <= 0
-            or type(self.disk_bytes) is not int or not 0 < self.disk_bytes <= 128 * 1024**2
-        ):
-            raise ValueError("kronos_resources_unverified")
-
-
 @dataclass(frozen=True)
 class DailyStudyCommand:
     kind: Literal["qualification", "heat", "models", "factors"]
     evidence_dir: Path
     dates: tuple[date, ...] = ()
-    evaluation_days: int = 60
+    evaluation_days: int | None = None
     features: tuple[str, ...] = ()
-    profiles: tuple[ScoringProfileId, ...] = ("v1", "v2", "v3", "v5")
+    profiles: tuple[ScoringProfileId, ...] = SCORING_PROFILE_IDS
     algorithms: tuple[str, ...] = ()
     fit: bool = False
     window: int | None = None
@@ -147,18 +104,11 @@ class DailyStudyCommand:
     diagnostics: Path | None = None
     confirm_days: int = 0
     trials: tuple[str, ...] = ()
-    kronos: KronosRequest | None = None
     require_regimes: bool = False
 
     def __post_init__(self) -> None:
         if self.require_regimes and (self.kind != "models" or not self.fit or not self.confirm_days):
             raise ValueError("study_regime_gate_requires_confirmation")
-        requested = (
-            self.kind == "models" and self.fit is True and "v5" in self.profiles
-            and "kronos_mini" in (self.trials or self.algorithms) and not (self.trials and self.algorithms)
-        )
-        if requested != (self.kronos is not None):
-            raise ValueError("kronos_request_mismatch")
 
 
 @dataclass(frozen=True)
@@ -211,7 +161,10 @@ class CompanyReplayCommand:
             raise ValueError("plan preparation requires a scored strategy and dated adoption receipts")
         if any(not re.fullmatch(r"[0-9a-f]{64}", pin) for _, pin in self.signals):
             raise ValueError("invalid candidate adoption digest")
-        if self.evaluate_outcomes is not None and not _valid_pins(*self.evaluate_outcomes):
+        if self.evaluate_outcomes is not None and (
+            len(self.evaluate_outcomes) != 2
+            or any(not isinstance(pin, str) or not re.fullmatch(r"[0-9a-f]{64}", pin) for pin in self.evaluate_outcomes)
+        ):
             raise ValueError("evaluation requires a blind digest and a settlement digest")
         if self.prepare_outcomes is not None and (
             self.audit_dates or not re.fullmatch(r"[0-9a-f]{64}", self.prepare_outcomes)

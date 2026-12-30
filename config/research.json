@@ -1,5 +1,15 @@
 {
   "terminal_holdout_sessions": 200,
+  "daily_study": {
+    "early_sessions": 20,
+    "calibration_sessions": 20,
+    "evaluation_sessions": 60,
+    "default_trials": [
+      {"profile": "v1", "trials": ["equal", "no_risk", "rolling"]},
+      {"profile": "v2", "trials": ["lightgbm_recent", "catboost", "features"]},
+      {"profile": "v3", "trials": ["lambdarank_6", "lambdarank_20", "lambdarank_graded"]}
+    ]
+  },
   "embargo_sessions": {
     "tomorrow": 5,
     "d25": 5
@@ -7,8 +17,7 @@
   "fit_date_candidates": [
     {"profile": "v1", "dates": [500, 750, 1000]},
     {"profile": "v2", "dates": [750, 1000, 1250]},
-    {"profile": "v3", "dates": [500, 750, 1000]},
-    {"profile": "v5", "dates": [61, 120, 250]}
+    {"profile": "v3", "dates": [500, 750, 1000]}
   ],
   "ablation_arms": [
     "rule_only",

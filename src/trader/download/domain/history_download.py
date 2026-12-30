@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from trader.download.domain.history_control import (
     HistoryCalendarIdentity,
+    HistoryPublishedControlState,
     HistorySecurityIdentity,
     HistorySnapshot,
     HistorySourceIdentity,
@@ -133,28 +134,31 @@ def BuildHistoryControlIdentities(
     return source, calendar, universe
 
 
-
 def PlanHistoryDownloadTasks(
     context: HistorySupplierContext,
-    current_snapshot: HistorySnapshot | None,
-    previous: frozenset[str],
+    published: HistoryPublishedControlState | None,
     retryable: Mapping[str, tuple[date, ...]],
     reread: int,
 ) -> tuple[HistoryDownloadTask, ...]:
+    previous = {item.code: item for item in published.universe.securities} if published else {}
+    calendar = frozenset(published.calendar.open_dates) if published else frozenset()
     tasks = []
     for security in context.universe:
         expected = context.calendar.expected_dates(security)
-        if current_snapshot is None or security.code not in previous:
+        prior = previous.get(security.code)
+        if prior is None:
             dates = expected
         else:
-            missing = {day for day in retryable.get(security.code, ()) if day <= context.calendar.open_dates[-1]}
-            new = {day for day in expected if day > current_snapshot.data_cutoff}
-            anchors = (
-                tuple(day for day in expected if day <= current_snapshot.data_cutoff)[-reread:]
-                if new or missing
-                else ()
-            )
-            dates = tuple(sorted(missing | new | set(anchors)))
+            # A shared cutoff does not imply that the published window covers older sessions.
+            missing = set(retryable.get(security.code, ())).intersection(expected)
+            overlap = []
+            for day in expected:
+                active = prior.listed_on <= day and (prior.delisted_on is None or day < prior.delisted_on)
+                if day in calendar and active:
+                    overlap.append(day)
+                else:
+                    missing.add(day)
+            dates = tuple(sorted(missing.union(overlap[-reread:]))) if missing else ()
         tasks.append(HistoryDownloadTask(security.code, dates))
     return tuple(tasks)
 

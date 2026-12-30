@@ -399,7 +399,8 @@ class HistoryDownloadFlow:
                     history = resources.prices.read_for_review(
                         task.code, resources.context.calendar.expected_dates(self._security(task.code)), budget,
                     )
-                    anchors = tuple(cell.trade_date for cell in history if cell.status == "complete")[-5:]
+                    reread = resources.configuration.reread_sessions
+                    anchors = tuple(cell.trade_date for cell in history if cell.status == "complete")[-reread:]
                     task = replace(task, dates=tuple(sorted(set(task.dates) | set(anchors))))
                     previous = tuple(cell for cell in history if cell.trade_date in task.dates)
                 window = resources.supplier.fetch_tencent_window(
@@ -567,7 +568,8 @@ class HistoryDownloadFlow:
             read_seconds = time.monotonic() - read_started
         obtained = {cell.trade_date for cell in previous if cell.obtained}
         missing = set(task.dates) - obtained
-        dates = tuple(sorted(missing | set(sorted(obtained)[-5:]))) if missing else ()
+        reread = self._resources.configuration.reread_sessions
+        dates = tuple(sorted(missing.union(sorted(obtained)[-reread:]))) if missing else ()
         if uses_baostock and missing and task.code in self._recheck_codes:
             dates = task.dates
             HistoryPriceRepair(self._resources.configuration.history_root, sqlite_policy=self._sqlite_policy).record_tencent_check(task.code, dates[-1])

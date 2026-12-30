@@ -28,7 +28,7 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,95}")
 ResearchStrategy = Literal["tomorrow", "d25"]
 ResearchComponentRole = Literal["target_probability"]
-ResearchModelFamily = Literal["lambdarank", "lightgbm", "logistic", "tcn", "catboost", "rankglu"]
+ResearchModelFamily = Literal["lambdarank", "lightgbm", "logistic", "catboost", "rankglu"]
 
 
 class ResearchNotReadyError(ValueError):
@@ -84,21 +84,14 @@ class ResearchModelComponent:
     model_hash: str
     training_hash: str
     feature_hash: str
-    sequence_length: int
-    epochs: int
 
     def __post_init__(self) -> None:
         if self.role != "target_probability" or self.family not in {
-            "lambdarank", "lightgbm", "logistic", "tcn", "catboost", "rankglu",
+            "lambdarank", "lightgbm", "logistic", "catboost", "rankglu",
         }:
             raise ValueError("research_model_component_invalid")
         if any(_HASH.fullmatch(value) is None for value in (self.model_hash, self.training_hash, self.feature_hash)):
             raise ValueError("research_model_identity_invalid")
-        if type(self.sequence_length) is not int or type(self.epochs) is not int:
-            raise ValueError("research_model_sequence_invalid")
-        expected = (60, 18) if self.family == "tcn" else (0, 0)
-        if (self.sequence_length, self.epochs) != expected:
-            raise ValueError("research_model_sequence_invalid")
 
 
 def ValidateResearchComponents(
@@ -106,8 +99,10 @@ def ValidateResearchComponents(
 ) -> None:
     if strategy not in {"tomorrow", "d25"} or profile_id not in SCORING_PROFILE_IDS:
         raise ValueError("research_profile_components_mismatch")
+    if profile_id == "v5":
+        raise ResearchNotReadyError("research_candidates_unregistered")
     probability_families = {
-        "v1": ("logistic",), "v2": ("lightgbm", "catboost"), "v3": ("lambdarank", "rankglu"), "v5": ("tcn",),
+        "v1": ("logistic",), "v2": ("lightgbm", "catboost"), "v3": ("lambdarank", "rankglu"),
     }
     if len(components) != 1 or components[0].family not in probability_families[profile_id]:
         raise ValueError("research_profile_components_mismatch")

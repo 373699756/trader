@@ -11,7 +11,6 @@ from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, Se
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.domain.evaluation.study_selection import (
@@ -183,9 +182,8 @@ def test_v2_pre_filter_ranking_uses_downside_of_stock_excluded_by_heat() -> None
     assert result["full_population_improved"] is True
 
 
-@pytest.mark.parametrize("profile", ("v1", "v5"))
-def test_local_and_probability_heads_keep_unknown_outcomes_and_benchmark_gaps(profile: ScoringProfileId) -> None:
-    arm = StudyCandidate(profile, _TARGET, "logistic" if profile == "v1" else "tcn", 500, ())
+def test_local_head_keeps_unknown_outcomes_and_benchmark_gaps() -> None:
+    arm = StudyCandidate("v1", _TARGET, "logistic", 500, ())
     run = _run()
     day, = run.forecasts
     missing = replace(day, outcomes=day.outcomes[:-1] + (StudyRealization(_CODES[-1], None, None),))
@@ -197,15 +195,15 @@ def test_local_and_probability_heads_keep_unknown_outcomes_and_benchmark_gaps(pr
         (_DAY,),
         _COSTS,
         admissions=_GATES,
-        identity=profile,
+        identity="v1",
         check=lambda: None,
-        admitted_local=(AdmittedLocal(_LOCAL, _LOCAL),) if profile == "v1" else None,
+        admitted_local=(AdmittedLocal(_LOCAL, _LOCAL),),
     )
     result = json.loads(json.dumps(report, allow_nan=False))
     row, = result["daily"]
     assert row["common_rankable"] == 7
-    assert row["control"]["seats"][0] == ("688003" if profile == "v1" else "600001")
-    assert row["control"]["heads"]["1"]["pending"] == int(profile == "v1")
+    assert row["control"]["seats"][0] == "688003"
+    assert row["control"]["heads"]["1"]["pending"] == 1
     assert row["candidate"]["net_excess_pct"] is None
     assert row["candidate"]["heads"]["3"]["net_excess_pct"] is None
     assert row["candidate"]["heads"]["3"]["net_return_pct"] is not None
@@ -224,22 +222,22 @@ def test_local_and_probability_heads_keep_unknown_outcomes_and_benchmark_gaps(pr
     stages = row["candidate"]["seat_summary"]["first_exit_or_selected"]
     assert stages["missing_features"]["pending"] == stages["missing_features"]["unpriced"] == 1
     assert stages["missing_features"]["hits"] == stages["missing_features"]["close_losses_at_least_5pct"] == 0
-    if profile == "v1":
-        assert row["swap_hit_delta"] is None
-        summary = result["seat_diagnostics"]["control"]
-        assert summary["overall"]["settled_probability_sum"] == 2.5
-        assert summary["overall"]["fixed_hit_rate_bounds"] == [1 / 6, 2 / 6]
-        assert summary["costs"][0]["fixed_mean_net_pct"] is None
-        assert summary["costs"][0]["fixed_max_drawdown_pct"] is None
+    assert row["swap_hit_delta"] is None
+    summary = result["seat_diagnostics"]["control"]
+    assert summary["overall"]["settled_probability_sum"] == 2.5
+    assert summary["overall"]["fixed_hit_rate_bounds"] == [1 / 6, 2 / 6]
+    assert summary["costs"][0]["fixed_mean_net_pct"] is None
+    assert summary["costs"][0]["fixed_max_drawdown_pct"] is None
 
 
 def test_short_list_has_no_six_seat_cost_proxy() -> None:
-    arm = StudyCandidate("v5", _TARGET, "tcn", 120, ())
+    arm = StudyCandidate("v2", _TARGET, "lightgbm", 750, ())
     run = _run()
     day, = run.forecasts
     short = replace(run, forecasts=(replace(day, signals=day.signals[:4]),))
     report = SelectionComparison(
-        (arm, arm), (run, short), _SPLIT, (_DAY,), _COSTS, admissions=_GATES, identity="v5", check=lambda: None,
+        (arm, arm), (short, short), _SPLIT, (_DAY,), _COSTS, ((0.0,) * 4,),
+        admissions=_GATES, identity="v2", check=lambda: None,
     )
     result = json.loads(json.dumps(report, allow_nan=False))
     candidate = result["daily"][0]["candidate"]
@@ -247,7 +245,7 @@ def test_short_list_has_no_six_seat_cost_proxy() -> None:
     assert candidate["heads"]["6"]["net_return_pct"] is None
     assert candidate["heads"]["6"]["net_excess_pct"] is candidate["net_excess_pct"] is None
     assert result["paired"]["overall"]["priced_days"] == 0
-    assert result["fixed_six_inference"]["costs"][0]["mean_increment_pct"] == pytest.approx(0.4 / 6)
+    assert result["fixed_six_inference"]["costs"][0]["mean_increment_pct"] == pytest.approx(0.0)
     assert candidate["fixed_six_net_excess_pct"] == pytest.approx([(-5 - 4 * c) / 6 for c in (0.2, 0.5, 1)])
     cost = result["seat_diagnostics"]["candidate"]["costs"][0]
     assert cost["selected_mean_excess_pct"] == cost["selected_mean_net_pct"] == pytest.approx(-1.45)
@@ -271,7 +269,7 @@ def test_downside_comparison_rejects_misaligned_rows_and_changed_primary_signal(
 
 
 def test_gaps_in_market_calendar_break_streaks_and_unpriced_dates_void_period_means() -> None:
-    arm = StudyCandidate("v5", _TARGET, "tcn", 120, ())
+    arm = StudyCandidate("v2", _TARGET, "lightgbm", 750, ())
     run = _run()
     day, = run.forecasts
     calendar = (_DAY, date(2025, 3, 28), date(2025, 3, 31), date(2025, 4, 1))
@@ -285,7 +283,8 @@ def test_gaps_in_market_calendar_break_streaks_and_unpriced_dates_void_period_me
         calendar,
         _COSTS,
         admissions=tuple(RankAdmission(stamp, _CODES, ()) for stamp in dates),
-        identity="v5",
+        downside=((0.0,) * len(_CODES),) * len(dates),
+        identity="v2",
         check=lambda: None,
     )
     result = json.loads(json.dumps(report, allow_nan=False))

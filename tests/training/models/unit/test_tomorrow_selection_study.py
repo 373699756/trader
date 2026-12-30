@@ -18,6 +18,7 @@ from scripts.training.models import tomorrow_selection_study as study
 from tests.helpers.download.company.company_score_ledger import BuildCompanyFacts
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.training.study_settings import StudySettingsFixture
 from trader.download.domain.company_events import CompanyRiskType
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_revision import HistoryTrainingPoint
@@ -42,12 +43,6 @@ _GAINS = (-5.0, -4.99999999, None, None, 0.0, 0.0, 2.0, 5.0, 6.0, 7.0)
 _COSTS = (0.002, 0.005, 0.01)
 
 
-def test_v5_study_rejected_before_history_loading(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr("sys.argv", ["worker", "--config", "missing.json", "--batch", "v5"])
-    assert study.Main() == 1
-    assert json.loads(capsys.readouterr().out)["summary"]["reason"] == "V5 仅允许单独显式执行 train v5"
-
-
 def _volatility_calendar() -> tuple[date, ...]:
     first = date(2024, 11, 12)
     days = tuple(first + timedelta(days=i) for i in range(-870, 42 + 205))
@@ -57,12 +52,9 @@ def _volatility_calendar() -> tuple[date, ...]:
 def test_registered_selection_windows_share_evaluation_and_preserve_the_terminal_interval() -> None:
     plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
     v2, v1 = study.SelectionTrials(_CALENDAR, plan, "v1-v2")
-    v5, = study.SelectionTrials(_CALENDAR, plan, "v5")
     assert v2.split.fitting[-500:] == v1.split.fitting
-    assert v2.split.fitting[-120:] == v5.split.fitting
     assert v1.candidate.local_rule == "rolling" and v2.candidate.change == "up_minus_down"
-    assert v5.candidate.factors == ("breadth_open_return_pct",)
-    for trial, size in ((v1, 500), (v2, 750), (v5, 120)):
+    for trial, size in ((v1, 500), (v2, 750)):
         split = trial.split
         assert trial.control.window == trial.candidate.window == len(split.fitting) == size
         assert len(split.early) == len(split.calibration) == 20
@@ -112,7 +104,7 @@ def _history(monkeypatch: pytest.MonkeyPatch, read: Mock, calendar: tuple[date, 
     return study._History(_CONFIG, sqlite_policy=Mock(), cancel_requested=lambda: False)
 
 
-@pytest.mark.parametrize("batch", ["v1-v2", "v5", "v2-volatility", "v2-loss-weight"])
+@pytest.mark.parametrize("batch", ["v1-v2", "v2-volatility", "v2-loss-weight"])
 def test_single_scan_aligns_targets_and_forecasts_without_training_models(
     batch: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -124,7 +116,7 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         profile: str, strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix,
         prediction: StudyMatrix, **kwargs: object,
     ) -> NDArray[np.float64]:
-        assert strategy is Strategy.TOMORROW and algorithm in ("logistic", "lightgbm", "tcn")
+        assert strategy is Strategy.TOMORROW and algorithm in ("logistic", "lightgbm")
         assert np.all(prediction.labels == -1) and np.isnan(prediction.returns_pct).all()
         for matrix in (fitting, early, prediction):
             assert not matrix.features.flags.writeable and not matrix.labels.flags.writeable
@@ -133,13 +125,6 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         assert len(early.labels) == 20 * 8 and len(prediction.labels) == 50 * 9 - 1
         assert fitting.labels[:8].tolist() == [0, 0, 0, 0, 0, 1, 1, 1]
         calls.append(profile)
-        if profile == "v5":
-            assert prediction.sequences is not None
-            assert prediction.features.shape[1] == 5 + len(calls)
-            if len(calls) == 2:
-                # Five of ten eligible stocks advance, including all pre-filter observations in the denominator.
-                for matrix in (fitting, early, prediction):
-                    np.testing.assert_allclose(matrix.features[:, 6], 50 * matrix.features[:, 0], atol=1e-6)
         return prediction.features[:, 0].astype(np.float64)
 
     def losses(
@@ -156,8 +141,9 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
 
     def weighted(
         algorithm: str, fitting: StudyMatrix, prediction: NDArray[np.float32], check: object,
-        *, sample_weight: NDArray[np.float32],
+        *, tree: object, sample_weight: NDArray[np.float32],
     ) -> NDArray[np.float64]:
+        assert tree == StudySettingsFixture().v2
         assert algorithm == "lightgbm" and not sample_weight.flags.writeable
         assert fitting.returns_pct[:2].tolist() == [-5.0, -5.0]
         np.testing.assert_allclose(sample_weight, np.tile([2, 1, 1, 1, 1, 1, 1, 1], 750) * 8 / 9)
@@ -172,7 +158,7 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
     evidence = study._Observations(trials, source)
     runner = study.SelectionRunner(
         source, TrainingMemoryBudget(16 * 1024**2), monotonic=lambda: 0.0, cpu_time=lambda: 0.0,
-        fit=scores, observe_population=evidence.capture, evaluate_before_filters=True,
+        settings=StudySettingsFixture(), fit=scores, observe_population=evidence.capture, evaluate_before_filters=True,
     )
     reports = runner.compare(
         trials,
@@ -184,14 +170,14 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         implementation=study._implementation(),
     )
     result = json.loads(json.dumps(reports, allow_nan=False))
-    read.assert_called_once_with(61 if batch == "v5" else 21)
+    read.assert_called_once_with(21)
     assert calls == {
-        "v1-v2": ["v2", "v1"], "v2-volatility": ["v2"], "v5": ["v5", "v5"], "v2-loss-weight": ["v2", "weighted"],
+        "v1-v2": ["v2", "v1"], "v2-volatility": ["v2"], "v2-loss-weight": ["v2", "weighted"],
     }[batch]
     assert evidence.admissions[0].vetoes == ("688007",)
     assert evidence.admissions[1].vetoes == ()
     for profile, arm in result.items():
-        window = {"v1": 500, "v2": 750, "v5": 120}[profile]
+        window = {"v1": 500, "v2": 750}[profile]
         assert arm["partitions"]["fitting"]["matrix_rows"] == 8 * window
         assert arm["partitions"]["evaluation"]["matrix_rows"] == 269
         assert len(arm["comparison"]["daily"]) == 30
@@ -210,7 +196,7 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         assert trial.split.evaluation == calendar[-235:-205]
         assert trial.split.evaluation[0] == date(2024, 11, 12)
         assert trial.split.evaluation[-1] == date(2024, 12, 23)
-        assert len(evidence.volatility) == 30 and not evidence.losses and not evidence.interactions
+        assert len(evidence.volatility) == 30 and not evidence.losses
         assert result["v2"]["downside"] is None
         comparison = result["v2"]["comparison"]
         assert comparison["arms"]["candidate"]["ranking"] == "volatility_top20"
@@ -416,11 +402,12 @@ def test_actual_weighted_tree_changes_only_the_loss_class_and_rejects_misaligned
     fitting = StudyMatrix(features, labels, returns, indices, indices, np.zeros(80, dtype=np.int8))
     losses = np.tile(np.array([0, 1, 0, 0], dtype=np.int8), 20)
     fit = tomorrow_loss_weight.PrepareLossWeightedTree(fitting, losses)
-    control = study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None)
-    weighted = study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None, sample_weight=fit.weights)
+    tree = StudySettingsFixture().v2
+    control = study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None, tree=tree)
+    weighted = study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None, tree=tree, sample_weight=fit.weights)
     np.testing.assert_allclose(control, np.log(1 / 3))
     np.testing.assert_allclose(weighted, np.log(1 / 4))
     with pytest.raises(ValueError, match="loss_rows_misaligned"):
         tomorrow_loss_weight.PrepareLossWeightedTree(fitting, losses[::-1])
     with pytest.raises(ValueError, match="tree_weights_invalid"):
-        study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None, sample_weight=fit.weights[1:])
+        study_trees.TreeScores("lightgbm", fitting, features[:1], lambda: None, tree=tree, sample_weight=fit.weights[1:])

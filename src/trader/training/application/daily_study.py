@@ -12,7 +12,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.profile_selection import DEFAULT_PROFILES
 from trader.training.application.factor_study import ExecuteFactorStudy, FactorStudyReport
-from trader.training.application.research_commands import DailyStudyCommand, KronosEvidence
+from trader.training.application.research_commands import DailyStudyCommand
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.baseline_training import BaselineTraining
 from trader.training.domain.evaluation.history_qualification import (
@@ -50,9 +50,6 @@ class StudyHistoryPort(Protocol):
 
 
 class StudyRunnerPort(Protocol):
-    @property
-    def kronos_evidence(self) -> KronosEvidence | None: ...
-
     def algorithms(self, profile: ScoringProfileId, strategy: Strategy) -> tuple[str, ...]: ...
 
     def audit(self, day: StudyDay, candidate: StudyCandidate, check: Callable[[], None]) -> StudyInputCoverage: ...
@@ -111,7 +108,6 @@ class DailyStudyReport:
     gaps: tuple[str, ...]
     fit_requested: bool
     confirmation_hash: str | None
-    kronos: KronosEvidence | None = None
     industry_receipt: StudyIndustryReceipt | None = None
     development_regimes: DevelopmentRegimes | None = None
 
@@ -142,16 +138,20 @@ def _families(
         raise ValueError("study_registration_invalid")
     if command.kind in {"factors", "qualification"}:
         return ()
-    families = []
+    families: list[tuple[StudyCandidate, ...]] = []
     known: set[str] = set()
     registered: set[str] = set()
+    only_windows = bool(command.trials) and all(key.startswith("window_") for key in command.trials)
     for profile in command.profiles:
-        windows = plan.settings.candidates_for(profile)
-        window = {"v1": 750, "v2": 1000, "v3": 750, "v5": 61}[profile]
-        if window not in windows or command.window is not None and command.window not in windows:
-            raise ValueError("study_window_not_registered")
+        before = len(families)
         for strategy in (Strategy.TOMORROW, Strategy.D25):
-            algorithms = runner.algorithms(profile, strategy)
+            windows = plan.study_windows(profile, strategy)
+            window = windows[0]
+            if command.window is not None and command.window not in windows:
+                continue
+            if only_windows and not any(f"window_{size}" in command.trials for size in windows):
+                continue
+            algorithms = ("sequence_audit",) if profile == "v5" else runner.algorithms(profile, strategy)
             known.update(algorithms)
             target = plan.prediction_targets.for_profile(profile, strategy)
             base = StudyCandidate(profile, target, algorithms[0], window, command.features if command.kind == "heat" else ())
@@ -160,7 +160,7 @@ def _families(
             trials = [base]
             if command.kind == "heat":
                 trials.extend(replace(base, group=group, change="heat") for group in HEAT_GROUPS if group != "B")
-            else:
+            elif profile != "v5":
                 trials.extend(replace(base, algorithm=name, change="algorithm",
                                       factors=INTERACTION_FACTORS if name == "logistic_interactions" else ())
                               for name in algorithms[1:]
@@ -179,6 +179,7 @@ def _families(
                                   for rule in ("equal", "no_risk", "probability", "rolling", "no_trend",
                                                "no_close_location", "with_industry", "with_financial"))
                 registered.update(item.trial_key for item in trials[1:])
+                registered.add(f"window_{window}")
                 keys = command.trials
                 if not keys and (command.algorithms or command.window is not None or command.features):
                     keys = (
@@ -187,40 +188,21 @@ def _families(
                         *(("features",) if command.features else ()),
                     )
                 if command.fit and not keys:
-                    keys = {
-                        "v1": ("equal", "no_risk", "rolling"),
-                        "v2": ("lightgbm_recent", "catboost", "features"),
-                        "v3": ("lambdarank_6", "lambdarank_20", "lambdarank_graded"),
-                    }[profile]
+                    keys = next(keys for owner, keys in plan.settings.default_trials if owner == profile)
+                    if not set(keys) <= {trial.trial_key for trial in trials[1:]}:
+                        raise ValueError("study_algorithm_not_registered")
                 if keys:
                     trials = [base, *(item for item in trials[1:] if item.trial_key in keys)]
                 if command.fit and len(trials) > 4:
                     raise ValueError("study_challenger_budget_exceeded")
             families.append(tuple(trials))
+        if len(families) == before:
+            raise ValueError("study_window_not_registered")
     if any(not set(item.factors) <= set(STUDY_FACTOR_NAMES) for family in families for item in family):
         raise ValueError("study_factor_not_registered")
     if not set(command.algorithms) <= known or not set(command.trials) <= registered:
         raise ValueError("study_algorithm_not_registered")
     return tuple(families)
-
-
-def _combine(results: tuple[StudyExecution, ...]) -> StudyCandidate | None:
-    """Use the first passing arm in preregistered order for each independent change."""
-    base = results[0].candidate
-    passing: dict[str, StudyCandidate] = {}
-    for result in results[1:]:
-        if result.passed:
-            passing.setdefault(result.candidate.change, result.candidate)
-    if len(passing) < 2:
-        return None
-    structure = passing.get("heat_structure", base)
-    return replace(
-        base, change="combined", group=structure.group, algorithm=passing.get("algorithm", base).algorithm,
-        window=passing.get("window", base).window, factors=tuple(dict.fromkeys((
-            *passing.get("algorithm", base).factors, *passing.get("features", base).factors, *structure.factors,
-        ))),
-        calibration=passing.get("calibration", base).calibration, local_rule=passing.get("local_rule", base).local_rule,
-    )
 
 
 def _execute_family(
@@ -237,13 +219,10 @@ def _execute_family(
         splits = RollingStudySplits(candidate, source.calendar, dates, command.folds, plan)
         required = StudyWorkspaceBytes(
             source.universe_size, (len(dates) + command.folds - 1) // command.folds, candidate,
-            splits=splits, calendar=source.calendar,
+            settings=plan.settings,
         )
         # All folds retain compact forecasts for the paired evaluation until this arm finishes.
         required += source.universe_size * (len(dates) - len(dates) // command.folds) * 720
-        if candidate.algorithm == "kronos_mini" and (probe := runner.kronos_evidence) is not None:
-            # Include the measured CPU encoder peak and the bounded read and deserialization buffers.
-            required += probe.peak_rss_bytes + 2 * probe.disk_bytes
         reason = None
         if not splits:
             reason = "study_history_too_short"
@@ -296,7 +275,8 @@ def ExecuteDailyStudy(
 
     check()
     families = _families(command, plan, runner)
-    dates = StudyEvaluationDates(source.calendar, command.dates, command.evaluation_days, plan)
+    count = plan.settings.evaluation_sessions if command.evaluation_days is None else command.evaluation_days
+    dates = StudyEvaluationDates(source.calendar, command.dates, count, plan)
     development = dates
     confirmation: tuple[date, ...] = ()
     if command.confirm_days:
@@ -305,26 +285,18 @@ def ExecuteDailyStudy(
         development = dates[:-command.confirm_days - gap]
         if min(len(development), len(confirmation)) < command.folds:
             raise ValueError("study_confirmation_split_invalid")
-    capacity = min(3 * 1024**3, capacity_bytes)
-    kronos = runner.kronos_evidence
-    if (kronos is None) != (command.kronos is None) or (
-        kronos is not None and command.kronos is not None and (
-            kronos.encoder_sha256 != command.kronos.encoder_sha256 or kronos.cutoff != command.kronos.cutoff
-            or kronos.probe_sha256 != command.kronos.probe_sha256
-        )
-    ):
-        raise ValueError("kronos_registration_mismatch")
+    capacity = capacity_bytes
     industry = source.industry_receipt
     identity = CanonicalResearchHash((
         command.kind, dates, development, confirmation, families, command.features, command.folds, command.fit,
-        plan.content_hash, source.snapshot_hash, implementation_hash, diagnostics, capacity, kronos, industry,
+        plan.content_hash, source.snapshot_hash, implementation_hash, diagnostics, capacity, industry,
         command.require_regimes,
     ))
     confirmation_hash = None
     controls = tuple(family[0] for family in families) if command.kind == "models" and not command.fit else ()
     inputs: dict[StudyCandidate, list[StudyInputCoverage]] = {item: [] for item in controls}
     lookback = max((item.lookback for item in controls), default=120)
-    scan = StudyWorkspaceBytes(source.universe_size, len(dates), None, scan_lookback=lookback)
+    scan = StudyWorkspaceBytes(source.universe_size, len(dates), None, settings=plan.settings, scan_lookback=lookback)
     observations: list[HistoryDayQualification] = []
     heat: dict[tuple[PredictionTarget, str], list[HeatDay]] = {}
     if command.kind == "heat":
@@ -350,7 +322,7 @@ def ExecuteDailyStudy(
     results: list[StudyExecution] = []
     if scan > capacity:
         gaps.append("study_memory_budget_insufficient")
-    elif not dates or not command.dates and len(dates) != command.evaluation_days:
+    elif not dates or not command.dates and len(dates) != count:
         gaps.append("study_history_too_short")
     else:
         states: list[int] = []
@@ -406,7 +378,6 @@ def ExecuteDailyStudy(
             else:
                 results.extend(executions)
             if confirmation:
-                combined = _combine(executions)
                 selected = tuple(
                     replace(item.candidate, change="confirm_" + item.candidate.change)
                     for item in executions[1:] if item.passed
@@ -414,13 +385,12 @@ def ExecuteDailyStudy(
                 if selected:
                     confirmations.append((
                         replace(family[0], change="confirmation_control"), *selected,
-                        *((combined,) if combined is not None else ()),
                     ))
         if confirmation:
             if not confirmations:
                 gaps.append("no_independently_validated_candidate")
             else:
-                # Freeze every combined trial before reading a single confirmation day.
+                # Freeze the independently validated trials before reading a confirmation day.
                 confirmation_hash = CanonicalResearchHash((identity, tuple(confirmations)))
                 for observed in observe(confirmation):
                     check()
@@ -440,5 +410,5 @@ def ExecuteDailyStudy(
     return DailyStudyReport(
         command.kind, identity, implementation_hash, source.snapshot_hash, plan.content_hash, dates, capacity, scan,
         qualification, factors, diagnostics, tuple(results), tuple(dict.fromkeys(gaps)), command.fit, confirmation_hash,
-        kronos, industry, regimes,
+        industry, regimes,
     )

@@ -13,15 +13,13 @@ from trader.download.domain.price_review import (
     PriceReviewExhaustionReason,
 )
 
-_DEFAULT_REVIEW_CONFIGURATION = PriceReviewConfiguration()
-
 
 class TencentRequestBudget:
     """Bound only additional reviews; ordinary downloads do not construct a budget."""
 
     def __init__(
         self,
-        configuration: PriceReviewConfiguration = _DEFAULT_REVIEW_CONFIGURATION,
+        configuration: PriceReviewConfiguration,
         *,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:

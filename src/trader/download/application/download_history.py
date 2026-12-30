@@ -17,7 +17,12 @@ from trader.download.application.history_ports import (
     HistorySyncIoError,
 )
 from trader.download.application.history_progress import PublishHistoryProgress
-from trader.download.domain.history_control import HistorySnapshot, HistorySourceIdentity, HistorySyncCheckpoint
+from trader.download.domain.history_control import (
+    HistoryPublishedControlState,
+    HistorySnapshot,
+    HistorySourceIdentity,
+    HistorySyncCheckpoint,
+)
 from trader.download.domain.history_download import (
     BuildHistoryControlIdentities,
     HistoryBatchInput,
@@ -131,7 +136,7 @@ class DownloadHistoryUseCase:
                 industry_readiness=context.industry_readiness,
             ))
         try:
-            inputs = self._prepare(current_snapshot, pending, context, previous, publication_id)
+            inputs = self._prepare(state, pending, context, publication_id)
         except HistoryReviewDeferredError:
             return _status(
                 "blocked",
@@ -173,12 +178,12 @@ class DownloadHistoryUseCase:
 
     def _prepare(
         self,
-        current_snapshot: HistorySnapshot | None,
+        state: HistoryPublishedControlState | None,
         pending: HistoryDownloadBatch | None,
         context: HistorySupplierContext,
-        previous: frozenset[str],
         publication_id: str,
     ) -> HistoryBatchInput | _AlreadyCurrent:
+        current_snapshot = state.snapshot if state is not None else None
         if pending is not None:
             PublishHistoryProgress(self.progress, "initializing", "started", current_item="resuming_tasks")
             result = self._resume(context, current_snapshot, pending, publication_id)
@@ -191,15 +196,17 @@ class DownloadHistoryUseCase:
             tuple(item.code for item in context.universe), context.industry_intervals, context.st_evidence
         )
         tasks = PlanHistoryDownloadTasks(
-            context, current_snapshot, previous,
+            context, state,
             self.dependencies.tasks.gaps_by_code(context.calendar.open_dates),
             self.configuration.reread_sessions,
         )
         PublishHistoryProgress(self.progress, "initializing", "completed", (total, total), "planning_tasks")
         already_current = (
-            current_snapshot
+            state is not None
             and not any(task.dates for task in tasks)
-            and current_snapshot.source_identity_hash == source.content_hash
+            and state.snapshot.source_identity_hash == source.content_hash
+            and state.snapshot.universe_hash == universe.content_hash
+            and set(calendar.open_dates).issubset(state.calendar.open_dates)
         )
         if already_current and self.dependencies.tasks.retryable_repair_codes(
             frozenset(item.code for item in context.universe), context.calendar.open_dates,

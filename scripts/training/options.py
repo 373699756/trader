@@ -28,7 +28,6 @@ class TrainingOptions:
     history_root: Path | None = None
     v5_probe_directory: Path | None = None
     v5_kernel_probe: bool = False
-    v5_window_comparison: bool = False
     training_probe_directory: Path | None = None
     wide_sample_source: Path | None = None
     baseline_checkout: Path | None = None
@@ -59,7 +58,7 @@ class TrainingOptions:
     def __post_init__(self) -> None:
         if self.action_identity in {"training-alignment", "training-performance"}:
             ParseTrainingProfiles(",".join(self.training_profiles))
-        if self.action_identity == "v5-training" and (not self.v5_kernel_probe or self.v5_window_comparison):
+        if self.action_identity == "v5-training" and not self.v5_kernel_probe:
             ParseTrainingProfiles("v5")
         if self.action_identity == "v5-lite" and (
             self.quality_only or self.largest_only or self.v5_sample_root is not None and not self.prepare_only

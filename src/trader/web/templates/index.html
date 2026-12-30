@@ -13,7 +13,6 @@
     <link rel="stylesheet" href="{{ web_asset('dashboard_components.css') }}" />
     <link rel="stylesheet" href="{{ web_asset('outcome_analysis.css') }}" />
     <link rel="stylesheet" href="{{ web_asset('dashboard_responsive.css') }}" />
-    <link rel="stylesheet" href="{{ web_asset('research_boards.css') }}" />
     <script defer src="{{ web_asset('render.js') }}"></script>
     <script defer src="{{ web_asset('selection.js') }}"></script>
     <script defer src="{{ web_asset('long_watchlist_data.js') }}"></script>
@@ -25,7 +24,6 @@
     <script defer src="{{ web_asset('detail_drawer.js') }}"></script>
     <script defer src="{{ web_asset('model_quality.js') }}"></script>
     <script defer src="{{ web_asset('outcome_analysis.js') }}"></script>
-    <script defer src="{{ web_asset('research_boards.js') }}"></script>
     <script defer src="{{ web_asset('status_view.js') }}"></script>
     <script defer src="{{ web_asset('release_contract.js') }}"></script>
     <script defer src="{{ web_asset('dashboard_stream.js') }}"></script>
@@ -46,7 +44,6 @@
           <span class="header-market-primary"><b id="input-quality-strategy">明天</b><i aria-hidden="true"> · </i><b id="quote-source">行情待确认</b><i aria-hidden="true"> · </i><span title="供应商报价时间距今；不代表本轮采集周期">源时间距今</span> <b id="quote-freshness" data-age-state="unknown">● <time id="quote-age">--</time></b> <time id="quote-time">-</time><i aria-hidden="true"> · </i><span id="input-quality-score-time">等待本轮评分完成</span></span>
           <i class="header-funnel-separator" aria-hidden="true"> · </i><span id="funnel-meta" class="header-funnel-summary">完整评分 — · 动作合格 — · 最终入池 — · 正式 — · 观察 —</span>
         </strong>
-        <strong id="research-timing" hidden></strong>
         <span><i id="runtime-dot" class="status-dot" data-state="idle"></i><b id="runtime-status">未启动</b></span>
         <span>推送 <b id="stream-status">连接中</b></span>
         <button id="error-details-button" class="runtime-issue-button observation-trigger" type="button" aria-controls="observation-drawer" aria-expanded="false">
@@ -73,11 +70,6 @@
         <div id="budget-panel" class="summary-item" hidden><span>模型预算</span><strong id="budget-status">-</strong><small id="budget-meta">已用 / 剩余 · 上限 168 · 复核 0/0</small></div>
         <div class="summary-item"><span>发布状态</span><strong id="publication-status">-</strong><small id="publication-meta">等待当前策略快照</small></div>
       </section>
-      <section id="research-summary" class="summary-band is-three-column" aria-label="研究榜摘要" hidden>
-        <div class="summary-item"><span>当前榜单</span><strong id="research-title"></strong></div>
-        <div class="summary-item"><span>榜单日期</span><strong id="research-date"></strong></div>
-        <div class="summary-item"><span>榜单状态</span><strong id="research-status"></strong></div>
-      </section>
       <section class="control-band" aria-label="策略和日期">
         <div class="strategy-choice">
           <nav class="strategy-tabs" role="tablist" aria-label="推荐策略" aria-describedby="strategy-description">
@@ -98,9 +90,6 @@
           <div class="profile-tabs" role="tablist" aria-label="评分档位">
             {% for profile in scoring_profiles %}
             <button class="profile-tab{% if profile == default_scoring_profile %} is-active{% endif %}" type="button" role="tab" data-profile="{{ profile }}" aria-selected="{% if profile == default_scoring_profile %}true{% else %}false{% endif %}" aria-label="{{ profile|upper }}">{{ profile|upper }}</button>
-            {% endfor %}
-            {% for board in ('v6', 'v8', 'v9') %}
-            <button class="profile-tab" type="button" role="tab" data-board="{{ board }}" aria-selected="false" hidden>{{ board|upper }}</button>
             {% endfor %}
           </div>
         </div>
@@ -161,15 +150,9 @@
                 <tr><td class="table-state" colspan="10">加载中</td></tr>
               </tbody>
             </table>
-            <div id="research-results" aria-live="polite" hidden></div>
           </div>
         </section>
       </section>
-
-      <details id="research-boards" class="outcome-analysis" hidden>
-        <summary><strong id="research-scope"></strong></summary>
-        <div id="research-notes"></div>
-      </details>
 
       <details id="outcome-analysis" class="outcome-analysis" hidden>
         <summary><strong>荐股效果分析</strong> <span id="outcome-scope"></span></summary>

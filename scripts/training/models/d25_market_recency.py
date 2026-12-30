@@ -48,6 +48,7 @@ from trader.training.infra.memory_admission import FittingMemoryCapacity, Traini
 from trader.training.infra.research.study_algorithms import MARKET_HALF_LIVES, MARKET_RECENCY_ALGORITHMS
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
+from trader.training.infra.research.study_scoring import LoadStudyFittingSettings
 from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
@@ -79,7 +80,7 @@ def MarketPeriods(calendar: tuple[date, ...], plan: ResearchExecutionPlan) -> tu
         ("replication", (base, *repeat), dates[185:], 2),
     ):
         splits = RollingStudySplits(base, calendar, days, folds, plan)
-        if len(splits) != folds or calendar.index(splits[0].fitting[0]) < base.lookback:
+        if len(splits) != folds:
             raise ValueError("market_recency_history_insufficient")
         periods.append(MarketPeriod(name, family, splits))
     return tuple(periods)
@@ -205,7 +206,10 @@ def _study(config: Path, runtime: RuntimeSettings, deadline: float, progress: Ca
         tuple(versions.items()), tuple(MARKET_HALF_LIVES.items()),
     ))
     progress(f"registered {identity} memory_bytes={capacity} folds={len(jobs)} fits={sum(len(f) for _, f in jobs)}")
-    runner = StudyFitRunner(source, TrainingMemoryBudget(capacity), monotonic=time.monotonic, cpu_time=time.process_time)
+    runner = StudyFitRunner(
+        source, TrainingMemoryBudget(capacity), settings=LoadStudyFittingSettings(runtime.project_root, plan),
+        monotonic=time.monotonic, cpu_time=time.process_time,
+    )
     batches = tuple(tuple(_Arm(c) for c in period.family) for period in periods)
     observations: dict[date, HistoryDayQualification] = {}
     costs = tuple(scenario.round_trip_return for scenario in plan.cost_scenarios)

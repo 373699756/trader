@@ -12,8 +12,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from tests.helpers.download.qfq import QFQ_CONFIGURATION
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration
+from trader.download.domain.price_review import PriceReviewBudgetExhausted
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqOptions, TencentQfqSupplier
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
@@ -95,7 +96,7 @@ def _supplier(
 
 def test_review_budget_starts_lazily_and_counts_unique_codes_and_physical_attempts() -> None:
     clock = _Clock()
-    budget = TencentRequestBudget(monotonic=clock)
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=clock)
     clock.now = 1000.0
     assert budget.reserve_code("600001")
     assert budget.reserve_code("600001")
@@ -115,7 +116,7 @@ def test_review_budget_starts_lazily_and_counts_unique_codes_and_physical_attemp
 
 def test_shared_review_budget_pause_excludes_normal_sync_without_refilling_any_limit() -> None:
     clock = _Clock()
-    budget = TencentRequestBudget(monotonic=clock)
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=clock)
     assert budget.reserve_code("600001")
     assert budget.reserve_request(30.0) == 15.0
     clock.now += 10.0
@@ -137,7 +138,7 @@ def test_shared_review_budget_pause_excludes_normal_sync_without_refilling_any_l
 
 def test_deadline_check_starts_discovery_sql_budget_and_resumes_only_remaining_time() -> None:
     clock = _Clock()
-    budget = TencentRequestBudget(monotonic=clock)
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=clock)
     clock.now = 1000.0
     budget.check_deadline()
     clock.now += 14.0
@@ -157,7 +158,7 @@ def test_sixteen_attempts_include_retries_and_alternate_and_never_become_supplie
     wire = _Wire("offline")
     failures: list[str] = []
     supplier = _supplier(wire, options=TencentQfqOptions(30.0, 2), failures=failures)
-    budget = TencentRequestBudget(monotonic=_Clock())
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=_Clock())
     # Each unsuccessful stock normally consumes all 3 retries on both hosts.
     for _ in range(2):
         with pytest.raises(HistorySupplierPendingError):
@@ -173,7 +174,7 @@ def test_sixteen_attempts_include_retries_and_alternate_and_never_become_supplie
 
 def test_deadline_after_get_is_independent_and_blocks_qfq_without_logging_supplier_failure() -> None:
     clock, wire, failures = _Clock(), _Wire(), []
-    budget = TencentRequestBudget(monotonic=clock)
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=clock)
 
     def advance() -> None:
         clock.now = 15.0
@@ -193,7 +194,7 @@ def test_cancellation_keeps_its_identity_when_budget_expires_during_get(
     cancellation: type[BaseException],
 ) -> None:
     clock, wire, failures = _Clock(), _Wire(), []
-    budget = TencentRequestBudget(monotonic=clock)
+    budget = TencentRequestBudget(QFQ_CONFIGURATION.price_review, monotonic=clock)
 
     def cancel() -> None:
         clock.now = 15.0
@@ -211,13 +212,13 @@ def test_cancellation_keeps_its_identity_when_budget_expires_during_get(
 def test_budget_applies_to_older_pages_and_success_at_exact_request_limit_is_accepted() -> None:
     wire = _Wire()
     supplier = _supplier(wire)
-    budget = TencentRequestBudget(PriceReviewConfiguration(maximum_requests=5), monotonic=_Clock())
+    budget = TencentRequestBudget(replace(QFQ_CONFIGURATION.price_review, maximum_requests=5), monotonic=_Clock())
     window = supplier.fetch_window(
         _SECURITY, _DAYS, request_count=2000, allow_interior_padding=True, request_budget=budget
     )
     assert all(cell.status == "complete" for cell in window.cells)
     assert len(wire.calls) == budget.request_count == 5
-    short = TencentRequestBudget(PriceReviewConfiguration(maximum_requests=3), monotonic=_Clock())
+    short = TencentRequestBudget(replace(QFQ_CONFIGURATION.price_review, maximum_requests=3), monotonic=_Clock())
     with pytest.raises(PriceReviewBudgetExhausted):
         supplier.fetch_window(
             _SECURITY, _DAYS, request_count=2000, allow_interior_padding=True, request_budget=short
@@ -281,4 +282,4 @@ def test_opt_in_minimum_rows_keeps_anchor_and_retries_original_window_when_incom
 )
 def test_review_configuration_rejects_exceeding_limits_and_nonfinite_values(changes: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="price_review_configuration_invalid"):
-        replace(PriceReviewConfiguration(), **changes)
+        replace(QFQ_CONFIGURATION.price_review, **changes)

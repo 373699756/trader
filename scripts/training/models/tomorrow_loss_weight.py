@@ -13,6 +13,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.study_inputs import StudyDay
 from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyMatrix
+from trader.training.infra.research.study_scoring import StudyFittingSettings
 
 LOSS_WEIGHT_CHANGE = "loss_weight_2x"
 LAST_OBSERVED = date(2026, 12, 25)
@@ -113,6 +114,7 @@ class LossWeightedTree:
         early: StudyMatrix,
         prediction: StudyMatrix,
         *,
+        settings: StudyFittingSettings,
         check: Callable[[], None],
         **kwargs: object,
     ) -> NDArray[np.float64]:
@@ -121,14 +123,14 @@ class LossWeightedTree:
             profile != "v2" or strategy is not Strategy.TOMORROW or algorithm != "lightgbm"
             or fitting is not self.fitting or fitting.features.shape[1] != 6
             or not len(early.dates) or not len(prediction.dates)
-            or int(early.dates[0]) - int(fitting.dates[-1]) <= 5
-            or int(prediction.dates[0]) - int(early.dates[-1]) <= 5
+            or int(early.dates[0]) - int(fitting.dates[-1]) <= settings.research.tomorrow_embargo_sessions
+            or int(prediction.dates[0]) - int(early.dates[-1]) <= settings.research.tomorrow_embargo_sessions
             or np.any(prediction.labels != -1) or not np.isnan(prediction.returns_pct).all()
         ):
             raise StudyAlgorithmUnavailableError("selection_weighted_fit_invalid")
         from trader.training.infra.research.study_trees import TreeScores
 
-        return TreeScores(algorithm, fitting, prediction.features, check, sample_weight=self.weights)
+        return TreeScores(algorithm, fitting, prediction.features, check, tree=settings.v2, sample_weight=self.weights)
 
 
 def PrepareLossWeightedTree(fitting: StudyMatrix, losses: NDArray[np.int8]) -> LossWeightedTree:

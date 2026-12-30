@@ -17,6 +17,8 @@ from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.entrypoints.cli import BuildParser as CliParser
 from trader.entrypoints.cli import Main as CliMain
 from trader.entrypoints.server import BuildParser as ServerParser
+from trader.recommendation.application.history_quotes import HistoryQuotes
+from trader.recommendation.application.pipeline.freeze_publish.history_views import HistoryReadViews
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
@@ -100,7 +102,10 @@ def test_selected_profiles_share_resources_and_web_shows_only_selected_buttons(t
     assert sum(system.owns_shared_resources for system in group.systems) == 1
     assert len({id(system.records) for system in group.systems}) == len(profiles)
     assert len({id(system.freeze_index) for system in group.systems}) == len(profiles)
+    history_quotes, = (runtime for runtime in primary.history_runtimes if isinstance(runtime, HistoryQuotes))
     for system in group.systems:
+        views, = (runtime for runtime in system.history_runtimes if isinstance(runtime, HistoryReadViews))
+        assert views._on_board == history_quotes.prioritize
         assert system.workers.market_cache is primary.workers.market_cache
         assert system.budget is primary.budget
         assert system.market_data.quotes.gateway is primary.market_data.quotes.gateway
@@ -111,9 +116,7 @@ def test_selected_profiles_share_resources_and_web_shows_only_selected_buttons(t
     html = client.get("/").get_data(as_text=True)
     profile_buttons = [line for line in html.splitlines() if 'data-profile="' in line]
     assert len(profile_buttons) == len(profiles)
-    for board in ("v6", "v8", "v9"):
-        assert f'data-board="{board}"' in html
-        assert f'data-profile="{board}"' not in html
+    assert 'data-board="' not in html
     assert sum('aria-selected="true"' in line for line in profile_buttons) == 1
     for profile in SCORING_PROFILE_IDS:
         assert (f'data-profile="{profile}"' in html) == (profile in profiles)

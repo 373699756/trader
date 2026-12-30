@@ -1,4 +1,4 @@
-"""Paired daily selection diagnostics for the Tomorrow V1, V2 and V5 studies."""
+"""Paired daily selection diagnostics for the Tomorrow V1 and V2 studies."""
 
 from __future__ import annotations
 
@@ -228,7 +228,7 @@ def SelectionComparison(
     dates = split.evaluation
     weighted = candidate.change == LOSS_WEIGHT_CHANGE
     if (
-        control.profile not in {"v1", "v2", "v5"} or control.profile != candidate.profile
+        control.profile not in {"v1", "v2"} or control.profile != candidate.profile
         or control.target.strategy is not Strategy.TOMORROW or control.target != candidate.target
         or control.target.threshold_bps != 500 or control.group != candidate.group
         or any(arm.local_rule == "probability" for arm in arms)
@@ -237,7 +237,7 @@ def SelectionComparison(
         or (control.profile == "v2") != (downside is not None or volatility is not None or weighted)
         or weighted and (
             downside is not None or volatility is not None
-            or control != StudyCandidate("v2", control.target, "lightgbm", 750, ())
+            or control != StudyCandidate("v2", control.target, "lightgbm", len(split.fitting), ())
             or candidate != replace(control, change=LOSS_WEIGHT_CHANGE)
         )
         or downside is not None and volatility is not None

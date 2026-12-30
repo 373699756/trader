@@ -1321,8 +1321,9 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <li>合并前原文用 <code>git show 18cfc769:docs/g_实施进度.md</code> 和 <code>git show 18cfc769:docs/f_人工审查.md</code> 查看。公司与评分旧专题见 <code>git show 23624ca0:docs/company.md</code> 和 <code>git show 23624ca0:docs/score.md</code>。</li>
 <li>各项证据按原日期、输入和验证范围使用。代码交付、真实采用、收益、性能及发布分别认定。正式冻结记录保持原身份。</li>
 </ul>
-<details class="source-records">
-<summary>回查研究榜使用的配置、特征和时间依据</summary>
+<details class="source-records" id="guide-retired-boards">
+<summary>回查已退役研究榜的配置、特征和时间依据</summary>
+<p>V6、V8、V9 已停止计算和查询。原方案见 <code>git show d6371e01:docs/index.html</code>，既有本地文件不做迁移或删除。</p>
 <p>以下位置固定在提交 <code>d6371e01</code>，供复核当时的研究记录。在仓库根目录运行对应命令即可查看。</p>
 <ul>
 <li id="guide-v6-weights"><strong>V6 融合权重</strong>　<code>git show d6371e01:config/v6.json</code></li>
@@ -1836,7 +1837,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <tr id="b-field-2-research-models">
 <td><code>research-models</code></td>
 <td>核对当前八组输入、候选、分区及预算，已有合训回执可用 <code>--training-diagnostics</code> 单独列出</td>
-<td><code>--profiles v1,v3</code> 按档选取，<code>--trials</code> 使用报告中的 <code>trial_key</code>，也可用 <code>--algorithms</code>、<code>--features</code> 和 <code>--window</code> 指定独立对照。仅显式 <code>--fit</code> 才拟合，V5 本地 Kronos-mini 的证据要求见 <a href="#e-81-只读日线研究与隔离拟合">训练设计第 8.1 节</a></td>
+<td><code>--profiles v1,v3</code> 按档选取，<code>--trials</code> 使用报告中的 <code>trial_key</code>，也可用 <code>--algorithms</code>、<code>--features</code> 和 <code>--window</code> 指定独立对照。仅显式 <code>--fit</code> 才拟合，仅 V1、V2、V3 可拟合。V5 只审计输入，见 <a href="#e-81-只读日线研究与隔离拟合">训练设计第 8.1 节</a></td>
 </tr>
 <tr>
 <td><code>research-terminal-holdout --preflight</code></td>
@@ -2077,39 +2078,8 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <p>手工下载／训练的<code>ManualCancellation</code>强退回调只执行既有退出码映射和强退，不先写stderr或取得关闭互斥锁；首次信号通知仍由正常取消路径报告。首次信号身份只赋值一次，强退读取已发布的只读快照；通用controller超时码及手工取消130／正常失败2的规则保持。满终端管道或关闭状态锁不能阻塞最终期限，强退时不依赖最后一条终端提示完成。</p>
 <p>下载进度的计数与结果事实由application唯一持有，经不可变typed事件交给infra投影；列宽、字符清洗、来源中文及耗时显示不进入应用编排。启动、下载及训练的公共日志前缀按实际长度输出，以单个空格包围分隔符，不为阶段或状态补齐固定列宽。命令观察线程仅由entrypoints在当前<code>ManualCancellationScope</code>内启动，并沿同一关闭期限停止／等待及记录<code>ShutdownStep</code>；线程或状态锁未回收保持未完成，不能以daemon或任务计数归零签收。直接调用下载组合用例只同步投影，不隐藏创建第二观察线程。</p>
 <p>同一线程池内的任务不能同步等待自己再次提交的任务，避免池满后互等。资源上限说明实际是软件预约/观察门，还是宿主进程/系统硬隔离，不把RSS采样写成保证不会被系统杀进程。</p>
-<h3 id="b-研究榜运行步骤">研究榜运行步骤</h3>
-<p>四档新荐股和收盘冻结逐席携带下跌、非负未达标、达标三概率。V6 显示融合分、本地分、V123 看跌票数及概率，缺少三类信息的历史不补写。V9 显示量价分、预测相对收益、严重亏损概率和三项分位。V8 显示模型分和目标权重。主列表共用排名、状态、股票、板块行业、价格、涨跌、换手、成交额、市值、评分和原因列。页头和说明随所选榜单显示日期、席数、生成时刻和行情时间。入榜报价独立保留，可展示同日更新的合格行情。收盘后 V6 和运行中的 V8 按各自绑定的 V1 存档核实并恢复行情，存档异常保留原榜并提示。V9 冻结另存股票名称、板块、行业、价格、金额和报价时间。缺行情时其余缺项留空。研究榜没有独立风险复核结论。</p>
-<p>Tomorrow 与 D25 的当前和历史页面提供 V1、V2、V3、V5、V6、V8、V9 按钮，Long 隐藏研究榜。执行 <code>./run.sh</code> 时传入 <code>--no-v8</code>，不创建 V8 推理线程，不生成 V8 收盘组合，当前榜状态为 <code>v8_disabled</code>。既有 V8 历史仍可查看。直接启动 <code>trader-server</code> 不加此参数时保留 V8 原行为。V6 分策略融合，V9 按策略等候 V1 本地资格审计和本地训练工件。输入不齐或超过轮次时限时，同日旧结果标为过期。开盘前不展示前日榜，休市日只取最近交易日并标出原日期，日历不可用时停止展示。</p>
-<h4 id="b-研究榜留存">收盘后如何保存研究榜？</h4>
-<p>15:00 起，V6 核验各参与档位的正式冻结，V9 核验本策略 V1 收盘存档及模型和历史可见时间，按当日收盘实值重新排名。V8 启用时仍按 V1 Tomorrow 收盘资料核验，优先保留同日有效盘中选席，缺有效盘中组合时从收盘资料重算，两策略共用一份组合。各榜首次写入后只读回，不覆盖已有结果。新 V6 分开记录来源可见时间、实际生成时间和分位样本数，旧记录缺失的生成时间标未知。补冻按实际时间显示。历史沿用当时的目标，即使后续配置改变也不重算旧榜。</p>
-<p>后台把已核验席位加入历史索引和月份行情任务。同一发布读取前一交易日、信号日、走势及到期证据，按冻结目标核对交易日、原收锚点和复权可比价。次日原始价与可比价的达标结论冲突保持待核，确认停牌按目标规则处理。页面展示未扣成本的研究观察结果，不写正式结算库。</p>
-<p>V6、V9 和启用时的 V8 由主档各自启动并限时回收工作线程，空闲时每 30 秒检查一次。当批盘中结果提交且审计对象生成后，先发送研究榜的内存通知，再由同一观察线程执行审计库校验和写入。盘中通知不代表审计已落盘。Web 只读内存，盘中、等待和重试每 5 秒刷新，收盘榜成功后每 30 秒刷新。网络失败时保留同一策略、榜单、上海日期和收盘前后时段的上次有效结果，标明刷新失败和自动重试。切换选择、跨日或跨过收盘时点时清除原结果。</p>
-<h4 id="b-研究榜设置">调整 V6 比例与训练 V9</h4>
-<p><strong>调整 V6 比例。</strong> 编辑与 <code>runtime.json</code> 同目录的 <a href="#guide-v6-weights" title="查看研究时使用的源码位置 · d6371e01">v6.json</a>。<code>tomorrow</code>、<code>d25</code> 各填 <code>local</code>、<code>logistic</code>、<code>lightgbm</code>、<code>lambdarank</code>、<code>tcn</code> 五个非负小数，每组总和必须为 1。例如 Tomorrow 将 <code>lambdarank</code> 从 0.5 调到 0.4，同时将 <code>tcn</code> 从 0 调到 0.1，即把 10% 分配给 TCN。按<a href="#c-v6-融合榜与-v8-日频组合">融合口径</a>核对参与档位。</p>
-<p>从仓库根目录执行 <code>.venv/bin/trader-cli --config &quot;$PWD/config/runtime.json&quot; validate-config</code> 检查配置。重启服务后新计算采用新比例，无需重训。配置缺失或不合法时，新 V6 计算报告 <code>v6_weights_invalid</code>，其余档位和已有留样仍可用。收盘留样记录当次比例，改配置不重算已留样日期。旧留样未记录的比例不补填。页面仍展示原有四列分位，若启用 TCN，可通过下方回放命令查看实际权重和 TCN 分位。</p>
-<p><strong>本地量价训练。</strong> 在已发布历史满足<a href="#e-v9-本地量价研究模型">窗口要求</a>后，分别执行 <code>./run.sh train v9 tomorrow</code> 和 <code>./run.sh train v9 d25</code>。可追加 <code>--root &lt;研究根目录&gt;</code>。服务不自动拟合，缺工件显示 <code>v9_model_missing</code>。未启用 V1 时无法生成当轮 V9。</p>
-<h4 id="b-研究榜权重">可选操作 · 安装和核验 V8 权重</h4>
-<ol>
-<li>保持原四档配置，V6 不增加训练命令。V8 需要 <code>pyproject.toml</code> 的 <code>v8</code> 可选依赖，已有同版本 V5 环境可以共用。将<a href="https://github.com/Johnny-xuan/M2-Alpha/blob/main/ml/m2alpha-m2m.pt">上游 M-2-M 权重</a>下载到本地。模型和因子实现基于 Johnny-xuan/M2-Alpha 改编，已调整为本机 CPU 推理、严格输入和本地资格门，附 <a href="#m2-license">Apache 2.0 许可证</a>。</li>
-<li>从仓库根目录执行下列命令。首次安装核验 4,061,827 字节及 SHA-256 <code>1588b22a7dbde0fda06f7db17c50d80c5d5250423bfd0cc326bab38e50432cd5</code>。按实际文件位置和交易日改变量。盘中和收盘都使用现有日线、公司资料和当日行情。权重固定，不做夜间训练、在线学习或自动升级。换权重前需重新核验输入、网络和独立样本。</li>
-</ol>
-<pre><code class="language-bash">CONFIG=&quot;$PWD/config/runtime.json&quot;
-DAY=2026-12-28
-.venv/bin/trader-cli --config &quot;$CONFIG&quot; v8-weights --source /path/to/m2alpha-m2m.pt
-</code></pre>
-<ol start="3">
-<li>有本地权重、<code>sync history</code> 连续 67 日原始量价和 <code>sync company</code> 有效财报后，直接执行 <code>.venv/bin/trader-server --config &quot;$CONFIG&quot;</code> 等待 V1 Tomorrow。本地冻结无需运行 <code>v8-panel</code>。如需单独对照<a href="#d-v8-日频面板">完整日频面板</a>，先运行 <code>.venv/bin/trader-cli --config &quot;$CONFIG&quot; v8-panel --date &quot;$DAY&quot;</code>，再为下方 V8 回放添加 <code>--full-panel</code>。该对照需三表逐股完整，仅支持只读，不能与 <code>--save</code> 同用。</li>
-</ol>
-<h4 id="b-研究榜回放">回放历史研究榜</h4>
-<p><strong>手动回放。</strong> 默认只读。加 <code>--save</code> 可按日期依次补齐缺失的研究榜收盘结果。已存在的结果优先读回，损坏时报告错误。V6 的 <code>--compare-v6</code> 从同一份收盘审计另算四种选席，不与 <code>--save</code> 同用。V8 回放可用 <code>--weights /path/to/m2alpha-m2m.pt</code> 指定同摘要工件。</p>
-<pre><code class="language-bash">.venv/bin/trader-cli --config &quot;$CONFIG&quot; research-boards --date &quot;$DAY&quot; --lane v6 --strategy tomorrow
-.venv/bin/trader-cli --config &quot;$CONFIG&quot; research-boards --date &quot;$DAY&quot; --lane v6 --strategy d25
-.venv/bin/trader-cli --config &quot;$CONFIG&quot; research-boards --date &quot;$DAY&quot; --lane v6 --strategy tomorrow --compare-v6
-.venv/bin/trader-cli --config &quot;$CONFIG&quot; research-boards --date &quot;$DAY&quot; --lane v9 --strategy tomorrow
-.venv/bin/trader-cli --config &quot;$CONFIG&quot; research-boards --date &quot;$DAY&quot; --lane v9 --strategy d25
-.venv/bin/trader-cli --config &quot;$CONFIG&quot; research-boards --date &quot;$DAY&quot; --lane v8
-</code></pre>
-<p>研究根目录默认为 data_dir 下的 <code>research/candidates/</code>。V6、V9 各用 <code>v6/&lt;strategy&gt;/</code>、<code>v9/&lt;strategy&gt;/</code> 存收盘结果，V9 模型另存 <code>v9/models/&lt;strategy&gt;/</code>。V8 的固定权重及日组合位于 <code>v8/</code>。显式指定同一 <code>--root</code> 时，日频扩展库、权重与研究结果均使用隔离目录，正式年库仍只读。核验口径见<a href="#c-v6-融合榜与-v8-日频组合">评分设计</a>。</p>
+<h3 id="b-评分档位">切换评分档位</h3>
+<p>Tomorrow 与 D25 的当前榜和历史页仅提供已启动的 V1、V2、V3、V5。各档独立评分、冻结与查询。新记录逐席保留下跌、非负未达标、达标三项概率。Long 只展示观察池。已退役研究榜的实现从<a href="#guide-retired-boards">历史提交</a>回查。</p>
 <h2 id="b-4-数据发布与读写隔离">4. 数据发布与读写隔离</h2>
 <h3 id="b-正式冻结">15:00 如何认定正式冻结？</h3>
 <p>15:00 冻结调度只在已取得正式记录时记正式成功。已有同日记录可幂等恢复，Shadow 或预览按其身份跳过。无合格快照时记录 <code>no_eligible_freeze</code>，待当日合法收盘输入齐备后可补冻一次。索引提交、索引恢复或持久化失败分别保留原因。</p>
@@ -3537,10 +3507,16 @@ DAY=2026-12-28
 <td><code>5</code></td>
 <td>整数</td>
 </tr>
+<tr>
+<td><code>daily_study</code></td>
+<td>日线研究早停预留、校准、默认评价天数和按档选用的试验项</td>
+<td><code>early_sessions</code> 20，<code>calibration_sessions</code> 20，<code>evaluation_sessions</code> 60，<code>default_trials</code> 见<a href="#e-试验范围">日线研究</a></td>
+<td>天数为正整数，评价不超过 366 日。V1、V2、V3 各登记一至三个不重复的键</td>
+</tr>
 <tr id="b-field-168-fit_date_candidates">
 <td><code>fit_date_candidates</code></td>
 <td>按 profile、dates[] 独立登记离线候选拟合跨度</td>
-<td><code>[{&quot;profile&quot;:&quot;v1&quot;,&quot;dates&quot;:[500,750,1000]},{&quot;profile&quot;:&quot;v2&quot;,&quot;dates&quot;:[750,1000,1250]},{&quot;profile&quot;:&quot;v3&quot;,&quot;dates&quot;:[500,750,1000]},{&quot;profile&quot;:&quot;v5&quot;,&quot;dates&quot;:[61,120,250]}]</code></td>
+<td><code>[{&quot;profile&quot;:&quot;v1&quot;,&quot;dates&quot;:[500,750,1000]},{&quot;profile&quot;:&quot;v2&quot;,&quot;dates&quot;:[750,1000,1250]},{&quot;profile&quot;:&quot;v3&quot;,&quot;dates&quot;:[500,750,1000]}]</code></td>
 <td>有序数组</td>
 </tr>
 <tr id="b-field-169-ablation_arms">
@@ -3985,11 +3961,6 @@ DAY=2026-12-28
 <td>HTTP只读查询；年月必须同时提供；Long 无历史，日期为空</td>
 </tr>
 <tr>
-<td><code>/api/research/boards/&lt;strategy&gt;</code></td>
-<td>当前策略 V6、V9 和全局 V8 的状态、日期及可用席位</td>
-<td>只接受 tomorrow、d25，无查询参数。只读内存，禁止缓存，未就绪返回原因</td>
-</tr>
-<tr>
 <td><code>GET /api/company/&lt;code&gt;/documents</code></td>
 <td>查询股票已发布的公告凭据，可选 profile，用重复的 evidence_id 传入 1–32 个凭据</td>
 <td>返回凭据标识、标题、链接、披露时间及正文核验状态。查询参数非法返回 400，资料通道不可用返回 503</td>
@@ -4017,7 +3988,6 @@ DAY=2026-12-28
 <p>有目标的统计用 <code>hit_count</code>、<code>complete_count</code> 核已结命中。<code>selected</code> 含全部入选席位，<code>recommend</code> 仅含其中可执行席位，两组不能相加。没有净超额结算时，<code>positive_count</code> 和 <code>average_net_excess_pct</code> 均为 <code>null</code>。无目标的历史净超额分组仍返回实际正数计数，零次与未计算应分别处理。Web 查看单日时请求 <code>include_summary=0</code>。</p>
 <p><strong>荐股效果分析。</strong> 在 Tomorrow、D25 展开面板后，按所选档位只读后台已汇总的正式目标结果，每 30 秒刷新。切档、切策略或隐藏页面时取消旧请求，收起或切到 Long 时停止。发现未知目标或目标与策略不符时，整窗统计返回 503。单日历史保留原榜与原始身份，标明结算不可用。每个有效的原始目标分别展示全部入选和可执行子集。<code>settled_dates</code> 列出至少一席已结的冻结日。<code>hit_rate_pct</code> 按已结席位算，<code>pending_count</code> 不进入分母。下跌率、大跌率、均值及最差涨幅只看有可比价格的已结席位，按席等权，恰好跌 5% 计入大跌。确认停牌且无价的已结席位计入 <code>unpriced_count</code>。无分母时留空。这里不合入<a href="#c-fallback-predictions">补冻预测诊断</a>，也不计算交易成本。</p>
 <p>日期目录的<code>year</code>与<code>month</code>必须成对且取值有效；月查询只返回该评分档位、策略和自然月下已提交的冻结日期。普通无年月调用保留最近31条结果供现有调用方使用，Web日历使用月查询遍历更早历史；日期缺席表示当前冻结库没有对应记录，不会触发补算或写入。</p>
-<p>Tomorrow 和 D25 的 <code>dates</code>、<code>history</code> 也接受 <code>profile=v6</code>、<code>profile=v8</code> 或 <code>profile=v9</code>。同一份 V8 冻结分别按两种目标展示，V6、V9 按策略取榜。研究榜使用独立冻结身份，跨日汇总为空，当前榜继续通过 <code>/api/research/boards/&lt;strategy&gt;</code> 返回。</p>
 <h4 id="b-进度和资料">通过状态接口查看本轮进度与资料故障</h4>
 <p><code>/api/status</code> 的 <code>scheduler.recommendation_round</code> 展示进行中的荐股轮，空闲时展示最近结束轮。<code>scheduler.last_finished_recommendation_round</code> 单独保留本次服务启动以来最近一个完成清理的轮次，第一轮结束前为 <code>null</code>。两者在同一轮次锁下读取，字段相同。监控可按 <code>sequence</code> 去重，从结束轮读取最终 <code>outcome</code>、总耗时 <code>elapsed_ms</code> 和撤销后的清理耗时 <code>cleanup_ms</code>。</p>
 <p><code>/api/status</code>的<code>market_data.sources.company_evidence.last_error_code</code>只公开有限的预载状态和已知读取异常类别；未知原因归<code>company_snapshot_unavailable</code>，无错误为null，不公开原始错误文本。planned_count/error_count统计已采用资料，预载完全失败时也可能同时为0，须结合错误码、loaded_identity及覆盖判断，不能仅据0错误签加载成功。</p>
@@ -4322,65 +4292,7 @@ engineering packaging install
 </ol>
 <div class="example"></div>
 <div class="content">
-<p>本篇按十一层解释资格、输入、选席和风险。Tomorrow 和 D25 均使用 V1/V2/V3/V5 四个独立档，Long 独立展示。原正式及研究记录按原身份和原口径读取。</p>
-<details class="supplement">
-<summary>V6 融合榜、V9 量价研究榜与 V8 日频组合 · 选读</summary>
-<a id="c-v6-融合榜与-v8-日频组合"></a>
-
-<h3 id="c-v6-融合榜v9-量价研究榜与-v8-日频组合">V6 融合榜、V9 量价研究榜与 V8 日频组合</h3>
-<p>研究榜只保留每个交易日首份有效收盘结果。V6 和 V9 分策略各存一榜，V8 一份组合按两种目标分别观察。四个训练档的模型、选席和冻结保持原样。研究榜不发起 DeepSeek 请求，不产生交易动作，历史逐席展示目标和收益，不纳入四档跨日胜率。</p>
-<h4 id="c-融合资格">V6 共同候选与看跌票数</h4>
-<p><strong>V6 每个策略独立排名。</strong> 盘中读取同批 V1、V2、V3 本地审计。只有该策略的 <code>tcn</code> 权重大于 0 时，才同时要求 V5 审计。收盘核验参与档位的正式记录及对应审计，混合榜沿已核验的父子关系回到本地决策。要求同交易日、同策略、同目标、模型已可见、候选总体对齐。共同股票的行情来源、时刻、接收时间、价格、成交额、本地分须一致。只有池外股票因各档定向刷新范围不同才允许报价有别。缺决策明细的旧日期跳过，不用入选的六席推算全池。</p>
-<p><strong>先计算共同池百分位，再执行两票否决。</strong> 对所有参与档位通过硬门且有有效评分和三分类概率的股票取交集。各列在完整交集内按升序平均名次换算到 0–100，单股票记 50。0% 达标概率有效。V1、V2、V3 各一票，未舍入下跌概率严格大于 50% 计看跌，恰好 50% 不计。至少两票看跌的股票不得入席，其余股票保留原分位。三票必须完整，V5 不投票。全部被否决时保留空榜和否决数。本地分已扣风险，不再次扣分。默认比例见 <a href="#guide-v6-weights" title="查看研究时使用的源码位置 · d6371e01">V6 配置</a>。</p>
-<div class="table-wrap" tabindex="0"><table>
-<thead>
-<tr>
-<th>策略</th>
-<th style="text-align:right">本地分</th>
-<th style="text-align:right">Logistic 达标概率</th>
-<th style="text-align:right">LightGBM 达标概率</th>
-<th style="text-align:right">LambdaRank</th>
-<th style="text-align:right">TCN 达标概率</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Tomorrow</td>
-<td style="text-align:right">12.5%</td>
-<td style="text-align:right">12.5%</td>
-<td style="text-align:right">25%</td>
-<td style="text-align:right">50% · 达标概率</td>
-<td style="text-align:right">0%</td>
-</tr>
-<tr>
-<td>D25</td>
-<td style="text-align:right">25%</td>
-<td style="text-align:right">25%</td>
-<td style="text-align:right">25%</td>
-<td style="text-align:right">25% · 达标排序分</td>
-<td style="text-align:right">0%</td>
-</tr>
-</tbody>
-</table></div>
-<p>本地分及前三种算法设为 0 仅取消对应分量的加分，基础三档的资格约束始终保留。TCN 默认为 0，V5 不影响融合榜的候选交集和执行限制。启用 TCN 后，该策略必须等四档齐备，缺失时不重分权重。按加权分未舍入值降序、代码升序选最多六席，同板最多四席。任一参与档仅观察就保留该限制，执行门取并集。融合分用于排序，各源概率分别保留，禁止将融合分解释为上涨概率。</p>
-<p>同一收盘截面的只读对照保留原先先否决再分位的方案、当前方案、连续扣分和同行业限额。连续扣分取消否决，从共同池融合分减去 20 乘以 V1、V2 下跌概率的均值。行业对照在当前方案基础上再限同行业两席。对照不改权重，不写入收盘榜。评估时分别检查被否决股票中的大跌和达标、替补席表现及成本后收益。三类概率无法给出每类内部的实际涨跌幅。</p>
-<h4 id="c-量价排序">V9 用量价预测排序</h4>
-<p><strong>V9 量价研究榜。</strong> 复用同策略 V1 当轮可核验的资格审计，包括仅观察及没有个股模型得分的合格股票。逐股核对当批行情的来源、时间、价格和成交额，收盘从正式冻结绑定的报价附件取值。对当日行情、前 60 日有效量价和三项预测都齐全的股票统一计算百分位。按预测相对收益 40%、LambdaRank 原始分 35%、低风险 25% 加权。严重亏损概率越低，低风险分位越高。三列均使用平均名次，单股记 50。按未舍入加权分降序、代码升序选最多六席，同板最多四席。保留执行限制，只作观察。无合格输入不出榜。</p>
-<p>相对收益的基准是训练时同日有完整标签的股票等权均值。严重亏损按持有期间最低价相对信号日收盘触及波动阈值判断，详见<a href="#e-v9-本地量价研究模型">训练设计</a>。量价分用于排序，不能解读为绝对收益或达标概率。冻结时另存当时 V1 的目标，仅用于同口径观察。V9 不参与 V6 融合或投票。</p>
-<h4 id="c-日频组合">V8 区分盘中预估与收盘组合</h4>
-<p><strong>V8 盘中重算，每个交易日只留一份收盘组合。</strong> <code>run.sh</code> 不启动本项。采用 <a href="https://github.com/Johnny-xuan/M2-Alpha#reproduce">M²-Alpha 的 M-2-M 专属参数</a>。以 V1 Tomorrow 同日审计里通过硬门的股票为资格范围，包括仅观察股票，不要求已进入 V1 席位。盘中和收盘都与<a href="#d-v8-日频面板">本地替代因子</a>取交集，按当日流通市值降序、代码升序取 1,000 只。重新推理时少于 1,000 只不出榜。用户提供的总体、项目资格和流通市值口径会影响排名。</p>
-<p><strong>盘中和收盘共用本地替代因子。</strong> 每次收到 V1 Tomorrow 新的本地审计，核验同日资格、模型和候选明细。使用 T 前 67 个交易日逐股完整的原始量价、可见财报和 T 日行情。行情取共享缓存中当时已收到的同日最新报价，来源和接收时点均不得晚于观察时点。按交易时段核验报价新鲜度，午休要求上午收盘快照。停牌、报价不全、量额还原均价超出高低价范围 0.01 元以上、参考前收与上日原始收盘差异超过 0.01 元的股票不参与本轮。覆盖不足时展示原因。</p>
-<ul>
-<li>使用已观察的开盘、最高、最低、最新价和参考前收。全天成交量、成交额和换手率按全天交易分钟数除以已过交易分钟数折算，剔除午休，分母至少 15 分钟。用普通换手率除以前五日均值替代自由流通换手率，用成交量除以前五日均量计算量比。以最新价乘实际成交股数，再除以小数形式的普通换手率，估算流通市值。</li>
-<li>使用公司评分缓存中本轮已采用且在有效期内的财报，要求最晚在八个特征日的首日 15:00 已有可用凭证。每股收益和每股净资产须为正，营收同比可为负。用各日价格分别除以报告期每股收益和每股净资产，用营收同比替代滚动市销率。这些字段与原模型的滚动估值口径有差异。</li>
-<li>净流入占比位置使用近五日含当日、按成交额加权的收盘位置。单日取 <code>(2 × 收盘价 − 最高价 − 最低价) ÷ (最高价 − 最低价)</code>，高低相同的当天无方向贡献。大小单差异位置使用收盘价除以当日成交均价再减一。盘中以最新价代收盘价。两者仅反映价量压力，无法还原资金流及订单大小。沿用原权重，替代输入的收益独立待验。</li>
-<li>盘中每次对最新截面重新选千股并推理。上一期取前一交易日收盘组合，盘中重算不将本日上轮当作上期。过期时标记最近有效信号，跨日清除。15:00 起停止接纳新的盘中推理结果。</li>
-</ul>
-<p><strong>收盘冻结。</strong> 核验当日 V1 Tomorrow 正式冻结、对应本地审计和同一批收盘输入，使用已保存的当日行情与该批可见财报。成交量、成交额和换手率直接取全天实际值。最后一次成功的同日盘中组合仍在内存且每席均有合格收盘输入时，保留顺序、分数和权重，用真实收盘价确定收益起点，另记盘中信号时间。进程重启丢失信号或有席位不再合格时，用收盘截面按相同规则重新推理。输入不足则报告原因并重试，不以盘中价格冒充收盘价。缺少每日指标或真实个股资金流不阻断冻结。</p>
-<p>每个交易日只接受首份有效记录，收盘后补冻按实际生成时间登记，后到结果不得改写。历史按冻结时绑定的 Tomorrow 和 D25 目标分别核验，使用同一发布的原始收盘核对锚点和前复权收盘计算收益，缺失或未到期保留待验。</p>
-<p>每只用 68 个交易日生成最近 8 日的 35 项因子，按日、因子在所选千股内做中位数及 MAD 标准化并截到 ±5，整批 CPU 推理。模型输出排序分。停牌或近涨跌停沿用信号日近似判断，成交量为零，或绝对涨跌幅达到 9.95%（300、688 开头取 19.95%）。将这些股票排除在新入选之外，仍合格且在池内的受限旧席保留并标明。其余旧席留在可选前 50 名的优先保留，余位按分数降序、代码升序补足。最多五席、同行业最多三席，按实际席数等权，记录退出原因。首次无前榜时从空组合开始，已有历史却缺上一交易日时停止并要求按日补齐。</p>
-<p>研究榜均保留可见时点。收盘后补冻的组合不能视为当日 15:00 可成交。评估要从实际可见后的可执行时点起算，核验停牌、价格限制、成本与退出。盘中预估与收盘组合分开评估，真实盘中样本不足时保留未验证结论。比较 V6、V9 和原档要用共同日期、相同标签和成本。已用于选权的短样本仅供开发，收益准入另按本篇独立日期和留出规则执行。</p>
-</details>
+<p>本篇按十一层解释资格、输入、选席和风险。Tomorrow 和 D25 均使用 V1/V2/V3/V5 四个独立档，Long 独立展示。既有正式记录按原身份和原口径读取。</p>
 <details class="supplement">
 <summary>两种策略的涨幅目标、结算证据与取数时间 · 选读</summary>
 <h3 id="c-tomorrow-和-d25-涨幅目标">Tomorrow 和 D25 涨幅目标</h3>
@@ -6258,8 +6170,8 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tr>
 <tr>
 <td><code>fit_date_candidates[].dates</code></td>
-<td>V1为<code>[500,750,1000]</code>；V2为<code>[750,1000,1250]</code>、V3为<code>[500,750,1000]</code>、V5为<code>[61,120,250]</code>；递增、去重正整数且每档至多三个</td>
-<td>按四档精确分派并核实际训练日期数；V1 独立登记，不借用别档窗口，不启动生产训练</td>
+<td>V1 与 V3 为 <code>[500,750,1000]</code>，V2 为 <code>[750,1000,1250]</code>。递增、去重正整数，每档至多三个</td>
+<td>配对及终端研究只接受独立登记的日期数。日线研究额外读取训练基准窗，不因此开放终端留出。V5 暂不登记拟合候选</td>
 </tr>
 <tr id="c-field-157-ablation_arms">
 <td><code>ablation_arms</code></td>
@@ -6294,7 +6206,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <li><strong>失败边界。</strong> 内存预约可取消，有单调时钟期限。预约失败不登记。开启记录一经持久化，即使读取、评价、发布失败或取消也不能撤销。已发布报告只允许按原内容幂等发布。命令及输入文件见<a href="#e-82-正式证据与终端预检">训练设计第 8.2 节</a>。</li>
 </ul>
 <p>当前父投影必须显式包含完整<code>date_split</code>，就绪父不接受null；训练、早停、校准、确认、两段隔离及终端日期须通过原日期合同，隔离和日数另核当前配置。收益元数据日期必须精确等于父计划的未见终端日期，不能以任意200日替代。元数据和JSONL统一经普通文件描述符及长度／行数边界读取，特殊文件及链接拒绝；这些输入校验和一次开启仍须由真实合格研究资料取证，fixture不代表收益门通过。</p>
-<p>候选登记在读取评价收益前固定档位／策略、与运行时策略配置同目录 <code>selection.json</code> 一致的档位涨幅目标、独立模型组件及训练／特征身份、候选族与预算、参数、停止条件、总体、对照、资格和来源回执。登记摘要包含候选与对照的评分尺度，配对规格摘要绑定登记摘要。摘要不符时在读取收益和开启终端留出前拒绝。Tomorrow 每档登记其达标组件。D25 每档也只登记达标组件，V3 的排名来自已登记的达标组件。V5 保持60步和当前18轮。</p>
+<p>候选登记在读取评价收益前固定档位／策略、与运行时策略配置同目录 <code>selection.json</code> 一致的档位涨幅目标、独立模型组件及训练／特征身份、候选族与预算、参数、停止条件、总体、对照、资格和来源回执。登记摘要包含候选与对照的评分尺度，配对规格摘要绑定登记摘要。摘要不符时在读取收益和开启终端留出前拒绝。Tomorrow 每档登记其达标组件。D25 每档也只登记达标组件，V3 的排名来自已登记的达标组件。当前只登记 V1、V2、V3。组件只接收角色、模型族和模型、训练、特征三项摘要。V5 研究候选暂不受理。</p>
 <p>单独登记 <code>changed_factor=d25_probability_algorithm</code> 时，只允许 D25 V1 或 V3 对照达标算法。同档两侧的达标特征摘要必须相同，达标模型摘要必须不同。双方都有预测的同一行须采用相同的入选资格。V1 候选用 Logistic、对照用 LambdaRank，两侧均按本地分选席。在准入和其他输入一致时，单独改变概率高低不会改变 V1 席位。V3 候选按 LambdaRank 原始分百分位选席，对照按 Logistic 概率百分位选席。该对照用于隔离达标算法的影响，不能代替对原冻结榜单的复现，也不代表已有真实对照结果。</p>
 <p>配对和终端研究逐日核对双方的代码、板块和封存名单。与证券代码不符或没有名单依据的板块不能通过完整总体核验。按模型百分位选席时，逐日用完整总体内所有可用输出重算平均秩百分位，按两位分核对，单股为 50。D25 V2/V5 采用达标概率，V3 的事件树采用未变换的 LambdaRank 原始分，校准概率相同不代表原始分相同。部分样本的独立概率复核只核相对顺序。容量为零不得声明容量充足。</p>
 <p>终端输入的分区须使用与登记一致的涨幅目标，收益行须有实际达标概率。市场／波动／流动性状态按交易日登记一次，合同具备指标、窗口、单位、阈值、边界归属、生成实现、登记时点及来源回执。每日连续指标须在D日15:00前可见，同日所有股票状态必须一致。状态样本量按唯一交易日计数，保留每状态至少40日的门，不按股票行数放大证据。只有布尔值、摘要或标签不能代替这些证据。</p>
@@ -9089,80 +9001,6 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p><code>market</code> 指独立短窗诊断。执行 <code>.venv/bin/python3 scripts/tools.py download history download</code> 时，样本写入临时库。</p>
 <p>第 2–6 章说明业务，第 8、9 章列出数据结构和配置。实施状态见<a href="#g-43-任务b字段正式链与真实核验332292">公司字段质量与实际采用</a>及<a href="#g-45-codexc后台承接原d全部性能实测">性能验证</a>。</p>
 </details>
-<details class="supplement">
-<summary>V8 日频面板和离线数据对照 · 选读</summary>
-<h3 id="d-v8-日频面板">V8 日频面板</h3>
-<p>V8 默认使用已发布历史、可见财报和当日行情。三张日频补充表仅供显式离线对照。行业和资格来自信号日 V1 Tomorrow 的审计，盘中取本轮本地审计，收盘取正式记录对应的审计。下载和推理分开，后台荐股、HTTP 和 Web 均不发起因子采集。<a href="#b-研究榜运行步骤">运行步骤</a>列出日常命令。</p>
-<div class="table-wrap" tabindex="0"><table>
-<thead>
-<tr>
-<th>数据位置</th>
-<th>主键或索引</th>
-<th>V8 使用的内容</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>history/catalog.sqlite3</code> 和已发布的 <code>prices_YYYY.sqlite3</code></td>
-<td>已发布快照、月份修订、交易日及代码</td>
-<td>原始开高低收、成交额（元）、成交量（股）、普通换手率（百分数）</td>
-</tr>
-<tr>
-<td>已采用的公司评分缓存</td>
-<td>证券代码、报告期、首次可用时间</td>
-<td>每股收益、每股净资产、营收同比</td>
-</tr>
-<tr>
-<td><code>history/daily_factors.sqlite3</code> 的 <code>daily</code></td>
-<td>交易日、代码</td>
-<td>当日参考前收、涨跌幅（百分数）、成交量（手）</td>
-</tr>
-<tr>
-<td>同库 <code>daily_basic</code></td>
-<td>交易日、代码</td>
-<td>自由流通换手率、量比、滚动市盈率、市净率、滚动市销率和流通市值（万元）</td>
-</tr>
-<tr>
-<td>同库 <code>moneyflow</code></td>
-<td>交易日、代码</td>
-<td>净流入额、小单买入额、大单买入额、特大单买入额（万元）</td>
-</tr>
-<tr>
-<td>同库 <code>factor_batch</code></td>
-<td>交易日、来源表</td>
-<td>供应商、实际接收时间、有效行数及覆盖上述信息和有序行内容的 SHA-256 摘要</td>
-</tr>
-</tbody>
-</table></div>
-<p><strong>当日行情用腾讯。</strong> 以北京时间运行当天为准，<code>daily</code> 的当日数据取腾讯收盘快照。按本机参考库的合格名单每批最多查询 120 只，核对证券代码、收盘时间、收到时间及价格关系。停牌和非当日有效收盘记录不纳入。成交量先按<a href="#d-field-daily-price-volume">腾讯单位</a>还原为股，再换算为手。腾讯请求失败时该批停止，不切换供应商。历史日期不能用当前快照回填。历史缺失的前收、涨跌幅和成交手数按日请求 Tushare <code>daily</code>。<code>daily_basic</code> 和 <code>moneyflow</code> 仍按各自的 Tushare 接口取数。</p>
-<p><strong>下载和续传。</strong> 使用正式交易日历，以信号日为终点取 68 个开市日。默认按表依次下载，指定 <code>--table</code> 可独立更新一张表。Tushare 每表每天请求一次，按分钟额度限速。已入库的交易日可跨窗口复用。每批在事务内校验后一次提交，重跑先核验行数、摘要及时间，只补缺失批次。单表缺字段的股票不填零，重复代码、截断响应、异常数值或有效股票少于 1,000 只均拒绝该批。结构不符时停止。仅扩展库有问题时，重下范围限于 <code>daily_factors.sqlite3</code> 对应的日频字段，不影响已发布年库、模型、冻结或请求预算。</p>
-<p><strong>盘中和收盘共用。</strong> <a href="#c-v6-融合榜与-v8-日频组合">本地替代因子</a>直接读取信号日前连续 67 个开市日的原始量价，按股转手、元转千元，核验成交均价在当日高低价区间内，容差 0.01 元。缺日、量额或换手不为正、单位不符的股票不参与。复用同一窗口的读数，新入围股票只补读其自身，遇到不同快照则整批重读。盘中读取已加载的财报和行情。收盘使用 V1 同批存档的可见财报和当日收盘行情。冻结记录保存席位、收盘价格、可见时点和来源摘要，不把替代因子写回年库或扩展库。</p>
-<p><strong>完整面板离线对照。</strong> 先检查三表批次是否到齐，再按原始日线所在月份的正式修订逐股取数。原始成交额除以 1,000 换为千元。使用独立来源提供的手数和前收，避免把旧年库混杂的成交量单位或昨日收盘直接用于本次计算。按量额复算均价，偏出当日最低至最高价区间超过 0.01 元时停止。按当日前收和库内收盘重算涨跌幅，差异超过 0.01 个百分点时停止。对照组合要求逐股具备截至信号日的 68 日价格和三表字段。批次缺口按来源分别计数，逐股完整性另行检查。交集不足 1,000 只不出榜。计算绑定历史快照及完整输入内容摘要，读取时刻和生成时刻均取本机实际时间。历史补采不能回签为当时可交易。</p>
-<p><strong>供应商替代方案。</strong> 下表区分候选数据和当前接入，切换前先验证同日同股样本。</p>
-<div class="table-wrap" tabindex="0"><table>
-<thead>
-<tr>
-<th>目标</th>
-<th>候选及验证条件</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>免费补齐基础行情和部分估值</td>
-<td>腾讯保留价额和普通换手率。<a href="https://baostock.com/mainContent?file=pythonAPI.md">BaoStock 日线</a>提供前收、股数、涨跌幅、PE TTM、PB MRQ、PS TTM。先验证可登录、股转手及财报时点，再检查 PB MRQ 和目标字段的报告期是否一致。自由流通换手率、量比和流通市值仍须独立核对。</td>
-</tr>
-<tr>
-<td>保留原模型的 35 个因子</td>
-<td><a href="https://quantcoda.com/docs">QuantCoda API</a>列出的日线、每日指标和个股资金流对应 <code>/v1/market/daily</code>、<code>/v1/market/fundamentals</code>、<code>/v1/flows/moneyflow</code>。后两组标为 PRO。先用独立授权做小样本验证，核对历史可取范围、分单边界、主动买卖定义、单位和发布时间。字段同名不能证明与原始训练数据等价。</td>
-</tr>
-<tr>
-<td>只有分单净额</td>
-<td><a href="https://data.eastmoney.com/zjlx/000001.html">东方财富个股历史资金流</a>按单量列出净额及占比。<a href="https://tushare.pro/document/1?doc_id=170">原资金流定义</a>使用主动买卖方向和不同金额区间。净额无法还原单边买入额。不得用净额替换买入额、用总市值替换流通市值或将缺项填零。</td>
-</tr>
-</tbody>
-</table></div>
-<p>替换时先让下载适配器按实际来源记录供应商、交易日和收到时刻。在隔离数据库中单独重下整窗，抽查除权日、停牌日、亏损公司及科创板。验证三表覆盖、35 因子、千股排名和组合差异。来源混杂或字段语义未核实时不启用。真实资金流缺失仅阻断完整面板对照，V8 盘中和收盘均可使用本地替代因子。</p>
-</details>
 <h2 id="d-1-两个模块下载什么">1. 两个模块下载什么</h2>
 <p><img id="diagram-download" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNDQwIiBoZWlnaHQ9IjEzMjAiIHZpZXdCb3g9IjAgMCAxNDQwIDEzMjAiIHJvbGU9ImltZyIgYXJpYS1sYWJlbGxlZGJ5PSJ0aXRsZSBkZXNjIj4KICA8dGl0bGUgaWQ9InRpdGxlIj7kuIvovb3kuJrliqHmtYHnqIvkuI7kuK3mlq3mgaLlpI08L3RpdGxlPgogIDxkZXNjIGlkPSJkZXNjIj7lkIzmraXlhYjmoLjlr7nor4HliLjjgIFTVCDotYTmoLzlkozlhazlhbHlj4LogIPjgILlhajph4/lkIzmraXlhYjmm7TmlrDljoblj7LooYzmg4XvvIzlho3mm7TmlrDlhazlj7jotYTmlpnjgILohb7orq/noa7orqTlkI7vvIzku43mnInnvLrlj6Pml7bnlLEgQmFvU3RvY2sg5Liy6KGM6KGl6b2Q5pW056qX44CC5YWs5Y+45ZCM5q2l5oyJ6K+35rGC6LSm5pys5o6l57ut5Lic5pa56LSi5a+M5ZKM5beo5r2u6LWE5paZ77yM5qC46aqM5LqL5a6e5ZCO5Y+R5biD44CC5Y6G5Y+y5Y+R5biD5ZKM5YWs5Y+45Y+R5biD5ZCE6Ieq5qC45a+55Yet5o2u77yM5L+d55WZ5pat54K544CCPC9kZXNjPgogIDxkZWZzPgogICAgPHN0eWxlPgogICAgICB0ZXh0IHsgZm9udC1mYW1pbHk6J05vdG8gU2FucyBDSksgU0MnLCdNaWNyb3NvZnQgWWFIZWknLCdXZW5RdWFuWWkgTWljcm8gSGVpJyxzYW5zLXNlcmlmOyBmb250LXNpemU6MjJweDsgZmlsbDojMzM0ZTY2IH0KICAgICAgLnRpdGxlIHsgZm9udC1zaXplOjM4cHg7IGZvbnQtd2VpZ2h0OjcwMDsgZmlsbDojZmZmIH0KICAgICAgLnN1YnRpdGxlIHsgZm9udC1zaXplOjIxcHg7IGZpbGw6I2Q2ZThmMCB9CiAgICAgIC5oZWFkaW5nIHsgZm9udC1zaXplOjI4cHg7IGZvbnQtd2VpZ2h0OjcwMDsgZmlsbDojMTAyYzQ2IH0KICAgICAgLnN0ZXAgeyBmb250LXNpemU6MjVweDsgZm9udC13ZWlnaHQ6NzAwOyBmaWxsOiMxMDJjNDYgfQogICAgICAudGVhbCB7IGZpbGw6IzAwNzk2ZSB9CiAgICAgIC5ibHVlIHsgZmlsbDojMzY1YmI4IH0KICAgICAgLmFtYmVyIHsgZmlsbDojOWE1MzBjIH0KICAgICAgLmJvbGQgeyBmb250LXdlaWdodDo3MDAgfQogICAgICAucGFuZWwgeyBmaWxsOiNmZmY7IHN0cm9rZTojZDFkZmU3OyBzdHJva2Utd2lkdGg6MS41IH0KICAgICAgLmljb24geyBmaWxsOm5vbmU7IHN0cm9rZTpjdXJyZW50Q29sb3I7IHN0cm9rZS13aWR0aDoyOyBzdHJva2UtbGluZWNhcDpyb3VuZDsgc3Ryb2tlLWxpbmVqb2luOnJvdW5kIH0KICAgICAgLnJvdXRlIHsgZmlsbDpub25lOyBzdHJva2U6Y3VycmVudENvbG9yOyBzdHJva2Utd2lkdGg6Mi41OyBzdHJva2UtbGluZWNhcDpyb3VuZDsgc3Ryb2tlLWxpbmVqb2luOnJvdW5kIH0KICAgIDwvc3R5bGU+CiAgICA8ZyBpZD0iZG93bmxvYWQiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0iTTEyIDJ2MTNtLTYtNiA2IDYgNi02TTMgMTV2NWEyIDIgMCAwIDAgMiAyaDE0YTIgMiAwIDAgMCAyLTJ2LTUiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJzaGllbGQiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0iTTEyIDIgMyA1djZjMCA1IDMgOCA5IDExIDYtMyA5LTYgOS0xMVY1Wk04IDEybDMgMyA1LTYiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJjaGFydCIgY2xhc3M9Imljb24iPgogICAgICA8cGF0aCBkPSJNMiAzdjE4aDIwTTYgMTVsNS02IDQgMyA3LThNMTYgNGg2djYiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJmaWxlIiBjbGFzcz0iaWNvbiI+CiAgICAgIDxwYXRoIGQ9Ik00IDJoMTBsNiA2djE0SDRaTTE0IDJ2Nmg2TTggMTJoOE04IDE3aDYiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJjYWxlbmRhciIgY2xhc3M9Imljb24iPgogICAgICA8cmVjdCB4PSIyIiB5PSI1IiB3aWR0aD0iMjAiIGhlaWdodD0iMTciIHJ4PSIzIi8+CiAgICAgIDxwYXRoIGQ9Ik03IDJ2Nk0xNyAydjZNMiAxMWgyMG0tMTQgNSAzIDMgNS01Ii8+CiAgICA8L2c+CiAgICA8ZyBpZD0ibm90aWNlIiBjbGFzcz0iaWNvbiI+CiAgICAgIDxwYXRoIGQ9Ik0xMCA0cTItNCA0IDBsOSAxNXExIDMtMiAzSDNxLTMgMC0yLTNaTTEyIDEwdjVtMCAzdi4yIi8+CiAgICA8L2c+CiAgICA8ZyBpZD0icmV0cnkiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0iTTMgMTJhOSA5IDAgMSAxIDIgNk0zIDV2N2g3TTEyIDd2Nmw0IDIiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJuZXh0IiBjbGFzcz0icm91dGUiIGNvbG9yPSIjNjk4YmEzIj4KICAgICAgPHBhdGggZD0iTTAgMGgzMG0tOC04IDggOC04IDgiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJzcGxpdCIgY2xhc3M9InJvdXRlIj4KICAgICAgPHBhdGggZD0iTTI3NiAwdjEySDEzNXYxMm0xNDEtMTJoMTQxdjEybS0yODktNiA3IDcgNy03bTI2OCAwIDcgNyA3LTciLz4KICAgIDwvZz4KICAgIDxnIGlkPSJtZXJnZSIgY2xhc3M9InJvdXRlIj4KICAgICAgPHBhdGggZD0iTTEzNSAwdjEyaDI4MlYwTTI3NiAxMnYxM20tNy03IDcgNyA3LTciLz4KICAgIDwvZz4KICA8L2RlZnM+CgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXN0IiB4Mj0iMSIgeTI9Ii4yMyI+PHN0b3Agc3RvcC1jb2xvcj0iIzBlMjQzOSIvPjxzdG9wIG9mZnNldD0iLjU5IiBzdG9wLWNvbG9yPSIjMTIzMzRmIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMTQ0ZjY1Ii8+PC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icGFwZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iI2VkZjRmNyIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2Y2ZjlmYiIvPjwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImtleWxpbmUiPjxzdG9wIHN0b3AtY29sb3I9IiMzOWM2YWMiLz48c3RvcCBvZmZzZXQ9Ii42MSIgc3RvcC1jb2xvcj0iIzU0Y2ZjNiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzcwOTVlNCIvPjwvbGluZWFyR3JhZGllbnQ+CiAgICA8cGF0dGVybiBpZD0iY2FkZW5jZSIgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48Y2lyY2xlIGN4PSIyIiBjeT0iMiIgcj0iMS4yNSIgZmlsbD0iI2FjZWRlNCIgb3BhY2l0eT0iLjIyIi8+PC9wYXR0ZXJuPgogIDwvZGVmcz4KICA8c3R5bGU+dGV4dHtmb250LXZhcmlhbnQtbnVtZXJpYzp0YWJ1bGFyLW51bXM7dGV4dC1yZW5kZXJpbmc6Z2VvbWV0cmljUHJlY2lzaW9ufXBhdGh7c3Ryb2tlLWxpbmVqb2luOnJvdW5kO3N0cm9rZS1saW5lY2FwOnJvdW5kfTwvc3R5bGU+CiAgPHJlY3Qgd2lkdGg9IjE0NDAiIGhlaWdodD0iMTMyMCIgZmlsbD0idXJsKCNwYXBlcikiLz4KICA8cmVjdCB3aWR0aD0iMTQ0MCIgaGVpZ2h0PSIxMjgiIGZpbGw9InVybCgjbWFzdCkiLz4KICA8cmVjdCB4PSI5OTgiIHdpZHRoPSI0NDIiIGhlaWdodD0iMTI4IiBmaWxsPSJ1cmwoI2NhZGVuY2UpIiBvcGFjaXR5PSIuNTUiLz4KICA8cGF0aCBkPSJNODcwIDEyOEwxMDA4IDBoMTE5TDk4OSAxMjh6TTEwMjIgMTI4TDExNjAgMGgyOEwxMDUwIDEyOHoiIGZpbGw9IiNiMmU3ZjAiIG9wYWNpdHk9Ii4wMzciLz4KICA8cmVjdCB5PSIxMjUiIHdpZHRoPSIxNDQwIiBoZWlnaHQ9IjMiIGZpbGw9InVybCgja2V5bGluZSkiLz4KICA8cmVjdCB4PSIzMiIgeT0iMjUiIHdpZHRoPSI2IiBoZWlnaHQ9IjMzIiByeD0iMyIgZmlsbD0iIzY4ZWJjZSIvPgogIDx0ZXh0IHg9IjU0IiB5PSI1NyIgY2xhc3M9InRpdGxlIj7ku47kuIvovb3or7fmsYLliLDmraPlvI/lj5HluIM8L3RleHQ+CiAgPHRleHQgeD0iNTQiIHk9Ijk5IiBjbGFzcz0ic3VidGl0bGUiPuWFqOmHjyAuL3J1bi5zaCBzeW5jIOWFiOabtOaWsOWOhuWPsuihjOaDhe+8jOWGjeabtOaWsOWFrOWPuOi1hOaWmeOAguWNlemhueWPr+eLrOeri+aJp+ihjO+8jOWdh+mhu+WFiOWHhuWkh+WFrOWFseWPguiAg+OAgjwvdGV4dD4KICA8dXNlIGhyZWY9IiNkb3dubG9hZCIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTE5OCA0MCkgc2NhbGUoMS45KSIgY29sb3I9IiM3ZGRjZDEiLz4KICAKICA8cmVjdCB4PSIxMjYyIiB5PSIzOCIgd2lkdGg9IjEyNiIgaGVpZ2h0PSI1MiIgcng9IjEyIiBmaWxsPSIjZmZmZmZmIiBmaWxsLW9wYWNpdHk9Ii4wOSIgc3Ryb2tlPSIjYjdlZWU3IiBzdHJva2Utb3BhY2l0eT0iLjMyIi8+CiAgPHRleHQgeD0iMTMyNSIgeT0iNzIiIHRleHQtYW5jaG9yPSJtaWRkbGUiIHN0eWxlPSJmb250LXNpemU6MjNweDtmb250LXdlaWdodDo3MDA7ZmlsbDojZGRmZmY3O2xldHRlci1zcGFjaW5nOjFweCI+MDQgLyAwNzwvdGV4dD4KCiAgPHJlY3QgeD0iNDgiIHk9IjE1NiIgd2lkdGg9IjEzNDQiIGhlaWdodD0iMjEyIiByeD0iMTYiIGZpbGw9IiMxMzJjNDkiIG9wYWNpdHk9Ii4wNDQiLz4KICA8cmVjdCB4PSI0OCIgeT0iMTUyIiB3aWR0aD0iMTM0NCIgaGVpZ2h0PSIyMTIiIHJ4PSIxNiIgY2xhc3M9InBhbmVsIi8+PHBhdGggZD0iTTQ5IDE3NXY0MyIgc3Ryb2tlPSIjNTc3OTkxIiBzdHJva2Utd2lkdGg9IjUiLz4KICA8dXNlIGhyZWY9IiNmaWxlIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg3NyAxNzUpIHNjYWxlKDEuMykiIGNvbG9yPSIjMzQ1NjcyIi8+CiAgPHRleHQgeD0iMTIyIiB5PSIyMDEiIGNsYXNzPSJzdGVwIj7mo4Dmn6XphY3nva7kuI7or4HliLjlkI3ljZU8L3RleHQ+CiAgPHRleHQgeD0iNzgiIHk9IjI0MCI+5qC45a+55LiL6L296aG56YWN572u77yM6I635Y+W5rKq5rex5ZCN5Y2V44CCPC90ZXh0PgogIDx0ZXh0IHg9Ijc4IiB5PSIyNzMiPuagoemqjOadv+Wdl+OAgeivgeWIuOS7o+eggeWSjOWQjeensOOAgjwvdGV4dD4KICA8dXNlIGhyZWY9IiNuZXh0IiB4PSI0NDgiIHk9IjIyOSIvPgogIDx1c2UgaHJlZj0iI3NoaWVsZCIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNTE2IDE3NSkgc2NhbGUoMS4zKSIgY29sb3I9IiMzNDU2NzIiLz4KICA8dGV4dCB4PSI1NjEiIHk9IjIwMSIgY2xhc3M9InN0ZXAiPuaguOmqjCBTVCDkuI7kuIvovb3otYTmoLw8L3RleHQ+CiAgPHRleHQgeD0iNTE2IiB5PSIyNDAiPuaOkumZpOW9k+WJjSBTVCDlj4rmnInmm74gU1Qg6K+B5o2u55qE6IKh56Wo44CCPC90ZXh0PgogIDx0ZXh0IHg9IjUxNiIgeT0iMjczIj7lvoXmoLjogqHkv53nlZnmoIforrDvvIznu6fnu63mo4Dmn6XotYTmoLzjgII8L3RleHQ+CiAgPHVzZSBocmVmPSIjbmV4dCIgeD0iOTEzIiB5PSIyMjkiLz4KICA8dXNlIGhyZWY9IiNjYWxlbmRhciIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoOTc5IDE3NSkgc2NhbGUoMS4zKSIgY29sb3I9IiMzNDU2NzIiLz4KICA8dGV4dCB4PSIxMDI0IiB5PSIyMDEiIGNsYXNzPSJzdGVwIj7lj5HluIPlhazlhbHlj4LogIM8L3RleHQ+CiAgPHRleHQgeD0iOTc5IiB5PSIyNDAiPuWHhuWkh+S6pOaYk+aXpeWOhuS4juW9k+WJjeihjOS4muOAgjwvdGV4dD4KICA8dGV4dCB4PSI5NzkiIHk9IjI3MyI+5Y+R5biD5YmN5aSN5qC45ZCM5om5IFNUIOivgeaNruOAgjwvdGV4dD4KICA8cmVjdCB4PSI3NCIgeT0iMjk0IiB3aWR0aD0iMTI5MiIgaGVpZ2h0PSI0OSIgcng9IjEzIiBmaWxsPSIjZmZmM2UxIi8+CiAgPHVzZSBocmVmPSIjbm90aWNlIiB4PSI5NCIgeT0iMzA1IiBjb2xvcj0iIzlhNTMwYyIvPgogIDx0ZXh0IHg9IjEzNyIgeT0iMzI3IiBjbGFzcz0iYW1iZXIgYm9sZCI+5Y+C6ICD5YeG5aSH5aSx6LSl5oiW5peg5ZCI5qC86K+B5Yi477yM5Lik6aG55Z2H5LiN5ZCv5Yqo44CCPC90ZXh0PgogIDx0ZXh0IHg9Ijc3MyIgeT0iMzI3IiBjbGFzcz0iYW1iZXIiPuihjOS4muaXoOacieaViOi1hOaWmeaXtuWPr+S/neeVmeepuuihjOS4mueJiOacrOOAgjwvdGV4dD4KCiAgPHBhdGggZD0iTTcyMCAzNjR2MjFIMzc3djIwbTM0My0yMGgzNDN2MjAiIGNsYXNzPSJyb3V0ZSIgY29sb3I9IiM2OThiYTMiLz4KICA8Y2lyY2xlIGN4PSI3MjAiIGN5PSIzODUiIHI9IjUiIGZpbGw9IiM2OThiYTMiLz4KICA8cGF0aCBkPSJtMzY5IDM5OCA4IDExIDgtMTEiIGZpbGw9IiMwMDc5NmUiLz4KICA8cGF0aCBkPSJtMTA1NSAzOTggOCAxMSA4LTExIiBmaWxsPSIjMzY1YmI4Ii8+CgogIDxyZWN0IHg9IjQ4IiB5PSI0MTQiIHdpZHRoPSI2NTgiIGhlaWdodD0iNjkyIiByeD0iMTYiIGZpbGw9IiMxMzJjNDkiIG9wYWNpdHk9Ii4wNDQiLz4KICA8cmVjdCB4PSI0OCIgeT0iNDEwIiB3aWR0aD0iNjU4IiBoZWlnaHQ9IjY5MiIgcng9IjE2IiBjbGFzcz0icGFuZWwiLz48cGF0aCBkPSJNNDkgNDMzdjQzIiBzdHJva2U9IiMwMDc5NmUiIHN0cm9rZS13aWR0aD0iNSIvPgogIDxwYXRoIGQ9Ik00OCA0MzBxMC0yMCAyMC0yMGg2MThxMjAgMCAyMCAyMHY1Nkg0OFoiIGZpbGw9IiNkYmYzZWYiLz4KICA8dXNlIGhyZWY9IiNjaGFydCIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNzcgNDMwKSBzY2FsZSgxLjQ1KSIgY29sb3I9IiMwMDc5NmUiLz4KICA8dGV4dCB4PSIxMzEiIHk9IjQ1OSIgY2xhc3M9ImhlYWRpbmcgdGVhbCI+5Y6G5Y+y6KGM5oOFPC90ZXh0PgogIDx0ZXh0IHg9IjY3NiIgeT0iNDU3IiBjbGFzcz0idGVhbCBib2xkIiB0ZXh0LWFuY2hvcj0iZW5kIj5zeW5jIGhpc3Rvcnk8L3RleHQ+CiAgPHBhdGggZD0iTTkxIDUyOHY0ODIiIHN0cm9rZT0iI2E4ZGNkNSIgc3Ryb2tlLXdpZHRoPSIzIi8+CiAgPGcgZmlsbD0iIzAwNzk2ZSIgc3Ryb2tlPSIjZGJmM2VmIiBzdHJva2Utd2lkdGg9IjYiPgogICAgPGNpcmNsZSBjeD0iOTEiIGN5PSI1MjgiIHI9IjExIi8+CiAgICA8Y2lyY2xlIGN4PSI5MSIgY3k9IjY1MiIgcj0iMTEiLz4KICAgIDxjaXJjbGUgY3g9IjkxIiBjeT0iODg1IiByPSIxMSIvPgogICAgPGNpcmNsZSBjeD0iOTEiIGN5PSIxMDEwIiByPSIxMSIvPgogIDwvZz4KICA8dGV4dCB4PSIxMjQiIHk9IjUzNiIgY2xhc3M9InN0ZXAiPuajgOafpeW5tOW6k++8jOmAkOiCoeinhOWIkue8uuWPozwvdGV4dD4KICA8Y2lyY2xlIGN4PSIxMjkiIGN5PSI1NjUiIHI9IjQuMSIgZmlsbD0iIzAwNzk2ZSIvPjx0ZXh0IHg9IjE0NiIgeT0iNTczIj7moLjlr7nlt7Llj5HluIPlubTlupPlkozlsIHnrb7vvIzmgaLlpI3mnKrlrozmiJDmibnmrKHjgII8L3RleHQ+CiAgPGNpcmNsZSBjeD0iMTI5IiBjeT0iNTk4IiByPSI0LjEiIGZpbGw9IiMwMDc5NmUiLz48dGV4dCB4PSIxNDYiIHk9IjYwNiI+55uu5qCH5Li65pyA6L+RIDIwMDAg5Liq5Lqk5piT5pel77yM5paw6IKh5LuO5LiK5biC5pel566X6LW344CCPC90ZXh0PgogIDx0ZXh0IHg9IjEyNCIgeT0iNjYwIiBjbGFzcz0ic3RlcCI+5LuO6IW+6K6v6I635Y+W5pel57q/PC90ZXh0PgogIDxjaXJjbGUgY3g9IjEyOSIgY3k9IjY4OSIgcj0iNC4xIiBmaWxsPSIjMDA3OTZlIi8+PHRleHQgeD0iMTQ2IiB5PSI2OTciPuWOn+Wni+S7t+S4juWJjeWkjeadg+S7t+mhu+WQjOa6kOOAgeWQjOeql++8jOmAkOiCoeaMgeS5heehruiupOOAgjwvdGV4dD4KICA8dXNlIGhyZWY9IiNzcGxpdCIgeD0iMTI0IiB5PSI3MTAiIGNvbG9yPSIjNThhOWEyIi8+CiAgPHJlY3QgeD0iMTI0IiB5PSI3NDAiIHdpZHRoPSIyNzAiIGhlaWdodD0iOTQiIHJ4PSIxNCIgZmlsbD0iI2VmZjlmNyIvPgogIDxyZWN0IHg9IjQwNiIgeT0iNzQwIiB3aWR0aD0iMjcwIiBoZWlnaHQ9Ijk0IiByeD0iMTQiIGZpbGw9IiNlZmY5ZjciLz4KICA8dGV4dCB4PSIyNTkiIHk9Ijc3NiIgY2xhc3M9InRlYWwgYm9sZCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+6YWN5a+56b2Q5YWoPC90ZXh0PgogIDx0ZXh0IHg9IjI1OSIgeT0iODEyIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7kv53nlZnlt7Lnoa7orqTnu5Pmnpw8L3RleHQ+CiAgPHRleHQgeD0iNTQxIiB5PSI3NzYiIGNsYXNzPSJ0ZWFsIGJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuS7jeaciee8uuWPozwvdGV4dD4KICA8dGV4dCB4PSI1NDEiIHk9IjgxMiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+QmFvU3RvY2sg5Liy6KGM5pW056qX6KGl57y6PC90ZXh0PgogIDx1c2UgaHJlZj0iI21lcmdlIiB4PSIxMjQiIHk9IjgzNyIgY29sb3I9IiM1OGE5YTIiLz4KICA8dGV4dCB4PSIxMjQiIHk9Ijg5MyIgY2xhc3M9InN0ZXAiPuaguOmqjOS7t+agvO+8jOWwgeWtmOW5tOW6kzwvdGV4dD4KICA8Y2lyY2xlIGN4PSIxMjkiIGN5PSI5MjIiIHI9IjQuMSIgZmlsbD0iIzAwNzk2ZSIvPjx0ZXh0IHg9IjE0NiIgeT0iOTMwIj7mo4Dmn6Xml6XmnJ/jgIHku7fmoLzphY3lr7nlkozlgZzniYzor4Hmja7vvIzmjInmnIjlj5HluIPjgII8L3RleHQ+CiAgPGNpcmNsZSBjeD0iMTI5IiBjeT0iOTU1IiByPSI0LjEiIGZpbGw9IiMwMDc5NmUiLz48dGV4dCB4PSIxNDYiIHk9Ijk2MyI+5L+d55WZ5L+u6K6i5Yet5o2u77yM5Y2V5YiX5LuN5pyq6KGl6b2Q55qE5Lu35qC857y65Y+j44CCPC90ZXh0PgogIDx0ZXh0IHg9IjEyNCIgeT0iMTAxOCIgY2xhc3M9InN0ZXAgdGVhbCI+6K+75Y+W5bey5Y+R5biD55qE5Y6G5Y+y5b+r54WnPC90ZXh0PgogIDxjaXJjbGUgY3g9IjEyOSIgY3k9IjEwNTEiIHI9IjQuMSIgZmlsbD0iIzAwNzk2ZSIvPjx0ZXh0IHg9IjE0NiIgeT0iMTA1OSI+5L6b6K6t57uD44CB6I2Q6IKh5LiO5q2j5byP5Ya757uT55qE5pS255uK57uT566X5L2/55So44CCPC90ZXh0PgoKICA8cmVjdCB4PSI3MzQiIHk9IjQxNCIgd2lkdGg9IjY1OCIgaGVpZ2h0PSI2OTIiIHJ4PSIxNiIgZmlsbD0iIzEzMmM0OSIgb3BhY2l0eT0iLjA0NCIvPgogIDxyZWN0IHg9IjczNCIgeT0iNDEwIiB3aWR0aD0iNjU4IiBoZWlnaHQ9IjY5MiIgcng9IjE2IiBjbGFzcz0icGFuZWwiLz48cGF0aCBkPSJNNzM1IDQzM3Y0MyIgc3Ryb2tlPSIjNDE2NGJmIiBzdHJva2Utd2lkdGg9IjUiLz4KICA8cGF0aCBkPSJNNzM0IDQzMHEwLTIwIDIwLTIwaDYxOHEyMCAwIDIwIDIwdjU2SDczNFoiIGZpbGw9IiNlN2VlZmYiLz4KICA8dXNlIGhyZWY9IiNmaWxlIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg3NjMgNDMwKSBzY2FsZSgxLjQ1KSIgY29sb3I9IiMzNjViYjgiLz4KICA8dGV4dCB4PSI4MTciIHk9IjQ1OSIgY2xhc3M9ImhlYWRpbmcgYmx1ZSI+5YWs5Y+46LWE5paZPC90ZXh0PgogIDx0ZXh0IHg9IjEzNjIiIHk9IjQ1NyIgY2xhc3M9ImJsdWUgYm9sZCIgdGV4dC1hbmNob3I9ImVuZCI+c3luYyBjb21wYW55PC90ZXh0PgogIDxwYXRoIGQ9Ik03NzcgNTI4djQ4MiIgc3Ryb2tlPSIjYjZjZGY2IiBzdHJva2Utd2lkdGg9IjMiLz4KICA8ZyBmaWxsPSIjMzY1YmI4IiBzdHJva2U9IiNlN2VlZmYiIHN0cm9rZS13aWR0aD0iNiI+CiAgICA8Y2lyY2xlIGN4PSI3NzciIGN5PSI1MjgiIHI9IjExIi8+CiAgICA8Y2lyY2xlIGN4PSI3NzciIGN5PSI2NTIiIHI9IjExIi8+CiAgICA8Y2lyY2xlIGN4PSI3NzciIGN5PSI4ODUiIHI9IjExIi8+CiAgICA8Y2lyY2xlIGN4PSI3NzciIGN5PSIxMDEwIiByPSIxMSIvPgogIDwvZz4KICA8dGV4dCB4PSI4MTAiIHk9IjUzNiIgY2xhc3M9InN0ZXAiPuWbuuWumuWQjeWNleOAgeaIquatouaXtueCueS4juivt+axgui0puacrDwvdGV4dD4KICA8Y2lyY2xlIGN4PSI4MTUiIGN5PSI1NjUiIHI9IjQuMSIgZmlsbD0iIzQxNjRiZiIvPjx0ZXh0IHg9IjgzMiIgeT0iNTczIj7pu5jorqTmn6Xlop7ph4/vvIxzeW5jIGNvbXBhbnkgZmlsbCDooaXph4flubTluqblhazlkYrjgII8L3RleHQ+CiAgPGNpcmNsZSBjeD0iODE1IiBjeT0iNTk4IiByPSI0LjEiIGZpbGw9IiM0MTY0YmYiLz48dGV4dCB4PSI4MzIiIHk9IjYwNiI+6K+35rGC5YmN6aKE5Y2g6aKd5bqm77yM5YaN6K6w5b2V5ZON5bqU5ZKM5q2l6aqk56Gu6K6k44CCPC90ZXh0PgogIDx0ZXh0IHg9IjgxMCIgeT0iNjYwIiBjbGFzcz0ic3RlcCI+5oyJ6LWE5paZ57G75Z6L6L2u5rWB6YeH6ZuGPC90ZXh0PgogIDxjaXJjbGUgY3g9IjgxNSIgY3k9IjY4OSIgcj0iNC4xIiBmaWxsPSIjNDE2NGJmIi8+PHRleHQgeD0iODMyIiB5PSI2OTciPuS7juW3suehruiupOmhtee7reS8oO+8jOaMieWtl+autemcgOaxguWkjeeUqOaIluS4i+i9veWOn+S7tuOAgjwvdGV4dD4KICA8dXNlIGhyZWY9IiNzcGxpdCIgeD0iODEwIiB5PSI3MTAiIGNvbG9yPSIjN2VhNWU0Ii8+CiAgPHJlY3QgeD0iODEwIiB5PSI3NDAiIHdpZHRoPSIyNzAiIGhlaWdodD0iOTQiIHJ4PSIxNCIgZmlsbD0iI2YwZjVmZiIvPgogIDxyZWN0IHg9IjEwOTIiIHk9Ijc0MCIgd2lkdGg9IjI3MCIgaGVpZ2h0PSI5NCIgcng9IjE0IiBmaWxsPSIjZjBmNWZmIi8+CiAgPHRleHQgeD0iOTQ1IiB5PSI3NzYiIGNsYXNzPSJibHVlIGJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuS4nOaWuei0ouWvjDwvdGV4dD4KICA8dGV4dCB4PSI5NDUiIHk9IjgxMiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+6LSi5Yqh44CB6LSo5oq844CB6Kej56aBPC90ZXh0PgogIDx0ZXh0IHg9IjEyMjciIHk9Ijc3NiIgY2xhc3M9ImJsdWUgYm9sZCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5beo5r2u6LWE6K6vPC90ZXh0PgogIDx0ZXh0IHg9IjEyMjciIHk9IjgxMiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+55uu5b2V44CBUERG44CB5b+F6KaB55qEIE9DUjwvdGV4dD4KICA8dXNlIGhyZWY9IiNtZXJnZSIgeD0iODEwIiB5PSI4MzciIGNvbG9yPSIjN2VhNWU0Ii8+CiAgPHRleHQgeD0iODEwIiB5PSI4OTMiIGNsYXNzPSJzdGVwIj7moLjlrp7lrZfmrrXlubblj5HluIPmraPlvI/kuovlrp48L3RleHQ+CiAgPGNpcmNsZSBjeD0iODE1IiBjeT0iOTIyIiByPSI0LjEiIGZpbGw9IiM0MTY0YmYiLz48dGV4dCB4PSI4MzIiIHk9IjkzMCI+5qOA5p+l5Li75L2T44CB5oql5ZGK5pyf44CB5Y2V5L2N5LiO5L+u6K6i5YWz57O744CCPC90ZXh0PgogIDxjaXJjbGUgY3g9IjgxNSIgY3k9Ijk1NSIgcj0iNC4xIiBmaWxsPSIjNDE2NGJmIi8+PHRleHQgeD0iODMyIiB5PSI5NjMiPuS6i+WunuOAgeWtl+autee7k+iuuuWPiuWbnuaJp+WQjOS6i+WKoeaPkOS6pO+8jOWGjeWwgeetvuOAgjwvdGV4dD4KICA8dGV4dCB4PSI4MTAiIHk9IjEwMTgiIGNsYXNzPSJzdGVwIGJsdWUiPuaguOWvueato+W8j+WPkeW4g+i6q+S7vTwvdGV4dD4KICA8Y2lyY2xlIGN4PSI4MTUiIGN5PSIxMDUxIiByPSI0LjEiIGZpbGw9IiM0MTY0YmYiLz48dGV4dCB4PSI4MzIiIHk9IjEwNTkiPuadpea6kOW6k+ehruiupOWPkeW4g+OAguiNkOiCoeaMieWGs+etluaXtueCueivu+WPluato+W8j+ivgeaNruOAgjwvdGV4dD4KCiAgPHJlY3QgeD0iNDgiIHk9IjExMjgiIHdpZHRoPSIxMzQ0IiBoZWlnaHQ9IjE1OSIgcng9IjIwIiBmaWxsPSIjZmZmOGVjIiBzdHJva2U9IiNlY2Q1YjYiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPHBhdGggZD0iTTQ4NCAxMTU0djEwNk05MzAgMTE1NHYxMDYiIHN0cm9rZT0iI2U2Y2ZhYyIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KICA8dXNlIGhyZWY9IiNyZXRyeSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNzcgMTE1Mikgc2NhbGUoMS4yNCkiIGNvbG9yPSIjOWE1MzBjIi8+CiAgPHRleHQgeD0iMTIyIiB5PSIxMTc3IiBjbGFzcz0ic3RlcCBhbWJlciI+5Y6G5Y+y5Y+R5biD5Lit5patPC90ZXh0PgogIDx0ZXh0IHg9Ijc4IiB5PSIxMjE4Ij7kv53nlZnljp/lv6vnhafvvIzph43ot5Hljp/lkb3ku6TvvIw8L3RleHQ+CiAgPHRleHQgeD0iNzgiIHk9IjEyNTEiPuaguOWvueW3suaPkOS6pOaWreeCueWSjOW+heWbnuaUvuWAmemAieOAgjwvdGV4dD4KICA8dXNlIGhyZWY9IiNzaGllbGQiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDUxNiAxMTUyKSBzY2FsZSgxLjI0KSIgY29sb3I9IiM5YTUzMGMiLz4KICA8dGV4dCB4PSI1NjIiIHk9IjExNzciIGNsYXNzPSJzdGVwIGFtYmVyIj7lhazlj7jmj5DkuqTlkI7lsJrmnKrnoa7orqQ8L3RleHQ+CiAgPHRleHQgeD0iNTE2IiB5PSIxMjE4Ij7moLjlr7nlj5HluIPmhI/lm77jgIHlkIzku6Pmj5DkuqTlkozkuovlrp7jgII8L3RleHQ+CiAgPHRleHQgeD0iNTE2IiB5PSIxMjUxIj7ljLnphY3lj6rooaXnoa7orqTvvIzlhrLnqoHml7blgZzmraLlj5HluIPjgII8L3RleHQ+CiAgPHVzZSBocmVmPSIjbm90aWNlIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5NjIgMTE1MSkgc2NhbGUoMS4yNCkiIGNvbG9yPSIjOWE1MzBjIi8+CiAgPHRleHQgeD0iMTAwOSIgeT0iMTE3NyIgY2xhc3M9InN0ZXAgYW1iZXIiPuWFrOWPuOWNlemhuemAgOWHuuWIpOWumjwvdGV4dD4KICA8dGV4dCB4PSI5NjIiIHk9IjEyMTgiPuW+hee7remAgOWHuiAx77yM5Y+W5raI6YCA5Ye6IDEzMOOAgjwvdGV4dD4KICA8dGV4dCB4PSI5NjIiIHk9IjEyNTEiPuS7heS9meivgeaNruW+heaguOaXtuWPr+WujOaIkO+8jOmAgOWHuiAw44CCPC90ZXh0Pgo8L3N2Zz4K" alt="下载业务流程与中断恢复。公共参考准备后，按所选任务采集历史行情与公司资料，分别核验发布并按断点恢复。" width="1440" height="1320"></p>
 <p>下载命令检查运行环境及所选下载项的配置。全工程配置检查由单独的 <code>validate-config</code> 执行。公司公告待查项按证券、范围、原因和证据身份归并，保留首次发现时间，采用与正式库读回一致的说明，生成确定的内容摘要。</p>
@@ -11875,13 +11713,13 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>requested_sessions</td>
 <td>800</td>
 <td>int，市场交易日，1–800，且不小于 reread_sessions</td>
-<td>同步按截止日取最近的目标日历，腾讯请求余量也受 800 日上限约束。缩窗不删除已有历史或改写已发布快照</td>
+<td>按实际交易日覆盖规划。即使截止日相同，500 日扩至 800 日也需逐股补齐历史前段，按上市和退市日期裁剪。缩窗不删除已有历史或改写已发布快照</td>
 </tr>
 <tr>
 <td>reread_sessions</td>
 <td>5</td>
 <td>int，市场交易日，1–requested_sessions</td>
-<td>PlanHistoryDownloadTasks及恢复规划选择重读尾窗</td>
+<td>增量、缺口修补和推定停牌复查均按此值重读尾窗</td>
 </tr>
 <tr>
 <td>download_batch_size</td>
@@ -12311,47 +12149,6 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <summary>如何判断提速、质量和交付是否达标</summary>
 <p>比较所选档位全部结束的总耗时。先定位瓶颈，再决定是否共享计算、调整线程或改变存储。必须保留日期、行业、样本范围以及预测和训练质量。</p>
 <p>收益研究见<a href="#c-15-荐股与收益研究">评分设计第 15 章</a>。八头交接、V5 质量和整作业恢复的待验项见<a href="#g-44-任务c输入正常训练及工件交接344347">施工进度</a>。</p>
-</details>
-<details class="supplement">
-<summary>V9 本地量价研究模型及独立训练窗口 · 选读</summary>
-<h3 id="e-v9-本地量价研究模型">V9 本地量价研究模型</h3>
-<p><code>./run.sh train v9 tomorrow</code> 和 <code>./run.sh train v9 d25</code> 各拟合一套独立的全市场模型。默认训练仍只处理原配置档位。训练仅使用已发布的本地历史，不要求外部预训练权重、资金流或财务字段。</p>
-<div class="table-wrap" tabindex="0"><table>
-<thead>
-<tr>
-<th>策略</th>
-<th style="text-align:right">拟合</th>
-<th style="text-align:right">隔离</th>
-<th style="text-align:right">校准</th>
-<th style="text-align:right">隔离</th>
-<th style="text-align:right">验证</th>
-<th style="text-align:right">含前 60 日和标签到期的最低交易日数</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Tomorrow</td>
-<td style="text-align:right">250</td>
-<td style="text-align:right">5</td>
-<td style="text-align:right">20</td>
-<td style="text-align:right">5</td>
-<td style="text-align:right">20</td>
-<td style="text-align:right">361</td>
-</tr>
-<tr>
-<td>D25</td>
-<td style="text-align:right">500</td>
-<td style="text-align:right">5</td>
-<td style="text-align:right">20</td>
-<td style="text-align:right">5</td>
-<td style="text-align:right">20</td>
-<td style="text-align:right">615</td>
-</tr>
-</tbody>
-</table></div>
-<p>每个信号日取此前 60 个交易日和当日的原始开高低收、成交股数、成交额和换手率。构造单日、ATR20 及 3、5、10、20、60 日滚动的 <a href="#guide-v9-features" title="查看研究时使用的源码位置 · d6371e01">40 列特征</a>，缺失窗口不填补。停牌、量额价格不符和异常波动基准不参与拟合。信号日参考前收与上一日原收差异最多一分。历史缺参考前收时，要求同一发布相邻两日前复权收盘之比与当日原收能交叉核实上一日原收，无法核实则排除。在线必须有明确参考前收。盘中以最新价代收盘，按已过交易分钟估算全天量额与换手，分母至少 15 分钟。收盘只接受全天实值。</p>
-<p>同一发布的前复权价格生成标签。Tomorrow 取次日收盘，D25 取第 2 至第 5 个交易日的平均收盘，计算相对信号日的涨幅并减去同日有效样本均值。每个拟合日总权重相同，按日分组训练三套 LightGBM，固定各 80 轮。回归预测相对收益，LambdaRank 按当日收益分档学习顺序，二分类估计从次日至到期期间最低价相对信号收盘下跌至少 1.5 倍或 2.5 倍 ATR20 的概率，两个阈值依次对应 Tomorrow、D25。D25 风险也包括次日。校准段修正回归偏差和风险概率，验证段单列均方根误差、风险 Brier 分数及排序的日均秩相关。</p>
-<p>工件位于研究根目录的 <code>v9/models/&lt;strategy&gt;/model.json</code>，通过结构、窗口、内容、实现及三项模型检查后原子写入。使用时要求训练截止日早于信号日，模型在信号时已生成，收盘最迟取当日 15:00 前已生成的模型。历史发布也必须当时可见。来源不符或晚到不倒推历史。验证段为日线代理，成本后收益和独立样本仍按<a href="#c">评分设计</a>核验。</p>
 </details>
 <h2 id="e-1-输入固定双头独立">1. 输入固定，双头独立</h2>
 <p><img id="diagram-training" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNDQwIiBoZWlnaHQ9IjEzMzIiIHZpZXdCb3g9IjAgMCAxNDQwIDEzMzIiIHJvbGU9ImltZyIgYXJpYS1sYWJlbGxlZGJ5PSJ0aXRsZSBkZXNjIj4KICA8dGl0bGUgaWQ9InRpdGxlIj7ku47ljoblj7Llv6vnhafliLDlm5vmoaPovr7moIfmqKHlnos8L3RpdGxlPgogIDxkZXNjIGlkPSJkZXNjIj7ogZTlkIjorq3nu4Plm7rlrprljoblj7Llv6vnhafvvIzlhYjlpITnkIYgVG9tb3Jyb3fvvIzlho3lpITnkIYgRDI144CC5q+P5qGj54us56uL5qC46aqM5aSN55So5p2h5Lu244CB5qC35pys5LiO6K6t57uD56qX5Y+j44CCVG9tb3Jyb3cg5YiG5Yir5ouf5ZCI6K+K5pat5qih5Z6L5LiO55Sf5Lqn5qih5Z6L77yMRDI1IOmqjOivgeWQjuebtOaOpeWPkeW4g+WQjOS4gOWll+adg+mHjeWSjOagoeWHhuWPguaVsOOAguWPkeW4g+aMieetlueVpeeLrOeri+WIh+aNou+8jOWksei0peaXtuS/neeVmeW3suaciee7k+aenOOAgjwvZGVzYz4KICA8ZGVmcz4KICAgIDxzdHlsZT4KICAgICAgdGV4dCB7IGZvbnQtZmFtaWx5OidOb3RvIFNhbnMgQ0pLIFNDJywnTWljcm9zb2Z0IFlhSGVpJywnV2VuUXVhbllpIE1pY3JvIEhlaScsc2Fucy1zZXJpZjsgZm9udC1zaXplOjIycHg7IGZpbGw6IzMzNGU2NiB9CiAgICAgIC50aXRsZSB7IGZvbnQtc2l6ZTozOHB4OyBmb250LXdlaWdodDo3MDA7IGZpbGw6I2ZmZiB9CiAgICAgIC5zdWJ0aXRsZSB7IGZvbnQtc2l6ZToyMXB4OyBmaWxsOiNkNmU4ZjAgfQogICAgICAuaGVhZGluZyB7IGZvbnQtc2l6ZToyOHB4OyBmb250LXdlaWdodDo3MDA7IGZpbGw6IzEwMmM0NiB9CiAgICAgIC5zdGVwIHsgZm9udC1zaXplOjI1cHg7IGZvbnQtd2VpZ2h0OjcwMDsgZmlsbDojMTAyYzQ2IH0KICAgICAgLnRlYWwgeyBmaWxsOiMwMDc5NmUgfQogICAgICAuYmx1ZSB7IGZpbGw6IzM2NWJiOCB9CiAgICAgIC5hbWJlciB7IGZpbGw6IzlhNTMwYyB9CiAgICAgIC5ib2xkIHsgZm9udC13ZWlnaHQ6NzAwIH0KICAgICAgLnBpbGwgeyBmaWxsOiNmZmY7IGZvbnQtd2VpZ2h0OjcwMDsgdGV4dC1hbmNob3I6bWlkZGxlIH0KICAgICAgLnBhbmVsIHsgZmlsbDojZmZmOyBzdHJva2U6I2QxZGZlNzsgc3Ryb2tlLXdpZHRoOjEuNSB9CiAgICAgIC5pY29uIHsgZmlsbDpub25lOyBzdHJva2U6Y3VycmVudENvbG9yOyBzdHJva2Utd2lkdGg6Mjsgc3Ryb2tlLWxpbmVjYXA6cm91bmQ7IHN0cm9rZS1saW5lam9pbjpyb3VuZCB9CiAgICAgIC5yb3V0ZSB7IGZpbGw6bm9uZTsgc3Ryb2tlOmN1cnJlbnRDb2xvcjsgc3Ryb2tlLXdpZHRoOjIuNTsgc3Ryb2tlLWxpbmVjYXA6cm91bmQ7IHN0cm9rZS1saW5lam9pbjpyb3VuZCB9CiAgICAgIC5ydWxlIHsgc3Ryb2tlOiNkY2U2ZWY7IHN0cm9rZS13aWR0aDoxLjU7IGZpbGw6bm9uZSB9CiAgICA8L3N0eWxlPgogICAgPGcgaWQ9Im5ldHdvcmsiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0ibTYgNSA1IDVtLTUgOSA1LTVtMy00IDUtNW0tNSA5IDUgNSIvPgogICAgICA8Y2lyY2xlIGN4PSI0IiBjeT0iNCIgcj0iMi41Ii8+PGNpcmNsZSBjeD0iNCIgY3k9IjIwIiByPSIyLjUiLz4KICAgICAgPGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMyIvPjxjaXJjbGUgY3g9IjIwIiBjeT0iNCIgcj0iMi41Ii8+PGNpcmNsZSBjeD0iMjAiIGN5PSIyMCIgcj0iMi41Ii8+CiAgICA8L2c+CiAgICA8ZyBpZD0ic2V0dGluZ3MiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0iTTIgNWg0bTUgMGgxMU0yIDEyaDEybTUgMGgzTTIgMTloNm01IDBoOSIvPgogICAgICA8Y2lyY2xlIGN4PSI4LjUiIGN5PSI1IiByPSIyLjUiLz48Y2lyY2xlIGN4PSIxNi41IiBjeT0iMTIiIHI9IjIuNSIvPjxjaXJjbGUgY3g9IjEwLjUiIGN5PSIxOSIgcj0iMi41Ii8+CiAgICA8L2c+CiAgICA8ZyBpZD0iZGF0YWJhc2UiIGNsYXNzPSJpY29uIj4KICAgICAgPGVsbGlwc2UgY3g9IjEyIiBjeT0iNSIgcng9IjkiIHJ5PSIzLjUiLz4KICAgICAgPHBhdGggZD0iTTMgNXYxNGMwIDQuNSAxOCA0LjUgMTggMFY1TTMgMTJjMCA0LjUgMTggNC41IDE4IDAiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJzaGllbGQiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0iTTEyIDIgMyA1djZjMCA1IDMgOCA5IDExIDYtMyA5LTYgOS0xMVY1Wk04IDEybDMgMyA1LTYiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJjYWxlbmRhciIgY2xhc3M9Imljb24iPgogICAgICA8cmVjdCB4PSIyIiB5PSI1IiB3aWR0aD0iMjAiIGhlaWdodD0iMTciIHJ4PSIzIi8+CiAgICAgIDxwYXRoIGQ9Ik03IDJ2Nk0xNyAydjZNMiAxMWgyMG0tMTQgNSAzIDMgNS01Ii8+CiAgICA8L2c+CiAgICA8ZyBpZD0iY2hhcnQiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0iTTIgM3YxOGgyME02IDE1bDUtNiA0IDMgNy04TTE2IDRoNnY2Ii8+CiAgICA8L2c+CiAgICA8ZyBpZD0iZmlsZSIgY2xhc3M9Imljb24iPgogICAgICA8cGF0aCBkPSJNNCAyaDEwbDYgNnYxNEg0Wk0xNCAydjZoNk04IDEyaDhNOCAxN2g2Ii8+CiAgICA8L2c+CiAgICA8ZyBpZD0icmV0cnkiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0iTTMgNHY2aDZNMyAxMGE5IDkgMCAxIDEgMiA4TTEyIDd2Nmw0IDIiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJub3RpY2UiIGNsYXNzPSJpY29uIj4KICAgICAgPHBhdGggZD0iTTEwIDRxMi00IDQgMGw5IDE1cTEgMy0yIDNIM3EtMyAwLTItM1pNMTIgMTB2NW0wIDN2LjIiLz4KICAgIDwvZz4KICAgIDxnIGlkPSJuZXh0IiBjbGFzcz0icm91dGUiIGNvbG9yPSIjNjk4YmEzIj4KICAgICAgPHBhdGggZD0iTTAgMTBoMzBtLTktOSA5IDktOSA5Ii8+CiAgICA8L2c+CiAgICA8ZyBpZD0idGltZWxpbmUiPgogICAgICA8cmVjdCB3aWR0aD0iMTIyIiBoZWlnaHQ9IjQ2IiByeD0iMTIiIGZpbGw9ImN1cnJlbnRDb2xvciIvPgogICAgICA8cmVjdCB4PSIxNzUiIHdpZHRoPSIxNTEiIGhlaWdodD0iNDYiIHJ4PSIxMiIgZmlsbD0iY3VycmVudENvbG9yIi8+CiAgICAgIDxyZWN0IHg9IjM3OSIgd2lkdGg9IjE1MSIgaGVpZ2h0PSI0NiIgcng9IjEyIiBmaWxsPSJjdXJyZW50Q29sb3IiLz4KICAgICAgPHBhdGggZD0iTTEzNCAyM2gyN20tNy03IDcgNy03IDdNMzM4IDIzaDI3bS03LTcgNyA3LTcgNyIgY2xhc3M9InJvdXRlIi8+CiAgICAgIDx0ZXh0IHg9IjYxIiB5PSIzMSIgY2xhc3M9InBpbGwiPuaLn+WQiCBOIOaXpTwvdGV4dD4KICAgIDwvZz4KICAgIDxnIGlkPSJtYXRyaXgiPgogICAgICA8cmVjdCB3aWR0aD0iNjAwIiBoZWlnaHQ9IjIxOCIgcng9IjE0IiBmaWxsPSIjZjdmOWZjIiBzdHJva2U9IiNkZmU4ZjEiLz4KICAgICAgPHBhdGggZD0iTTEgNDZoNTk4TTEgODloNTk4TTEgMTMyaDU5OE0xIDE3NWg1OTgiIGNsYXNzPSJydWxlIi8+CiAgICAgIDx0ZXh0IHg9IjE4IiB5PSIzMiIgY2xhc3M9ImJvbGQiPuaho+S9jTwvdGV4dD4KICAgICAgPHRleHQgeD0iOTgiIHk9IjMyIiBjbGFzcz0iYm9sZCI+5ouf5ZCI5pel5pWwIE48L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjI1NSIgeT0iMzIiIGNsYXNzPSJib2xkIj7mqKHlnos8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjU3NCIgeT0iMzIiIHRleHQtYW5jaG9yPSJlbmQiIGNsYXNzPSJib2xkIj7ovpPlhaXliJfmlbA8L3RleHQ+CiAgICAgIDxnIGZpbGw9ImN1cnJlbnRDb2xvciI+CiAgICAgICAgPHJlY3QgeD0iMTYiIHk9IjUyIiB3aWR0aD0iNTAiIGhlaWdodD0iMzIiIHJ4PSI4Ii8+CiAgICAgICAgPHJlY3QgeD0iMTYiIHk9Ijk1IiB3aWR0aD0iNTAiIGhlaWdodD0iMzIiIHJ4PSI4Ii8+CiAgICAgICAgPHJlY3QgeD0iMTYiIHk9IjEzOCIgd2lkdGg9IjUwIiBoZWlnaHQ9IjMyIiByeD0iOCIvPgogICAgICAgIDxyZWN0IHg9IjE2IiB5PSIxODEiIHdpZHRoPSI1MCIgaGVpZ2h0PSIzMiIgcng9IjgiLz4KICAgICAgPC9nPgogICAgICA8dGV4dCB4PSI0MSIgeT0iNzYiIGNsYXNzPSJwaWxsIj5WMTwvdGV4dD4KICAgICAgPHRleHQgeD0iNDEiIHk9IjExOSIgY2xhc3M9InBpbGwiPlYyPC90ZXh0PgogICAgICA8dGV4dCB4PSI0MSIgeT0iMTYyIiBjbGFzcz0icGlsbCI+VjM8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjQxIiB5PSIyMDUiIGNsYXNzPSJwaWxsIj5WNTwvdGV4dD4KICAgICAgPGcgdGV4dC1hbmNob3I9Im1pZGRsZSI+CiAgICAgICAgPHRleHQgeD0iMTUwIiB5PSI3NiI+MjUwPC90ZXh0PgogICAgICAgIDx0ZXh0IHg9IjE1MCIgeT0iMTYyIj4yNTA8L3RleHQ+PHRleHQgeD0iMTUwIiB5PSIyMDUiPjMwPC90ZXh0PgogICAgICA8L2c+CiAgICA8L2c+CiAgPC9kZWZzPgoKICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibWFzdCIgeDI9IjEiIHkyPSIuMjMiPjxzdG9wIHN0b3AtY29sb3I9IiMwZTI0MzkiLz48c3RvcCBvZmZzZXQ9Ii41OSIgc3RvcC1jb2xvcj0iIzEyMzM0ZiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzE0NGY2NSIvPjwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InBhcGVyIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIHN0b3AtY29sb3I9IiNlZGY0ZjciLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmNmY5ZmIiLz48L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJrZXlsaW5lIj48c3RvcCBzdG9wLWNvbG9yPSIjMzljNmFjIi8+PHN0b3Agb2Zmc2V0PSIuNjEiIHN0b3AtY29sb3I9IiM1NGNmYzYiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM3MDk1ZTQiLz48L2xpbmVhckdyYWRpZW50PgogICAgPHBhdHRlcm4gaWQ9ImNhZGVuY2UiIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgcGF0dGVyblVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PGNpcmNsZSBjeD0iMiIgY3k9IjIiIHI9IjEuMjUiIGZpbGw9IiNhY2VkZTQiIG9wYWNpdHk9Ii4yMiIvPjwvcGF0dGVybj4KICA8L2RlZnM+CiAgPHN0eWxlPnRleHR7Zm9udC12YXJpYW50LW51bWVyaWM6dGFidWxhci1udW1zO3RleHQtcmVuZGVyaW5nOmdlb21ldHJpY1ByZWNpc2lvbn1wYXRoe3N0cm9rZS1saW5lam9pbjpyb3VuZDtzdHJva2UtbGluZWNhcDpyb3VuZH08L3N0eWxlPgogIDxyZWN0IHdpZHRoPSIxNDQwIiBoZWlnaHQ9IjEzMzIiIGZpbGw9InVybCgjcGFwZXIpIi8+CiAgPHJlY3Qgd2lkdGg9IjE0NDAiIGhlaWdodD0iMTI4IiBmaWxsPSJ1cmwoI21hc3QpIi8+CiAgPHJlY3QgeD0iOTk4IiB3aWR0aD0iNDQyIiBoZWlnaHQ9IjEyOCIgZmlsbD0idXJsKCNjYWRlbmNlKSIgb3BhY2l0eT0iLjU1Ii8+CiAgPHBhdGggZD0iTTg3MCAxMjhMMTAwOCAwaDExOUw5ODkgMTI4ek0xMDIyIDEyOEwxMTYwIDBoMjhMMTA1MCAxMjh6IiBmaWxsPSIjYjJlN2YwIiBvcGFjaXR5PSIuMDM3Ii8+CiAgPHJlY3QgeT0iMTI1IiB3aWR0aD0iMTQ0MCIgaGVpZ2h0PSIzIiBmaWxsPSJ1cmwoI2tleWxpbmUpIi8+CiAgPHJlY3QgeD0iMzIiIHk9IjI1IiB3aWR0aD0iNiIgaGVpZ2h0PSIzMyIgcng9IjMiIGZpbGw9IiM2OGViY2UiLz4KICA8dGV4dCB4PSI1NCIgeT0iNTciIGNsYXNzPSJ0aXRsZSI+5LuO5Y6G5Y+y5b+r54Wn5Yiw5Zub5qGj6L6+5qCH5qih5Z6LPC90ZXh0PgogIDx0ZXh0IHg9IjU0IiB5PSI5OSIgY2xhc3M9InN1YnRpdGxlIj7lkIjorq3lhYjlpITnkIYgVG9tb3Jyb3fvvIzlho3lpITnkIYgRDI144CC5Lik562W55Wl5YWx5Lqr5Lu35qC85b+r54Wn77yM5ZCE5qGj54us56uL5ouf5ZCI44CB5qCh5YeG5ZKM5Y+R5biD44CCPC90ZXh0PgogIDx1c2UgaHJlZj0iI25ldHdvcmsiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDExOTggNDApIHNjYWxlKDEuOSkiIGNvbG9yPSIjN2RkY2QxIi8+CiAgCiAgPHJlY3QgeD0iMTI2MiIgeT0iMzgiIHdpZHRoPSIxMjYiIGhlaWdodD0iNTIiIHJ4PSIxMiIgZmlsbD0iI2ZmZmZmZiIgZmlsbC1vcGFjaXR5PSIuMDkiIHN0cm9rZT0iI2I3ZWVlNyIgc3Ryb2tlLW9wYWNpdHk9Ii4zMiIvPgogIDx0ZXh0IHg9IjEzMjUiIHk9IjcyIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBzdHlsZT0iZm9udC1zaXplOjIzcHg7Zm9udC13ZWlnaHQ6NzAwO2ZpbGw6I2RkZmZmNztsZXR0ZXItc3BhY2luZzoxcHgiPjA1IC8gMDc8L3RleHQ+CgogIDxyZWN0IHg9IjQ4IiB5PSIxNTYiIHdpZHRoPSIxMzQ0IiBoZWlnaHQ9IjE1MCIgcng9IjE2IiBmaWxsPSIjMTMyYzQ5IiBvcGFjaXR5PSIuMDQ0Ii8+CiAgPHJlY3QgeD0iNDgiIHk9IjE1MiIgd2lkdGg9IjEzNDQiIGhlaWdodD0iMTUwIiByeD0iMTYiIGNsYXNzPSJwYW5lbCIvPjxwYXRoIGQ9Ik00OSAxNzV2NDMiIHN0cm9rZT0iIzU3Nzk5MSIgc3Ryb2tlLXdpZHRoPSI1Ii8+CiAgPHVzZSBocmVmPSIjc2V0dGluZ3MiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDc3IDE3NSkgc2NhbGUoMS4zKSIgY29sb3I9IiMzNDU2NzIiLz4KICA8dGV4dCB4PSIxMjIiIHk9IjIwMSIgY2xhc3M9InN0ZXAiPumAieaLqeiuree7g+iMg+WbtDwvdGV4dD4KICA8dGV4dCB4PSI3OCIgeT0iMjQwIj50cmFpbiDmjInnrZbnlaXlkozmoaPkvY3or7vlj5bnm67moIfjgIE8L3RleHQ+CiAgPHRleHQgeD0iNzgiIHk9IjI3MyI+5ouf5ZCI5Y+C5pWw5Y+KIENQVeOAgeWGheWtmOmihOeul+OAgjwvdGV4dD4KICA8dXNlIGhyZWY9IiNuZXh0IiB4PSI0NDMiIHk9IjIxOCIvPgogIDx1c2UgaHJlZj0iI2RhdGFiYXNlIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg1MTEgMTc1KSBzY2FsZSgxLjMpIiBjb2xvcj0iIzM0NTY3MiIvPgogIDx0ZXh0IHg9IjU1NiIgeT0iMjAxIiBjbGFzcz0ic3RlcCI+6ZSB5a6a5pys5Zyw5bey5Y+R5biD5Y6G5Y+yPC90ZXh0PgogIDx0ZXh0IHg9IjUxMSIgeT0iMjQwIj7moLjlr7nlsIHnrb7jgIHlv6vnhafmkZjopoHlkozkuqTmmJPml6XljobjgII8L3RleHQ+CiAgPHRleHQgeD0iNTExIiB5PSIyNzMiPuWOhuWPsuS4jei2s+aXtuaKpeWRiue8uuWPo++8jOS4jeihpeS4i+i9veOAgjwvdGV4dD4KICA8dXNlIGhyZWY9IiNuZXh0IiB4PSI5MDYiIHk9IjIxOCIvPgogIDx1c2UgaHJlZj0iI3NoaWVsZCIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoOTcwIDE3NSkgc2NhbGUoMS4zKSIgY29sb3I9IiMzNDU2NzIiLz4KICA8dGV4dCB4PSIxMDE1IiB5PSIyMDEiIGNsYXNzPSJzdGVwIj7pgJDmoaPmo4Dmn6XmqKHlnovlpI3nlKg8L3RleHQ+CiAgPHRleHQgeD0iOTcwIiB5PSIyNDAiPuaguOWvuei+k+WFpeOAgeebruagh+OAgemFjee9ruWSjOWunueOsOOAgjwvdGV4dD4KICA8dGV4dCB4PSI5NzAiIHk9IjI3MyI+5a6M5pW05Yy56YWN5YiZ5aSN55So77yM5L+d55WZ5Y6f6K6t57uD5pe26Ze044CCPC90ZXh0PgoKICA8cGF0aCBkPSJNNzIwIDMwMnYxOUgzNzd2MjBtMzQzLTIwaDM0M3YyMCIgY2xhc3M9InJvdXRlIiBjb2xvcj0iIzY5OGJhMyIvPgogIDxjaXJjbGUgY3g9IjcyMCIgY3k9IjMyMSIgcj0iNSIgZmlsbD0iIzY5OGJhMyIvPgogIDxwYXRoIGQ9Im0zNjkgMzM0IDggMTEgOC0xMSIgZmlsbD0iIzAwNzk2ZSIvPgogIDxwYXRoIGQ9Im0xMDU1IDMzNCA4IDExIDgtMTEiIGZpbGw9IiMzNjViYjgiLz4KCiAgPHJlY3QgeD0iNDgiIHk9IjM1MCIgd2lkdGg9IjY1OCIgaGVpZ2h0PSI3MTIiIHJ4PSIxNiIgZmlsbD0iIzEzMmM0OSIgb3BhY2l0eT0iLjA0NCIvPgogIDxyZWN0IHg9IjQ4IiB5PSIzNDYiIHdpZHRoPSI2NTgiIGhlaWdodD0iNzEyIiByeD0iMTYiIGNsYXNzPSJwYW5lbCIvPjxwYXRoIGQ9Ik00OSAzNjl2NDMiIHN0cm9rZT0iIzAwNzk2ZSIgc3Ryb2tlLXdpZHRoPSI1Ii8+CiAgPHJlY3QgeD0iNzM0IiB5PSIzNTAiIHdpZHRoPSI2NTgiIGhlaWdodD0iNzEyIiByeD0iMTYiIGZpbGw9IiMxMzJjNDkiIG9wYWNpdHk9Ii4wNDQiLz4KICA8cmVjdCB4PSI3MzQiIHk9IjM0NiIgd2lkdGg9IjY1OCIgaGVpZ2h0PSI3MTIiIHJ4PSIxNiIgY2xhc3M9InBhbmVsIi8+PHBhdGggZD0iTTczNSAzNjl2NDMiIHN0cm9rZT0iIzQxNjRiZiIgc3Ryb2tlLXdpZHRoPSI1Ii8+CiAgPHBhdGggZD0iTTQ4IDQxMnYtNDZxMC0yMCAyMC0yMGg2MThxMjAgMCAyMCAyMHY0NloiIGZpbGw9IiNkYmYzZWYiLz4KICA8cGF0aCBkPSJNNzM0IDQxMnYtNDZxMC0yMCAyMC0yMGg2MThxMjAgMCAyMCAyMHY0NloiIGZpbGw9IiNlN2VlZmYiLz4KICA8dGV4dCB4PSI3NyIgeT0iMzg5IiBjbGFzcz0iaGVhZGluZyB0ZWFsIj4wMeOAgFRvbW9ycm93PC90ZXh0PgogIDx0ZXh0IHg9IjY3NyIgeT0iMzg4IiB0ZXh0LWFuY2hvcj0iZW5kIiBjbGFzcz0idGVhbCBib2xkIj7kuIvkuIDkuqTmmJPml6XmlLbnm5jmtqjluYUg4omlIDUlPC90ZXh0PgogIDx0ZXh0IHg9Ijc2MyIgeT0iMzg5IiBjbGFzcz0iaGVhZGluZyBibHVlIj4wMuOAgEQyNTwvdGV4dD4KICA8dGV4dCB4PSIxMzYzIiB5PSIzODgiIHRleHQtYW5jaG9yPSJlbmQiIGNsYXNzPSJibHVlIGJvbGQiPuesrCAyIOiHsyA1IOaXpee0r+iuoea2qOW5heWdh+WAvCDiiaUgMSU8L3RleHQ+CgogIDx1c2UgaHJlZj0iI2NhbGVuZGFyIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg3NyA0MzMpIHNjYWxlKDEuMjUpIiBjb2xvcj0iIzAwNzk2ZSIvPgogIDx0ZXh0IHg9IjEyMSIgeT0iNDU4IiBjbGFzcz0ic3RlcCI+5Lul5Lu35qC85oiq5q2i5pel5YmN5LiA5Lqk5piT5pel5Li65oiQ54af5L+h5Y+35pyr5pelPC90ZXh0PgogIDxjaXJjbGUgY3g9IjgyIiBjeT0iNDg3IiByPSI0LjEiIGZpbGw9IiMwMDc5NmUiLz48dGV4dCB4PSI5OSIgeT0iNDk1Ij7lhajluILlnLrmjInkv6Hlj7fml6Xph4/ku7flj4rmnb/lnZfmnoTpgKAgNiDpobnovpPlhaXjgII8L3RleHQ+CiAgPGNpcmNsZSBjeD0iODIiIGN5PSI1MjAiIHI9IjQuMSIgZmlsbD0iIzAwNzk2ZSIvPjx0ZXh0IHg9Ijk5IiB5PSI1MjgiPlY1IOWPpuWPluatpOWJjSA2MSDkuKrlrozmiJDml6XvvIznlJ/miJAgNjAg5q2lIMOXIDYg6YCa6YGT44CCPC90ZXh0PgogIDx1c2UgaHJlZj0iI2NhbGVuZGFyIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg3NjMgNDMzKSBzY2FsZSgxLjI1KSIgY29sb3I9IiMzNjViYjgiLz4KICA8dGV4dCB4PSI4MDciIHk9IjQ1OCIgY2xhc3M9InN0ZXAiPuS7juS7t+agvOaIquatouaXpeWbnumAgCA1IOS4quS6pOaYk+aXpeWPluaIkOeGn+S/oeWPtzwvdGV4dD4KICA8Y2lyY2xlIGN4PSI3NjgiIGN5PSI0ODciIHI9IjQuMSIgZmlsbD0iIzQxNjRiZiIvPjx0ZXh0IHg9Ijc4NSIgeT0iNDk1Ij7lhYjlm7rlrprlvZPliY3mnInmlYjooYzkuJrmmKDlsITvvIzlho3moLjpqozlkITmoaPovpPlhaXjgII8L3RleHQ+CiAgPGNpcmNsZSBjeD0iNzY4IiBjeT0iNTIwIiByPSI0LjEiIGZpbGw9IiM0MTY0YmYiLz48dGV4dCB4PSI3ODUiIHk9IjUyOCI+5Zub5pyf5Lu35qC86b2Q5YWo5omN5Yik5a6a6L6+5qCH77yM57y65aSx5qCH562+5L+d55WZ5b6F5a6a44CCPC90ZXh0PgoKICA8dXNlIGhyZWY9IiNtYXRyaXgiIHg9Ijc3IiB5PSI1NTAiIGNvbG9yPSIjMDA3OTZlIi8+CiAgPHVzZSBocmVmPSIjbWF0cml4IiB4PSI3NjMiIHk9IjU1MCIgY29sb3I9IiMzNjViYjgiLz4KICA8dGV4dCB4PSIyMjciIHk9IjY2OSIgdGV4dC1hbmNob3I9Im1pZGRsZSI+MjUwPC90ZXh0PgogIDx0ZXh0IHg9IjkxMyIgeT0iNjY5IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj41MDA8L3RleHQ+CiAgPHRleHQgeD0iMzMyIiB5PSI2MjYiPkwyIExvZ2lzdGljPC90ZXh0PgogIDx0ZXh0IHg9IjMzMiIgeT0iNjY5Ij5MaWdodEdCTSDkuInliIbnsbs8L3RleHQ+CiAgPHRleHQgeD0iMzMyIiB5PSI3MTIiPuaMieaXpeWIhue7hCBMYW1iZGFSYW5rPC90ZXh0PgogIDx0ZXh0IHg9IjMzMiIgeT0iNzU1Ij5UQ04gwrcgMTIg6L2uPC90ZXh0PgogIDx0ZXh0IHg9IjEwMTgiIHk9IjYyNiI+5YWo5biC5Zy6IEwyIExvZ2lzdGljPC90ZXh0PgogIDx0ZXh0IHg9IjEwMTgiIHk9IjY2OSI+6KGM5LiaIExpZ2h0R0JNPC90ZXh0PgogIDx0ZXh0IHg9IjEwMTgiIHk9IjcxMiI+5YWo5biC5Zy6IExhbWJkYVJhbms8L3RleHQ+CiAgPHRleHQgeD0iMTAxOCIgeT0iNzU1Ij7ooYzkuJogVENOIMK3IDEyIOi9rjwvdGV4dD4KICA8ZyB0ZXh0LWFuY2hvcj0iZW5kIj4KICAgIDx0ZXh0IHg9IjYzMCIgeT0iNjI2Ij42PC90ZXh0Pjx0ZXh0IHg9IjYzMCIgeT0iNjY5Ij42PC90ZXh0PgogICAgPHRleHQgeD0iNjMwIiB5PSI3MTIiPjY8L3RleHQ+PHRleHQgeD0iNjMwIiB5PSI3NTUiPjM2NjwvdGV4dD4KICAgIDx0ZXh0IHg9IjEzMTYiIHk9IjYyNiI+MTA8L3RleHQ+PHRleHQgeD0iMTMxNiIgeT0iNjY5Ij42PC90ZXh0PgogICAgPHRleHQgeD0iMTMxNiIgeT0iNzEyIj41PC90ZXh0Pjx0ZXh0IHg9IjEzMTYiIHk9Ijc1NSI+MzY1PC90ZXh0PgogIDwvZz4KCiAgPHVzZSBocmVmPSIjY2hhcnQiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDc3IDc5MSkgc2NhbGUoMS4yNSkiIGNvbG9yPSIjMDA3OTZlIi8+CiAgPHRleHQgeD0iMTIxIiB5PSI4MTciIGNsYXNzPSJzdGVwIj7lhYjlgZrni6znq4vor4rmlq3vvIzlho3mi5/lkIjnlJ/kuqfmqKHlnos8L3RleHQ+CiAgPHVzZSBocmVmPSIjdGltZWxpbmUiIHg9IjExMiIgeT0iODM4IiBjb2xvcj0iIzAwNzk2ZSIvPgogIDx0ZXh0IHg9IjM2MiIgeT0iODY5IiBjbGFzcz0icGlsbCI+5qCh5YeGIDIwIOaXpTwvdGV4dD4KICA8dGV4dCB4PSI1NjYiIHk9Ijg2OSIgY2xhc3M9InBpbGwiPumqjOivgSAyMCDml6U8L3RleHQ+CiAgPGNpcmNsZSBjeD0iODIiIGN5PSI5MTQiIHI9IjQuMSIgZmlsbD0iIzAwNzk2ZSIvPjx0ZXh0IHg9Ijk5IiB5PSI5MjIiPuiviuaWreWQhOautemXtOmalCA1IOaXpeOAguS7hSBWMyDlop7orr4gMjAg5pel5pep5YGc5Yy644CCPC90ZXh0PgogIDxjaXJjbGUgY3g9IjgyIiBjeT0iOTQ4IiByPSI0LjEiIGZpbGw9IiMwMDc5NmUiLz48dGV4dCB4PSI5OSIgeT0iOTU2Ij7nlJ/kuqfmqKHlnovlj6blj5YgTiDml6Xmi5/lkIjvvIzlm7rlrprmnYPph43lkI7vvIw8L3RleHQ+CiAgPHRleHQgeD0iOTkiIHk9Ijk4OSI+55So5pyA6L+RIDIwIOS4quaIkOeGn+S/oeWPt+aXpeagoeWHhuamgueOh+OAgjwvdGV4dD4KICA8cmVjdCB4PSI3NyIgeT0iMTAwNiIgd2lkdGg9IjYwMCIgaGVpZ2h0PSIzOCIgcng9IjEwIiBmaWxsPSIjZTdmN2Y0Ii8+CiAgPHRleHQgeD0iMzc3IiB5PSIxMDMzIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBjbGFzcz0idGVhbCBib2xkIj7liIblvIDkv53lrZjor4rmlq3or4Hmja7kuI7nlJ/kuqfmqKHlnovouqvku708L3RleHQ+CgogIDx1c2UgaHJlZj0iI2NoYXJ0IiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg3NjMgNzkxKSBzY2FsZSgxLjI1KSIgY29sb3I9IiMzNjViYjgiLz4KICA8dGV4dCB4PSI4MDciIHk9IjgxNyIgY2xhc3M9InN0ZXAiPuWPquaLn+WQiOi+vuagh+aooeWei++8jOWbuuWumuadg+mHjeWQjumqjOivgTwvdGV4dD4KICA8dXNlIGhyZWY9IiN0aW1lbGluZSIgeD0iNzk4IiB5PSI4MzgiIGNvbG9yPSIjMzY1YmI4Ii8+CiAgPHRleHQgeD0iMTA0OCIgeT0iODY5IiBjbGFzcz0icGlsbCI+5qCh5YeGPC90ZXh0PgogIDx0ZXh0IHg9IjEyNTIiIHk9Ijg2OSIgY2xhc3M9InBpbGwiPumqjOivgTwvdGV4dD4KICA8Y2lyY2xlIGN4PSI3NjgiIGN5PSI5MTQiIHI9IjQuMSIgZmlsbD0iIzQxNjRiZiIvPjx0ZXh0IHg9Ijc4NSIgeT0iOTIyIj5WMiDmoKHlh4blkozpqozor4HlkIQgMTgg5pel77yM5YW25L2Z5ZCEIDIwIOaXpeOAgjwvdGV4dD4KICA8Y2lyY2xlIGN4PSI3NjgiIGN5PSI5NDgiIHI9IjQuMSIgZmlsbD0iIzQxNjRiZiIvPjx0ZXh0IHg9Ijc4NSIgeT0iOTU2Ij5WMeOAgVY1IOagoeWHhuWJjeeVmSAzMCDml6XvvIxWMyDlj6blgZogMjAg5pel5pep5YGc44CCPC90ZXh0PgogIDxjaXJjbGUgY3g9Ijc2OCIgY3k9Ijk4MSIgcj0iNC4xIiBmaWxsPSIjNDE2NGJmIi8+PHRleHQgeD0iNzg1IiB5PSI5ODkiPuWFtuS9meebuOmCu+WIhuWMuuWQhOmalCA1IOaXpe+8jOmqjOivgeWQjuS4jeWGjemHjeaLn+WQiOOAgjwvdGV4dD4KICA8cmVjdCB4PSI3NjMiIHk9IjEwMDYiIHdpZHRoPSI2MDAiIGhlaWdodD0iMzgiIHJ4PSIxMCIgZmlsbD0iI2VkZjNmZiIvPgogIDx0ZXh0IHg9IjEwNjMiIHk9IjEwMzMiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGNsYXNzPSJibHVlIGJvbGQiPuayv+eUqOW3sumqjOivgeeahOaooeWei+adg+mHjeS4juagoeWHhuWPguaVsDwvdGV4dD4KCiAgPHBhdGggZD0iTTM3NyAxMDU4djE5aDY4NnYtMTlNNzIwIDEwNzd2MTkiIGNsYXNzPSJyb3V0ZSIgY29sb3I9IiM2OThiYTMiLz4KICA8Y2lyY2xlIGN4PSI3MjAiIGN5PSIxMDc3IiByPSI1IiBmaWxsPSIjNjk4YmEzIi8+CiAgPHBhdGggZD0ibTcxMiAxMDkwIDggMTEgOC0xMSIgZmlsbD0iIzUyNzE4OSIvPgogIDxyZWN0IHg9IjQ4IiB5PSIxMTA2IiB3aWR0aD0iMTM0NCIgaGVpZ2h0PSIyMDQiIHJ4PSIxNiIgZmlsbD0iIzEzMmM0OSIgb3BhY2l0eT0iLjA0NCIvPgogIDxyZWN0IHg9IjQ4IiB5PSIxMTAyIiB3aWR0aD0iMTM0NCIgaGVpZ2h0PSIyMDQiIHJ4PSIxNiIgY2xhc3M9InBhbmVsIi8+PHBhdGggZD0iTTQ5IDExMjV2NDMiIHN0cm9rZT0iIzAwNzk2ZSIgc3Ryb2tlLXdpZHRoPSI1Ii8+CiAgPHVzZSBocmVmPSIjY2hhcnQiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDc3IDExMjIpIHNjYWxlKDEuMykiIGNvbG9yPSIjMzQ1NjcyIi8+CiAgPHRleHQgeD0iMTIyIiB5PSIxMTQ4IiBjbGFzcz0ic3RlcCI+5qC45a+56aKE5rWL6LSo6YePPC90ZXh0PgogIDx0ZXh0IHg9Ijc4IiB5PSIxMTg2Ij7ku6Xmi5/lkIjmnJ/lkb3kuK3njofkuLrluLjmlbDln7rlh4bvvIw8L3RleHQ+CiAgPHRleHQgeD0iNzgiIHk9IjEyMTkiPuWvueWQjOaJuemqjOivgeagt+acrOavlOi+gyBCcmllciDliIbmlbDjgII8L3RleHQ+CiAgPHVzZSBocmVmPSIjbmV4dCIgeD0iNDQzIiB5PSIxMTc2Ii8+CiAgPHVzZSBocmVmPSIjZmlsZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNTExIDExMjIpIHNjYWxlKDEuMykiIGNvbG9yPSIjMzQ1NjcyIi8+CiAgPHRleHQgeD0iNTU2IiB5PSIxMTQ4IiBjbGFzcz0ic3RlcCI+5oyJ5qGj5L2N5ZKM562W55Wl5YiG5Yir5Y+R5biDPC90ZXh0PgogIDx0ZXh0IHg9IjUxMSIgeT0iMTE4NiI+5aSN6K+7IG1vZGVsLmpzb24g5ZKMIG1ldGFkYXRhLmpzb27vvIw8L3RleHQ+CiAgPHRleHQgeD0iNTExIiB5PSIxMjE5Ij7lnKjlj5HluIPplIHlhoXliIfmjaLnm67lvZXlubborrDlvZXlm57miafjgII8L3RleHQ+CiAgPHVzZSBocmVmPSIjbmV4dCIgeD0iOTA2IiB5PSIxMTc2Ii8+CiAgPHVzZSBocmVmPSIjcmV0cnkiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDk3MCAxMTIyKSBzY2FsZSgxLjMpIiBjb2xvcj0iIzM0NTY3MiIvPgogIDx0ZXh0IHg9IjEwMTUiIHk9IjExNDgiIGNsYXNzPSJzdGVwIj7kuK3mlq3lkI7nlLHorq3nu4PlhaXlj6PmgaLlpI08L3RleHQ+CiAgPHRleHQgeD0iOTcwIiB5PSIxMTg2Ij7mraPlvI/nm67lvZXnvLrlpLHml7bmoLjpqozllK/kuIDlpIfku73jgII8L3RleHQ+CiAgPHRleHQgeD0iOTcwIiB5PSIxMjE5Ij7mnInmrafkuYnmiJbmjZ/lnY/liJnkv53nlZnnjrDlnLrjgII8L3RleHQ+CiAgPHJlY3QgeD0iNzQiIHk9IjEyMzkiIHdpZHRoPSIxMjkyIiBoZWlnaHQ9IjQ5IiByeD0iMTMiIGZpbGw9IiNmZmYzZTEiLz4KICA8dXNlIGhyZWY9IiNub3RpY2UiIHg9Ijk0IiB5PSIxMjUxIiBjb2xvcj0iIzlhNTMwYyIvPgogIDx0ZXh0IHg9IjEzNiIgeT0iMTI3MiIgY2xhc3M9ImFtYmVyIGJvbGQiPkQyNSDnvLrlsJHmnInmlYjooYzkuJrotYTmlpnml7bvvIzkv53nlZkgVG9tb3Jyb3cg5bey5pyJ57uT5p6c44CCPC90ZXh0PgogIDx0ZXh0IHg9Ijc5NCIgeT0iMTI3MiIgY2xhc3M9ImFtYmVyIj7pooTmtYvor4rmlq3kuI7mlLbnm4rpqozmlLbjgIHnlJ/kuqfmjojmnYPliIbliKvliKTmlq3jgII8L3RleHQ+Cjwvc3ZnPgo=" alt="训练流程。两策略共用价格快照，Tomorrow 先做诊断再重新拟合，D25 直接发布已验证的达标模型。" width="1440" height="1332"></p>
@@ -14151,7 +13948,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <tr id="e-field-107-algorithm">
 <td><code>algorithm</code></td>
 <td>string</td>
-<td>按档分别为 <code>l2_logistic</code>、<code>lightgbm_binary</code>、<code>lambdarank</code>、<code>tcn_bce</code></td>
+<td>按档分别为 <code>multinomial_logistic</code>、<code>lightgbm_multiclass</code>、<code>lambdarank</code>、<code>tcn_multiclass</code></td>
 </tr>
 <tr id="e-field-108-target">
 <td><code>target</code></td>
@@ -14272,7 +14069,6 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <ul>
 <li><code>scripts.training.samples.sample_comparison_worker</code> 单独使用 <code>--statistics-industries 83 --size 4399 --sessions 24</code>，保留上述源码、输出、介质及配置参数，去掉特征构造参数。按股票序号循环分配行业，只计 D25 V2 每日 <code>add_final</code> 样本和统计写入。封存后用明细表独立核对每日各行业总行数及非空标签数，0 也计入非空，整组缺标签时只记总数。另核整个样本库的 SHA-256。最多 6,000 股、128 个行业、64 天，行业数不能超过股票数。</li>
 <li><code>scripts.training.models.v5_training --tomorrow-fit-checkout &lt;冻结目录&gt;</code> 使用同一份只读合成矩阵，按所选 V5 配置划分诊断拟合与重拟合窗口。每天 12 行含 1 个缺失标签，按配置轮数（默认 12）保留批次顺序和末批。两次拟合分别计时，不含后续预测、校准或发布。先确认代码身份有别、拟合配置与输入摘要一致，再逐窗口对比标准化参数和权重的联合摘要及全矩阵原始预测摘要。单次成功只表示该次探针完成。</li>
-<li>历史对照，当前禁止通过该入口拟合 V5。<code>.venv/bin/python3 scripts/tools.py training v5 training --v5-window-comparison --v5-probe-directory &lt;全新仓库外目录&gt; --command-timeout-seconds 1800</code> 只读已发布历史，选当前最大行业中上市最早的至多 128 股，同日按代码排序。按研究配置取嵌套拟合窗口，共用最长窗口的局部残差样本、校准期和最近 20 个成熟验证日。在生产窗口另将序列或辅助列置零，逐组重新拟合与校准。每日前六按组内概率降序、代码升序统计。<code>training_prior_shift_brier</code> 仅估算将截距加上拟合期与校准期达标率的对数几率差后的误差，不使用验证标签计算偏移。完成状态只表示诊断跑完，不授权模型采用，也不替代全市场、完整选席和独立确认。</li>
 </ul>
 <p>仅在上述特征构造模式显式加<code>--profile-functions</code>，用进程CPU时钟的cProfile在四档实际样本builder调用期间启用，报告最多30项调用次数和自身/累计CPU；夹具准备、配置和摘要扫描在启用区间之外，不执行模型拟合。不保证线程隔离：解释器事件覆盖随Python运行时而异，较新运行时可记录同进程其它Python线程，进程CPU计时也包含其它线程及原生计算。已有<code>sys.getprofile</code>状态或解释器保留的profiler槽已占用时明确拒绝，避免覆盖调用者；成功、失败及取消均退出本轮profiler作用域。源码路径只给相对checkout/工具路径，运行库绝对路径省略；累计时间相互重叠且含插桩开销，始终标fixture/instrumented、性能与生产授权false。默认不开 profiler。构样工具按各档生产窗口切分，完整四档夹具须同时容纳各自所需日期。V2 默认 500 日拟合，含预热、隔离、校准、验证和标签成熟共需 587 日。</p>
 <p>完整三负载沿用同一个注册worker：<code>python3 -m scripts.tools --internal-worker scripts.training.jobs.training_alignment -- --history-root &lt;本机合法历史&gt; --work-root &lt;全新仓库外目录&gt; --profiles v1,v2,v3 --product-checkout &lt;冻结版本&gt; --runtime-config &lt;冻结且绑定本机资料的配置&gt; --published-history-read-only --sample-cache-transfer hardlink --computation-candidate combined</code>。同一候选覆盖首次全训练、全工件复用及样本复用重拟合，保留每次资源计量、数值/指标指纹、源只读守卫和身份核对；V1样本复用仍明确不适用。baseline不安装候选钩子，单候选及combined分别与同输入baseline比较；这里只提供诊断选择，不授权生产启用、活动模型切换或调整生产参数。</p>
@@ -14320,19 +14116,18 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>研究/回溯的字段和存储字典由其实际owner核对：训练拥有样本与工件，推荐拥有决策及结果评价，不为了文档分篇搬动业务owner。历史研究身份、参数和留出记录不能改写成新候选通过。</p>
 <h3 id="e-81-只读日线研究与隔离拟合">8.1 只读日线研究与隔离拟合</h3>
 <h4 id="e-单项试验">Tomorrow 三档分别改变了什么？</h4>
-<p><strong>Tomorrow V1、V2、V5 单项对照。</strong> 通过 <code>.venv/bin/python3 scripts/tools.py training models tomorrow-selection-study --report &lt;仓库外新文件&gt; -- --config &quot;$PWD/config/runtime.json&quot; --batch v1-v2</code> 运行 V1 与 V2，改为 <code>--batch v5</code> 单独运行 V5。固定 2025 年 3 月 27 日至 5 月 13 日的 30 个开发评价日，校准和早停预留段各 20 日，区间各隔 5 个交易日。三个模型都不靠早停预留段选参。每批按最多 3 GiB 的拟合预算估算准入，计算期限 3 小时，只读已发布历史，保留终端留出。</p>
+<p><strong>Tomorrow V1、V2 单项对照。</strong> 通过 <code>.venv/bin/python3 scripts/tools.py training models tomorrow-selection-study --report &lt;仓库外新文件&gt; -- --config &quot;$PWD/config/runtime.json&quot; --batch v1-v2</code> 运行 V1 与 V2。固定 2025 年 3 月 27 日至 5 月 13 日的 30 个开发评价日，校准和早停预留段各 20 日，区间各隔 5 个交易日。两个模型都不靠早停预留段选参。每批按最多 3 GiB 的拟合预算估算准入，计算期限 3 小时，只读已发布历史，保留终端留出。</p>
 <ul>
 <li>V1、V2 共享同日原始六列和资格范围，独立拟合。V1 截取最后 500 个拟合日训练 Logistic，保持有效概率门。在同一批股上比较日线本地分代理的固定 40%／20%／40% 权重和拟合末 60 日估计的约束权重。风险扣分和代码升序规则不变。</li>
 <li>V2 使用 750 个拟合日。固定达标模型及其校准结果，单独拟合和校准次日可比收盘跌幅至少 5% 的概率。跌幅标签按原精度界定，缺价不补。仅研究候选按达标概率减下跌概率排序，两项概率分列。</li>
-<li>V5 历史对照曾用 120 个拟合日和 10 轮 TCN，原始六列和历史序列保持一致。候选只增加一列，用过热过滤前有当日涨跌值的合格股计算上涨占比（0 至 1），乘个股原始开盘至收盘涨幅（%）。</li>
 </ul>
 <h4 id="e-大跌对照">检查波动率、大跌样本和漏选</h4>
 <p><strong>V2 波动率重排。</strong> 同一工具指定 <code>--batch v2-volatility</code>，只跑原开发第三折 2024 年 11 月 12 日至 12 月 23 日。固定 750 个拟合日，早停预留、校准、隔离与资源约束同上。两组共用一次达标拟合与同一组未舍入概率，不另拟合下跌模型。候选只在前 20 名中调整已知波动率的股票，按信号日前 21 个连续收盘算 20 个日收益的总体标准差。低于 4% 者在前，其余在后，组内保持原序。缺值原位保留。过滤前和过滤后各取自己的前 20 名，选席时重算板限。逐日 <code>rank_bands</code> 给出原序 1–6、7–20 的结果和两侧实际入选情况，区分前 20 缺波动值与全体可排序股缺值。该段已用于后来模型拟合，仅属开发检验。</p>
-<p><strong>高概率大跌与漏选。</strong> Tomorrow 的 V1、V2、V5 单项对照均输出 <code>comparison.failure_analysis</code>。只分析已排定的对照榜。合格股当日有值的涨跌幅等权均值至少 1% 为强市，至多 −1% 为弱市，其余为中间组。原概率至少 20% 只作描述分组。按市况分列入选高低概率组的实际命中、大跌、平均涨跌幅和缺价数。预期命中数是有概率也有结果的同一批席位的概率之和，与对应实际命中数对比。漏选按首次退出环节拆分，另列过滤前前 20 名中的落选股。已知命中召回率的分母为当日合格总体中已知达标的股票累计数。逐日列全部高概率入选大跌及最多三只漏选达标股。漏选先按原名次，未排名者排在最后按代码取例，名次留空，不用结果改写排名。</p>
+<p><strong>高概率大跌与漏选。</strong> Tomorrow 的 V1、V2 单项对照均输出 <code>comparison.failure_analysis</code>。只分析已排定的对照榜。合格股当日有值的涨跌幅等权均值至少 1% 为强市，至多 −1% 为弱市，其余为中间组。原概率至少 20% 只作描述分组。按市况分列入选高低概率组的实际命中、大跌、平均涨跌幅和缺价数。预期命中数是有概率也有结果的同一批席位的概率之和，与对应实际命中数对比。漏选按首次退出环节拆分，另列过滤前前 20 名中的落选股。已知命中召回率的分母为当日合格总体中已知达标的股票累计数。逐日列全部高概率入选大跌及最多三只漏选达标股。漏选先按原名次，未排名者排在最后按代码取例，名次留空，不用结果改写排名。</p>
 <p><strong>V2 大跌样本加权。</strong> <code>--batch v2-loss-weight</code> 复用波动率研究的 30 个开发日，原版与候选使用同一批股票、六列特征和标签。仅在 750 日拟合期按原精度识别次日收盘跌幅至少 5% 的未命中样本，权重为其余行的两倍，整体归一到均值 1。已确认停牌且无价者保持普通权重。校准、评价不加权，保留原概率排序、过热过滤和板限。同时记录权重摘要、共同样本误差、换席、分市况结果和扣费对照。</p>
 <p><code>--batch v2-loss-weight-independent</code> 只接受 2027 年 1 月 5 日至 2 月 23 日完整 30 个交易日，距 2026 年 12 月 25 日最后已观察日隔开 5 个交易日。之后还要预留 5 个隔离日及至少 200 个终端交易日。按当日 15:00 可见的原发布逐股核对应下载范围，明确 ST 或曾 ST 可排除，未核实的股票仍须核实资料。进入公司风险判断的股票逐股核对当时可见的完整风险公告和两项否决字段（财务造假史、强制退市风险），包括已经被排除的股票。完整核验后无事件可接受。V2 六列特征不使用财务评分，这项验证不证明财务资料齐全。资格过滤前检查真实昨收，腾讯缺值只接受上一交易日真实成交的替代价。缺交易日、原始名单、上述公告或价格证据、成熟标签时拒评。只作独立时段的日线对照，不授权替换模型或打开终端留出。</p>
-<h4 id="e-六席对照">按同一口径比较四档和 V3 的不同方案</h4>
-<p><strong>Tomorrow 四档共用口径。</strong> 先按过热和公司否决前的合格总体比较 20 bp 后净超额 NDCG@6，再按实际过滤和每板最多四席比较榜首、前三及六席。V1 在两个总体分别计算本地分。逐日 <code>seat_changes</code> 记录换入、换出股在两侧的入池排名、去留原因、达标结果和涨跌幅。入池排名在板限之前，换席按最终六席成员判断。</p>
+<h4 id="e-六席对照">按同一口径比较 V1、V2 和 V3</h4>
+<p><strong>Tomorrow 三档共用口径。</strong> 先按过热和公司否决前的合格总体比较 20 bp 后净超额 NDCG@6，再按实际过滤和每板最多四席比较榜首、前三及六席。V1 在两个总体分别计算本地分。逐日 <code>seat_changes</code> 记录换入、换出股在两侧的入池排名、去留原因、达标结果和涨跌幅。入池排名在板限之前，换席按最终六席成员判断。</p>
 <p><code>first_exit_or_selected</code> 将每股只计入首次退出的环节或入选组。分列缺当日涨跌、过热、公司否决、特征不全、无有效预测、板限、排名落后和入选各组的命中、未知、收盘跌幅至少 5% 及缺价数。缺价与命中未知分别统计，例如确认停牌可判未中但缺可比价格。分市况统计时，30 日只供排查，达不到每类至少 40 日的要求。20／50／100 bp 分别扣费，缺完整基准时相应超额留空。日线对照不能证明历史落选股在当时能入榜、实际成交收益或生产采用。</p>
 <p><strong>Tomorrow V3 同窗对照。</strong> 用 <code>.venv/bin/python3 scripts/tools.py training models tomorrow-rank-study -- --config &quot;$PWD/config/runtime.json&quot; --signals-file &lt;仓库外新文件.jsonl&gt;</code> 启动一次开发诊断。每次将二元 LambdaRank 与一项候选配对。共用六列输入、500 日拟合、20 日早停、20 日校准及 2025 年 3 月 27 日至 5 月 13 日的 30 个评价日，各区间隔离 5 个交易日。双方只在拟合与早停时共同剔除缺可比涨幅的样本，保留剔除计数。V3 研究矩阵的涨幅列使用双精度，避免不同涨幅在求秩前被合并。特征仍为单精度。</p>
 <div class="table-wrap" tabindex="0"><table>
@@ -14405,59 +14200,45 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>日线研究按价格发布序号固定每股最近一次明确的来源。腾讯交易行缺昨收时，在内存中使用同股上一市场交易日的未复权收盘。前日须在上市区间内、有完整非重建行情且成交量额为正。连续日期复用刚读过的上一日，窗口首日和不连续日期只对需要的股票读取紧邻前一日。来源未知及其他供应商不替代。报告逐日和汇总列出来源缺失 <code>raw_preclose_missing</code>、腾讯替代 <code>tencent_previous_close_used</code> 和仍不可用 <code>preclose_unavailable</code>。替代价不写回历史，不用于 Tomorrow 次日原始涨幅复核。</p>
 <p>默认 <code>research-models --fit</code> 按开发期实际涨跌分布运行，三类日数在读取开发期输入时一并统计。即使某类不足 40 日也保留所有日期、拟合及逐日对照，报告 <code>development_regimes.sufficient=false</code>。此时模型比较仍在推断中保留 <code>regime_days_insufficient</code>，不能认定收益改善或自动进入独立确认。限定开发期时仅传 <code>--dates</code> 指定开发日期，不登记确认。</p>
 <p>只有显式加上 <code>--fit --confirm-days N --require-regimes</code> 时才使用提前停止的预检。同一作业内各档和两策略共读开发期信号，按 c 第 15.2 节计数。任一状态不足时保留登记和分折，跳过完整构样、拟合、收益及确认。此时 <code>development_regimes.signal_only_no_labels</code> 为真，标签统计留空。通过预检后还须核实完整扫描与预检的逐日市场状态一致。</p>
-<p>日线研究保留原先登记的固定对照，便于与换窗前的结果比较。正式训练使用第 6.1 节的配置。</p>
+<p>日线研究按 <a href="../config/training.json">training.json</a> 中各档及策略的拟合日数做基准。附加窗口、早停预留、校准、评价和默认试验项来自 <a href="../config/research.json">research.json</a>。窗口与基准相同只登记一次。配置变更后需重新登记。确认期仅复核单独通过的候选，不自动拼接。</p>
+<p>默认早停预留和校准各 20 日，评价 60 日。D25 V2 计入 36 日预热、500 日拟合、四段各 5 日隔离和 200 日留出，至少需要 856 个交易日。800 日最多容纳 4 个评价日，不缩短窗口或留出。V1 和 V2 的日线研究拟合二元命中，V3 生成排序分，分别记录输出口径。研究结果不能用作正式三分类的重现证明。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
 <th>档位</th>
 <th style="text-align:right">基准拟合日数</th>
-<th>可登记窗口</th>
+<th>研究附加窗口</th>
 <th>未指定试验项时的对照</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>V1</td>
-<td style="text-align:right">750</td>
+<td style="text-align:right">250</td>
 <td>500、750、1000</td>
 <td>等权、去风险、滚动权重</td>
 </tr>
 <tr>
 <td>V2</td>
-<td style="text-align:right">1000</td>
+<td style="text-align:right">Tomorrow 250，D25 500</td>
 <td>750、1000、1250</td>
 <td>近期权重、CatBoost、扩展特征</td>
 </tr>
 <tr>
 <td>V3</td>
-<td style="text-align:right">750</td>
+<td style="text-align:right">250</td>
 <td>500、750、1000</td>
 <td>两种排序截断、多级标签</td>
 </tr>
 <tr>
 <td>V5</td>
-<td style="text-align:right">61</td>
-<td>61、120、250</td>
-<td>历史对照另比较 120 和 250 日，均为 60 步、18 轮</td>
+<td style="text-align:right">30</td>
+<td>无</td>
+<td>只审计序列输入，禁止研究拟合，不运行 TCN 对比</td>
 </tr>
 </tbody>
 </table></div>
-<p>显式试验中，V1 具名交互按登记列计算，V2 双树和辅助目标限 Tomorrow，V3 可单独选择 RankGLU。<code>--window</code> 必须是所选每一档都登记的窗口。</p>
-<h4 id="e-d25-v5-窗口和序列收益对照">D25 V5 窗口和序列收益对照</h4>
-<p>单独运行 <code>.venv/bin/python3 scripts/tools.py training models d25-window-study -- --config &lt;runtime.json绝对路径&gt;</code>。可在 <code>--</code> 前加 <code>--report &lt;仓库外新文件&gt;</code>，在 <code>--</code> 后加 <code>--progress-file &lt;仓库外另一新文件&gt;</code>。开始读历史前先加载 V5 研究网络及依赖，导入失败返回 <code>d25_window_network_import_failed</code>。并行修改源码时用同一份固定源码运行整次研究。只读已发布历史、公司资料和当前行业，先登记发布摘要、训练实现、试验项、分区与内存预算。同一进程依次拟合，限时 3 小时，外层另留 60 秒。只在内存中构样和拟合，不加载或写入生产模型。</p>
-<p>此处为历史 V5 研究设计，当前研究入口禁止拟合 V5。固定开发期 2025 年 3 月 27 日至 5 月 13 日共 30 个交易日，保留末尾至少 200 日及标签隔离。目标固定为第 2 至第 5 个交易日相对信号日的平均涨幅至少 1%。以 120 日 TCN 为对照，依次试 61 日、250 日和 120 日去序列。四组共用一次 250 日构样，短窗口按市场交易日取末段。早停预留 20 日、校准 20 日和评价日相同，分区间各隔 5 日。每行业至少 5,000 个拟合样本，两类标签均须存在。各组独立拟合 10 轮，分别校准，拟合器看不到校准和评价标签。</p>
-<p>去序列试验 <code>tcn_no_sequence</code> 仅供 D25 V5 使用。用同一批通过序列完整性检查的股票，在归一化参数估计、训练和预测时将批次副本的 60 步 × 6 列历史清零。保留五列辅助特征、网络和随机种子。这样可单独检查序列数值的贡献。普通 <code>research-models</code> 的默认对照仍是 61 日，单行业 <code>--v5-window-comparison</code> 仍只看组内诊断。</p>
-<p>报告位于 <code>checks[0].summary</code>。<code>windows</code> 列出各组分区起止和日数。<code>d25_industry_grouping</code> 标明按当前行业分组回测，缺行业保留缺口。构样末日、每次拟合后和出报告前核对行情、公司、当前行业发布及研究实现，变化或过期时终止。内存申请按本机可用预算和 3 GiB 中较小值限制。</p>
-<ul>
-<li><code>industries</code> 分行业列出过热前合格、进入模型总体、可评分、入榜、命中、待结算与相对对照的换入换出席次。<code>comparison.arms</code> 分列缺特征、缺模型、板限、名次落后和选席，另列共同已结算股票的 Brier 差和各自拟合期常数基准。</li>
-<li><code>seats</code> 按入榜顺序列每日代码、板块、行业、达标概率、命中和涨幅。候选的 <code>seat_changes</code> 逐股列出两侧名次及退出环节。<code>priced_heads</code> 分别以榜首、前三和六席满员且都有价格的日期为分母。<code>common_coverage</code> 对当日双方均能评分的股票重算百分位和板限，保留原合格总体等权基准。</li>
-<li><code>seats[候选].industry_changes</code> 核对两侧日期、行业、共持股结果与换入换出名单。按全期及发生换席的行业列出两侧席次、命中、待结、缺价及收盘跌幅至少 5% 的席次。每侧把逐席扣费后涨跌幅加总，除以评价日数乘以六的总席位数，空席贡献零。换入减换出的 <code>delta_net_pct</code> 表示该行业对固定六席日均净收益差的贡献，单位为百分点。20／50 bp 分列，100 bp 只作压力测试。任一换席缺价时该侧贡献及相关差值留空。共持股抵消，这项分解不证明相对市场的净超额。</li>
-<li><code>common_coverage.no_overlap_dates</code> 列出两侧可评分股票没有交集的日期。原始逐日记录保留，只有存在交集的日期进入共同覆盖的两组汇总和配对。缺日不计空仓、零收益或未命中，连续未命中和相邻换手从缺日后重新计算。存在缺日时，共同覆盖的全期平均换手及累计超额最大回撤留空。</li>
-<li><code>common_coverage.fixed_six_attribution</code> 依次把对照限制到共同覆盖、在共同覆盖内改用候选排序、恢复候选全部覆盖。三段变化之和等于候选减对照，分别列固定六席命中率百分点和三档成本后净超额之差。任一日无交集或四步中有待结席位时不报全期分解，超额另要求价格和基准齐全。分解依赖这条路径，不能单独证明因果。</li>
-<li>各组按过滤后总体计算残差并选席。另在评价日按过热和公司否决前总体重算残差，由同一模型预测，单独比较按 20 bp 净超额计算的 <code>full_population_net_return_ndcg_at_6</code>。全体特征不齐、预测或基准缺失、理想值为零时留缺口。任一侧缺日，两侧全期均值和改善判断均留空。<code>comparison.arms</code> 逐日的 <code>ndcg_at_6</code> 仅描述可评分股票的二元命中排序。</li>
-<li><code>seat_summary</code> 按 20／50／100 bp 分别统计全期固定六席和实际入选股次的成本后收益，空席贡献零。待结算或缺价时不报全期收益，持仓日基准不全时不报全期超额及回撤。另报空席、换手、连续未中及收盘收益代理跌幅至少 5% 的情况。<code>comparison.paired.overall</code> 只在双方均满六席的日期配对，分别列出已结算、有价和有超额的天数。统计推断保留全期缺证。</li>
-</ul>
-<p>共享构样要求最长拟合窗口的每个交易日都有有效训练行，整日缺样本会终止本轮。构样成功后，拟合失败的候选保留原因和 Holm 检验名额。30 日不足以满足每种市场状态至少 40 日，日线收盘价模拟不能证明盘中可成交或授权切换。</p>
+<p>显式试验中，V1 具名交互按登记列计算，V2 双树和辅助目标限 Tomorrow，V3 可单独选择 RankGLU。<code>--window</code> 必须在所选每档至少一个策略中登记，只安排匹配的策略。单选 <code>--profiles v2 --window 500</code> 时仅列出 D25 基准，避免把同一窗口当作对照和挑战各跑一次。</p>
 <h4 id="e-d25-v2-和-v5-跨行业校准诊断">D25 V2 和 V5 跨行业校准诊断</h4>
 <p>使用 <code>.venv/bin/python3 scripts/tools.py training models d25-industry -- --config &lt;runtime.json绝对路径&gt; --profile v5</code>。V2 单独传 <code>--profile v2</code>。需要留存时在 <code>--</code> 前指定 <code>--report &lt;仓库外新文件&gt;</code>。以当前加载器核验模型、目标和实现身份，使用工件绑定的行业映射和匹配的已发布价格。读取模型时短暂获取发布锁。临时目录构样，不拟合行业模型，不写入生产样本和模型。内部限时 90 分钟，外层另留 60 秒。</p>
 <p>沿用工件的校准、隔离及验证日期。V2 默认依次为 18、5、18 日，V3 为 20、5、20 日。仅为复用构样时序保留末个拟合日及前置历史。校准和验证均按日期重建完整残差总体，再按行业模型覆盖取可评分行。两组对同一批股票打分，待结算股票参与排序。校准已知样本数、正例数和平均概率，以及验证总体、已知标签、已评分日期、已结算预测数、正例数和 Brier 与工件核对。概率均值和 Brier 的绝对容差为 1e−7，核对通过只说明汇总复现。</p>
@@ -14553,17 +14334,9 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>独立研究各折沿用日线研究的 B 组过热门、750 日拟合及 20 日校准。LightGBM 不使用预留的早停段。同折共用六项特征和行业分类，分组独立拟合、校准。拟合期未见的行业不评分。各组按达标概率百分位选六席，校准和评估的可评分范围必须相同。跨折按信号日期去重后顺序扫描，报告的 <code>sample_days</code> 统计实际构样日期数。相邻交易日沿用每只股票按配置回看窗口中重叠的部分，跨日缺口或新上市时按日历重新取齐。</p>
 <p>相邻折沿用重叠拟合行。后续折仍需使用的其它日期只缓存数值特征、市场状态、行业和结算输入，计入内存准入，最后一次取用后释放。当前折的隔离日不得进入本折矩阵。每折按自己的拟合期重新编码行业，独立筛选已结算行，评分前遮蔽校准和评估的标签与收益。跨折核对价格及公司资料的发布身份，作业结束不保存缓存。历史读取和特征准备耗时归入首次构样所在折的等权组，比较模型计算耗时单看 <code>scoring_seconds</code>。</p>
 <p>标准输出只含汇总。按当日过热门前合格股票的平均涨跌幅划分下跌（≤−1%）、中间和上涨（≥1%）三种状态。<code>settled_days</code> 要求双方各六席全部结算，<code>priced_days</code> 进一步要求两组价格齐全。按每席 T+2 至 T+5 可比收盘均价相对信号日收盘的涨幅扣除 20、50、100 bp 往返成本，先算当日六席均值，再按日等权。超额只计合格总体同样有完整价格的 <code>excess_days</code>。缺失不填零。分段描述统计不替代完整日期的配对推断和每种状态至少 40 日的要求。当前行业回填和日线机会收益均不能证明实际可成交收益。</p>
-<h4 id="e-kronos-mini-离线试验">Kronos-mini 离线试验</h4>
-<p>此处保留历史试验条件，当前 <code>research-models --fit</code> 不允许 V5。仅当拟合范围含 V5、显式选择 <code>kronos_mini</code> 并提供下列五项参数时接入。例如使用 <code>research-models --fit --profiles v5 --trials kronos_mini</code>，也可改用 <code>--algorithms kronos_mini</code>。默认审计和其他试验不打开编码器。外部预先导出的分词器和冻结权重只在 CPU 推理，输出与 V5 原输入拼接后拟合 TCN。输入为信号日前完成日序列 <code>float32[B,60,6]</code>，按开、高、低、收相对昨收的收益率及成交量、成交额的 <code>log1p</code> 排列。每批 1 至 256 行，输出为有限的 <code>float32[B,K]</code>，固定 1 至 128 列。不下载模型，不保存逐股向量。</p>
-<ul>
-<li>工件审核须确认分词和编码逐行独立，同一行的输出不随同行样本、排列或批次变化，禁止跨样本聚合和跨批保留状态。拟合、校准和评价时按信号交易日分批调用编码器，再按原顺序合并回训练或预测批次。只接受可直接转换为 NumPy 的稠密张量，同一研究内所有折、行业和策略共用固定列数，输出不符时拒评该候选。</li>
-<li><code>--kronos-encoder</code> 指向至多 128 MiB 的 TorchScript 普通文件，<code>--kronos-probe</code> 指向至多 4096 字节的 UTF-8 实测 JSON 普通文件。均用仓库外绝对路径。两份文件各自提供独立审核并固定的原始字节 SHA-256 小写十六进制值，分别使用 <code>--kronos-sha256</code> 和 <code>--kronos-probe-sha256</code>。只接受已核实来源的工件，摘要一致仅能证明字节未变。</li>
-<li><code>--kronos-cutoff YYYY-MM-DD</code> 是权重和分词器所用预训练资料的最晚日期，须早于本候选所有折的首个拟合交易日。实测 JSON 只含 <code>encoder_sha256</code>、<code>cutoff</code>、<code>device</code>、<code>threads</code>、<code>batch_rows</code>、<code>cpu_seconds</code>、<code>peak_rss_bytes</code> 和 <code>disk_bytes</code>。前两项须匹配独立登记，实测环境固定为 <code>cpu</code>、单线程和 256 行。单批 CPU 秒数须为正有限数，峰值 RSS 和工件实际文件字节数须为正整数。</li>
-<li>组合根先核验实测记录。研究登记绑定两份摘要、截止日和实测数值，不登记文件路径。候选内存预约另计实测峰值和两份工件读取缓冲。通过预算和日期检查后，才限量读取编码器并核对长度与摘要，直接从同一份已核验字节加载。证据缺失、不符或超预算均拒评。合成编码器接口验证不证明真实权重、实测来源、质量或性能达标。</li>
-</ul>
 <h4 id="e-日期隔离与资源预算">日期隔离与资源预算</h4>
-<p>预留末尾至少 200 个交易日，另隔离 5 日，避免 D25 结算进入留出。<code>--folds</code> 取 1 至 12，默认 1。每折按拟合、20 日早停、校准、评价排序，相邻分区至少隔离 5 个交易日。校准比较 20、60、120 日与保序回归。评分器无法读取校准和评价标签。先固定候选集合再做配对统计，失败项保留 Holm 名额。<code>research-models --fit --confirm-days</code> 从开发期末尾留出独立确认期，隔离后两段均须足够分折。先固定通过的单项，再按每类首个通过项形成组合，至少两类才组合。</p>
-<p>同批按候选顺序预约内存，预算取资源设置、当前可用容量与 3 GiB 的较小值。超预算拒评并保留需求估算。V1 进入拟合前释放行情窗口和当日总体，按构样与拟合两阶段的较大需求加上两个阶段共用的矩阵、预测及工作区预约。V5 按同股相邻信号在交易日历上的间距存放 60 步序列，重叠部分逐位核对，保留独立行索引。按各折实际跨度最大值计内存，未固定日程时按不重叠估算。模型仍按最多 256 行还原输入、标准化和拟合。</p>
+<p>预留末尾至少 200 个交易日，另隔离 5 日，避免 D25 结算进入留出。<code>--folds</code> 取 1 至 12，默认 1。每折按拟合、20 日早停、校准、评价排序，相邻分区至少隔离 5 个交易日。校准比较 20、60、120 日与保序回归。评分器无法读取校准和评价标签。先固定候选集合再做配对统计，失败项保留 Holm 名额。<code>research-models --fit --confirm-days</code> 从开发期末尾留出独立确认期，隔离后两段均须足够分折。确认期只评价预先选定且已单独通过的候选。</p>
+<p>同批按候选顺序预约内存，预算受训练资源配置和当前可用容量共同限制，当前配置上限 3 GiB。超预算拒评并保留需求估算。V1 进入拟合前释放行情窗口和当日总体，按构样与拟合两阶段的较大需求加上两个阶段共用的矩阵、预测及工作区预约。</p>
 <p><code>research-models</code> 中V1、V2、V3 的同一候选在相邻折中，仅复用上一折拟合末尾和下一折拟合开头完全相同的连续一段日期，按新折重建行业顺序。早停、校准和评价逐折重读，标签隔离方式不变。需要分折学习本地权重的 V1 单独构样。汇总按折记录历史扫描、样本构造、模型与校准耗时和进程 CPU 秒数。总耗时与原生库峰值 RSS、HDD 读写及实时 P95 仍需同输入独立实测。逐股向量、概率和训练矩阵不写入长期存档。</p>
 <p>无附加因子且采用默认本地分的逐折构样，按 V1／V2／V3／V5 顺序，信号日之前 Tomorrow 保留 21／1／1／61 日、D25 保留 251／36／61／61 日，均另含信号日。其他组合按原完整窗口读取。交易日对齐、复牌识别和估值回查不变。V1 只在评价日计算选席本地分，滚动权重所需的拟合期排名单独计算。折内 D25 V1 和两策略 V5 只在核实同股相邻窗口的重叠行情一致后追加新点，跳日、缺行、涉及估值或历史变化时重新计算。缓存限当折，容量按每股分别增加 32 KiB、16 KiB 预约。</p>
 <h3 id="e-82-正式证据与终端预检">8.2 正式证据与终端预检</h3>
@@ -16603,6 +16376,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <h2 id="f-先看还缺哪些证据">先看还缺哪些证据</h2>
 <h3 id="f-v1235-parallel">四档改成组合后，哪些结果暂时不能信（2026-12-30）</h3>
 <p><strong>先修研究对照，保留现行选席。</strong> 基于 <code>Afuture</code> 的 <code>ca2367bd</code>，分荐股、下载、训练三路专项复审。下列证据限于源码、配置和隔离合成输入。没有用真实历史重训、比较收益或打开留出。<a href="#g-v1235-parallel">任务分派与复验顺序</a>。</p>
+<p><strong>本批复验。</strong> 原研究榜已全部移除。以下反例保留原发现时的口径，涉及已删除源码的行号按 <code>d6371e01</code> 回查。D25 V2 已按配置登记 500 日，预热不足时不生成折。研究树使用二元标签和一维输出，单独核对正式三类概率，仍缺可复现原榜的全部证据。</p>
 <h4 id="f-v1235-study">P1 · 对照程序与训练标签</h4>
 <ul>
 <li><strong>已复现 D25 V2 研究拟合失败。</strong> 单行业 500 日，每日 40 行，特征为行号从零起对 31 取余，标签交替 0、1。第 510 日预测 6 行。<a href="../src/trader/training/infra/research/study_trees.py#L84">D25TreeScores 的 lightgbm 路径</a>将<a href="../src/trader/training/infra/d25/v2/probability.py#L22">三分类原始输出</a>写入一维数组，实得 <code>(6,3)</code> 无法赋给 <code>(6,)</code>。该例没有测试生产训练。修复时须同时核标签、损失、校准和概率列，不能截一列充作达标概率。</li>
@@ -16618,7 +16392,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </ul>
 <h4 id="f-v1235-serving">P1 · 退役、选席和后续采用风险</h4>
 <ul>
-<li>沿<a href="#f-12-月-30-日复查-v6v8-主表和盘中可用性">研究榜复查</a>追踪到 <a href="../src/trader/recommendation/infra/derived_boards.py#L355">refresh_v6</a>。默认关闭 V8 时，该函数还加载 V8 历史。直接删除两条任务会影响冷启动，<a href="#guide-v1-industries" title="查看研究时使用的源码位置 · d6371e01">V8 使用的 V1 审计和行业读取</a>也须保留。<a href="../src/trader/recommendation/infra/board_records.py#L184">旧榜验分</a>还依赖在用的权重解析和计分函数，<a href="../src/trader/recommendation/application/board_history.py#L59">历史摘要</a>按原始投票证据构造。</li>
+<li>早期复审发现 V8 历史加载依赖 V6 的刷新任务。后续决定同时撤销三榜，取消这条共享读取路径。原始证据见<a href="#f-12-月-30-日复查-v6v8-主表和盘中可用性">研究榜复查</a>。</li>
 <li>假设甲达标概率 60%、排序分 30，乙 50%、排序分 80。按收益分应选乙，现行 Tomorrow 概率排序选甲。<a href="../src/trader/recommendation/domain/publication/models.py#L150">候选构造</a>和<a href="../src/trader/recommendation/domain/publication/freeze_identity.py#L351">冻结校验</a>要求两值匹配，<a href="../src/trader/web/static/render.js#L454">展示</a>还将分数解释为概率。研究结果须独立保存。最终本地分在预测之后才生成，回填当轮模型会循环。</li>
 <li><a href="../src/trader/recommendation/application/ports/loaded_profile.py#L349">整档权限</a>取两策略交集，<a href="../src/trader/recommendation/application/pipeline/final_selection/freeze_projection.py#L286">选席</a>还分策略取权限。混合影子与正式模型前须逐组合验证。D25 旧榜归属依赖模型身份，直接替换映射可能使旧记录无法校验。</li>
 <li>V5 研究拟合受<a href="../src/trader/training/application/daily_study.py#L126">档位限制</a>。现有<a href="../src/trader/recommendation/application/pipeline/local_score/tomorrow_probability.py#L75">特征向量</a>和<a href="../src/trader/recommendation/application/pipeline/local_score/model_scoring.py#L498">缓存</a>不能证明两只有相同特征但历史预测误差不同的股票可以正确分流。未验证误差的成熟日和接收时点前，不能宣称完成 TRA。</li>
@@ -16641,22 +16415,22 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <tbody>
 <tr>
 <td>1 · V6、V8 历史可能误报命中。R17、R19，收益证据受损</td>
-<td><a href="../src/trader/recommendation/application/board_history.py#L86">研究榜结算</a> 按走势下标取价，<a href="../src/trader/recommendation/infra/market_data/published_history_cache.py#L707">图表输入</a> 缺少原始前收、停牌和发布日历核对。合成信号价 10，次日原始前收 10、原收 10.49、前复权收盘 10.50，5% 目标在<a href="../src/trader/recommendation/application/tomorrow_outcome_settlement.py#L62">正式路径</a>待核，研究榜显示命中、+5%。确认停牌则正式未命中，研究榜缺结果。另以 10、9.80、10.60 三天价格保持发布不变，仅从参考日历移除第二天，研究榜从 −2% 未命中变为 +6% 命中。</td>
+<td><span title="git show d6371e01:src/trader/recommendation/application/board_history.py（原第 86 行）">研究榜结算</span> 按走势下标取价，<a href="../src/trader/recommendation/infra/market_data/published_history_cache.py#L707">图表输入</a> 缺少原始前收、停牌和发布日历核对。合成信号价 10，次日原始前收 10、原收 10.49、前复权收盘 10.50，5% 目标在<a href="../src/trader/recommendation/application/tomorrow_outcome_settlement.py#L62">正式路径</a>待核，研究榜显示命中、+5%。确认停牌则正式未命中，研究榜缺结果。另以 10、9.80、10.60 三天价格保持发布不变，仅从参考日历移除第二天，研究榜从 −2% 未命中变为 +6% 命中。</td>
 <td>后台按冻结目标复用正式证据及日期核验。原价冲突和错日保持待核，确认停牌按策略处理。未持久核验的展示不标“正式结算”。</td>
 </tr>
 <tr>
 <td>2 · V6 补冻时间早于实际生成。R12、R17，收益证据受损</td>
-<td><a href="#guide-visible-at" title="查看研究时使用的源码位置 · d6371e01">来源时间</a> 取各档最晚提交时刻。<a href="../src/trader/recommendation/infra/derived_boards.py#L168">收盘保存</a> 没记录另一次生成时间。<a href="../src/trader/recommendation/application/board_history.py#L209">历史</a>和<a href="../src/trader/http_api/response/research_boards.py#L73">当前榜</a>沿用来源时间。模拟三档 12 月 28 日 15:00 就绪、29 日首次补算，历史返回 28 日 15:00 和 <code>scheduled</code>。</td>
+<td><a href="#guide-visible-at" title="查看研究时使用的源码位置 · d6371e01">来源时间</a> 取各档最晚提交时刻。<span title="git show d6371e01:src/trader/recommendation/infra/derived_boards.py（原第 168 行）">收盘保存</span> 没记录另一次生成时间。<span title="git show d6371e01:src/trader/recommendation/application/board_history.py（原第 209 行）">历史</span>和<span title="git show d6371e01:src/trader/http_api/response/research_boards.py（原第 73 行）">当前榜</span>沿用来源时间。模拟三档 12 月 28 日 15:00 就绪、29 日首次补算，历史返回 28 日 15:00 和 <code>scheduled</code>。</td>
 <td>分开保存来源可见时间和实际生成时间。隔日补算显示实际时间与 <code>close_fallback</code>，重启保持首份结果，旧时间未知不补签。</td>
 </tr>
 <tr>
 <td>3 · 调整目标后 V6 旧日期消失。R12、R17，历史可用性未通过</td>
-<td><a href="../src/trader/recommendation/infra/derived_boards.py#L119">历史加载</a> 用当前 V1 目标读旧文件，<a href="../src/trader/recommendation/infra/board_records.py#L169">解码</a> 拒绝后静默跳过。同一份 500 基点记录在 500 基点配置下可查，模拟改为 400 基点重启后日期为空、详情缺失。原文件仍在。</td>
+<td><span title="git show d6371e01:src/trader/recommendation/infra/derived_boards.py（原第 119 行）">历史加载</span> 用当前 V1 目标读旧文件，<span title="git show d6371e01:src/trader/recommendation/infra/board_records.py（原第 169 行）">解码</span> 拒绝后静默跳过。同一份 500 基点记录在 500 基点配置下可查，模拟改为 400 基点重启后日期为空、详情缺失。原文件仍在。</td>
 <td>历史按已核验的原目标、策略和日期安装。改配置后仍以 500 基点展示和结算旧榜，新榜另验目标一致。</td>
 </tr>
 <tr>
 <td>4 · V8 限制边界误选或误拒。已证决策变化</td>
-<td><a href="../src/trader/recommendation/domain/v8_intraday.py#L38">本地输入</a> 用浮点直接判差额和涨跌幅。<a href="../src/trader/recommendation/domain/v8.py#L101">组合限制</a> 要求主板涨跌幅绝对值达到 9.95% 即排除新席。前收 20、当日 18.01 算出 −9.949999999999992%，该股仍以新席入选。参考前收与昨日收盘差一分时，10.00 和 10.01 通过，10.04 和 10.05 却被拒。</td>
+<td><span title="git show d6371e01:src/trader/recommendation/domain/v8_intraday.py（原第 38 行）">本地输入</span> 用浮点直接判差额和涨跌幅。<span title="git show d6371e01:src/trader/recommendation/domain/v8.py（原第 101 行）">组合限制</span> 要求主板涨跌幅绝对值达到 9.95% 即排除新席。前收 20、当日 18.01 算出 −9.949999999999992%，该股仍以新席入选。参考前收与昨日收盘差一分时，10.00 和 10.01 通过，10.04 和 10.05 却被拒。</td>
 <td>用精确价格比较，核对一分两侧、正负 9.95% 和 19.95% 以及交集恰好千股的场景。盘中转收盘的取舍见下表。</td>
 </tr>
 <tr>
@@ -16681,7 +16455,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tr>
 <tr>
 <td>7 · V8 历史把持仓顺序当模型排名</td>
-<td><a href="../src/trader/http_api/response/research_boards.py#L117">当前榜</a>保留模型名次，<a href="../src/trader/recommendation/application/board_history.py#L129">历史榜</a>从 1 重新编号。分别把模型第 41 名和受限无排名的旧席放在首位，历史均显示第 1 名。模型名次和持仓顺序应分列。</td>
+<td><span title="git show d6371e01:src/trader/http_api/response/research_boards.py（原第 117 行）">当前榜</span>保留模型名次，<span title="git show d6371e01:src/trader/recommendation/application/board_history.py（原第 129 行）">历史榜</span>从 1 重新编号。分别把模型第 41 名和受限无排名的旧席放在首位，历史均显示第 1 名。模型名次和持仓顺序应分列。</td>
 </tr>
 <tr>
 <td>8 · 先看训练档可能导致同股 V6 冻结日涨跌缺失</td>
@@ -16693,7 +16467,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tr>
 <tr>
 <td>10 · V5 窗口对照入口缺参数</td>
-<td><a href="../scripts/training/models/v5_windows.py#L55">窗口合批</a>传五个参数，<a href="../src/trader/training/infra/sample_index.py#L59">TrainingSampleBatch</a>新增必填 <code>boards</code>。签名绑定已复现缺参。应按行合并板块并以非空分区复验 <code>--v5-window-comparison</code>。未执行真实诊断作业。</td>
+<td>原窗口合批（<code>d6371e01</code> 的 <code>v5_windows.py</code> 第 55 行）传五个参数，<a href="../src/trader/training/infra/sample_index.py#L59">TrainingSampleBatch</a>新增必填 <code>boards</code>。签名绑定已复现缺参。应按行合并板块并以非空分区复验 <code>--v5-window-comparison</code>。未执行真实诊断作业。</td>
 </tr>
 <tr>
 <td>11 · 跨代码版本的数值对照漏掉 Tomorrow 下跌校准</td>
@@ -16724,20 +16498,20 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tr>
 <tr>
 <td>V8 替代输入与保留盘中名单</td>
-<td>营收同比替代滚动市销率、价量压力替代资金流后沿用原权重，仅有实验依据。另需裁决<a href="../src/trader/recommendation/infra/derived_boards.py#L228">收盘沿用</a>与<a href="#c-v6-融合榜与-v8-日频组合">新席限制</a>的优先级。模拟前日无持仓，14:59 新入选，20 元前收、18 元收盘且非一字。用合成收盘输入沿用名单仍是 <code>new_entry</code>，直接走收盘选席则被限制。建议保留盘中信号供查证，收盘对新席复核限制，单列旧席。</td>
+<td>营收同比替代滚动市销率、价量压力替代资金流后沿用原权重，仅有实验依据。另需裁决<span title="git show d6371e01:src/trader/recommendation/infra/derived_boards.py（原第 228 行）">收盘沿用</span>与<a href="#guide-retired-boards">新席限制</a>的优先级。模拟前日无持仓，14:59 新入选，20 元前收、18 元收盘且非一字。用合成收盘输入沿用名单仍是 <code>new_entry</code>，直接走收盘选席则被限制。建议保留盘中信号供查证，收盘对新席复核限制，单列旧席。</td>
 </tr>
 <tr>
 <td>180 秒整轮上限</td>
-<td>可以作为超时保护，不能据此认定提速。V8 <a href="../src/trader/recommendation/infra/derived_boards.py#L368">同时把整轮上限传给报价年龄</a>，放宽计算时间会一起放宽行情准入。建议单独明确报价年龄，再核连续五轮真实盘中的发布时间、来源年龄与沿用旧榜次数。</td>
+<td>可以作为超时保护，不能据此认定提速。V8 <span title="git show d6371e01:src/trader/recommendation/infra/derived_boards.py（原第 368 行）">同时把整轮上限传给报价年龄</span>，放宽计算时间会一起放宽行情准入。建议单独明确报价年龄，再核连续五轮真实盘中的发布时间、来源年龄与沿用旧榜次数。</td>
 </tr>
 </tbody>
 </table></div>
-<p><strong>V8 为什么要等 V1？</strong> 阶段 449 的 <a href="#c-v6-融合榜与-v8-日频组合">资格规则</a>选择 V1 Tomorrow 同日审计作为股票池和行业来源，纳入仅观察股。<a href="../src/trader/recommendation/infra/derived_boards.py#L341">盘中</a>和<a href="#guide-closed-population" title="查看研究时使用的源码位置 · d6371e01">收盘</a>复用了 V6 的来源核验，连带要求 V1 模型可见和收盘正式记录有效。<a href="../src/trader/recommendation/infra/v8_inference.py#L43">V8 排序</a>只用自己的权重、输入、合格代码和前期持仓。合成 V1 空榜仍能提供 3 个合格代码。另用空目录模拟权重文件存在，缺 V1 时两策略 14:50 报 <code>v8_waiting_v1</code>，15:50 报 <code>v6_freeze_missing</code>，均未调用推理。共享资格与同批报价、财报可保留，要求 V1 模型和选席先成功会引入额外停榜风险。建议让两档直接共用评分前的资格和收盘凭据，核对同输入下千股名单及五席顺序。</p>
+<p><strong>V8 为什么要等 V1？</strong> 阶段 449 的 <a href="#guide-retired-boards">资格规则</a>选择 V1 Tomorrow 同日审计作为股票池和行业来源，纳入仅观察股。<span title="git show d6371e01:src/trader/recommendation/infra/derived_boards.py（原第 341 行）">盘中</span>和<a href="#guide-closed-population" title="查看研究时使用的源码位置 · d6371e01">收盘</a>复用了 V6 的来源核验，连带要求 V1 模型可见和收盘正式记录有效。<span title="git show d6371e01:src/trader/recommendation/infra/v8_inference.py（原第 43 行）">V8 排序</span>只用自己的权重、输入、合格代码和前期持仓。合成 V1 空榜仍能提供 3 个合格代码。另用空目录模拟权重文件存在，缺 V1 时两策略 14:50 报 <code>v8_waiting_v1</code>，15:50 报 <code>v6_freeze_missing</code>，均未调用推理。共享资格与同批报价、财报可保留，要求 V1 模型和选席先成功会引入额外停榜风险。建议让两档直接共用评分前的资格和收盘凭据，核对同输入下千股名单及五席顺序。</p>
 <p><strong>哪些训练值得精简？</strong> 旧版 <a href="#f-review-448">Tomorrow 日线诊断</a>中 V5 命中 19／120，V2、V3 分别为 38、41。旧 V5 的<a href="#g-45-codexc后台承接原d全部性能实测">两次拟合</a>合计 3,581 秒。默认 V6 不用 V5，精简常规训练可先考虑 V5。另批 <a href="#f-d25-rank-returns">D25 二十日对照</a>中 V5 扣 20 bp 后平均 +1.897%，但 101／120 席集中在同一行业。没有独立收益证据支持永久删除算法。研究候选中，<a href="#g-35-训练历史窗口优化方案">D25 全市场 CatBoost</a>在五折共同范围命中 194／600，低于全市场 LightGBM 的 219／600，耗时约为后者 3.17 倍，可降低优先级。以上均为三分类前的资料。</p>
 <p><strong>短线需要多长历史？</strong> V1、V2、V3 用 500、750、500 个信号日拟合，覆盖不同市场环境。每个样本的 <a href="#e-2-四档比较">Tomorrow 输入</a>只取信号日六项，D25 各自用此前 251、251、61 日形成特征。2,000 日归档另供对齐与研究。现有记录没证明当前拟合长度最优。<a href="#g-35-训练历史窗口优化方案">D25 V2 旧版分行业对照</a>保持 750 日，近期加权后，99 个完整配对日命中由 208／594 变为 204／594。该实验未直接缩窗。每行业至少 20,000 行，750 日至少需 27 股，缩到 250 日至少需 80 股，尚未扣除缺失。建议先用全市场 Tomorrow 对照 250 日，保留同日基准及归档，另核 D25 的行业覆盖和 V6 候选交集。</p>
 <p><strong>复验范围。</strong> Linux、Python 3.11，定向 pytest 两批 160 和 303 项通过，覆盖模型小样本拟合重载、选席、轮次、报价缓存、研究榜、冻结恢复和研究对照等。Node 的 <code>test_dashboard_state.js</code>、<code>test_research_boards.js</code> 及原提交范围 <code>git diff --check</code> 通过。上表另列合成反例和静态判断。未执行全量回归、真实训练、下载、实机重启、连续盘中观察或留出评价。新方案共同成熟日期、20／50 bp 配对净超额与下行风险均证据不足。</p>
 <h3 id="f-12-月-30-日复查-v6v8-主表和盘中可用性">12 月 30 日复查 V6、V8 主表和盘中可用性</h3>
-<p><strong>阶段 453 复验。</strong> 已按用户选择实施 B 方案。12 月 30 日盘中，真实库前 67 个交易日的日线补充全部就绪，每日指标和个股资金流各缺 67 天。每日指标一次只读取到 3,852 行，补采遇到限频，个股资金流返回权限不足。Firefox 在两种策略下均明确显示两项缺口，V8 暂无真实榜单。用本机 M-2-M 权重和 1,005 只模拟股票跑两轮，每轮选出五席，调整当日行情后分数和入选代码均变化。真实千股交集、盘中及收盘组合、独立日期成本后收益仍待核验。<a href="#c-v6-融合榜与-v8-日频组合">评分口径</a> · <a href="#b-研究榜运行步骤">运行步骤</a></p>
+<p><strong>阶段 453 复验。</strong> 已按用户选择实施 B 方案。12 月 30 日盘中，真实库前 67 个交易日的日线补充全部就绪，每日指标和个股资金流各缺 67 天。每日指标一次只读取到 3,852 行，补采遇到限频，个股资金流返回权限不足。Firefox 在两种策略下均明确显示两项缺口，V8 暂无真实榜单。用本机 M-2-M 权重和 1,005 只模拟股票跑两轮，每轮选出五席，调整当日行情后分数和入选代码均变化。真实千股交集、盘中及收盘组合、独立日期成本后收益仍待核验。<a href="#guide-retired-boards">评分口径</a> · <a href="#guide-retired-boards">原运行步骤</a></p>
 <p><strong>三项显示问题已修复。</strong> Firefox 切换 V2、V8、V6 和 D25 后，研究榜不再带出原档评分时间、统计与策略说明，切回原档可恢复。JS 用例覆盖断线保留、恢复、换日、收盘清空及原价来源。12 月 29 日两份 V6 真实留样在零行情缓存下，12 席均取到名称和原价。</p>
 <p><strong>原始发现与复验条件。</strong> 以 <code>a153ed16</code> 为基线，核对 <code>98f6c808</code>、<code>5eb4c936</code> 的同排切档、主表、行情投影和上下游。105 项定向测试通过。本机 Firefox 154（1536 × 834，100%）从 V2 切到 V8、V6，再切 D25 和原档，主表切换通过。两种策略的 V6 各见六席，V8 显示 11 列等待状态。真实 V8 组合和收益证据不足。</p>
 <div class="table-wrap" tabindex="0"><table>
@@ -16774,11 +16548,11 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p><strong>修改前的 V8 证据。</strong> 本机权重摘要校验及推理模块导入通过。12 月 29 日 V1 Tomorrow 有 1,792 只合格股票，1,772 只具备完整的 68 日原始行情和日线补充字段，量价及前收校验通过。尚无可用的前一交易日 V8 组合。原 <code>BoardEngine.refresh_v8</code> 在交易日盘中直接给出 <code>waiting_close</code>，两种策略共用此状态。两表权限门槛均为 2,000 积分，本机限速配置为 120，实际权限以供应商为准。每日指标在 15–17 点更新，个股资金流在 19 点更新。<a href="https://tushare.pro/document/1?doc_id=108">Tushare 接口权限与更新时间</a></p>
 <p><strong>冻结历史为什么慢？</strong> 原行情后台先扫描整月四档两策略的正式记录，再批量更新走势和行情。12 月 28 日 V2 Tomorrow 榜在原运行服务上约 1.33 秒返回，15.27 秒有完整走势，22.86 秒采样时尚无最新报价。修复后先处理所选正式席位，随后续扫整月。在独立只读进程中复测同日同榜，Firefox 点击后约 0.32 秒显示六席，1.01 秒看到六席报价与正式结算，同时确认六席走势均完整。两次负载和采样方式不同，结果仅用于复验该场景。</p>
 <h3 id="f-历史数据和模型仍缺的证据">历史数据和模型仍缺的证据</h3>
-<p><strong>V8 从原库读什么？</strong> 2026 年 12 月 28 日 V1 Tomorrow 有 1,817 只合格股票，1,796 只在 9 月 16 日至 12 月 28 日的 68 个开市日都有日线。与历史快照 19 逐股逐日核对，122,128 行开高低收全部相同。原始前收和涨跌幅各只有 2 行有值。相邻两天的 120,332 对记录中，433 对的昨日收盘与供应商给出的今日前收不同，影响 425 只股票。V8 复用库内原始四价、成交额和普通换手率，从<a href="#d-v8-日频面板">日频扩展表</a>读取前收、涨跌幅、手数、估值和资金流。</p>
+<p><strong>V8 从原库读什么？</strong> 2026 年 12 月 28 日 V1 Tomorrow 有 1,817 只合格股票，1,796 只在 9 月 16 日至 12 月 28 日的 68 个开市日都有日线。与历史快照 19 逐股逐日核对，122,128 行开高低收全部相同。原始前收和涨跌幅各只有 2 行有值。相邻两天的 120,332 对记录中，433 对的昨日收盘与供应商给出的今日前收不同，影响 425 只股票。V8 复用库内原始四价、成交额和普通换手率，从<a href="#guide-retired-boards">日频扩展表</a>读取前收、涨跌幅、手数、估值和资金流。</p>
 <p><strong>科创板成交量为何相差百倍？</strong> 样本内 314 只代码以 688 开头的股票共 21,352 行，旧库股数都是 Tushare 手数换算为股后的 100 倍，用旧库量额复算均价全部超出当日高低区间。其余 1,482 只的差异均不超过 50 股。另取两只科创板和一只主板股票，逐只核验腾讯原始和前复权各 100 行，并对照 12 月 29 日独立与嵌套报价。科创板样本的日线和报价成交量单位都是股，主板样本为手。<a href="#d-field-daily-price-volume">换算规则</a>已同步修复。旧年库及旧训练结果没有改写。对全量训练、实时筛选和历史收益的影响待另用新快照核验。</p>
-<p><strong>更换供应商能否恢复 V8？</strong> 12 月 28 日单股每日指标曾返回数据，全市场请求两次返回频次限制，个股资金流返回权限不足。不能仅凭错误码 40203 区分两种情况。BaoStock 登录返回 10001011，未取得估值样本。替代源的覆盖及验证方法见<a href="#d-v8-日频面板">下载设计</a>。目前没有通过实测的免费完整替代源。</p>
+<p><strong>更换供应商能否恢复 V8？</strong> 12 月 28 日单股每日指标曾返回数据，全市场请求两次返回频次限制，个股资金流返回权限不足。不能仅凭错误码 40203 区分两种情况。BaoStock 登录返回 10001011，未取得估值样本。替代源的覆盖及验证方法见<a href="#guide-retired-boards">下载设计</a>。目前没有通过实测的免费完整替代源。</p>
 <p><strong>腾讯收盘数据能直接入库吗？</strong> 12 月 29 日按本机参考名单的 4,400 只股票查询，4,397 条有效。首轮发现 689009 也按股返回。复查其腾讯原始日线、前复权及嵌套报价后修正单位。重取当天数据并按同股同日对照独立日表，前收相同，涨跌幅绝对差不超过 0.01 个百分点，成交量差不超过半手。其余三只没有纳入当日有效记录。股数差异不代表模型收益变化。</p>
-<p><strong>V6 全池融合选到了哪些不同的席位？</strong> 用 2026 年 12 月 28 日正式冻结及审计的隔离副本，先按<a href="#c-v6-融合榜与-v8-日频组合">共同池口径</a>各选六席，再逐档按代码与原榜六席求交。最后一列按原四榜并集去重计算。V5 只作对照。</p>
+<p><strong>V6 全池融合选到了哪些不同的席位？</strong> 用 2026 年 12 月 28 日正式冻结及审计的隔离副本，先按<a href="#guide-retired-boards">共同池口径</a>各选六席，再逐档按代码与原榜六席求交。最后一列按原四榜并集去重计算。V5 只作对照。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -18037,7 +17811,7 @@ tests/tooling/cli/unit/test_check_entrypoint.py::test_catalogue_has_unique_compl
 </tr>
 <tr>
 <td>3 · T09 · P1 研究限制</td>
-<td><a href="../scripts/training/models/d25_window_study.py#L85">V5 窗口研究</a>的<a href="../src/trader/training/infra/research/study_features.py#L235">拟合总体</a>和<a href="../src/trader/training/infra/sample_builder.py#L145">生产样本</a>过热过滤位置不同。某行业正负齐全恰有 5,000 行，若研究少一行即低于拟合门，还可能改变同日残差。此为边界推演，不能直接外推已有研究覆盖率。</td>
+<td><span title="git show d6371e01:scripts/training/models/d25_window_study.py（原第 85 行）">V5 窗口研究</span>的<a href="../src/trader/training/infra/research/study_features.py#L235">拟合总体</a>和<a href="../src/trader/training/infra/sample_builder.py#L145">生产样本</a>过热过滤位置不同。某行业正负齐全恰有 5,000 行，若研究少一行即低于拟合门，还可能改变同日残差。此为边界推演，不能直接外推已有研究覆盖率。</td>
 </tr>
 <tr>
 <td>4 · R17、T09 · P1</td>
@@ -23467,16 +23241,25 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 </tbody>
 </table></div>
 <h3 id="g-v1235-parallel">3.12 四档组合研究与研究榜退役的并行计划</h3>
-<p><strong>阶段380／四档组合研究首批交接。</strong> <code>in_progress</code>，基线 <code>d6371e01</code>。A（281）撤销 V6 与 V9，B（332／292）核对下载窗口缺口，C（344／347、213／P31）修正研究对照及日期预检。前台统一复验和提交。本批只处理首批交接，不变更四档生产排序、不读取留出。</p>
-<h4 id="g-v1235-first">首批并行工作</h4>
+<p><strong>阶段380／四档组合研究首批交接。</strong> <code>completed</code>，开发基线 <code>d6371e01</code>，提交前复核基线 <code>d7362500</code>。本批完成旧研究榜退役、下载扩窗及日线研究基准修复。后续新模型仍由本阶段接续，未切换生产。</p>
+<ul>
+<li><strong>荐股。</strong> 删除 V6、V8、V9 专用实现、配置、调度、权重、命令、网页及历史接口。原文件不动。复核时发现正式历史席位优先取价也使用了榜单观察回调，已经保留并补四组绑定断言。</li>
+<li><strong>下载。</strong> 修复同一截止日 500 扩到 800 日未补前段的问题，统一使用重读及复查配置。隔离样例覆盖中断续传、缩窗、上市裁剪、单位换算和停牌除权后缺前收。本机只核目录元数据，800 日、4,366 只证券、登记整行缺口为零，不能证明逐字段齐备。</li>
+<li><strong>研究。</strong> 训练配置提供各策略基准窗和拟合参数，研究配置登记切分天数及默认候选，确认期不自动拼接试验。双策略 500 日×40 行合成例核对研究二元六个输出和正式三类 6×3 概率。显式 500 日只命中 V2 的 D25，日线研究一折默认需 856 日。剔除缺收益行仅限需收益的训练与早停，二元标签和评价总体保留。删除 TCN、Kronos-mini 和窗口比较的研究路径，V5 日线研究仅查输入。</li>
+<li><strong>验证。</strong> 入口、配置、网页、四档装配及研究等定向 401 项通过，架构与文档等 238 项通过。停牌修正后定向复跑 194 项通过。各组有重叠。下载组 127 项、正式冻结和行情组 199 项另行复核。Ruff 对 90 个 Python 文件、mypy 对 51 个源码和脚本通过，差异检查通过。</li>
+<li><strong>后续。</strong> 逐字段到达时刻、前收冲突、无行业独立总体、原榜同期重建、候选模型及<a href="#g-v1235-probabilities">三档概率的收益验证</a>尚未完成。合成例不代表原榜已复现。未运行真实训练、终端留出、收益实验、性能或发布验收。</li>
+</ul>
+<h4 id="g-v1235-first">并行分工和接续范围</h4>
 <p>前台按<a href="#g-41-文件所有权与交接">现有分工</a>锁定上游提交、配置、行情发布摘要、交易日历、可见时刻、原始模型身份和测试范围。先保存退役前的只读对照。每个策略与档位独立记账，缺失的对照不借用旧权重或别档结果。以下顺序是交接关系，不新增阶段或执行权限。</p>
 <ol>
-<li><strong>A · 研究榜退役与六席回放。</strong> 接续<a href="#g-42-任务a真实荐股采用与整链验收281">281</a>、<a href="#g-阶段380tomorrow次日收盘至少5及真实策略验收">380</a>。按用户最新要求直接移除 V6、V9 及旧榜解码，历史代码从 Git 回查。只将 V8 所需的 V1 审计读取和历史装载从 V6 移交给 V8。四档正式冻结与本地文件保持不变。</li>
+<li><strong>A · 研究榜退役与六席回放。</strong> 接续<a href="#g-42-任务a真实荐股采用与整链验收281">281</a>、<a href="#g-阶段380tomorrow次日收盘至少5及真实策略验收">380</a>。移除 V6、V8、V9 的计算、数据准备和历史查询，保留四档正式冻结。历史代码从 Git 回查，已有本地数据不动。</li>
 <li><strong>B · 字段核验。</strong> 接续<a href="#g-43-任务b字段正式链与真实核验332292">332／292</a>。按股票、日期、字段列出应有、实有、来源、接收时间、原价与复权依据和缺口。把同截止日 500 扩至 800、上市裁剪、完整行缺前收、除权、停复牌、手与股的换算交成隔离样例。前收另查缺口，验补一天、反复续传、整窗换基和来源冲突。同日 15:00 后更正前收或行业，早期回放仍读原观察。来源、可见时刻或值变化后新输入摘要必须改变，不复用旧预测。</li>
 <li><strong>C · 对照可用性。</strong> 接续<a href="#g-44-任务c输入正常训练及工件交接344347">344／347</a>及<a href="#g-return-work">213／P31</a>。先复现<a href="#f-v1235-study">维度、标签与日期反例</a>。按策略和档位登记窗口、标签、损失、输出维度和校准方式。保留完整三类输出，命中和连续收益另列。缺原对照就停止该组比较，不自动拼接候选。用合成数据逐组跑通一折，交逐日样本数、类别顺序、校准概率、独立排序键及六席。先核配置中 V5 的 12 轮与旧 10 轮记录，禁止混作同一对照。</li>
 </ol>
-<p><strong>退役范围。</strong> 同批删除 <code>config/v6.json</code>、V6 设置与排名、V9 计算与训练、两榜的调度、历史投影和过时测试。同步清理组合根、命令、HTTP、Web 和脚本。复验默认关闭 V8 计算且无当日日历时可读 V8 旧记录，坏一天不影响其他日期。V8 显式启用另验。原 V6、V9 不再提供现榜或历史查询。</p>
+<p><strong>退役范围。</strong> 删除三套研究榜的配置、调度、训练或权重入口、历史读取、HTTP 和 Web 展示。TCN 退出研究注册和选股对比，V5 当前生产训练和推理仍使用它，后续更换生产模型时再一并移除。不为 TCN 增设对比实验。</p>
 <h4 id="g-v1235-contract">数据和选席交接</h4>
+<p><strong>实时和本地输入单独核对。</strong> 用<a href="../src/trader/recommendation/application/pipeline/local_score/tomorrow_probability.py">当前 Tomorrow 入口</a>逐行追到<a href="../src/trader/recommendation/domain/market/tomorrow_probability.py">六列特征</a>。开盘至当时的收益、高低价对数区间、现价在区间内的位置、成交股数对数和两项板块标记均取当时可见数据。D25 单独核对可比收益、动量、历史成交额与行业时点，不能照搬 Tomorrow。</p>
+<p>四档先复用同一时点的行情和资格、风险检查。V1 保留原本地评分作对照，V2、V3、V5 分别比较基础输入与增加可复现本地因子后的换席和成本后收益。V5 将当日行情与截至前日的序列分开。缺盘中原始留样时只给日线结论。各档不预设本地分与模型分的固定配比。</p>
 <ul>
 <li><strong>B 交 A、C 平行对账。</strong> B 交<a href="#f-v1235-data">同股同日样例</a>，A 核在线，C 核训练和回放。对齐列名、顺序、单位、精度、缺失、信号截止和预热。从当日可见名单逐股匹配价格，保留缺价及后来退市的股票，防止缩小分母。静态 ST 未知保留未核实并放行。行业变化、缺行业或移除未来标签不得改变无行业候选当日的特征和总体。</li>
 <li><strong>前台核定最小输入。</strong> 用可核实的日线价量与其派生量，锁定因子名称、计算窗口、可见时点和缺失规则。43 列只作候选上限。换手、行业、财务、分钟和资金字段缺少同口径历史时退出相关实验，不补零，不将当前资料回填过去。均价与收盘必须同一价格口径。分开记录日线诊断和依赖盘中资料的完整回放。若免费源前收缺失、资格或可交易性无法判断，保留未知并报告影响，禁止补签。缺正式资格证据时停止独立验收，不读后续收益。</li>
@@ -23488,6 +23271,23 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 <li><strong>先做 V1 和 V2。</strong> V1 用可复现的本地原始因子，比较原本地分、普通线性回归与 Ridge，Logistic 单独估计概率。缺历史本地分时只报日线模型对照，不声称胜过原榜。V2 保持 Tomorrow 250 日、D25 500 日。Tomorrow 沿用全市场。D25 先在相同特征、目标和共同样本上比较分行业与全市场拟合，再单独检验去掉行业资格、残差和类别特征的影响。最后比较 LightGBM 直接预测收益和分别预测正负部分后相减。两路用同一批样本，分别拟合 <code>max(r, 0)</code> 与 <code>max(-r, 0)</code>，其中 <code>r</code> 为当期目标收益。缺失不算零。分拆无稳定增量就保留直接模型。</li>
 <li><strong>其次做 V3。</strong> 用相同特征和日期，按交易日分组，先沿用<a href="../src/trader/training/infra/research/study_trees.py#L252">各策略已定义的收益等级</a>，边界入高档，同收益同等级，比较单层 LambdaRank 和直接回归的前六席。逐日记录换了谁、为何换、换后净增量。与既有试验相同时先核原结果，禁止事后换分箱或追加第二层。</li>
 <li><strong>最后做 V5。</strong> 单独开放隔离研究入口。固定 20 个量价因子、截至前一交易日的 60 步序列及 120 日候选拟合窗。在同股同日对比末步静态模型与 LSTM。按最长回看核预热，按批取序列。基础模型有增量且资源允许才固定主干试三专家 TRA，另计历史误差积累日期。仅用当时已收到且成熟的样本外误差，按策略、股票、日期、模型及误差快照绑定缓存，验换序、缺行、分批和重启。无误差历史就停在基础模型。</li>
+</ol>
+<h4 id="g-v1235-model-examples">新模型接入与最小验收样例</h4>
+<p>独立线程“V1235 组合模型实现与训练验证”接续以下工作。只读输入按档位、策略和折固定。原始三档概率、预测收益百分点、排序值、显示分和动作分列，真实收益仅在评价时读取。先用相同日期和样本复核原模型与纯本地规则，再逐项增加候选。</p>
+<ul>
+<li><strong>V1 先看哪几列。</strong> 从可重现的 5 日、20 日收益、收盘位置、20 日波动率原值开始。只按拟合期计算标准化参数。Ridge 惩罚系数独立配置，截距不受惩罚。缺原始本地评分时，须注明只能比较日线代理。</li>
+<li><strong>V2 核对正负拆分。</strong> 假设收益为 −2%、0%、5% 和未知，最后一只确认停牌。命中研究保留四条，收益监督只取前三条，正部分为 0、0、5，负幅为 2、0、0。D25 基价 100，四收 98、100、102、104，均值收益 1%，恰好达标。缺一期保持未知。全市场树若比行业树多输入一列行业编号，不能作为只改变分组的证据。</li>
+<li><strong>V3 核对换席。</strong> 用<a href="../src/trader/training/infra/research/study_trees.py">已登记的研究等级</a>，Tomorrow 的五个百分比边界为 −5、0、3、5、8，D25 为 −5、0、0.5、1、3。六级仅用于研究排序。构造八只股票，五只主板、三只创业板。保持概率和资格不变，调换不触及板限的第六、七名排序值，期望仅换一席。任一天无可用收益训练样本时拒绝该折。</li>
+<li><strong>V5 候选输入。</strong> 从<a href="../src/trader/training/domain/evaluation/study_factor_values.py">现有公式</a>选 1、3、5、10、20 日收益，5、10 日加速度，突破偏离和对数趋势，5、10、20 日量比，5、20 日额比，5、20 日波动率，20 日 ATR 占比、振幅、20 日最大回撤和实体收益，共 20 项。正式锁定前逐项核原始量、金额及复权口径。只取 T−60 至 T−1 的已完成信号，缺行不补零。</li>
+<li><strong>V5 预热与隔离。</strong> 上述公式最长回看含当日 22 日，60 步需 81 个前置交易日。120 日拟合加默认早停、校准、评价、隔离和留出，基础日程最少 521 日，未计独立确认及 TRA 误差历史。两股输入形状应为 2×60×20，末步与静态输入逐值相等。修改 T 日或未来行情不应改变输入。现有 60×6 序列审计不能证明此项。若 4,366 股、220 日整批存为单精度，单输入约 4.29 GiB，需要按批读取。</li>
+<li><strong>TRA 仅使用已知误差。</strong> 用量价相同、历史误差不同的两股，交换行序、拆批或重启后仍须各取自己的历史。预测时点为 15:00，当天 15:10 才收到的误差不能供本次选股使用。</li>
+</ul>
+<h4 id="g-v1235-probabilities">后续验证 · 三档概率能否改善六席净收益</h4>
+<p>本项待验证。正式选席和权重保持原样。先核<a href="../config/selection.json">目标阈值</a>与<a href="../src/trader/recommendation/domain/outcomes/prediction_target.py">分类实现</a>。Tomorrow 次日可比收益分为负值、零至不足 5%、至少 5%。D25 以第 2 至 5 日相对信号日收益的均值分档，边界为零和 1%。缺价、确认停牌或可比口径矛盾按原合同处理，未知类别不计入下跌。</p>
+<ol>
+<li><strong>先核概率。</strong> 四档、两策略分别按日期滚动生成样本外三档概率。只用当时已成熟的历史标签校准。核对概率和、分档实际频率、各档预测误差和前六席的下跌率。另记大跌率及亏损幅度。缺三档输出或原榜证据时停止该组判断。</li>
+<li><strong>只改排序。</strong> 以原榜为对照，同一批股票另按达标概率排序，再按三档预期收益排序。每档概率乘以此前已成熟样本中该档的平均实际收益，三项相加。每折固定估计期，样本不够时不生成该分数。固定资格、风险、板限和选席数量，成本只在评价时扣一次。若有同日封存的原多模型加权结果，另作只读参照，缺失时不推断新方案胜出。</li>
+<li><strong>按日配对验收。</strong> 分开记录换席、空席、未结、召回、换手、下行风险与扣费后收益。沿用<a href="#c-155-独立验收与一次终端留出">评分设计 15.5</a>的两档成本、独立日期及置信下界要求。没有稳定增益或风险恶化就保留原榜。本项不启动 TCN 对比，不重建退役研究榜。</li>
 </ol>
 <p><strong>资源调度。</strong> 四档可并行准备样例和审查。本机 4 核，按<a href="../config/training.json">HDD 配置</a>留 1 核、每次至少占 2 核，<a href="../src/trader/training/infra/cpu_admission.py#L23">当前预算</a>同时只排一项重拟合。全市场按全部行数核算整作业 3 GiB 预算，包含序列、校准和路由缓存。V5 单独排队和计时，不与前三档混选。<a href="#g-45-codexc后台承接原d全部性能实测">C 后台</a>只在冻结版本、无争用时测初训、样本复用和全复用的整作业耗时、内存峰值与 I/O，不按四倍提速排期。</p>
 <h4 id="g-v1235-accept">前台逐批复审和放行</h4>
@@ -24188,18 +23988,18 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 <p>12 月 30 日收盘后本机重启，Firefox 与接口核对明天和 D25 各 V6 六行、V8 五行，今日涨跌、换手率、成交额、总市值共 88 格全部有值。定向 pytest 99 项、Node 研究榜合同、Ruff、生产代码 mypy 和 diff 检查通过。盘中报价切换由夹具覆盖，本次未实测下一交易日或执行完整发布门禁。</p>
 <p><strong>阶段455／V6、V8 收盘冻结与历史。</strong> <code>completed</code>。基线 <code>b5e42c71</code>。V8 收盘沿用本地替代因子，优先保留合格盘中席位，丢失信号时核对同批 V1 收盘存档重算。V6 和 V8 独立首次写入，接入两策略的冻结日历、历史表和月份行情。完整面板仅供显式只读对照。</p>
 <p>12 月 30 日本机收盘后实际补冻 V8，五席及顺序与盘中一致。重启后明天、D25 各读回 V6 六席、V8 五席，原四档八张榜的冻结摘要未变。Firefox 实测 29 日与 30 日跨档、跨日切换及缺榜，历史表分别为 10、14 列。定向 pytest 169 项、两组 Node 合同、Ruff 和生产代码 mypy 通过。盘中跨 15:00 直接保留名单由夹具覆盖，真实连续跨收盘及到期收益仍待观察，未执行完整发布门禁。</p>
-<p><strong>阶段454／V8 盘中本地替代因子。</strong> <code>completed</code>。基线 <code>bcebcfe0</code>。盘中按<a href="#c-v6-融合榜与-v8-日频组合">评分口径</a>使用已发布量价、财报缓存和当轮报价，保留原权重与收盘实值要求。多档同轮分别复用全市场和定向基础因子。600 股加 240 股定向样例，四档五组交替对照逐项相同，进程 CPU 中位 4.734→2.894 秒。</p>
+<p><strong>阶段454／V8 盘中本地替代因子。</strong> <code>completed</code>。基线 <code>bcebcfe0</code>。盘中按<a href="#guide-retired-boards">评分口径</a>使用已发布量价、财报缓存和当轮报价，保留原权重与收盘实值要求。多档同轮分别复用全市场和定向基础因子。600 股加 240 股定向样例，四档五组交替对照逐项相同，进程 CPU 中位 4.734→2.894 秒。</p>
 <p>12 月 30 日按授权启动全四档。八榜各六席，V8 从千股生成五席，14:39:19 和 14:43:04 两轮间更换一席。Firefox 核对明天及 D25 均显示 11 列、五席、本地替代因子和行情时间。原 120 秒配置下，第 106 轮主榜 119.15 秒发布，V8 过期。第 108 轮超时，回收另耗 12.30 秒。14:52:36 再次生成五席。</p>
 <p>按用户要求将荐股整轮上限改为 180 秒，已审核的内存通知先于审计库写入。447 项定向回归通过，补强第 179 秒发布场景后复跑轮次与发布测试 45 项通过，含第 180 秒到期、回收和收盘拒绝。Ruff、mypy、前端契约和差异检查通过。15:02:42 至 15:05:29 八榜各六席，均属收盘补冻。重启后配置摘要与 180 秒配置一致，四档运行，八榜冻结时间、版本和股票顺序不变。V6 两榜恢复，V8 按规则撤下盘中预估，日线补充缺 1 天，每日指标与真实资金流各缺 68 天。未验新时限下持续盘中表现、替代因子收益和完整收盘面板。</p>
 <p><strong>阶段453／V8 盘中预估与看板刷新。</strong> <code>completed</code>。基线 <code>96a1cfbe</code>。V8 接入 B 方案，盘中预估仅驻内存，逐表提示历史缺口。修正研究榜页头、断线保留和原价标识，冻结后台优先处理选中席位。179 项定向测试、Ruff、mypy 通过。独立 Firefox 复测 12 月 28 日 V2 明天榜，点击后约 0.32 秒显示六席，1.01 秒拿齐六席报价和走势。真实权重与模拟输入完成两轮千股推理。每日指标限频、真实资金流权限不足，两表各缺 67 日，真实组合、收益和全负载性能未验。详见<a href="#f-12-月-30-日复查-v6v8-主表和盘中可用性">复验记录</a>。</p>
 <p><strong>阶段452／研究榜主表行情与 V8 缺数核验。</strong> <code>completed</code>。V6、V8 复用原四档的 11 列表头、列宽、股票／行业和行情单元格，行情取现有内存缓存，留样原价与模型决策独立。67 项定向 Python 测试、两组 JS、Ruff、mypy 通过。Firefox 样例验证两榜 11 列、涨跌／换手／量额显示及切换。12 月 30 日盘中接口返回 V8 等待收盘；12 月 29 日只读回放止于缺每日指标，本机每日指标和资金流均无数据。真实 V8 持仓仍待完整面板。</p>
 <p><strong>阶段451／看板主列表切换研究榜。</strong> <code>completed</code>。V6、V8 与原四档并列；当日主列表随选择显示融合席位、组合持仓或等待原因，下方保留对应说明。60 项档位合同用例及两组 JS 测试通过，定向 Ruff、差异检查通过。Firefox 隔离页面以样例数据实测明天和 D25 切榜、切回原档和长期视图。实测时原服务端口已关闭，本批未验当日真实持仓。</p>
 <h3 id="g-阶段-449–450-·-融合权重与日频组合">阶段 449–450 · 融合权重与日频组合</h3>
-<p><strong>阶段450／V6 独立权重。</strong> <code>completed</code>。基线 <code>864e3b0e</code>。双策略融合比例移到 <a href="#guide-v6-weights" title="查看研究时使用的源码位置 · d6371e01">v6.json</a>，按算法命名，TCN 默认 0。盘中、收盘和回放使用同一配置。新留样核验比例、分位和顺序，原留样不补写。页面、HTTP、训练及正式冻结不变。调整方法见<a href="#b-研究榜运行步骤">运行步骤</a>。</p>
+<p><strong>阶段450／V6 独立权重。</strong> <code>completed</code>。基线 <code>864e3b0e</code>。双策略融合比例移到 <a href="#guide-v6-weights" title="查看研究时使用的源码位置 · d6371e01">v6.json</a>，按算法命名，TCN 默认 0。盘中、收盘和回放使用同一配置。新留样核验比例、分位和顺序，原留样不补写。页面、HTTP、训练及正式冻结不变。调整方法见<a href="#guide-retired-boards">原运行步骤</a>。</p>
 <p>12 月 29 日两组正式冻结在隔离目录重算，默认共同池各 1,788 和 1,560 只，两榜全部 12 席及分数与原留样一致。隔离配置下 Tomorrow 分配 10% 给 TCN，D25 分配 20%，共同池分别为 1,781 和 1,466 只，均生成六席并读回。未据此判定收益。配置校验、定向测试 78 项、项目 Ruff、mypy 和差异检查通过。额外启用 Ruff B 类规则仍报组合根原有两处 B008。未启动真实盘中服务、联网重试供应商或执行发布门禁。V8 只读回放仍缺每日指标，库中每日指标和资金流均为空。</p>
 <a id="g-research-449"></a>
 
-<p><strong>阶段449／V6 融合榜与 V8 日频组合。</strong> <code>completed</code>（工程交付，真实完整组合和收益待验）。原工程起点 <code>18c2d6cb</code>，并行阶段448到达上游后按 <code>f34300d6</code> 复核。按<a href="#c-v6-融合榜与-v8-日频组合">评分口径</a>并行实现两路，统一接入后台调度、只写一次的独立留样、命令行回放及荐股列表下方的只读展示。<a href="#b-研究榜运行步骤">运行步骤</a>含权重安装和数据库准备。原四档训练方案、排名规则及冻结身份不变。</p>
+<p><strong>阶段449／V6 融合榜与 V8 日频组合。</strong> <code>completed</code>（工程交付，真实完整组合和收益待验）。原工程起点 <code>18c2d6cb</code>，并行阶段448到达上游后按 <code>f34300d6</code> 复核。按<a href="#guide-retired-boards">评分口径</a>并行实现两路，统一接入后台调度、只写一次的独立留样、命令行回放及荐股列表下方的只读展示。<a href="#guide-retired-boards">原运行步骤</a>含权重安装和数据库准备。原四档训练方案、排名规则及冻结身份不变。</p>
 <p>定向 pytest 408 项通过，含 V5、四档装配、API、时间边界、并行回收与 Web。26 个 Python 文件 Ruff、mypy 通过。另查扩展规则时发现组合根原有两处 IndustryRefreshSchedule 默认参数 B008，未动该无关代码。Firefox 154 无头桌面用模拟响应验证 1440×900、1024×820 两种尺寸的席位、切换及隐藏。复核完整差异及暂存范围，git diff --check 通过。</p>
 <p>12 月 28 日冻结及审计隔离副本回放，4,366 只中 Tomorrow 共同 1,812 只，D25 共同 1,579 只，分别六席，保存和读回一致。见<a href="#f-先看还缺哪些证据">同日席位差异</a>。盘中流程使用模拟预测器。已核验并在本机独立研究目录安装 M-2-M 权重，隔离导入 1,024 股 × 68 日合成面板，CPU 真实权重千股推理得到五席并读回一致。</p>
 <p><strong>12 月 29 日接续。</strong> 从 <code>c69f4ec7</code> 接续，复核并行提交至 <code>c19bad1f</code>。V8 下载从文件导入切换为历史库的日频扩展表，命令行和后台统一在内存连接正式年月分区与扩展表。删除 CSV、证券列表和独立面板文件读写入口。补齐单表续传、来源及时间校验、缺项展示，腾讯收盘下载与荐股共用报价协议，修正腾讯 688、689 成交量单位。</p>

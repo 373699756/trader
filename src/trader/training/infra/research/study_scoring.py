@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
+
 import numpy as np
 from threadpoolctl import threadpool_limits
 
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.settings.parser import ProfileMapping
 from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FEATURE_NAMES
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings
 from trader.training.domain.evaluation.study_schedule import INTERACTION_FACTORS
+from trader.training.domain.v1.learned_rank import V1TrainingSettings
+from trader.training.infra.fitting_settings import LightGBMFittingParameters, ParseIndustryFittingSettings
+from trader.training.infra.learned_rank_settings import ParseV1TrainingSettings
 from trader.training.infra.research.study_algorithms import (
+    RETURN_RANK_ALGORITHMS,
     Check,
     CoefficientCollector,
-    FrozenKronosMini,
     IndustryFitCollector,
     RankFitCollector,
     Scores,
@@ -22,15 +31,44 @@ from trader.training.infra.research.study_algorithms import (
     StudyLogisticScores,
     StudyMatrix,
     StudyRegimeGroups,
-    UsesStudyIndustryModels,
+    StudyReturnRows,
     ValidateStudySplits,
 )
+from trader.training.infra.resource_settings import ReadTrainingConfiguration
+
+
+@dataclass(frozen=True, slots=True)
+class StudyFittingSettings:
+    research: ResearchSettings
+    v1: V1TrainingSettings
+    v2: LightGBMFittingParameters
+    v3: LightGBMFittingParameters
+
+
+def LoadStudyFittingSettings(project_root: Path, plan: ResearchExecutionPlan) -> StudyFittingSettings:
+    """Use the native model settings. The strategy-specific fit windows belong to the study plan."""
+    profiles = ReadTrainingConfiguration(project_root / "config" / "training.json")["profiles"]
+    if CanonicalDigest(profiles) != plan.training_profiles_hash:
+        raise ValueError("study_fitting_configuration_changed")
+    v1 = ParseV1TrainingSettings(ProfileMapping(profiles, "v1", "training.profiles"))
+    _, v2, _ = ParseIndustryFittingSettings(
+        ProfileMapping(profiles, "v2", "training.profiles"), "v2", strategy=Strategy.D25,
+    )
+    _, v3, _ = ParseIndustryFittingSettings(
+        ProfileMapping(profiles, "v3", "training.profiles"), "v3", strategy=Strategy.D25,
+    )
+    if (
+        not isinstance(v2, LightGBMFittingParameters) or v2.minimum_industry_training_rows is None
+        or not isinstance(v3, LightGBMFittingParameters) or v3.early_stopping_rounds is None
+    ):
+        raise ValueError("study_fitting_settings_invalid")
+    return StudyFittingSettings(plan.settings, v1, v2, v3)
 
 
 def FitStudyScores(
     profile: ScoringProfileId, strategy: Strategy, algorithm: str,
     fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix,
-    *, check: Check, kronos: FrozenKronosMini | None = None,
+    *, settings: StudyFittingSettings, check: Check,
     collect_coefficients: CoefficientCollector | None = None,
     collect_industry: IndustryFitCollector | None = None,
     collect_rank: RankFitCollector | None = None,
@@ -39,7 +77,10 @@ def FitStudyScores(
     check()
     if algorithm not in StudyAlgorithms(profile, strategy):
         raise StudyAlgorithmUnavailableError("study_algorithm_invalid")
-    ValidateStudySplits(profile, strategy, algorithm, fitting, early, prediction, check)
+    if algorithm in RETURN_RANK_ALGORITHMS:
+        fitting = StudyReturnRows(fitting)
+        early = StudyReturnRows(early)
+    ValidateStudySplits(strategy, algorithm, fitting, early, prediction, check)
     if algorithm == "logistic_interactions":
         base = TOMORROW_FEATURE_NAMES if strategy is Strategy.TOMORROW else LEARNED_RANK_FEATURE_IDS
         if (
@@ -47,15 +88,11 @@ def FitStudyScores(
             or not set(INTERACTION_FACTORS).issubset(fitting.factor_names)
         ):
             raise StudyAlgorithmUnavailableError("study_interaction_columns_missing")
-    if algorithm == "kronos_mini":
-        if kronos is None:
-            raise StudyAlgorithmUnavailableError("kronos_artifact_missing")
-        kronos.verify(int(fitting.dates[0]))
     try:
         with threadpool_limits(limits=1, user_api="blas"):
             scores = _scores(
-                profile, strategy, algorithm, fitting, early, prediction, check, kronos, collect_coefficients,
-                collect_industry, collect_rank,
+                profile, strategy, algorithm, fitting, early, prediction, check, collect_coefficients,
+                collect_industry, collect_rank, settings,
             )
     except (StudyAlgorithmUnavailableError, InterruptedError, TimeoutError):
         raise
@@ -73,17 +110,19 @@ def FitStudyScores(
 
 def _scores(
     profile: ScoringProfileId, strategy: Strategy, algorithm: str,
-    fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check, kronos: FrozenKronosMini | None,
+    fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check,
     collect: CoefficientCollector | None,
     collect_industry: IndustryFitCollector | None,
     collect_rank: RankFitCollector | None,
+    settings: StudyFittingSettings,
 ) -> Scores:
     if profile == "v1" and algorithm != "logistic_experts":
-        return StudyLogisticScores(algorithm, fitting, prediction.features, prediction.dates, check, collect)
-    industry_specific = UsesStudyIndustryModels(profile, strategy, algorithm)
+        return StudyLogisticScores(
+            algorithm, fitting, prediction.features, prediction.dates, check, collect, settings.v1.l2_penalty,
+        )
     if profile == "v2" and strategy is Strategy.D25:
         from trader.training.infra.research.study_trees import D25TreeScores
-        return D25TreeScores(algorithm, fitting, prediction, check, collect_industry)
+        return D25TreeScores(algorithm, fitting, prediction, check, collect_industry, tree=settings.v2)
     if algorithm == "logistic_experts":
         output = np.full(len(prediction.regimes), np.nan, dtype=np.float64)
         for key, selected in StudyRegimeGroups(fitting, prediction, check):
@@ -92,7 +131,10 @@ def _scores(
                 fitting.features[selected], fitting.labels[selected], fitting.returns_pct[selected],
                 fitting.dates[selected], fitting.industries[selected], fitting.regimes[selected], fitting.factor_names,
             )
-            part = StudyLogisticScores(algorithm, subset, prediction.features[focus], prediction.dates[focus], check, collect)
+            part = StudyLogisticScores(
+                algorithm, subset, prediction.features[focus], prediction.dates[focus], check, collect,
+                settings.v1.l2_penalty,
+            )
             if not np.isfinite(part).all():
                 raise StudyAlgorithmUnavailableError("study_scores_invalid")
             output[focus] = part
@@ -100,27 +142,17 @@ def _scores(
         return output
     if profile == "v3" and algorithm != "rankglu":
         from trader.training.infra.research.study_trees import RankScores
-        return RankScores(strategy, algorithm, fitting, early, prediction.features, check, collect_rank)
+        return RankScores(strategy, algorithm, fitting, early, prediction.features, check, collect_rank, tree=settings.v3)
     if profile == "v2" and algorithm not in {"lightgbm", "lightgbm_recent", "catboost"}:
         from trader.training.infra.research.study_trees import TomorrowTreeScores
-        return TomorrowTreeScores(algorithm, fitting, early, prediction, check)
+        return TomorrowTreeScores(
+            algorithm, fitting, early, prediction, check, tree=settings.v2, l2_penalty=settings.v1.l2_penalty,
+        )
     if profile == "v2":
         from trader.training.infra.research.study_trees import TreeScores
-        return TreeScores(algorithm, fitting, prediction.features, check)
+        return TreeScores(algorithm, fitting, prediction.features, check, tree=settings.v2)
     try:
-        from trader.training.infra.research.study_networks import NetworkScores
+        from trader.training.infra.research.study_networks import RankGLUScores
     except (ImportError, OSError) as exc:
         raise StudyAlgorithmUnavailableError("study_torch_unavailable") from exc
-    industries = prediction.industries if industry_specific else None
-    return NetworkScores(
-        algorithm,
-        fitting,
-        prediction.features,
-        prediction.regimes,
-        prediction.dates,
-        check,
-        kronos,
-        industries,
-        collect_industry,
-        prediction.sequences,
-    )
+    return RankGLUScores(fitting, prediction.features, check)

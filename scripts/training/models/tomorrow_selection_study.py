@@ -22,7 +22,6 @@ from threadpoolctl import threadpool_limits
 
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
 from scripts.training.models.study_implementation import StudyImplementationIdentity
-from scripts.training.models.tomorrow_breadth import AddBreadthColumn, BreadthInteraction
 from scripts.training.models.tomorrow_downside import DownsideLabel, FitDownside
 from scripts.training.models.tomorrow_loss_weight import (
     INDEPENDENT_WINDOW,
@@ -37,7 +36,6 @@ from trader.download.infra.history_partition_repack import RequireHistoryRepackI
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.scoring.profile_selection import ParseTrainingProfiles
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
 from trader.training.domain.evaluation.history_qualification import (
     AggregateHistoryQualification,
@@ -66,11 +64,12 @@ from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavai
 from trader.training.infra.research.study_features import StudyAdmission, StudyPopulation
 from trader.training.infra.research.study_fit import StudyFitRunner, StudyFoldInputs
 from trader.training.infra.research.study_history import StudyHistory
+from trader.training.infra.research.study_scoring import LoadStudyFittingSettings
 from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
 _LOSS_BATCHES = ("v2-loss-weight", "v2-loss-weight-independent")
-_BATCHES = ("v1-v2", "v5", "v2-volatility", *_LOSS_BATCHES)
+_BATCHES = ("v1-v2", "v2-volatility", *_LOSS_BATCHES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,22 +101,19 @@ def SelectionTrials(calendar: tuple[date, ...], plan: ResearchExecutionPlan, bat
     trials = []
     profiles: tuple[ScoringProfileId, ...] = ("v2", "v1")
     if batch != "v1-v2":
-        profiles = ("v5",) if batch == "v5" else ("v2",)
+        profiles = ("v2",)
     for profile in profiles:
         target = plan.prediction_targets.for_profile(profile, Strategy.TOMORROW)
         if profile == "v1":
             base = StudyCandidate("v1", target, "logistic", 500, ())
             other = replace(base, local_rule="rolling", change="local_rule")
-        elif profile == "v2":
+        else:
             base = StudyCandidate("v2", target, "lightgbm", 750, ())
             change = "volatility_top20" if batch == "v2-volatility" else "up_minus_down"
             other = replace(base, change=LOSS_WEIGHT_CHANGE if batch in _LOSS_BATCHES else change)
-        else:
-            base = StudyCandidate("v5", target, "tcn", 120, ())
-            other = replace(base, change="features", factors=("breadth_open_return_pct",))
         splits = RollingStudySplits(base, calendar, dates, 1, plan)
         if (
-            target.threshold_bps != 500 or not splits or calendar.index(splits[0].fitting[0]) < 61
+            target.threshold_bps != 500 or not splits
             or splits != RollingStudySplits(other, calendar, dates, 1, plan)
         ):
             raise StudyAlgorithmUnavailableError("selection_window_invalid")
@@ -165,7 +161,6 @@ class _Observations:
         self.main = trials[0]
         self.local = trials[1] if len(trials) == 2 else None
         self.losses = array("b")
-        self.interactions = array("f")
         self.spreads: list[LocalWeights] = []
         self.scores: list[_Local] = []
         self.volatility: list[VolatilityDay] = []
@@ -229,9 +224,6 @@ class _Observations:
             if stamp <= split.fitting[-1]:
                 self.losses.extend(DownsideLabel(row.realized(Strategy.TOMORROW)) for row in retained)
             return
-        if self.main.control.profile == "v5":
-            self.interactions.extend(BreadthInteraction(day, codes))
-            return
         if self.local is None:
             return
         if stamp < split.evaluation[0]:
@@ -294,20 +286,9 @@ def _rerank(control: StudyRun, evidence: _Observations) -> StudyRun:
 
 def _implementation() -> str:
     return StudyImplementationIdentity(__file__, (
-        "tomorrow_selection_metrics.py", "tomorrow_breadth.py", "tomorrow_downside.py",
+        "tomorrow_selection_metrics.py", "tomorrow_downside.py",
         "d25_market_metrics.py", "tomorrow_rank_metrics.py", "tomorrow_loss_weight.py", "tomorrow_failure_analysis.py",
     ))
-
-
-def _attach_breadth(inputs: StudyFoldInputs, observed: _Observations) -> StudyFoldInputs:
-    column = np.frombuffer(observed.interactions, dtype=np.float32)
-    start = len(inputs.fitting.labels)
-    end = start + len(inputs.early.labels)
-    return replace(
-        inputs, fitting=AddBreadthColumn(inputs.fitting, column[:start]),
-        early=AddBreadthColumn(inputs.early, column[start:end]),
-        prediction=AddBreadthColumn(inputs.prediction, column[end:]),
-    )
 
 
 def _matrix_hash(inputs: StudyFoldInputs, check: Callable[[], None]) -> str:
@@ -316,12 +297,6 @@ def _matrix_hash(inputs: StudyFoldInputs, check: Callable[[], None]) -> str:
         check()
         for column in (part.features, part.dates, part.labels, part.returns_pct):
             digest.update(column.data)
-        if part.sequences is not None:
-            digest.update(part.sequences.offsets.data)
-            # Unpopulated space in the sequence pool is uninitialized. Only bind addressed rows.
-            for start in range(0, len(part.labels), 256):
-                check()
-                digest.update(part.sequences.batch(part.features, slice(start, start + 256)).data)
     digest.update(inputs.calibration_labels.data)
     return digest.hexdigest()
 
@@ -377,7 +352,7 @@ class SelectionRunner(StudyFitRunner):
                 profile, split = trial.control.profile, trial.split
                 print(f"fitting {profile}", file=sys.stderr, flush=True)
                 fold = _local_inputs(inputs, trial, evidence, calendar) if profile == "v1" else inputs
-                receipt, days = self._score_fold(trial.control, split, check, None, fold, trial == main)
+                receipt, days = self._score_fold(trial.control, split, check, fold, trial == main)
                 control = StudyRun(days, (receipt,))
                 self._source.check_publication()
                 if _implementation() != implementation:
@@ -401,11 +376,12 @@ class SelectionRunner(StudyFitRunner):
                     weighted = PrepareLossWeightedTree(fold.fitting, labels)
                     weight_receipt = asdict(weighted.receipt)
                     runner = SelectionRunner(
-                        self._source, self._budget, monotonic=self._monotonic, cpu_time=self._cpu_time, fit=weighted,
+                        self._source, self._budget, settings=self._settings,
+                        monotonic=self._monotonic, cpu_time=self._cpu_time, fit=weighted,
                     )
-                    result, forecast = runner._score_fold(trial.candidate, split, check, None, fold, False)
+                    result, forecast = runner._score_fold(trial.candidate, split, check, fold, False)
                     candidate = StudyRun(forecast, (result,))
-                elif profile == "v2":
+                else:
                     labels = np.frombuffer(evidence.losses, dtype=np.int8)
                     labels.flags.writeable = False
                     auxiliary = sha256(labels.data).hexdigest()
@@ -415,7 +391,7 @@ class SelectionRunner(StudyFitRunner):
                         raise StudyAlgorithmUnavailableError("selection_downside_extent_invalid")
                     estimate = FitDownside(
                         replace(fold.fitting, labels=labels[:middle]), replace(fold.early, labels=labels[middle:end]),
-                        fold.prediction, labels[end:], check,
+                        fold.prediction, labels[end:], check, settings=self._settings,
                     )
                     sizes = tuple(len(day.signals) for day in days)
                     if sum(sizes) != estimate.probabilities.size:
@@ -425,12 +401,6 @@ class SelectionRunner(StudyFitRunner):
                     ))
                     candidate = control
                     loss_receipt = asdict(estimate.receipt)
-                else:
-                    enriched = _attach_breadth(fold, evidence)
-                    auxiliary = sha256(memoryview(evidence.interactions)).hexdigest()
-                    result, forecast = self._score_fold(trial.candidate, split, check, None, enriched, False)
-                    candidate = StudyRun(forecast, (result,))
-                    del enriched
                 if _matrix_hash(inputs, check) != matrix:
                     raise StudyAlgorithmUnavailableError("selection_matrix_changed")
                 reports[profile] = {
@@ -460,15 +430,10 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
 
     implementation = _implementation()
     # Import the selected estimator before reading history, including its optional native dependencies.
-    if batch == "v5":
-        from trader.training.infra.research.study_networks import NetworkScores
-        if not callable(NetworkScores):
-            raise StudyAlgorithmUnavailableError("selection_network_unavailable")
-    else:
-        from trader.training.infra.research.study_trees import TreeScores
-        if not callable(TreeScores):
-            raise StudyAlgorithmUnavailableError("selection_tree_unavailable")
-    packages = ("numpy", "lightgbm", "torch") if batch == "v5" else ("numpy", "lightgbm")
+    from trader.training.infra.research.study_trees import TreeScores
+    if not callable(TreeScores):
+        raise StudyAlgorithmUnavailableError("selection_tree_unavailable")
+    packages = ("numpy", "lightgbm")
     versions = tuple((name, version(name)) for name in packages)
     plan = LoadResearchPlan(config.parent, runtime.strategy_config_path)
     RequireHistoryRepackIdle(runtime.data_paths.history)
@@ -483,12 +448,15 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
     trials = SelectionTrials(source.calendar, plan, batch)
     universe = source.universe_size
     # Keep the admitted and full forecasts together. V1 also holds four sets of daily
-    # local ranks and the 250 extra training dates still owned by the V2 matrix.
+    # local ranks and the extra training dates still owned by the V2 matrix.
     retained = 30 * (1600 if batch == "v1-v2" else 1100)
-    extra = 250 * 38 if batch == "v1-v2" else len(trials[0].split.dates) * 8 * 4
+    if batch == "v1-v2":
+        extra = (len(trials[0].split.fitting) - len(trials[1].split.fitting)) * 38
+    else:
+        extra = len(trials[0].split.dates) * 8 * 4
     required = max(StudyWorkspaceBytes(
         universe, len(trial.split.evaluation), trial.candidate,
-        splits=(trial.split,), calendar=source.calendar,
+        settings=plan.settings,
     ) for trial in trials) + universe * (retained + extra)
     if required > capacity:
         raise StudyAlgorithmUnavailableError("selection_memory_insufficient")
@@ -504,6 +472,7 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
     evidence = _Observations(trials, source)
     runner = SelectionRunner(
         source, TrainingMemoryBudget(capacity), monotonic=time.monotonic, cpu_time=time.process_time,
+        settings=LoadStudyFittingSettings(runtime.project_root, plan),
         observe_population=evidence.capture, evaluate_before_filters=True,
     )
     costs = tuple(item.round_trip_return for item in plan.cost_scenarios)
@@ -550,11 +519,6 @@ def Main() -> int:
     parser.add_argument("--batch", choices=_BATCHES, required=True)
     args = parser.parse_args()
     try:
-        if args.batch == "v5":
-            try:
-                ParseTrainingProfiles("v5")
-            except ValueError as exc:
-                raise StudyAlgorithmUnavailableError(str(exc)) from exc
         runtime = LoadRuntimeSettings(args.config)
         with ReadOnlyTrainingSource(runtime.data_paths.history), threadpool_limits(limits=1):
             result = _run(args.config, runtime, args.batch, time.monotonic() + 10_800)

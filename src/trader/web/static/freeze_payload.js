@@ -92,9 +92,6 @@
         target_probability: scores.target_probability,
         downside_probability: scores.downside_probability,
         neutral_probability: scores.neutral_probability,
-        voters: scores.voters,
-        price_volume: scores.price_volume,
-        downside_votes: scores.downside_votes,
       },
       risks: Array.isArray(item.risk_details) && item.risk_details.length > 0
         ? item.risk_details

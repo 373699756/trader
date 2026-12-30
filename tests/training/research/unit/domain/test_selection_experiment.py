@@ -72,6 +72,7 @@ def _target(target: SelectionEvidenceTarget, value: float) -> SelectionTargetEvi
     )
 
 
+_REGISTERED_PROFILES = ("v1", "v2", "v3")
 _CODES = ("000000", "000001", "000002", "300003", "300004", "300005", "688006", "688007", "688008")
 
 
@@ -157,7 +158,7 @@ def test_paired_order_never_drops_an_incomplete_or_zero_ideal_day(gap: str) -> N
     assert metrics["production_chain"].ndcg_at_6 == (1 if gap == "unscored" else None)
 
 
-@pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
+@pytest.mark.parametrize("profile_id", ("v2", "v3"))
 def test_production_replay_distinguishes_near_probabilities_at_board_limit(profile_id: ScoringProfileId) -> None:
     lower, higher = 0.32010267291462835, 0.3201026729146284
     assert lower < higher and lower * 100 == higher * 100
@@ -179,7 +180,7 @@ def test_production_replay_distinguishes_near_probabilities_at_board_limit(profi
     assert rank_ics["production_control"] == pytest.approx(0.95 ** 0.5)
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id", _REGISTERED_PROFILES)
 @pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
 def test_production_control_and_chain_use_the_profile_ranking_and_local_gates_without_refilling(profile_id: ScoringProfileId, strategy: SelectionStrategy) -> None:
     rows = tuple(
@@ -216,10 +217,10 @@ def test_production_control_and_chain_use_the_profile_ranking_and_local_gates_wi
     assert "688008" not in control.days[0].selected_codes and "688008" not in production.days[0].selected_codes
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id", _REGISTERED_PROFILES)
 @pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
 @pytest.mark.parametrize("below_threshold,selected", [(0.005, True), (0.006, False)])
-def test_every_production_profile_uses_half_up_local_action_threshold(profile_id: ScoringProfileId, strategy: SelectionStrategy, below_threshold: float, selected: bool) -> None:
+def test_registered_profiles_use_half_up_local_action_threshold(profile_id: ScoringProfileId, strategy: SelectionStrategy, below_threshold: float, selected: bool) -> None:
     specification = _specification(strategy, profile_id=profile_id)
     threshold = specification.production_action_threshold
     rows = tuple(
@@ -236,7 +237,7 @@ def test_every_production_profile_uses_half_up_local_action_threshold(profile_id
             assert result.days[0].selected_codes == (("000000",) if selected else ())
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id", _REGISTERED_PROFILES)
 def test_tomorrow_production_requires_real_probability_but_not_positive_utility(profile_id: ScoringProfileId) -> None:
     probabilities = (0.750041, 0.750049, 0.60, 0.50, 0.40, 0.0, 0.99, None, 1.0)
     local_scores = (90.005, 90.014, 89.0, 88.0, 87.0, 86.0, 99.0, 99.0, 99.0)
@@ -262,7 +263,7 @@ def test_tomorrow_production_requires_real_probability_but_not_positive_utility(
             assert result.days[0].fixed_codes == ()
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id", _REGISTERED_PROFILES)
 def test_tomorrow_b_to_c_changes_only_v1_seats_on_the_same_synthetic_day(profile_id: ScoringProfileId) -> None:
     # Isolated B fixture: probabilities increase with code, while local scores decrease.
     next_closes = (106, 105, 101, 101, 101, 107, 103, 103, 95)
@@ -298,7 +299,7 @@ def test_tomorrow_b_to_c_changes_only_v1_seats_on_the_same_synthetic_day(profile
         assert production.metrics.severe_loss_rate == pytest.approx(1 / 6)
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id", _REGISTERED_PROFILES)
 def test_d25_b_to_c_recovers_synthetic_coverage_and_seats_before_cost_stress(profile_id: ScoringProfileId) -> None:
     # B covers stocks 1..8, and the former return screen leaves 1..5. C receives all nine.
     inputs = _rows("d25", profile_id)
@@ -354,7 +355,7 @@ def test_v1_probability_swaps_do_not_break_local_ties_or_fill_missing_prediction
         assert result.days[0].selected_codes == ("000000", "000001", "300003", "300004", "300005", "688006")
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id", _REGISTERED_PROFILES)
 def test_d25_production_does_not_screen_on_returns_or_costs_across_research_exits(profile_id: ScoringProfileId) -> None:
     rows = tuple(
         replace(
@@ -383,7 +384,7 @@ def test_d25_production_does_not_screen_on_returns_or_costs_across_research_exit
         ("v1", ProductionSelectionEvidence(True, 0.75, 80.0)),
         ("v2", ProductionSelectionEvidence(True, 0.75, None)),
         ("v3", ProductionSelectionEvidence(True, 0.75, None)),
-        ("v5", ProductionSelectionEvidence(True, None, 80.0)),
+        ("v2", ProductionSelectionEvidence(True, None, 80.0)),
     ),
 )
 def test_d25_refuses_incomplete_or_wrong_profile_production_evidence(
@@ -405,17 +406,16 @@ def test_d25_v3_rejects_an_unregistered_event_rank_for_either_arm(arm: str) -> N
         EvaluatePairedSelectionExperiment(_specification("d25", profile_id="v3"), (first, *rest))
 
 
-@pytest.mark.parametrize("profile_id", ["v2", "v5"])
 @pytest.mark.parametrize("arm", ["candidate", "control"])
-def test_d25_rejects_probability_percentiles_in_reversed_order(profile_id: ScoringProfileId, arm: str) -> None:
-    first, *rest = _rows("d25", profile_id)
+def test_d25_rejects_probability_percentiles_in_reversed_order(arm: str) -> None:
+    first, *rest = _rows("d25", "v2")
     wrong = replace(first.profile_production, ranking_score=0.0)
     first = replace(first, profile_production=wrong) if arm == "candidate" else replace(first, control_production=wrong)
     with pytest.raises(ValueError, match="full daily probability population"):
-        EvaluatePairedSelectionExperiment(_specification("d25", profile_id=profile_id), (first, *rest))
+        EvaluatePairedSelectionExperiment(_specification("d25", profile_id="v2"), (first, *rest))
 
 
-@pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
+@pytest.mark.parametrize("profile_id", ("v2", "v3"))
 @pytest.mark.parametrize("arm", ("profile_production", "control_production"))
 def test_full_population_refuses_fabricated_ties_on_either_side(profile_id: ScoringProfileId, arm: str) -> None:
     spec = _specification("d25", profile_id=profile_id)
@@ -494,7 +494,7 @@ def test_d25_v3_compares_event_ranking_to_preregistered_logistic_probability_ran
         EvaluatePairedSelectionExperiment(spec, (replace(rows[0], control_production=tied), *rows[1:]))
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id", _REGISTERED_PROFILES)
 def test_tomorrow_ablation_arms_keep_their_original_ranking_semantics(profile_id: ScoringProfileId) -> None:
     rows = tuple(
         replace(

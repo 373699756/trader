@@ -49,10 +49,16 @@ def FittingParameterDocument(parameters: ModelFittingParameters) -> dict[str, ob
 def LoadIndustryFittingSettings(
     project_root: Path, profile_id: ScoringProfileId, *, strategy: Strategy,
 ) -> tuple[int, ModelFittingParameters, V2EvaluationWindow | None]:
-    if profile_id not in {"v2", "v3", "v5"}:
-        raise ValueError("fitting settings require v2, v3 or v5; V1 owns learned-rank settings")
     document = ReadTrainingConfiguration(project_root / "config" / "training.json")
     profile = ProfileMapping(document.get("profiles"), profile_id, "training.profiles")
+    return ParseIndustryFittingSettings(profile, profile_id, strategy=strategy)
+
+
+def ParseIndustryFittingSettings(
+    profile: Mapping[str, object], profile_id: ScoringProfileId, *, strategy: Strategy,
+) -> tuple[int, ModelFittingParameters, V2EvaluationWindow | None]:
+    if profile_id not in {"v2", "v3", "v5"}:
+        raise ValueError("fitting settings require v2, v3 or v5; V1 owns learned-rank settings")
     common_keys = {"fit_dates", "minimum_industry_training_rows"}
     window = None
     if profile_id in {"v2", "v3"}:

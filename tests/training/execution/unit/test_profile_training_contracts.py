@@ -22,7 +22,8 @@ from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.engine import ProfileTrainingRequest
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
-from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchSettings
+from trader.training.infra.research.study_scoring import LoadStudyFittingSettings
+from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchPlan, LoadResearchSettings
 from trader.training.infra.sample_builder import (
     BuildTrainingSamples,
     TrainingSampleBuildRequest,
@@ -87,6 +88,40 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     assert research.deepseek_comparison_arms == ("local_only", "structured_facts_veto")
     assert research.tomorrow_embargo_sessions >= 5
     assert research.ablation_arms == ("rule_only", "rule_model_gate", "profile_model_utility", "pooled_model_utility")
+
+
+def test_daily_study_uses_profile_windows_and_rejects_changed_fitting_inputs(tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    config.mkdir()
+    for name in ("features", "selection", "cost", "research", "training"):
+        source = PROJECT_ROOT / "config" / f"{name}.json"
+        (config / source.name).write_bytes(source.read_bytes())
+    original = LoadResearchPlan(config, config / "strategy.json")
+    training = config / "training.json"
+    document = json.loads(training.read_text(encoding="utf-8"))
+    v2 = next(p for p in document["profiles"] if p["profile"] == "v2")
+    v2.update(fit_dates=210, d25_fit_dates=425)
+    training.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="study_fitting_configuration_changed"):
+        LoadStudyFittingSettings(tmp_path, original)
+    updated = LoadResearchPlan(config, config / "strategy.json")
+    assert updated.study_windows("v2", Strategy.TOMORROW)[0] == 210
+    assert updated.study_windows("v2", Strategy.D25) == (425, *original.settings.candidates_for("v2"))
+    assert updated.content_hash != original.content_hash
+    research = config / "research.json"
+    settings = json.loads(research.read_text(encoding="utf-8"))
+    schedule = settings["daily_study"]
+    schedule.update(early_sessions=12, calibration_sessions=14, evaluation_sessions=28)
+    research.write_text(json.dumps(settings), encoding="utf-8")
+    revised = LoadResearchPlan(config, config / "strategy.json")
+    assert revised.configuration_hash != updated.configuration_hash
+    assert (revised.settings.early_sessions, revised.settings.calibration_sessions, revised.settings.evaluation_sessions) == (
+        12, 14, 28,
+    )
+    schedule["default_trials"][0]["trials"] = ["equal", "equal"]
+    research.write_text(json.dumps(settings), encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid daily study settings"):
+        LoadResearchSettings(config)
 
 
 def test_v2_fit_lengths_are_independent_and_bounded(tmp_path: Path) -> None:

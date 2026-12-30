@@ -11,10 +11,10 @@ PriceReviewExhaustionReason = Literal["code_limit", "request_limit", "deadline"]
 
 @dataclass(frozen=True)
 class PriceReviewConfiguration:
-    interval_sessions: int = 5
-    maximum_codes: int = 8
-    maximum_requests: int = 16
-    maximum_seconds: float = 15.0
+    interval_sessions: int
+    maximum_codes: int
+    maximum_requests: int
+    maximum_seconds: float
 
     def __post_init__(self) -> None:
         if (

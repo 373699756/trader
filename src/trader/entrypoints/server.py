@@ -81,10 +81,6 @@ def BuildParser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trader-server")
     parser.add_argument("--config", default=os.environ.get("TRADER_CONFIG", ""))
     parser.add_argument(
-        "--no-v8", action="store_false", dest="v8_enabled",
-        help="Skip V8 intraday and closing calculations while keeping frozen history readable.",
-    )
-    parser.add_argument(
         "profiles",
         nargs="?",
         type=ParseProfileSelection,
@@ -108,7 +104,7 @@ def Main(argv: list[str] | None = None) -> int:
         from trader.bootstrap import BuildProfiledSystem, PrepareRuntimeDisk
 
         runtime = PrepareRuntimeDisk(settings, choose=True, report=False)
-        system = BuildProfiledSystem(config_path, profiles=profiles, runtime=runtime, v8_enabled=args.v8_enabled)
+        system = BuildProfiledSystem(config_path, profiles=profiles, runtime=runtime)
         return _run_system(
             system,
             timeout_seconds=system.settings.pipeline.shutdown_timeout_seconds,

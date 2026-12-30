@@ -29,6 +29,7 @@ from tests.helpers.shared.reference_fixtures import PreparedFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_revision_codec import RevisionColumnValues, RevisionFromColumns
+from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash
@@ -292,6 +293,70 @@ def test_history_raw_auxiliary_null_is_reported_without_zero_or_derived_values(t
     assert fields["active_raw_auxiliary_null_values"] == 12
     assert fields["invalid_values"] == 0
     assert fields["all_active_raw_auxiliary_fields_present"] is False
+
+
+def test_paired_prices_do_not_prove_the_ex_date_reference_after_a_suspension(tmp_path):
+    root = tmp_path / "history"
+    days = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+
+    def suspended(side):
+        return replace(
+            side, trading_status="suspended", open_price=None, high_price=None, low_price=None, close_price=None,
+            volume=None, amount=None, preclose=None, pct_change=None, turnover=None,
+        )
+
+    class SplitSupplier(FakeSupplier):
+        def fetch_tencent_window(self, security, dates):
+            window = super().fetch_tencent_window(security, dates)
+            before, halt, resumed = window.cells
+            # Two-for-one split. Only one of these identical price paths has a supplied reference.
+            before = replace(
+                before,
+                unadjusted=replace(before.unadjusted, amount=800.0),
+                qfq=replace(before.qfq, open_price=4.0, high_price=4.0, low_price=4.0, close_price=4.0, amount=800.0),
+            )
+            halt = replace(
+                halt,
+                status="supplier_marked_suspended",
+                unadjusted=suspended(halt.unadjusted),
+                qfq=suspended(halt.qfq),
+            )
+            raw = replace(
+                resumed.unadjusted, open_price=4.0, high_price=4.0, low_price=4.0, close_price=4.0,
+                amount=400.0, preclose=4.0 if security.code == "600002" else None,
+            )
+            adjusted = replace(
+                resumed.qfq, open_price=4.0, high_price=4.0, low_price=4.0, close_price=4.0, amount=400.0,
+            )
+            return replace(window, cells=(before, halt, replace(resumed, unadjusted=raw, qfq=adjusted)))
+
+    supplier = SplitSupplier(days)
+    observed = HistorySyncAfter(days[-1])
+    configuration = HistorySyncConfigurationFixture(
+        root, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=root.parent / "reference",
+    )
+    result = RunHistoryFixture(configuration, supplier, clock=lambda: observed)
+    assert result.published and result.unresolved_price_cells == 0
+    supplier.calls.clear()
+    assert RunHistoryFixture(configuration, supplier, clock=lambda: observed).state == "already_current"
+    assert supplier.calls == []
+    state = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_published_state()
+    assert state is not None
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
+    prior = reader.read_day(days[0], state.snapshot)[0].cell
+    assert (prior.unadjusted.close_price, prior.qfq.close_price) == (8, 4)
+    resumed = reader.read_day(days[2], state.snapshot)
+    assert [(row.code, row.cell.status, row.cell.unadjusted.preclose) for row in resumed] == [
+        ("600001", "complete", None), ("600002", "complete", 4),
+    ]
+    fields = _history_report(root)
+    assert fields["complete"] is True and fields["status"] == "degraded"
+    assert fields["confirmed_nontrading_days"] == 2 and fields["unexplained_days"] == 0
+    gaps = {
+        item["column"]: item["active_raw_auxiliary_nulls"] for item in fields["units"][0]["fields"]
+        if item["active_raw_auxiliary_nulls"]
+    }
+    assert gaps == {"raw_preclose": 1}
 
 
 @pytest.mark.parametrize("sql", (

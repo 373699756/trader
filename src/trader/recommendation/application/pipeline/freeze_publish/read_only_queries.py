@@ -30,7 +30,6 @@ from trader.recommendation.domain.evidence.pipeline import RecommendationPipelin
 from trader.recommendation.domain.market.frozen_performance import FrozenClose, FrozenPerformance
 from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
-from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import (
@@ -52,7 +51,6 @@ from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger
-from trader.recommendation.domain.v9 import V9Seat
 
 FreezeViewStatus = Literal["ready", "not_ready", "not_applicable"]
 _PricePath = Callable[[date, str, float | None, datetime, MarketQuote | None], FrozenPerformance]
@@ -229,8 +227,6 @@ class FreezeItemView:
     target_probability: float | None = None
     downside_probability: float | None = None
     neutral_probability: float | None = None
-    voters: tuple[ReturnProbabilities, ...] = ()
-    price_volume: V9Seat | None = None
     research_components: ResearchComponentCoverage | None = None
     risk_details: tuple[FreezeRiskDisclosure, ...] = ()
     score_ledger: ScoreLedger | None = None
@@ -290,7 +286,6 @@ class FreezeView:
     head_gap: ScoredHeadGap | None = field(default=None, kw_only=True)
     publication_sequence: int | None = field(default=None, kw_only=True)
     model_use: ModelUse | None = field(default=None, kw_only=True)
-    board_prediction_dates: tuple[date, ...] = field(default=(), kw_only=True)
     long_groups: tuple[LongGroupDefinition, ...] = field(default=(), kw_only=True)
     read_reasons: tuple[str, ...] = field(default=(), kw_only=True)
 

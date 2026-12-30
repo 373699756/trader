@@ -181,8 +181,6 @@
   };
 
   const PIPELINE_REASON_LABELS = {
-    v6_fusion: "按融合分排名", v9_price_volume: "按量价综合分排名",
-    restricted_hold: "受限保留", retained_top50: "前 50 名保留", new_entry: "新入选",
     input_quality_pending: "输入质量待核实", local_risk_veto: "本地风险触发限制",
     local_only: "仅使用本地评分", hybrid: "本地评分与 DeepSeek 风险复核已合并",
     intraday_reversal_atr: "日内回撤超过近期正常波动幅度",
@@ -319,16 +317,6 @@
     return quoteTime >= open && quoteTime < close ? "intraday" : "unknown";
   }
 
-  const researchScoreTitles = new Map([["v6", "融合分"], ["v8", "模型分"], ["v9", "量价分"]]);
-
-  function researchScoreTitle(snapshot) {
-    return snapshot?.historical === true ? researchScoreTitles.get(snapshot.scoring_profile) : undefined;
-  }
-
-  function researchReason(value) {
-    return String(value || "").split(",").map(pipelineReasonLabel).join("、");
-  }
-
   function scorePresentation(snapshot, item) {
     const versions = snapshot && snapshot.input_versions || {};
     const learnedRank = Boolean(snapshot && snapshot.strategy !== "long"
@@ -342,7 +330,6 @@
     const probabilityLabel = timing
       ? ({ intraday: "盘中达标预估", close: "收盘达标概率", unknown: "达标预估（时点待核）" })[timing] : null;
     return {
-      researchScoreTitle: researchScoreTitle(snapshot),
       learnedRank,
       tomorrowProbability,
       modelOrder: learnedRank || tomorrowProbability,
@@ -357,13 +344,13 @@
     };
   }
 
-  function currentTable(snapshot, researchScoreLabel, reasonLabel = "原因 / 风险复核") {
+  function currentTable(snapshot) {
     const presentation = scorePresentation(snapshot);
-    const scoreLabel = researchScoreLabel || (presentation.tomorrowProbability
+    const scoreLabel = presentation.tomorrowProbability
       ? `模型排序分 / ${presentation.finalLabel}`
       : presentation.probabilityLabel ? `${presentation.finalLabel} / ${presentation.probabilityLabel}`
       : presentation.d25Probability ? `${presentation.finalLabel} / 达标概率`
-      : presentation.learnedRank ? "本地评分 / 模型排名" : "最终评分 / 加减分");
+      : presentation.learnedRank ? "本地评分 / 模型排名" : "最终评分 / 加减分";
     return {
       columns: [
         '<col style="width:48px">',
@@ -378,7 +365,7 @@
         '<col style="width:238px">',
         '<col style="width:210px">',
       ].join(""),
-      head: `<tr><th>排名</th><th>状态</th><th>股票</th><th>板块行业</th><th>最新价</th><th>今日涨跌</th><th>换手率</th><th>成交额</th><th>总市值</th><th>${escapeHtml(scoreLabel)}</th><th class="reason-heading">${escapeHtml(reasonLabel)}</th></tr>`,
+      head: `<tr><th>排名</th><th>状态</th><th>股票</th><th>板块行业</th><th>最新价</th><th>今日涨跌</th><th>换手率</th><th>成交额</th><th>总市值</th><th>${escapeHtml(scoreLabel)}</th><th class="reason-heading">原因 / 风险复核</th></tr>`,
     };
   }
 
@@ -398,13 +385,13 @@
     };
   }
 
-  function historyTable(strategy, research = false) {
+  function historyTable(strategy) {
     const fields = [
-      ["排名", 50], [research ? "状态" : "动作", 64], ["股票", 152], ["冻结价", 82], ["冻结日涨跌", 88],
+      ["排名", 50], ["动作", 64], ["股票", 152], ["冻结价", 82], ["冻结日涨跌", 88],
       ...(strategy === "d25"
         ? [["T+2", 74], ["T+3", 74], ["T+4", 74], ["T+5", 74], ["四日平均", 82]]
         : [["次日涨幅", 98]]),
-      [research ? "研究结果" : "结算结果", 116], ["最新价", 110], ["今日涨跌", 84], ["冻结至今", 92],
+      ["结算结果", 116], ["最新价", 110], ["今日涨跌", 84], ["冻结至今", 92],
     ];
     return {
       count: fields.length,
@@ -535,7 +522,7 @@
   }
 
   function tableDefinition(snapshot) {
-    if (snapshot && snapshot.historical === true) return historyTable(snapshot.strategy, Boolean(researchScoreTitle(snapshot)));
+    if (snapshot && snapshot.historical === true) return historyTable(snapshot.strategy);
     if (snapshot && snapshot.strategy === "long") return longTable();
     return currentTable(snapshot);
   }
@@ -588,7 +575,6 @@
       if (settled) {
         const gain = d25 ? item.d25_returns_pct?.[index] : item.actual_return_pct;
         const change = historyGain(gain, threshold, !d25 && item.tomorrow_outcome === "miss");
-        if (researchScoreTitle(snapshot)) return { ...change, source: "日线观察", title: "研究榜日线观察" };
         return { ...change, source: d25 ? "结算" : "", title: "正式结算" };
       }
       if (snapshot.read_reasons?.includes("history_prices_unavailable") || path?.status === "unavailable") {
@@ -639,7 +625,6 @@
 
   function historyRow(item, snapshot) {
     const periods = historyPeriods(item, snapshot);
-    const research = researchScoreTitle(snapshot);
     const [status, state] = settlement(item, snapshot, periods);
     const retained = item.performance?.retained_through;
     const warning = retained ? `<span class="stock-code" title="日线更新失败，保留至 ${escapeHtml(retained)}">保留日线</span>` : "";
@@ -658,12 +643,12 @@
     const stamp = origin && day ? day.slice(5) + " " + formatTime(item.source_time).slice(0, 5) : "";
     return `<tr tabindex="0" data-code="${escapeHtml(item.code)}">
       <td>${number(item.rank, 0)}</td>
-      <td>${research ? '<span class="tier-tag">仅观察</span>' : tierTag(item)}</td>
+      <td>${tierTag(item)}</td>
       <td>${stock(item, false)}</td>
       <td>${number(item.anchor_price, 2)}</td>
       ${gainCell(item.anchor_daily_return_pct)}
       ${cells}${d25 ? gainCell(complete ? item.actual_return_pct : null,
-        "T+2 至 T+5 相对冻结日的平均涨幅" + (research ? "，仅供研究" : "，仅显示正式结算"), historyThreshold(snapshot), state === "miss") : ""}
+        "T+2 至 T+5 相对冻结日的平均涨幅，仅显示正式结算", historyThreshold(snapshot), state === "miss") : ""}
       <td class="seat-result" data-result="${state}">${status}${warning}</td>
       <td title="${escapeHtml(origin + time)}">${number(item.price, 2)}<span class="stock-code">${escapeHtml(note)}</span>${stamp ? '<span class="stock-code">' + escapeHtml(stamp) + '</span>' : ""}</td>
       ${gainCell(item.pct_change, time)}
@@ -698,7 +683,6 @@
 
   function historyDetails(item, snapshot) {
     const periods = historyPeriods(item, snapshot);
-    const research = researchScoreTitle(snapshot);
     const [status, state] = settlement(item, snapshot, periods);
     const reference = periods.find(period => period.quote)?.quote;
     const path = item.performance;
@@ -707,7 +691,7 @@
     const d25 = snapshot.strategy === "d25";
     const target = threshold == null ? null : (d25 ? "T+2 至 T+5 平均" : "次日") + "涨幅 ≥ " + threshold + "%";
     const result = detailGrid([
-      [research ? "研究结果" : "结算结果", status], ["冻结目标", target],
+      ["结算结果", status], ["冻结目标", target],
       ["冻结日收盘价", valueNumber(points[0]?.price, 2)],
       ["四日平均涨幅", d25 && ["hit", "miss"].includes(state)
         ? historyGainText(item.actual_return_pct, threshold, state === "miss") : null],
@@ -729,8 +713,7 @@
       const label = quoted ? '<span class="stock-code">收盘参考</span>' : "";
       return `<div><span>${i ? "T+" + i : "冻结"}${label}</span><span>${escapeHtml(p.date)}</span><span>${number(close.price, 2)}</span><span class="${gain.className}">${gain.text}</span></div>`;
     }).join("");
-    const daily = points.some(p => hasValue(p.price)) ? chart + note("收盘价为未复权价格，累计涨幅按可比收盘计算。"
-      + (research ? "研究结果未扣交易成本。" : "命中以正式结算为准。"), "muted")
+    const daily = points.some(p => hasValue(p.price)) ? chart + note("收盘价为未复权价格，累计涨幅按可比收盘计算。命中以正式结算为准。", "muted")
       + `<div class="close-days"><div><span>时点</span><span>交易日</span><span>收盘价</span><span>累计涨幅</span></div>${rows}</div>` : "";
     const quoteNote = reference ? note("收盘参考取自已核实的收盘报价，未计入走势、统计和正式结算。", "muted") : "";
     const retained = path?.retained_through ? note("日线更新失败，保留至 " + path.retained_through + " 的数据。", "muted") : "";
@@ -812,40 +795,6 @@
       return [
         section("观察结论", conclusion),
         section("核心行情", detailGrid(marketValues) + marketNotes.join("")),
-      ].join("");
-    }
-
-    if (presentation.researchScoreTitle) {
-      const parts = [detailGrid([
-        ["研究榜", snapshot.scoring_profile.toUpperCase()], ["状态", "仅观察"],
-        ["冻结时间", snapshot.frozen_at ? formatDateTime(snapshot.frozen_at) : "未知"],
-        ["冻结排名", number(item.rank, 0)], ["所属行业", item.industry || item.classified_industry],
-        [presentation.researchScoreTitle, valueNumber(scores.final_score, 2)],
-        ...(hasValue(scores.local_score) ? [["本地评分", valueNumber(scores.local_score, 2)]] : []),
-        ["入榜说明", researchReason(item.action_reason)],
-      ])];
-      if (scores.price_volume) {
-        const signals = scores.price_volume;
-        parts.push(detailGrid([
-          ["预测相对收益", valuePercent(signals.predicted_return * 100)],
-          ["严重亏损概率", valuePercent(signals.risk_probability * 100)],
-          ["相对收益分位", valueNumber(signals.return_percentile, 2)],
-          ["排序分位", valueNumber(signals.rank_percentile, 2)],
-          ["低风险分位", valueNumber(signals.safety_percentile, 2)],
-        ]));
-      }
-      if (Array.isArray(scores.voters)) {
-        parts.push(note(`看跌票 ${scores.downside_votes} / 3 · 下跌 / 平盘或小涨 / 达标`, "muted"));
-        parts.push(detailGrid(scores.voters.map(row => [
-          row.profile.toUpperCase(), [row.downside_probability, row.neutral_probability, row.target_probability]
-            .map(value => valuePercent(value * 100)).join(" / "),
-        ])));
-      }
-      if (snapshot.read_reasons?.length) parts.push(note(reasonLabels(snapshot.read_reasons).join("、"), "muted"));
-      return [
-        section("研究席位", parts.join("")),
-        section("核心行情", detailGrid(marketValues) + marketNotes.join("")),
-        historyDetails(item, snapshot),
       ].join("");
     }
 
@@ -1148,7 +1097,6 @@
 
   window.TraderRender = {
     actionReason,
-    currentTable,
     marketCells,
     drawer,
     escapeHtml,
@@ -1164,7 +1112,6 @@
     pipelineFacetLabel,
     reasonLabel,
     reasonLabels,
-    researchReason,
     snapshotReasons,
     row,
     rows,

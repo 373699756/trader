@@ -11,7 +11,6 @@ pytestmark = pytest.mark.contract
 
 _DASHBOARD_SCRIPTS = (
     "test_dashboard_state.js", "test_dashboard_stream_polling.js", "test_empty_recommendations.js", "test_outcome_analysis.js",
-    "test_research_boards.js",
 )
 
 
@@ -32,7 +31,7 @@ def test_dashboard_script_contract(script: str) -> None:
         timeout=30,
     )
     assert result.returncode == 0, result.stderr or result.stdout
-    if script in ("test_dashboard_state.js", "test_research_boards.js"):
+    if script == "test_dashboard_state.js":
         # An unresolved Promise alone does not keep Node alive until the last assertion.
         name = script.removeprefix("test_").removesuffix(".js").replace("_", " ")
         assert result.stdout.splitlines()[-1:] == [f"{name} contract passed"], result.stderr or result.stdout
