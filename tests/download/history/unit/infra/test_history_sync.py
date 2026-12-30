@@ -441,6 +441,30 @@ def test_earlier_target_requires_public_catalog_receipt_without_resealing(tmp_pa
     assert not receipt.exists() and not supplier.calls and result.snapshot_hash == first.snapshot_hash
 
 
+def test_shorter_window_ignores_older_gaps_without_changing_the_publication(tmp_path):
+    days = tuple(date(2026, 9, day) for day in (6, 7, 8, 9))
+
+    class FirstDayGap(Prices):
+        def fetch_window(self, security, dates, **kwargs):
+            window = super().fetch_window(security, dates, **kwargs)
+            first = replace(window.cells[0], status="qfq_missing", qfq=None)
+            return replace(window, cells=(first, *window.cells[1:]))
+
+    prices = FirstDayGap()
+    router = BuildHistoryRouter(Baseline(days), prices)
+    config = BuildHistoryConfiguration(tmp_path)
+    first = RunHistoryFixture(replace(config, sessions=4), router, clock=lambda: NOW)
+    assert first.published and first.unresolved_price_cells == 2
+    previous = ReadHistorySnapshot(tmp_path)
+    prices.calls.clear()
+
+    result = RunHistoryFixture(config, router, clock=lambda: NOW)
+    assert result.state == "already_current" and not result.needs_retry
+    assert not prices.calls and ReadHistorySnapshot(tmp_path) == previous
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    assert index.gaps_by_code(days) == {"600001": days[:1], "600002": days[:1]}
+
+
 def test_same_window_length_reuses_earlier_days_retained_by_incremental_publication(tmp_path, earlier_target):
     days = tuple(date(2026, 9, day) for day in (7, 8, 9, 10))
     config = BuildHistoryConfiguration(tmp_path)
@@ -1002,6 +1026,28 @@ def test_cross_day_resume_repairs_old_price_gap_and_new_day_in_one_request(tmp_p
     assert len(supplier.calls) == 2
     assert ReadHistorySnapshot(tmp_path).sequence == 1
     assert index.gaps_by_code() == {}
+
+
+def test_same_cutoff_rejects_wider_pending_window_before_price_download(tmp_path, monkeypatch):
+    days = tuple(date(2026, 9, day) for day in (6, 7, 8, 9))
+    prices = Prices()
+    router = BuildHistoryRouter(Baseline(days), prices)
+    config = BuildHistoryConfiguration(tmp_path)
+    begin = HistoryDownloadIndex.begin
+
+    def interrupt(index, batch, tasks):
+        begin(index, batch, tasks)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(HistoryDownloadIndex, "begin", interrupt)
+        assert RunHistoryFixture(replace(config, sessions=4), router, clock=lambda: NOW).state == "cancelled"
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    pending, tasks = index.pending(0), index.tasks()
+    assert pending is not None and tasks and all(task.dates == days for task in tasks)
+    result = RunHistoryFixture(config, router, clock=lambda: NOW)
+    assert result.reason == "history_resume_calendar_changed" and not prices.calls
+    assert index.pending(0) == pending and index.tasks() == tasks
 
 
 def test_cross_day_resume_rejects_changed_overlap_calendar_without_rebinding(tmp_path, monkeypatch):

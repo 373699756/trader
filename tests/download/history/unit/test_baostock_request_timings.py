@@ -89,10 +89,24 @@ def test_exact_sessions_uses_one_calendar_and_only_requested_codes(monkeypatch: 
         ("600519", (date(2026, 11, 5), date(2026, 11, 6))),
     ]
     options = ParseBusinessOptions(ParseToolArguments([
-        *SelectionArguments("baostock-concurrency"), "--baostock-serial-only", "--baostock-sessions", "2000",
+        *SelectionArguments("baostock-concurrency"), "--baostock-serial-only", "--baostock-sessions", "800",
     ]))
     argv = BuildToolCommands(options)[0].argv
-    assert argv[argv.index("--sessions") + 1] == "2000"
+    assert argv[argv.index("--sessions") + 1] == "800"
+
+
+@pytest.mark.parametrize("production", (False, True))
+def test_probe_rejects_more_than_800_sessions_before_download(production):
+    with pytest.raises(ValueError, match="800"):
+        ParseBusinessOptions(ParseToolArguments([
+            *SelectionArguments("baostock-concurrency"), "--baostock-serial-only", "--baostock-sessions", "801",
+            "--baostock-sizes", "1", *(("--baostock-production",) if production else ()),
+        ]))
+    args = probe._parser().parse_args([
+        "--serial-only", "--sessions", "801", "--sizes", "1", *(("--production",) if production else ()),
+    ])
+    with pytest.raises(ValueError, match="800"):
+        probe._validate(args)
 
 
 def test_public_request_timings_keep_only_measurement_fields() -> None:
@@ -179,7 +193,7 @@ def test_production_probe_uses_real_typed_supplier_boundary_and_isolated_paths(
     assert total.rows == total.raw_rows == total.qfq_rows == 2
     assert calls == ["configuration", "supplier", "calendar", "000708", "close"]
     options = ParseBusinessOptions(ParseToolArguments([
-        *SelectionArguments("baostock-concurrency"), "--baostock-serial-only", "--baostock-sessions", "2000",
+        *SelectionArguments("baostock-concurrency"), "--baostock-serial-only", "--baostock-sessions", "800",
         "--baostock-production", "--baostock-sizes", "1",
     ]))
     assert "--production" in BuildToolCommands(options)[0].argv

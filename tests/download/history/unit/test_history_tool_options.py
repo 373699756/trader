@@ -32,6 +32,7 @@ def test_daily_capability_preserves_defaults_and_forwards_explicit_controls():
         ("--universe-size", "0"),
         ("--code", "bad"),
         ("--days", "0"),
+        ("--days", "801"),
         ("--timeout-seconds", "0"),
         ("--timeout-seconds", "nan"),
     ),
@@ -39,6 +40,12 @@ def test_daily_capability_preserves_defaults_and_forwards_explicit_controls():
 def test_daily_capability_rejects_invalid_controls(arguments):
     with pytest.raises(ValueError):
         _history("history-daily-capability", list(arguments))
+
+
+@pytest.mark.parametrize("identity", ("history", "baostock-concurrency", "history-source-compare", "history-write"))
+def test_history_downloads_reject_oversized_windows(identity):
+    with pytest.raises(ValueError, match="800"):
+        _history(identity, ["--history-days", "801"])
 
 
 def test_history_write_preserves_public_workload_defaults_and_forwards_flush_pair():

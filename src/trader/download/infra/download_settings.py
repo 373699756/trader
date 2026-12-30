@@ -7,7 +7,11 @@ from pathlib import Path
 from trader.download.domain.company_evidence import CompanyDocumentLimits, CompanySyncConfiguration
 from trader.download.domain.current_industry import IndustryRefreshSchedule
 from trader.download.domain.download_failure import DownloadFailureConfiguration
-from trader.download.domain.history_sync import HistorySyncConfiguration, HistoryWriteBatchPolicy
+from trader.download.domain.history_sync import (
+    MAX_HISTORY_DOWNLOAD_SESSIONS,
+    HistorySyncConfiguration,
+    HistoryWriteBatchPolicy,
+)
 from trader.download.domain.price_review import PriceReviewConfiguration
 from trader.download.domain.qfq_window import QfqWindowConfiguration
 from trader.infra.settings.data_paths import DataPaths
@@ -61,7 +65,7 @@ def LoadHistorySyncConfiguration(project_root: Path, paths: DataPaths) -> Histor
     return HistorySyncConfiguration(
         history_root=paths.history,
         reference_root=paths.reference,
-        sessions=Integer(history, "requested_sessions", minimum=1, maximum=2000),
+        sessions=Integer(history, "requested_sessions", minimum=1, maximum=MAX_HISTORY_DOWNLOAD_SESSIONS),
         reread_sessions=Integer(history, "reread_sessions", minimum=1),
         download_batch_size=Integer(history, "download_batch_size", minimum=1),
         history_workers=Integer(history, "history_workers", minimum=1),

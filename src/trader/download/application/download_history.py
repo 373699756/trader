@@ -141,9 +141,10 @@ class DownloadHistoryUseCase:
                 price_review=self._review_summary(),
             )
         if isinstance(inputs, _AlreadyCurrent):
+            # A wider publication can cover this request without reopening older gaps.
             unresolved = self.dependencies.tasks.gap_summary(
                 tuple(previous),
-                calendar_dates=state.calendar.open_dates,
+                calendar_dates=context.calendar.open_dates,
             ) if state is not None else None
             return _status(
                 "already_current",

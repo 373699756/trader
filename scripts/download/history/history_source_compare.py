@@ -21,7 +21,7 @@ from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockSourceVersions,
 )
-from trader.download.domain.history_sync import HistorySupplierContext
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS, HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.domain.security_master import ListedSecurity
@@ -171,8 +171,11 @@ def Main() -> int:
     from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
-    if not 1 <= len(args.codes) <= 10 or not 1 <= args.sessions <= 2000 or not 1 <= args.timeout_seconds <= 45:
-        parser.error("comparison requires 1..10 codes, 1..2000 sessions and 1..45 second attempts")
+    if (
+        not 1 <= len(args.codes) <= 10 or not 1 <= args.sessions <= MAX_HISTORY_DOWNLOAD_SESSIONS
+        or not 1 <= args.timeout_seconds <= 45
+    ):
+        parser.error(f"comparison requires 1..10 codes, 1..{MAX_HISTORY_DOWNLOAD_SESSIONS} sessions and 1..45 second attempts")
     try:
         report = _compare(args.history_root, tuple(args.codes), args.sessions, args.timeout_seconds, sqlite_policy=sqlite_policy)
     except (OSError, RuntimeError, ValueError) as exc:

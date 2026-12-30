@@ -575,10 +575,10 @@ def test_new_history_day_uses_tencent_tail_then_same_source_bao_tail(tmp_path):
     ("initial_source", "basis_changed", "incomplete"),
     (("tencent", True, False), ("baostock", False, False), ("baostock", True, False), ("baostock", True, True)),
 )
-def test_one_day_gap_replaces_all_2000_days_on_basis_change(tmp_path, initial_source, basis_changed, incomplete):
+def test_one_day_gap_replaces_all_800_days_on_basis_change(tmp_path, initial_source, basis_changed, incomplete):
     days = tuple(
         day for day in (date(2018, 1, 1) + timedelta(days=offset) for offset in range(3000)) if day.weekday() < 5
-    )[:2001]
+    )[:801]
 
     class DailySupplier(FakeSupplier):
         seed = True
@@ -599,18 +599,18 @@ def test_one_day_gap_replaces_all_2000_days_on_basis_change(tmp_path, initial_so
             self.calls.append(("baostock", dates))
             shift = 4.0 if not self.seed and basis_changed else 2.0
             cells = tuple(ProjectHistoryCell(cell) for cell in BuildCodeDownload(security.code, dates, shift).batch.cells)
-            if not self.seed and incomplete and len(dates) == 2000:
+            if not self.seed and incomplete and len(dates) == 800:
                 cells = (replace(cells[0], status="qfq_missing", qfq=None), *cells[1:])
             return PublishedHistoryWindow(security.code, cells)
 
-    config = replace(_config(tmp_path, days[:2000]), reread_sessions=5)
-    supplier = DailySupplier(days[:2000])
-    first = RunHistoryFixture(config, supplier, clock=lambda: _now(days[1999]))
+    config = replace(_config(tmp_path, days[:800]), reread_sessions=5)
+    supplier = DailySupplier(days[:800])
+    first = RunHistoryFixture(config, supplier, clock=lambda: _now(days[799]))
     assert first.state == "completed" and first.unresolved_price_cells == 0
     control = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     previous_snapshot = control.load_state().published_snapshot
     reader = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture())
-    previous = reader.read_published_code_window("600001", days[:2000], previous_snapshot)
+    previous = reader.read_published_code_window("600001", days[:800], previous_snapshot)
     supplier.seed = False
     supplier.dates = days
     supplier.calls.clear()
@@ -625,7 +625,7 @@ def test_one_day_gap_replaces_all_2000_days_on_basis_change(tmp_path, initial_so
     assert result.unresolved_price_cells == int(incomplete)
     snapshot = control.load_state().published_snapshot
     current = reader.read_published_code_window("600001", days[1:], snapshot)
-    assert len(current) == 2000
+    assert len(current) == 800
     if incomplete:
         assert current[:-1] == previous[1:]
         assert current[-1].status != "complete"
@@ -635,7 +635,7 @@ def test_one_day_gap_replaces_all_2000_days_on_basis_change(tmp_path, initial_so
         assert all(cell.status == "complete" and cell.qfq.close_price == cell.trade_date.day + shift for cell in current)
         assert HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).gap_codes() == frozenset()
         assert HistoryPriceRepair(config.history_root, sqlite_policy=SQLitePolicyFixture()).source("600001", snapshot.sequence) == "baostock"
-    assert reader.read_published_code_window("600001", days[:2000], previous_snapshot) == previous
+    assert reader.read_published_code_window("600001", days[:800], previous_snapshot) == previous
 
 
 def test_market_conflicting_raw_preserves_previous_pair_and_completion_is_not_claimed(tmp_path):

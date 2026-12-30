@@ -265,7 +265,7 @@ def test_database_profile_requires_external_directory_and_bounds_workload(tmp_pa
     assert command.prepare() == CommandPreparation()
     assert calls == [(tmp_path / "new", options.runtime_config, "database_baseline")]
     assert command.argv[-6:] == ("--size", "8", "--sessions", "61", "--rounds", "5")
-    for bad in (("--download-sizes", "33"), ("--history-days", "2001"), ("--download-sizes", "1", "2")):
+    for bad in (("--download-sizes", "33"), ("--history-days", "801"), ("--download-sizes", "1", "2")):
         with pytest.raises(ValueError):
             ParseBusinessOptions(ParseToolArguments(base + list(bad)))
 

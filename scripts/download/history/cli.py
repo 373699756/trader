@@ -13,6 +13,7 @@ from pathlib import Path
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.download.history.options import HistoryOptions
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 from trader.recommendation.infra.performance.candidate_selection import PRELOAD_CONTEXT_CANDIDATES
@@ -110,7 +111,12 @@ def BuildParser(
         parser.add_argument('--baostock-sizes', nargs='+', type=int, default=(10, 50, 100), help='sample sizes within 1..100')
     if action_identity in ("baostock-concurrency",):
         parser.add_argument('--baostock-rounds', type=int, default=1, help='serial experiment repetitions within 1..3')
-        parser.add_argument('--baostock-sessions', type=int, default=0, help='exact recent trading sessions within 1..2500; zero uses calendar days')
+        parser.add_argument(
+            '--baostock-sessions',
+            type=int,
+            default=0,
+            help=f'exact recent trading sessions within 1..{MAX_HISTORY_DOWNLOAD_SESSIONS}; zero uses calendar days',
+        )
         parser.add_argument('--baostock-production', action='store_true', help='production subprocess and validation using timeout, interval and retries from current config/download.json; requires serial-only and sessions')
     if action_identity in ("baostock-qfq-shadow","tencent-download","tencent-history-window","history-sqlite","history-publication","history-source-compare","price-repair-audit","history-write","history-space",):
         parser.add_argument('--history-root', type=Path, default=None, help='published history input or explicit isolated publication replay source')
@@ -302,6 +308,8 @@ def ParseOptions(args: argparse.Namespace) -> HistoryOptions:
         options.source_samples, options.history_workers, options.history_days, options.source_timeout_seconds,
     )):
         raise ValueError("sample, worker, day and timeout values must be positive")
+    if options.history_days > MAX_HISTORY_DOWNLOAD_SESSIONS:
+        raise ValueError(f"--history-days must not exceed {MAX_HISTORY_DOWNLOAD_SESSIONS}")
     if not 1 <= options.sqlite_page_sample_count <= 100:
         raise ValueError("--sqlite-page-sample-count must be within 1..100")
     if not 1 <= options.sqlite_query_rounds <= 9:
@@ -329,13 +337,17 @@ def ParseOptions(args: argparse.Namespace) -> HistoryOptions:
         raise ValueError("BaoStock intervals must be unique and at most three sizes are allowed")
     if not options.baostock_serial_only and (options.baostock_intervals != (2.0,) or options.baostock_rounds != 1):
         raise ValueError("BaoStock interval/round comparisons require --baostock-serial-only")
-    if not 0 <= options.baostock_sessions <= 2500 or options.baostock_sessions and not options.baostock_serial_only:
-        raise ValueError("--baostock-sessions must be within 0..2500 and requires --baostock-serial-only")
+    if not 0 <= options.baostock_sessions <= MAX_HISTORY_DOWNLOAD_SESSIONS or (
+        options.baostock_sessions and not options.baostock_serial_only
+    ):
+        raise ValueError(
+            f"--baostock-sessions must be within 0..{MAX_HISTORY_DOWNLOAD_SESSIONS} and requires --baostock-serial-only"
+        )
     if options.baostock_production and (
-        not options.baostock_serial_only or not 1 <= options.baostock_sessions <= 2000
+        not options.baostock_serial_only or not options.baostock_sessions
         or options.baostock_rounds != 1 or len(options.baostock_intervals) != 1 or len(options.baostock_sizes) != 1
     ):
-        raise ValueError("--baostock-production requires serial-only, sessions within 1..2000, one size, round and interval")
+        raise ValueError("--baostock-production requires serial-only, positive sessions, one size, round and interval")
     maximum_size = 5000 if options.action_identity == "history-write" and options.baseline_checkout is not None else 100
     if not options.download_sizes or len(options.download_sizes) > 3 or any(not 1 <= size <= maximum_size for size in options.download_sizes):
         raise ValueError(f"--download-sizes accepts up to three sizes within 1..{maximum_size}")
@@ -345,6 +357,8 @@ def ParseOptions(args: argparse.Namespace) -> HistoryOptions:
         raise ValueError("--history-root requires --history-publication-profile for history write")
     if options.capability_universe_size < 1 or options.capability_days < 1 or not math.isfinite(options.capability_timeout_seconds) or options.capability_timeout_seconds <= 0:
         raise ValueError("daily capability universe, days and timeout must be positive")
+    if options.capability_days > MAX_HISTORY_DOWNLOAD_SESSIONS:
+        raise ValueError(f"--days must not exceed {MAX_HISTORY_DOWNLOAD_SESSIONS}")
     if len(options.capability_code) != 6 or not options.capability_code.isdigit():
         raise ValueError("--code must be a six-digit A-share code")
     if not math.isfinite(options.baostock_interval_seconds) or options.baostock_interval_seconds < 2:

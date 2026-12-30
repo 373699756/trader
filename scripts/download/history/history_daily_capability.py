@@ -18,7 +18,7 @@ from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
-from trader.download.domain.history_sync import BAOSTOCK_MIN_QUERY_INTERVAL_SECONDS  # noqa: E402
+from trader.download.domain.history_sync import BAOSTOCK_MIN_QUERY_INTERVAL_SECONDS, MAX_HISTORY_DOWNLOAD_SESSIONS  # noqa: E402
 from trader.download.infra.baostock_session import (  # noqa: E402
     BaoStockSessionSdkPort,
     LoadBaostockSdk,
@@ -66,6 +66,8 @@ def _parser() -> argparse.ArgumentParser:
 def _validate(args: argparse.Namespace) -> None:
     if args.universe_size < 1 or args.days < 1 or args.timeout_seconds <= 0.0:
         raise ValueError("--universe-size, --days and --timeout-seconds must be positive")
+    if args.days > MAX_HISTORY_DOWNLOAD_SESSIONS:
+        raise ValueError(f"--days must not exceed {MAX_HISTORY_DOWNLOAD_SESSIONS}")
     if len(args.code) != 6 or not args.code.isdigit():
         raise ValueError("--code must be a six-digit A-share code")
 

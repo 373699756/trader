@@ -24,7 +24,7 @@ from trader.download.application.progress_message import ProgressMessage
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.update_qfq import UpdateQfqWindows
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
-from trader.download.domain.history_sync import HistorySupplierContext
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS, HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import PublishedHistorySide, PublishedHistoryWindow
 from trader.download.domain.qfq_window import CompletedDailyCutoff
@@ -195,7 +195,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--codes", nargs="+", default=("600519", "000001", "300750", "688981", "601318"))
     parser.add_argument("--history-root", type=Path, required=True)
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
-    parser.add_argument("--whole-window", action="store_true", help="probe 2000-row responses without active data")
+    parser.add_argument(
+        "--whole-window", action="store_true",
+        help=f"probe {MAX_HISTORY_DOWNLOAD_SESSIONS}-row responses without active data",
+    )
     return parser
 
 
@@ -257,7 +260,7 @@ def Main() -> int:
                 "history_shadow": _shadow(supplier, context, args, sqlite_policy=sqlite_policy),
                 "history_cutover_eligible": False,
                 "history_blockers": [
-                    "2000_session_contract_unverified",
+                    f"{MAX_HISTORY_DOWNLOAD_SESSIONS}_session_contract_unverified",
                     "historical_st_and_status_unavailable",
                     "cross_source_adjustment_basis_unverified",
                 ],
@@ -285,7 +288,7 @@ def _whole_window_probe(args: argparse.Namespace) -> int:
             TencentQfqOptions(timeout_seconds=args.timeout_seconds, retries=0, history_host=args.tencent_history_host),
         )
         try:
-            dates = supplier.load_calendar(end, 2000).open_dates
+            dates = supplier.load_calendar(end, MAX_HISTORY_DOWNLOAD_SESSIONS).open_dates
         except (OSError, RuntimeError, ValueError, HttpError) as exc:
             known_reasons = {
                 "tencent_qfq_request_failed",
@@ -312,7 +315,9 @@ def _whole_window_probe(args: argparse.Namespace) -> int:
             security = ListedSecurity(code, "capability probe", "main", date(1990, 1, 1), None, "diagnostic")
             started = time.monotonic()
             try:
-                window = supplier.fetch_window(security, dates, request_count=2000, allow_interior_padding=True)
+                window = supplier.fetch_window(
+                    security, dates, request_count=MAX_HISTORY_DOWNLOAD_SESSIONS, allow_interior_padding=True,
+                )
                 paired = tuple(cell.trade_date for cell in window.cells if cell.status == "complete")
                 results.append(
                     {
@@ -343,12 +348,12 @@ def _whole_window_probe(args: argparse.Namespace) -> int:
             except (OSError, RuntimeError, ValueError, HttpError) as exc:
                 results.append({"failure": type(exc).__name__, "seconds": round(time.monotonic() - started, 3)})
     failed = any("failure" in item or "pending_reason" in item for item in results)
-    passed = all(item.get("paired_rows") == 2000 for item in results)
+    passed = all(item.get("paired_rows") == MAX_HISTORY_DOWNLOAD_SESSIONS for item in results)
     EmitReport(
         {
             "status": "failed" if failed else "passed" if passed else "degraded",
             "summary": {
-                "requested_rows_per_side": 2000,
+                "requested_rows_per_side": MAX_HISTORY_DOWNLOAD_SESSIONS,
                 "calendar_coverage_verified": True,
                 "security_listing_dates_verified": False,
                 "samples": results,

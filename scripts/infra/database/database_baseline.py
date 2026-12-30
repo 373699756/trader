@@ -66,6 +66,8 @@ from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 _Result = TypeVar("_Result")
 _NOW = datetime(2026, 10, 16, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+# Both benchmark workers run this script against independently selected product checkouts.
+_MAX_BENCHMARK_SESSIONS = 800
 
 
 @dataclass(frozen=True)
@@ -592,7 +594,7 @@ def _input_identity(project: Path = PROJECT_ROOT) -> str:
 def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--size", type=int, default=8)
-    parser.add_argument("--sessions", type=int, default=2000)
+    parser.add_argument("--sessions", type=int, default=_MAX_BENCHMARK_SESSIONS)
     parser.add_argument("--rounds", type=int, choices=range(1, 6), default=5)
     parser.add_argument("--disk-kind", choices=("ssd", "hdd", "unknown"), default="unknown")
     parser.add_argument("--worker", action="store_true")
@@ -606,8 +608,8 @@ def Main() -> int:
     from trader.infra.settings import LoadRuntimeSettings
     runtime_hash = hashlib.sha256(args.runtime_config.read_bytes()).hexdigest()
     sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
-    if not 1 <= args.size <= 32 or not 5 <= args.sessions <= 2000:
-        parser.error("database baseline requires 1..32 stocks and 5..2000 sessions")
+    if not 1 <= args.size <= 32 or not 5 <= args.sessions <= _MAX_BENCHMARK_SESSIONS:
+        parser.error(f"database baseline requires 1..32 stocks and 5..{_MAX_BENCHMARK_SESSIONS} sessions")
     if args.include_training and args.baseline_checkout is not None:
         parser.error("training I/O baseline does not accept historical comparison checkouts")
     if args.worker:

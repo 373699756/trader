@@ -10,7 +10,7 @@
     "maximum_seconds": 15.0
   },
   "history": {
-    "requested_sessions": 2000,
+    "requested_sessions": 800,
     "reread_sessions": 5,
     "download_batch_size": 64,
     "history_workers": 8,

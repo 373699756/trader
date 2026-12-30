@@ -20,7 +20,7 @@ def test_annual_comparison_configuration_uses_the_selected_checkout_defaults(tmp
     actual = _annual_history_configuration(checkout, root, history)
     assert selected == [(checkout, root, root / "metadata")]
     assert actual.history_root == history and actual.reference_root == root / "metadata"
-    assert actual.sessions == 2000 and actual.minimum_free_bytes == 0
+    assert actual.sessions == 800 and actual.minimum_free_bytes == 0
     assert actual.reread_sessions == configured.reread_sessions
     assert actual.download_batch_size == configured.download_batch_size
     assert actual.history_workers == configured.history_workers

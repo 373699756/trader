@@ -382,11 +382,14 @@ def MeasureHistoryWrites(
 
 
 def Main() -> int:
+    # The fixture supplier is also imported by workers running against another checkout.
+    from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-checkout", type=Path)
     parser.add_argument("--comparison-rounds", type=int, default=5)
     parser.add_argument("--size", type=int, default=8)
-    parser.add_argument("--sessions", type=int, default=2000)
+    parser.add_argument("--sessions", type=int, default=MAX_HISTORY_DOWNLOAD_SESSIONS)
     parser.add_argument("--flush-codes", type=int)
     parser.add_argument("--flush-cells", type=int)
     parser.add_argument("--disk-kind", choices=("ssd", "hdd", "unknown"), default=None)
@@ -433,6 +436,8 @@ def Main() -> int:
             return 1
         EmitReport(report)
         return 0 if report["status"] == "passed" else 1
+    if not 1 <= args.sessions <= MAX_HISTORY_DOWNLOAD_SESSIONS:
+        parser.error(f"sessions must be within 1..{MAX_HISTORY_DOWNLOAD_SESSIONS}")
     if args.baseline_checkout is not None:
         from scripts.infra.database.database_layout_comparison import CompareLayouts
 
@@ -441,8 +446,8 @@ def Main() -> int:
         )
         EmitReport(report)
         return 0 if report["status"] == "passed" else 1
-    if not 1 <= args.size <= 64 or not 5 <= args.sessions <= 2000:
-        parser.error("size must be 1..64 and sessions 5..2000")
+    if not 1 <= args.size <= 64 or args.sessions < 5:
+        parser.error(f"size must be 1..64 and sessions 5..{MAX_HISTORY_DOWNLOAD_SESSIONS}")
     if (args.flush_codes is None) != (args.flush_cells is None):
         parser.error("flush-codes and flush-cells must be set together")
     if args.flush_codes is not None and (not 1 <= args.flush_codes <= 64 or not 1 <= args.flush_cells <= 32768):

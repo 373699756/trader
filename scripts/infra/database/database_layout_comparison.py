@@ -30,6 +30,11 @@ if TYPE_CHECKING:
     from trader.download.domain.history_sync import HistorySyncConfiguration
     from trader.infra.sqlite_policy import SQLiteIoPolicy
 
+# Both workers import their own product checkout and must generate the same calendar.
+_LAYOUT_MONTHS = 40
+_SESSIONS_PER_MONTH = 20
+_LAYOUT_SESSIONS = _LAYOUT_MONTHS * _SESSIONS_PER_MONTH
+
 
 class _SQLiteArguments(TypedDict, total=False):
     sqlite_policy: SQLiteIoPolicy
@@ -52,7 +57,7 @@ class _LayoutRun(TypedDict):
     peak_rss_bytes: int
 
 
-def CompareLayouts(baseline: Path, *, rounds: int, size: int, sessions: int = 2000) -> dict[str, object]:
+def CompareLayouts(baseline: Path, *, rounds: int, size: int, sessions: int = _LAYOUT_SESSIONS) -> dict[str, object]:
     current = TOOL_ROOT
     baseline = baseline.resolve(strict=True)
     if baseline == current or current in baseline.parents or not (baseline / "src/trader").is_dir():
@@ -120,8 +125,8 @@ def CompareLayouts(baseline: Path, *, rounds: int, size: int, sessions: int = 20
             "fixture": True,
             "rounds": rounds,
             "stocks": size,
-            "history_months": 100,
-            "history_sessions": 2000,
+            "history_months": _LAYOUT_MONTHS,
+            "history_sessions": _LAYOUT_SESSIONS,
             "company_measurement_scope": "synthetic_typed_inputs_and_formal_writer_only; no source, PDF or extraction",
             "cache_policy": "fresh process, warm operating-system cache; alternating order",
             "python_hash_seed": 0,
@@ -475,7 +480,7 @@ def _annual_history_configuration(checkout: Path, root: Path, history: Path) -> 
     return replace(
         LoadHistorySyncConfiguration(checkout, DataPaths(root)),
         history_root=history,
-        sessions=2000,
+        sessions=_LAYOUT_SESSIONS,
         minimum_free_bytes=0,
     )
 
@@ -516,7 +521,10 @@ def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SQLiteIoPo
     from trader.recommendation.infra.market_data.published_history_bars import QfqBars
 
     codes = tuple(f"{('600', '000', '300', '688')[index % 4]}{index // 4:03d}" for index in range(size))
-    days = tuple(date(2018 + month // 12, month % 12 + 1, day) for month in range(100) for day in range(1, 21))
+    days = tuple(
+        date(2018 + month // 12, month % 12 + 1, day)
+        for month in range(_LAYOUT_MONTHS) for day in range(1, _SESSIONS_PER_MONTH + 1)
+    )
 
     class Supplier(SupplierBase):
         def load_context(self, as_of: date, sessions: int) -> HistorySupplierContext:
@@ -555,7 +563,7 @@ def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SQLiteIoPo
                 history,
                 reference_root=root / "reference",
                 training_root=root / "models",
-                sessions=2000,
+                sessions=_LAYOUT_SESSIONS,
                 minimum_free_bytes=0,
             )
         else:
@@ -627,7 +635,7 @@ def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SQLiteIoPo
             def scan() -> None:
                 assert sum(1 for _ in reader.iter_training_rows(
                     snapshot, days, codes, industry_snapshot=industry,
-                )) == size * 2000
+                )) == size * len(days)
 
             measure("training_narrow_scan", scan)
             supplier.days += (days[-1] + timedelta(days=1),)
@@ -635,7 +643,7 @@ def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SQLiteIoPo
             measure("history_unchanged_reuse", sync)
             daily = root / "daily_window.sqlite3" if layout == "annual" else root / "qfq"
             primary, secondary = (SQLiteQfqWindowCache(daily, profile, **sqlite_arguments) for profile in ("v2", "v3"))
-            context = supplier.load_context(supplier.days[-1], 2000)
+            context = supplier.load_context(supplier.days[-1], len(days))
             maximum_sessions = qfq_configuration.maximum_sessions if qfq_configuration is not None else 251
             calendar = supplier.days[-maximum_sessions:]
             windows = tuple(supplier.fetch_tencent_window(security, calendar) for security in context.universe)

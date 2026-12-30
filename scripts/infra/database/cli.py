@@ -9,6 +9,7 @@ from pathlib import Path
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.infra.database.options import DatabaseOptions
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS
 
 
 def BuildParser(
@@ -61,8 +62,8 @@ def ParseOptions(args: argparse.Namespace) -> DatabaseOptions:
         raise ValueError("database-baseline requires --database-probe-directory")
     if options.database_training and options.baseline_checkout is not None:
         raise ValueError("--database-training requires database-baseline without a comparison checkout")
-    if not 5 <= options.history_days <= 2000:
-        raise ValueError("database-baseline requires 5..2000 history days")
+    if not 5 <= options.history_days <= MAX_HISTORY_DOWNLOAD_SESSIONS:
+        raise ValueError(f"database-baseline requires 5..{MAX_HISTORY_DOWNLOAD_SESSIONS} history days")
     if len(options.download_sizes) != 1 or not 1 <= options.download_sizes[0] <= 32:
         raise ValueError("database-baseline requires one download size in 1..32")
     return options

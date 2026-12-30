@@ -113,7 +113,7 @@ def test_st_check_uses_current_check_day_instead_of_resumed_price_cutoff():
     assert context.st_evidence[0].checked_on == checked
 
 
-@pytest.mark.parametrize("positions,expected", (((8, 9), 7), ((0, 9), 12), ((-1, 9), 2000)))
+@pytest.mark.parametrize("positions,expected", (((8, 9), 7), ((0, 9), 12), ((-1, 9), 800)))
 def test_sparse_gap_request_count_covers_date_span(positions, expected):
     calendar = tuple(date(2026, 10, 1) + timedelta(days=i) for i in range(10))
     requested = tuple(calendar[0] + timedelta(days=i) for i in positions)
@@ -124,6 +124,28 @@ def test_sparse_gap_request_count_covers_date_span(positions, expected):
             return super().fetch_window(security, dates, **kwargs)
 
     assert FetchTencentHistoryWindow(RecordingPrices(), BuildCurrentUniverse("600001")[0], requested, calendar)
+
+
+def test_full_history_request_caps_padding_and_rejects_a_wider_window():
+    dates = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(801))
+
+    class BoundedPrices(Prices):
+        def fetch_window(self, security, dates, **kwargs):
+            assert kwargs["request_count"] == 800
+            return super().fetch_window(security, dates, **kwargs)
+
+    prices = BoundedPrices()
+    router = BuildHistoryRouter(Baseline(dates), prices)
+    with pytest.raises(ValueError, match="history_download_window_invalid"):
+        router.load_context(dates[-1], 801)
+    context = router.load_context(dates[-1], 800)
+    security = context.universe[0]
+    assert context.calendar.open_dates == dates[1:]
+    router.fetch_tencent_window(security, dates[1:])
+    for fetch in (router.fetch_tencent_window, router.fetch_baostock_window):
+        with pytest.raises(ValueError, match="history_download_window_invalid"):
+            fetch(security, dates)
+    assert prices.calls == [dates[1:]]
 
 
 def test_prepared_calendar_and_universe_are_taken_only_from_tencent_context() -> None:
@@ -261,7 +283,7 @@ def test_cancelled_price_context_preparation_is_not_downgraded() -> None:
     assert baseline.calls == []
 
 
-@pytest.mark.parametrize("count", (5, 639, 640, 641, 2000))
+@pytest.mark.parametrize("count", (5, 639, 640, 641, 800))
 def test_tencent_first_fetches_one_whole_window(count):
     dates = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(count))
     baseline, prices = Baseline(dates), Prices()
@@ -453,10 +475,10 @@ def test_new_stock_short_history_and_existing_stock_both_use_tencent(tmp_path):
     from trader.download.domain.history_download import PlanHistoryDownloadTasks
     from trader.download.infra.history_download_index import HistoryDownloadIndex
 
-    dates = tuple(date(2018, 1, 1) + timedelta(days=i) for i in range(2000))
+    dates = tuple(date(2018, 1, 1) + timedelta(days=i) for i in range(800))
     baseline, prices = Baseline(dates), Prices()
     router = BuildHistoryRouter(baseline, prices)
-    context = router.load_context(dates[-1], 2000)
+    context = router.load_context(dates[-1], 800)
     new_stock = replace(context.universe[1], listed_on=dates[-639])
     context = replace(context, universe=(context.universe[0], new_stock))
     control = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
@@ -467,7 +489,7 @@ def test_new_stock_short_history_and_existing_stock_both_use_tencent(tmp_path):
     assert tasks[1].dates == dates[-639:]
     assert router.fetch_tencent_window(context.universe[0], dates).cells
     assert router.fetch_tencent_window(new_stock, dates[-639:]).cells
-    assert tuple(map(len, prices.calls)) == (2000, 639)
+    assert tuple(map(len, prices.calls)) == (800, 639)
 
 
 def test_gap_longer_than_reread_window_includes_published_qfq_anchor(tmp_path):
@@ -528,10 +550,10 @@ def test_only_explicit_baseline_suspension_can_qualify_missing_tencent_prices():
 
 
 def test_partial_whole_window_is_returned_once_for_baostock_supplement():
-    dates = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(2000))
+    dates = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(800))
     prices = Prices(missing=True)
     router = BuildHistoryRouter(Baseline(dates), prices)
-    context = router.load_context(dates[-1], 2000)
+    context = router.load_context(dates[-1], 800)
     result = router.fetch_tencent_window(context.universe[0], dates)
     assert prices.calls == [dates]
     assert all(cell.qfq is None for cell in result.cells)

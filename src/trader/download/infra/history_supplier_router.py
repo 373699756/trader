@@ -10,7 +10,7 @@ from trader.download.domain.history_price_qualification import (
     HISTORY_TAIL_CONTRACT,
     HISTORY_UNIVERSE_CONTRACT,
 )
-from trader.download.domain.history_sync import HistorySupplierContext
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS, HistorySupplierContext
 from trader.download.domain.prepared_reference import HistoryReferenceBinding, PreparedReference
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
@@ -39,6 +39,8 @@ class HistorySupplierRouter:
         self._calendar: tuple[date, ...] = ()
 
     def load_context(self, as_of: date, sessions: int) -> HistorySupplierContext:
+        if not 1 <= sessions <= MAX_HISTORY_DOWNLOAD_SESSIONS:
+            raise ValueError("history_download_window_invalid")
         if self._cancel_requested():
             raise RuntimeError("supplier_cancelled")
         universe = self._binding.select(self._reference)
@@ -79,6 +81,8 @@ class HistorySupplierRouter:
         return FetchTencentHistoryWindow(self._prices, security, dates, self._calendar, request_budget=request_budget)
 
     def fetch_baostock_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
+        if len(dates) > MAX_HISTORY_DOWNLOAD_SESSIONS:
+            raise ValueError("history_download_window_invalid")
         result = self._baseline.fetch_code(security, dates)
         return PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(cell) for cell in result.batch.cells))
 
@@ -95,9 +99,13 @@ def FetchTencentHistoryWindow(
         raise ValueError("Tencent history dates must be non-empty, ordered, and unique")
     if not calendar or any(day >= calendar[0] and day not in calendar for day in dates):
         raise ValueError("Tencent history dates must belong to the exchange calendar")
-    count = 2000 if dates[0] < calendar[0] else sum(dates[0] <= day <= dates[-1] for day in calendar)
+    count = sum(dates[0] <= day <= dates[-1] for day in calendar)
+    if max(count, len(dates)) > MAX_HISTORY_DOWNLOAD_SESSIONS:
+        raise ValueError("history_download_window_invalid")
     # Tencent qfq may spend two requested rows on sessions before the start date.
-    request_count = min(2000, max(7, count + 2))
+    request_count = MAX_HISTORY_DOWNLOAD_SESSIONS if dates[0] < calendar[0] else min(
+        MAX_HISTORY_DOWNLOAD_SESSIONS, max(7, count + 2)
+    )
     if request_budget is None:
         return prices.fetch_window(security, dates, request_count=request_count, allow_interior_padding=True)
     return prices.fetch_window(

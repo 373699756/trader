@@ -18,6 +18,7 @@ PROJECT_ROOT = TOOL_ROOT
 
 from scripts.download.history.history_fallback import FallbackHistoryClient  # noqa: E402
 from trader.bootstrap import OpenExternalHttp  # noqa: E402
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS  # noqa: E402
 from trader.recommendation.domain.market.history_metrics import DailyBar  # noqa: E402
 from trader.recommendation.infra.market_data.providers.eastmoney import EastmoneyClient  # noqa: E402
 from trader.recommendation.infra.market_data.providers.tencent import TencentClient  # noqa: E402
@@ -81,6 +82,8 @@ def _validate(args: argparse.Namespace) -> tuple[str, ...]:
         raise ValueError("--codes must contain six-digit A-share codes")
     if args.samples < 1 or args.workers < 1 or args.days < 1:
         raise ValueError("--samples, --workers and --days must be positive")
+    if args.days > MAX_HISTORY_DOWNLOAD_SESSIONS:
+        raise ValueError(f"--days must not exceed {MAX_HISTORY_DOWNLOAD_SESSIONS}")
     if args.timeout_seconds <= 0.0:
         raise ValueError("--timeout-seconds must be positive")
     return codes

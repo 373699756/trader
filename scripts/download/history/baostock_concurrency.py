@@ -29,7 +29,7 @@ from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
-from trader.download.domain.history_sync import HistorySyncProgress  # noqa: E402
+from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS, HistorySyncProgress  # noqa: E402
 from trader.download.infra.baostock_session import (  # noqa: E402
     BaoStockSessionSdkPort,
     LoadBaostockSdk,
@@ -185,13 +185,15 @@ def _validate(args: argparse.Namespace) -> tuple[str, ...]:
         raise ValueError("rounds must be within 1..3 and repeated experiments must be serial-only")
     if args.intervals is not None and not args.serial_only:
         raise ValueError("interval comparisons require serial-only mode")
-    if not 0 <= args.sessions <= 2500 or args.sessions and not args.serial_only:
-        raise ValueError("sessions must be within 0..2500 and requires serial-only mode")
+    if args.days > MAX_HISTORY_DOWNLOAD_SESSIONS:
+        raise ValueError(f"days must not exceed {MAX_HISTORY_DOWNLOAD_SESSIONS}")
+    if not 0 <= args.sessions <= MAX_HISTORY_DOWNLOAD_SESSIONS or args.sessions and not args.serial_only:
+        raise ValueError(f"sessions must be within 0..{MAX_HISTORY_DOWNLOAD_SESSIONS} and requires serial-only mode")
     if args.production and (
-        not args.serial_only or not 1 <= args.sessions <= 2000 or args.rounds != 1 or len(args.sizes) != 1
+        not args.serial_only or not args.sessions or args.rounds != 1 or len(args.sizes) != 1
         or len(args.intervals or (args.interval_seconds,)) != 1
     ):
-        raise ValueError("production probe requires serial-only, one size/round/interval, and sessions within 1..2000")
+        raise ValueError("production probe requires serial-only, one size/round/interval, and positive sessions")
     return codes
 
 

@@ -52,6 +52,7 @@ _PROGRESS_STAGES = frozenset(get_args(HistorySyncProgressStage))
 _PROGRESS_STATES = frozenset(get_args(HistorySyncProgressState))
 BAOSTOCK_MIN_QUERY_INTERVAL_SECONDS = 1.5
 BAOSTOCK_PREPARATION_INTERVAL_SECONDS = 2.0
+MAX_HISTORY_DOWNLOAD_SESSIONS = 800
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,7 @@ class HistorySyncConfiguration:
 
     def __post_init__(self) -> None:
         if (
-            not 1 <= self.sessions <= 2000
+            type(self.sessions) is not int or not 1 <= self.sessions <= MAX_HISTORY_DOWNLOAD_SESSIONS
             or not 1 <= self.reread_sessions <= self.sessions
             or not 1 <= self.download_batch_size <= 256
             or not 1 <= self.history_workers <= 12
@@ -527,6 +528,7 @@ class HistoryTwoStageSupplierPort(Protocol):
 
 
 __all__ = [
+    "MAX_HISTORY_DOWNLOAD_SESSIONS",
     "HistoryIndustryReadiness",
     "HistorySupplierContext",
     "HistorySyncConfiguration",

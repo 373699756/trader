@@ -45,7 +45,7 @@ V8 默认使用已发布历史、可见财报和当日行情。三张日频补�
 
 | 模块 | 业务目的 | 主要来源 | 当前范围 | 人工执行建议 |
 | --- | --- | --- | --- | --- |
-| history | 完整训练历史、长期模型输入 | 腾讯优先，问题股BaoStock同源整窗补缺 | 目标2000个市场交易日，新股按上市日裁剪 | 首次建库；收盘后按需要手动增量 |
+| history | 训练历史、长期模型输入 | 腾讯优先，问题股 BaoStock 同源整窗补缺 | 由 `history.requested_sessions` 指定，最多 800 个市场交易日，新股按上市日裁剪 | 首次建库，收盘后按需要手动增量 |
 | company | 财务、质押、解禁、公告风险/利好事实 | 东方财富结构化、巨潮目录/PDF | 默认新增公告及修订、解禁未来180天；显式年度补采至多365天 | 人工更新，事件频率和有效期逐字段确定 |
 
 `./run.sh sync` 先准备公共参考，再依次运行 `history` 和 `company`。指定 `./run.sh sync history` 或 `./run.sh sync company` 可单独更新并续传，各自保留任务、问题和断点。表中频率供人工安排。
@@ -1545,7 +1545,7 @@ CHECK、codec验证、外键启用及发布凭据检查是不同层次；本章�
 
 | 字段 | 当前值 | 类型、单位与范围 | 实际消费者 |
 | --- | --- | --- | --- |
-| requested_sessions | 2000 | int，市场交易日，1–2000 | DownloadHistoryUseCase取得并核对目标日历 |
+| requested_sessions | 800 | int，市场交易日，1–800，且不小于 reread_sessions | 同步按截止日取最近的目标日历，腾讯请求余量也受 800 日上限约束。缩窗不删除已有历史或改写已发布快照 |
 | reread_sessions | 5 | int，市场交易日，1–requested_sessions | PlanHistoryDownloadTasks及恢复规划选择重读尾窗 |
 | download_batch_size | 64 | int，1–256；尚无运行消费单位 | 当前只解析／领域校验，未找到下载执行路径读取，不能当作真实写入批次 |
 | history_workers | 8 | int，worker，1–12 | bootstrap历史线程池／HTTP会话数及HistoryDownloadFlow在途派发 |
