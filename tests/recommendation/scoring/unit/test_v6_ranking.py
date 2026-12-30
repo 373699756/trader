@@ -46,7 +46,7 @@ from trader.recommendation.domain.publication.freeze_identity import ScoredFreez
 from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId, TomorrowScoreScale
-from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6SourceError, V6Weights
+from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Selection, V6SourceError, V6Weights
 from trader.recommendation.domain.v8 import V8_WINDOW, V8Basket, V8Position
 from trader.recommendation.infra.derived_boards import BoardEngine
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
@@ -65,6 +65,7 @@ from trader.training.application.research_audit import (
 )
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.v9 import V9Prediction
 
 _NOW = datetime(2026, 12, 28, 14, 50, tzinfo=ZoneInfo("Asia/Shanghai"))
 _DAY = _NOW.date()
@@ -279,6 +280,36 @@ def test_v8_observes_v1_even_without_v6_and_never_persists_an_estimate(
     assert infer.call_count == 1
 
 
+def test_v9_live_uses_only_matching_v1_quotes_and_expires_with_the_observation(tmp_path, monkeypatch) -> None:
+    now = _NOW
+    settings = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
+    settings = replace(settings, data_paths=DataPaths(tmp_path))
+    strategy = LoadStrategySettings(settings.strategy_config_path)
+    engine = BoardEngine(settings, strategy, settings.sqlite_policy.for_medium("ssd"), lambda: now, v8_enabled=False)
+    engine.observers("v1")[0](_observation("v1"))
+    quote = replace(
+        BuildMarketQuote("600000"), name="样本", price=10.0, amount=100.0, source="tencent",
+        source_time=now, received_time=now, data_version="m1", board=Board.MAIN,
+    )
+    quotes = (quote, replace(quote, code="600001", data_version="later"))
+    engine.queries.bind_market(lambda codes: quotes, lambda: StaticReferenceRead(None, "empty", False, 1))
+    model = Mock(strategy=Strategy.TOMORROW, trained_at=now, source_cutoff=_DAY - timedelta(days=1), model_hash="a" * 64)
+    model.predict.return_value = (V9Prediction(quote.code, 0.03, 2.0, 0.15),)
+    monkeypatch.setattr(engine.v9, "_model", lambda strategy: model)
+    history = Mock(source_hash="b" * 64)
+    monkeypatch.setattr("trader.training.infra.v9_history.ReadV9History", Mock(return_value=history))
+    engine.refresh_v9(lambda: (_DAY,))
+    view = engine.queries.read(Strategy.TOMORROW).v9
+    assert view.status == "live" and view.result.common_count == 1 and view.result.population_count == 3
+    assert view.result.seats[0].candidate.risk_probability == 0.15
+    model.predict.assert_called_once_with(history, (quote,))
+    assert engine.queries.read(Strategy.D25).v9.status == "v9_waiting_v1"
+    now += timedelta(seconds=settings.pipeline.round_timeout_seconds)
+    engine.refresh_v9(lambda: (_DAY,))
+    assert engine.queries.read(Strategy.TOMORROW).v9.status == "stale"
+    assert not engine.root.exists()
+
+
 def test_v6_live_uses_intersection_including_unselected_stocks() -> None:
     result = RankV6Observations(
         _observation("v1"), _observation("v2"), _observation("v3"), target=_TARGET, trade_date=_DAY,
@@ -345,8 +376,39 @@ def test_v6_missing_source_does_not_initialize_a_database(tmp_path: Path) -> Non
     assert not tuple(tmp_path.iterdir())
 
 
+def test_v6_late_generation_keeps_the_original_target_after_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    settings = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
+    settings = replace(settings, data_paths=DataPaths(tmp_path))
+    strategy = LoadStrategySettings(settings.strategy_config_path)
+    policy = settings.sqlite_policy.for_medium("ssd")
+    at = _NOW.replace(hour=15, minute=0)
+    generated = at + timedelta(hours=18)
+    original = RankV6Observations(
+        _observation("v1"), _observation("v2"), _observation("v3"),
+        target=_TARGET, trade_date=_DAY, as_of=at, weights=_TOMORROW,
+    )
+    source = f"freeze:tomorrow:{_DAY}:local:1:target:{_TARGET.identity}:profile:"
+    fixed = replace(original, observed_at=at, source_versions=tuple(source + profile for profile in _TOMORROW.profiles))
+    rank = Mock(return_value=fixed)
+    monkeypatch.setattr(V6SourceReader, "rank", rank)
+    engine = BoardEngine(settings, strategy, policy, lambda: generated)
+    result = engine.closed_v6(Strategy.TOMORROW, _DAY, save=True)
+    assert result.observed_at == at and result.generated_at == generated
+    assert engine.closed_v6(Strategy.TOMORROW, _DAY, save=True) == result
+    rank.assert_called_once()
+    targets = strategy.prediction_targets
+    changed = replace(targets, v1=replace(targets.v1, tomorrow=PredictionTarget(Strategy.TOMORROW, 400)))
+    restarted = BoardEngine(settings, replace(strategy, prediction_targets=changed), policy, lambda: generated)
+    restarted.refresh_v6(lambda: (_DAY, generated.date()))
+    history = restarted.history.history("v6", Strategy.TOMORROW, _DAY, None)
+    assert history.frozen_at == generated and history.freeze_kind == "close_fallback"
+    assert dict(history.input_versions)["prediction_target"] == _TARGET.identity
+    with pytest.raises(ValueError, match="v6_record_invalid"):
+        restarted.closed_v6(Strategy.TOMORROW, _DAY, save=True)
+
+
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
-def test_v6_veto_precedes_ranking_and_excludes_tcn_votes(strategy: Strategy) -> None:
+def test_v6_fixes_all_percentiles_before_veto_and_excludes_tcn_votes(strategy: Strategy) -> None:
     base = V6Candidate(
         "600001", "main", "C39", 10, 200, _NOW, 55, 0.3, 0.1, 0.0, 95.5, "pass", None,
         voter_downside=(0.5, 0.52, 0.0), voter_neutral=(0.2, 0.38, 1.0), v5_probability=0.0,
@@ -365,12 +427,60 @@ def test_v6_veto_precedes_ranking_and_excludes_tcn_votes(strategy: Strategy) -> 
 
     result = rank(base, rejected)
     assert result.veto_count == 1 and result.common_count == 2
-    assert [(seat.code, seat.downside_votes, seat.score) for seat in result.seats] == [("600001", 1, 50)]
+    assert result.percentile_count == 2
+    assert [(seat.code, seat.downside_votes, seat.score) for seat in result.seats] == [("600001", 1, 30)]
     assert rank(rejected).seats == ()
     with pytest.raises(V6SourceError, match="missing_return_probabilities"):
         rank(replace(base, voter_downside=(), voter_neutral=()))
     with pytest.raises(V6SourceError, match="invalid_return_probabilities"):
         replace(base, voter_downside=(0, 0, 0))
+
+
+def test_v6_rejects_missing_tcn_classes_when_tcn_contributes() -> None:
+    source = _observation("v5")
+    audit = source.research_audit
+    rows = tuple(
+        replace(row, decision=replace(row.decision, downside_probability=None, neutral_probability=None))
+        for row in audit.point_in_time_population
+    )
+    missing = replace(audit, point_in_time_population=rows, point_in_time_population_hash=PointInTimePopulationHash(rows))
+    with pytest.raises(V6SourceError, match="v6_invalid_return_probabilities"):
+        RankV6Observations(
+            _observation("v1"), _observation("v2"), _observation("v3"), target=_TARGET, trade_date=_DAY, as_of=_NOW,
+            weights=V6Weights(0.125, 0.125, 0.25, 0.4, 0.1), v5=replace(source, research_audit=missing),
+        )
+
+
+def test_v6_unselected_stock_crossing_vote_threshold_cannot_reorder_survivors() -> None:
+    def stock(code, local, targets, downside=(0.4, 0.4, 0.4)):
+        return V6Candidate(
+            code, "main" if code.startswith("6") else "chinext", "C39", 10, 1e7, _NOW, local,
+            *targets, targets[2] * 100, "pass", None,
+            voter_downside=downside,
+            voter_neutral=tuple(1 - target - loss for target, loss in zip(targets, downside, strict=True)),
+        )
+
+    leaders = tuple(stock(code, 80, (0.3, 0.3, 0.3)) for code in ("300001", "300002", "300003", "600011", "600012"))
+    a = stock("600001", 70, (0.1, 0.1, 0.2))
+    b = stock("600002", 60, (0.2, 0.2, 0.1))
+
+    def rank(loss, selection=V6Selection.FIXED):
+        c = stock("600003", 50, (0.15, 0.15, 0.05), (loss, 0.52, 0.49))
+        return RankV6Candidates(
+            (*leaders, a, b, c), strategy=Strategy.TOMORROW, trade_date=_DAY, observed_at=_NOW,
+            population_count=8, source_counts=(8, 8, 8), source_versions=("one", "two", "three"),
+            weights=_TOMORROW, selection=selection,
+        )
+
+    before, after = rank(0.5), rank(0.500001)
+    assert before.seats[-1].code == "600002" and before.seats == after.seats
+    assert (before.veto_count, after.veto_count, after.percentile_count) == (0, 1, 8)
+    original = rank(0.500001, V6Selection.ORIGINAL)
+    assert original.seats[-1].code == "600001" and original.percentile_count == 7
+    assert rank(0.500001, V6Selection.INDUSTRY_LIMITED).seats == after.seats[:2]
+    continuous = rank(0.500001, V6Selection.CONTINUOUS)
+    assert continuous.veto_count == 0 and continuous.percentile_count == 8
+    assert continuous.seats[0].score == pytest.approx(after.seats[0].score - 8)
 
 
 def test_v6_config_uses_algorithm_names_and_rejects_invalid_groups(tmp_path: Path) -> None:

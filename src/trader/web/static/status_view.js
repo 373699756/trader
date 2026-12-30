@@ -60,9 +60,11 @@
     };
     const renderHistoryState = (strategy, selectedDate, availability) => {
       const missing = availability === "missing", pending = availability === "pending";
-      const notice = missing ? "所选日期无正式快照" : pending ? "正在读取历史榜单" : "历史榜单暂不可读";
+      const notice = missing ? (state.researchBoard ? "所选日期无研究榜记录" : "所选日期无正式快照")
+        : pending ? "正在读取历史榜单" : "历史榜单暂不可读";
       dom.sixSeatStatus.textContent = missing ? "无历史榜单" : pending ? "正在读取" : "暂不可用";
-      dom.sixSeatMeta.textContent = missing ? "推荐 0 · 关注 0 · 回避 0" : "推荐 — · 关注 — · 回避 —";
+      dom.sixSeatMeta.textContent = state.researchBoard ? "研究榜 · 仅观察，不产生交易动作"
+        : missing ? "推荐 0 · 关注 0 · 回避 0" : "推荐 — · 关注 — · 回避 —";
       state.payload = null;
       renderModelPanel?.();
       state.projectionVersion = "";
@@ -92,10 +94,10 @@
       setLongLayout(false);
       if (dom.longSidebar) dom.longSidebar.hidden = true;
       if (dom.longStockHeader) dom.longStockHeader.hidden = true;
-      const definition = render.historyTable(strategy);
+      const definition = render.historyTable(strategy, Boolean(state.researchBoard));
       dom.tableColumns.innerHTML = definition.columns;
       dom.tableHead.innerHTML = definition.head;
-      renderTableState(missing ? `${selection.strategyLabel(strategy)}策略在 ${selectedDate} 没有荐股数据` : notice, definition.count);
+      renderTableState(missing && !state.researchBoard ? `${selection.strategyLabel(strategy)}策略在 ${selectedDate} 没有荐股数据` : notice, definition.count);
       setNotice(missing ? "已保留所选历史日期" : notice);
     };
     return { renderLoadingState, renderHistoryState, renderTableState, setLongControls, setLongLayout, setNotice };
@@ -138,7 +140,13 @@
       ? visibleScore(scoreSummary.topScore)
       : highestRuntimeScore.toFixed(2);
     renderInputQuality(dom, payload, items, strategyQuality, marketWarmup, pipeline, topScore, evaluated);
-    if (payload.strategy === "long") {
+    const research = render.scorePresentation(payload).researchScoreTitle;
+    if (research) {
+      dom.funnelStatus.textContent = "研究榜历史只读";
+      dom.funnelStages.textContent = "按原记录展示，未重算评分";
+      dom.funnelMeta.textContent = `${payload.scoring_profile.toUpperCase()} · 观察 ${observedCount} 只`;
+      renderObservationStages(dom, null, null, false, []);
+    } else if (payload.strategy === "long") {
       dom.funnelStatus.textContent = "不适用";
       dom.funnelStages.textContent = "长期固定观察池不经过短线过滤、评分与正式推荐链路";
       dom.funnelMeta.textContent = "长期固定观察池不评分、不产生推荐";
@@ -207,6 +215,7 @@
     dom.inputQualityStrategy.textContent = selection.strategyLabel(payload.strategy);
     dom.inputQualityScoreTime.textContent = payload.strategy === "long"
       ? "长期策略不评分"
+      : research ? "冻结时间 " + (payload.frozen_at ? render.formatDateTime(payload.frozen_at) : "未知")
       : modelBlocked ? "模型未就绪，预览已阻断"
       : payload.generated_at || payload.observed_at
         ? `评分于 ${payload.run_mode === "preview" ? render.formatDateTime(payload.generated_at) : render.formatTime(payload.observed_at)} 完成`

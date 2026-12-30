@@ -865,6 +865,7 @@ def _build_input_preloader(
 def BuildProfiledSystem(
     config_path: str | Path, *, profiles: tuple[ScoringProfileId, ...] | None = None,
     runtime: RuntimeSettings | None = None,
+    v8_enabled: bool = True,
 ) -> ProfiledApplicationSystem[Flask]:
     """Build the selected profiles with one shared resource owner and read-only surface."""
     settings = runtime if runtime is not None else LoadRuntimeSettings(config_path)
@@ -889,6 +890,7 @@ def BuildProfiledSystem(
     )
     boards = derived_boards.BoardEngine(
         settings, default_strategy, BuildSQLitePolicy(settings), ShanghaiClock(_utc_now).now,
+        v8_enabled=v8_enabled,
     )
     build_profile = partial(
         BuildSystem,

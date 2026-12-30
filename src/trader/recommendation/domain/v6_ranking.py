@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from enum import Enum
 from fractions import Fraction
 from math import lcm
 
@@ -121,6 +122,25 @@ class V6Ranking:
     seats: tuple[V6Seat, ...]
     weights: V6Weights | None
     veto_count: int | None = None
+    percentile_count: int | None = None
+    generated_at: datetime | None = None
+
+
+class V6Selection(Enum):
+    FIXED = "fixed"
+    ORIGINAL = "original"
+    CONTINUOUS = "continuous"
+    INDUSTRY_LIMITED = "industry_limited"
+
+
+@dataclass(frozen=True, slots=True)
+class V6Comparison:
+    """Read-only counterfactuals computed from exactly one common population."""
+
+    original: V6Ranking
+    fixed: V6Ranking
+    continuous: V6Ranking
+    industry_limited: V6Ranking
 
 
 def WeightedRank(coefficients: tuple[int, ...], ranks: tuple[int, ...]) -> int:
@@ -138,6 +158,7 @@ def RankV6Candidates(
     source_counts: tuple[int, ...],
     source_versions: tuple[str, ...],
     weights: V6Weights,
+    selection: V6Selection = V6Selection.FIXED,
 ) -> V6Ranking:
     """Rank without rounding intermediate percentiles or reinterpreting scores as probabilities."""
     if strategy not in (Strategy.TOMORROW, Strategy.D25):
@@ -152,16 +173,15 @@ def RankV6Candidates(
         or any(item.disposition == ScoredDisposition.REJECT.value for item in candidates)
     ):
         raise V6SourceError("v6_invalid_common_population")
-    common = len(candidates)
-    candidates = tuple(item for item in candidates if item.downside_votes < 2)
-    if not candidates:
-        return V6Ranking(
-            strategy, trade_date, observed_at, population_count, common, source_counts, source_versions,
-            (), weights, veto_count=common,
-        )
     v5_values = tuple(item.v5_probability for item in candidates if item.v5_probability is not None)
     if len(v5_values) != (len(candidates) if weights.tcn > 0 else 0) or any(not 0 <= p <= 1 for p in v5_values):
         raise V6SourceError("v6_invalid_v5_probability")
+    common = len(candidates)
+    vetoed: frozenset[str] = frozenset()
+    if selection is V6Selection.ORIGINAL:
+        vetoed = frozenset(item.code for item in candidates if item.downside_votes >= 2)
+        candidates = tuple(item for item in candidates if item.code not in vetoed)
+        v5_values = tuple(item.v5_probability for item in candidates if item.v5_probability is not None)
 
     # Twice the zero-based average rank is integral even for tied blocks. This
     # preserves exact ties in the weighted sum through the code tie-breaker.
@@ -182,13 +202,33 @@ def RankV6Candidates(
         for i in range(len(candidates))
     )
     denominator = scale * sum(coefficients)
+    if selection in (V6Selection.FIXED, V6Selection.INDUSTRY_LIMITED):
+        vetoed = frozenset(item.code for item in candidates if item.downside_votes >= 2)
+    elif selection is V6Selection.CONTINUOUS and any(not item.voters for item in candidates):
+        raise V6SourceError("v6_missing_return_probabilities")
+    # Only the offline continuous comparison deducts 20 points times the mean
+    # loss probability of V1 and V2. Keep exact decimal ties until code ordering.
+    adjusted = (
+        tuple(
+            Fraction(value * 100, denominator)
+            - 10 * (Fraction(str(item.voter_downside[0])) + Fraction(str(item.voter_downside[1])))
+            for item, value in zip(candidates, numerator, strict=True)
+        )
+        if selection is V6Selection.CONTINUOUS
+        else ()
+    )
+    order = adjusted or numerator
     by_board: Counter[str] = Counter()
+    by_industry: Counter[str] = Counter()
     seats: list[V6Seat] = []
-    for index in sorted(range(len(candidates)), key=lambda i: (-numerator[i], candidates[i].code)):
+    for index in sorted(range(len(candidates)), key=lambda i: (-order[i], candidates[i].code)):
         candidate = candidates[index]
-        if by_board[candidate.board] >= 4:
+        if candidate.code in vetoed or by_board[candidate.board] >= 4:
+            continue
+        if selection is V6Selection.INDUSTRY_LIMITED and by_industry[candidate.industry] >= 2:
             continue
         by_board[candidate.board] += 1
+        by_industry[candidate.industry] += 1
         seats.append(V6Seat(
             code=candidate.code,
             board=candidate.board,
@@ -207,7 +247,7 @@ def RankV6Candidates(
             disposition=candidate.disposition,
             execution_gate=candidate.execution_gate,
             rank=len(seats) + 1,
-            score=numerator[index] * 100 / denominator,
+            score=float(adjusted[index]) if adjusted else numerator[index] * 100 / denominator,
             local_percentile=local[index] * 100 / scale,
             v1_percentile=logistic[index] * 100 / scale,
             v2_percentile=lightgbm[index] * 100 / scale,
@@ -218,11 +258,11 @@ def RankV6Candidates(
             break
     return V6Ranking(
         strategy, trade_date, observed_at, population_count, common, source_counts, source_versions,
-        tuple(seats), weights, veto_count=common - len(candidates),
+        tuple(seats), weights, veto_count=len(vetoed), percentile_count=len(candidates),
     )
 
 
 __all__ = [
     "V6_BASE_PROFILES", "RankV6Candidates", "V6Candidate", "V6Ranking", "V6Seat", "V6SourceError",
-    "V6Weights", "WeightedRank", "CountDownsideVotes",
+    "V6Weights", "WeightedRank", "CountDownsideVotes", "V6Comparison", "V6Selection",
 ]

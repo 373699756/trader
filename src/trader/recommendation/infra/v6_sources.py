@@ -21,6 +21,7 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
 from trader.recommendation.application.research_boards import V8Result
 from trader.recommendation.domain.market.models import Board, MarketQuote
+from trader.recommendation.domain.market.return_probabilities import ValidReturnProbabilities
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord, HistoricalFreezeSnapshot
@@ -31,7 +32,15 @@ from trader.recommendation.domain.scoring.profile_identity import (
     ScoringProfileId,
     TomorrowScoreScale,
 )
-from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6SourceError, V6Weights
+from trader.recommendation.domain.v6_ranking import (
+    RankV6Candidates,
+    V6Candidate,
+    V6Comparison,
+    V6Ranking,
+    V6Selection,
+    V6SourceError,
+    V6Weights,
+)
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import (
     ResearchTraceConflictError,
@@ -267,10 +276,13 @@ def _candidate(rows: tuple[ResearchPopulationAudit, ...]) -> V6Candidate:
     if (
         a.local_score is None or any(item.local_score != a.local_score for item in decisions)
         or a.target_probability is None or b.target_probability is None or c.target_probability is None
-        or (tcn is not None and tcn.target_probability is None)
         or c.ranking_score is None or a.price is None or a.amount is None
     ):
         raise V6SourceError("v6_common_scores_mismatch")
+    if tcn is not None and not ValidReturnProbabilities(
+        tcn.downside_probability, tcn.neutral_probability, tcn.target_probability,
+    ):
+        raise V6SourceError("v6_invalid_return_probabilities")
     restrictions = sorted({item.execution_gate for item in decisions if item.execution_gate})
     observe = any(item.disposition == ScoredDisposition.OBSERVE_ONLY.value for item in rows)
     return V6Candidate(
@@ -285,9 +297,31 @@ def _candidate(rows: tuple[ResearchPopulationAudit, ...]) -> V6Candidate:
     )
 
 
-def _rank(
+@dataclass(frozen=True, slots=True)
+class _Population:
+    candidates: tuple[V6Candidate, ...]
+    strategy: Strategy
+    trade_date: date
+    sources: tuple[_Source, ...]
+    weights: V6Weights
+
+    def rank(self, selection: V6Selection = V6Selection.FIXED) -> V6Ranking:
+        return RankV6Candidates(
+            self.candidates,
+            strategy=self.strategy,
+            trade_date=self.trade_date,
+            observed_at=max(source.visible_at for source in self.sources),
+            population_count=len(self.sources[0].population),
+            source_counts=tuple(len(source.valid_codes) for source in self.sources),
+            source_versions=tuple(source.version for source in self.sources),
+            weights=self.weights,
+            selection=selection,
+        )
+
+
+def _population(
     sources: tuple[_Source, ...], target: PredictionTarget, trade_date: date, weights: V6Weights,
-) -> V6Ranking:
+) -> _Population:
     if len(sources) != len(weights.profiles) or len({len(source.population) for source in sources}) != 1:
         raise V6SourceError("v6_population_size_mismatch")
     common = sources[0].valid_codes.intersection(*(source.valid_codes for source in sources[1:]))
@@ -298,16 +332,7 @@ def _rank(
             raise V6SourceError("v6_market_batch_mismatch")
         if included:
             candidates.append(_candidate(rows))
-    return RankV6Candidates(
-        tuple(candidates),
-        strategy=target.strategy,
-        trade_date=trade_date,
-        observed_at=max(source.visible_at for source in sources),
-        population_count=len(sources[0].population),
-        source_counts=tuple(len(source.valid_codes) for source in sources),
-        source_versions=tuple(source.version for source in sources),
-        weights=weights,
-    )
+    return _Population(tuple(candidates), target.strategy, trade_date, sources, weights)
 
 
 def _live_source(
@@ -332,8 +357,14 @@ def _live_source(
 def LiveV1Industries(
     observation: FreezeObservation, target: PredictionTarget, as_of: datetime,
 ) -> tuple[tuple[str, str], ...]:
-    source = _live_source(observation, "v1", target, as_of.date(), as_of)
-    return tuple((item.code, item.industry) for item in source.population if item.disposition in _ALLOWED)
+    population = LiveV1Population(observation, target, as_of)
+    return tuple((item.code, item.industry) for item in population if item.disposition in _ALLOWED)
+
+
+def LiveV1Population(
+    observation: FreezeObservation, target: PredictionTarget, as_of: datetime,
+) -> tuple[ResearchPopulationAudit, ...]:
+    return _live_source(observation, "v1", target, as_of.date(), as_of).population
 
 
 def RankV6Observations(
@@ -346,12 +377,12 @@ def RankV6Observations(
         return _live_source(observation, profile, target, trade_date, as_of)
 
     try:
-        sources = (live(v1, "v1"), live(v2, "v2"), live(v3, "v3"))
+        sources: tuple[_Source, ...] = (live(v1, "v1"), live(v2, "v2"), live(v3, "v3"))
         if weights.tcn > 0:
             if v5 is None:
                 raise V6SourceError("v6_waiting_sources")
-            return _rank((*sources, live(v5, "v5")), target, trade_date, weights)
-        return _rank(sources, target, trade_date, weights)
+            sources = (*sources, live(v5, "v5"))
+        return _population(sources, target, trade_date, weights).rank()
     except V6SourceError:
         raise
     except (TypeError, ValueError) as exc:
@@ -426,9 +457,34 @@ class V6SourceReader:
         except (FreezeRecordUnavailableError, ResearchTraceConflictError, sqlite3.Error, OSError, ValueError, TypeError) as exc:
             raise V6SourceError("v6_source_unavailable") from exc
 
-    def rank(self, target: PredictionTarget, trade_date: date, *, as_of: datetime, weights: V6Weights) -> V6Ranking:
+    def _closed_population(
+        self,
+        target: PredictionTarget,
+        trade_date: date,
+        as_of: datetime,
+        weights: V6Weights,
+    ) -> _Population:
         sources = tuple(self._formal(profile, target, trade_date, as_of)[0] for profile in weights.profiles)
-        return _rank(sources, target, trade_date, weights)
+        return _population(sources, target, trade_date, weights)
+
+    def rank(self, target: PredictionTarget, trade_date: date, *, as_of: datetime, weights: V6Weights) -> V6Ranking:
+        return self._closed_population(target, trade_date, as_of, weights).rank()
+
+    def compare(
+        self,
+        target: PredictionTarget,
+        trade_date: date,
+        *,
+        as_of: datetime,
+        weights: V6Weights,
+    ) -> V6Comparison:
+        pool = self._closed_population(target, trade_date, as_of, weights)
+        return V6Comparison(
+            original=pool.rank(V6Selection.ORIGINAL),
+            fixed=pool.rank(),
+            continuous=pool.rank(V6Selection.CONTINUOUS),
+            industry_limited=pool.rank(V6Selection.INDUSTRY_LIMITED),
+        )
 
     def closing_quotes(self, result: V6Ranking | V8Result) -> tuple[MarketQuote, ...]:
         """Bind display fields to the exact V1 quotation used by each frozen seat."""
@@ -458,6 +514,16 @@ class V6SourceReader:
         """V1 hard-filter survivors include stocks that lack a model score."""
         source, _ = self._formal("v1", target, trade_date, as_of)
         return tuple((item.code, item.industry) for item in source.population if item.disposition in _ALLOWED)
+
+    def v9_close(
+        self, target: PredictionTarget, day: date, as_of: datetime,
+    ) -> tuple[tuple[ResearchPopulationAudit, ...], tuple[MarketQuote, ...], str, datetime]:
+        source, local = self._formal("v1", target, day, as_of)
+        digest = local.replay_digest
+        if not digest:
+            raise ValueError("v9_close_capture_missing")
+        market, directed = ReadReplayQuotes(self._paths.research("v1"), day, digest)
+        return source.population, (*market, *directed), digest, source.visible_at
 
     def v8_close(
         self, target: PredictionTarget, day: date, as_of: datetime,
@@ -491,4 +557,4 @@ class V6SourceReader:
         return capture, digest, tuple(industries)
 
 
-__all__ = ["LiveV1Industries", "LiveV6Quotes", "RankV6Observations", "V6SourceReader"]
+__all__ = ["LiveV1Industries", "LiveV1Population", "LiveV6Quotes", "RankV6Observations", "V6SourceReader"]

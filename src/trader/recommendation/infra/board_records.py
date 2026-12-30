@@ -28,6 +28,7 @@ from trader.recommendation.domain.publication.freeze_identity import PredictionT
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 from trader.recommendation.domain.v6_ranking import V6_BASE_PROFILES, V6Ranking, V6Seat, V6Weights, WeightedRank
 from trader.recommendation.domain.v8 import V8_UNIVERSE_SIZE, V8_WEIGHT_SHA256, V8Basket, V8Exit, V8Position
+from trader.recommendation.domain.v9 import V9Candidate, V9Ranking, V9Score, V9Seat, V9WeightedRank
 from trader.recommendation.infra.v6_settings import ParseV6Weights
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -46,6 +47,10 @@ def _v6_payload(result: V6Ranking) -> dict[str, object]:
         del raw["weights"]
     if result.veto_count is None:
         del raw["veto_count"]
+    if result.generated_at is None:
+        del raw["generated_at"]
+    if result.percentile_count is None:
+        del raw["percentile_count"]
     for item in ListValue(raw["seats"], "seats"):
         seat = ObjectValue(item, "seat")
         for key in ("v5_probability", "v5_percentile"):
@@ -56,13 +61,13 @@ def _v6_payload(result: V6Ranking) -> dict[str, object]:
     return raw
 
 
-def _encode(identity: str, result: V6Ranking | V8Result) -> bytes:
+def _encode(identity: str, result: V6Ranking | V8Result | V9Ranking) -> bytes:
     raw = _v6_payload(result) if isinstance(result, V6Ranking) else EncodeCanonicalValue(result)
     payload = {"identity": identity, "result": raw}
     return CanonicalText({"payload": payload, "sha256": CanonicalDigest(payload)}).encode("utf-8")
 
 
-def _decode(content: bytes, identity: str) -> dict[str, object]:
+def _decode(content: bytes) -> tuple[str, dict[str, object]]:
     if len(content) > _MAX_BYTES:
         raise ValueError("record_too_large")
     envelope = ObjectValue(json.loads(content), "record")
@@ -70,12 +75,11 @@ def _decode(content: bytes, identity: str) -> dict[str, object]:
     if (
         set(envelope) != {"payload", "sha256"}
         or set(payload) != {"identity", "result"}
-        or payload["identity"] != identity
         or Text(envelope, "sha256") != CanonicalDigest(payload)
         or CanonicalText(envelope).encode("utf-8") != content
     ):
         raise ValueError("record_identity_mismatch")
-    return ObjectValue(payload["result"], "result")
+    return Text(payload, "identity"), ObjectValue(payload["result"], "result")
 
 
 def _number(
@@ -165,12 +169,17 @@ def _verify_v6_scores(seats: tuple[V6Seat, ...], common: int, weights: V6Weights
         raise ValueError("invalid_v6_order")
 
 
-def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
-    raw = _decode(content, target.identity)
+def _v6(content: bytes, strategy: Strategy, day: date) -> tuple[V6Ranking, PredictionTarget]:
+    identity, raw = _decode(content)
+    target = ParsePredictionTargetIdentity(identity)
+    if target is None or target.strategy is not strategy or target.identity != identity:
+        raise ValueError("record_identity_mismatch")
     observed_at = _stamp(raw, "observed_at")
+    generated_at = _stamp(raw, "generated_at") if "generated_at" in raw else None
     population = Integer(raw, "population_count")
     common = Integer(raw, "common_count")
     veto_count = Integer(raw, "veto_count") if "veto_count" in raw else None
+    percentile_count = Integer(raw, "percentile_count") if "percentile_count" in raw else None
     remaining = common - (veto_count or 0)
     weights = ParseV6Weights(raw["weights"]) if "weights" in raw else None
     profiles = weights.profiles if weights is not None else V6_BASE_PROFILES
@@ -183,6 +192,10 @@ def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
     if (
         len(counts) != len(profiles) or len(versions) != len(profiles)
         or observed_at < datetime.combine(day, time(15), tzinfo=_SHANGHAI)
+        or (generated_at is None) != (percentile_count is None)
+        or (generated_at is not None and (
+            generated_at < observed_at or percentile_count != common or veto_count is None or weights is None
+        ))
         or common < 1 or not 0 <= remaining <= common
         or not (1 if remaining else 0) <= len(seats) <= min(6, remaining)
         or any(bool(seat.voter_downside) != (veto_count is not None) for seat in seats)
@@ -193,7 +206,9 @@ def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
                for rank, seat in enumerate(seats, 1))
     ):
         raise ValueError("invalid_v6_ranking")
-    _verify_v6_scores(seats, remaining, weights)
+    # Frozen pre-change votes affected both admission and the ranking population.
+    # Verify their recorded scores on that basis without assigning new evidence.
+    _verify_v6_scores(seats, remaining if percentile_count is None else percentile_count, weights)
     prefix = f"freeze:{target.strategy.value}:{day.isoformat()}:local:"
     for version, profile in zip(versions, profiles, strict=True):
         suffix = PredictionTargetSuffix(
@@ -210,9 +225,17 @@ def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
     result = V6Ranking(
         target.strategy, day, observed_at, population, common,
         tuple(source_counts), tuple(versions), seats, weights=weights, veto_count=veto_count,
+        percentile_count=percentile_count, generated_at=generated_at,
     )
     if raw != _v6_payload(result):
         raise ValueError("invalid_v6_fields")
+    return result, target
+
+
+def _v6_for_target(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
+    result, original = _v6(content, target.strategy, day)
+    if original != target:
+        raise ValueError("record_identity_mismatch")
     return result
 
 
@@ -254,7 +277,9 @@ def _close(raw: dict[str, object], day: date, positions: tuple[V8Position, ...],
 
 
 def _v8(content: bytes, day: date) -> V8Result:
-    raw = _decode(content, V8_WEIGHT_SHA256)
+    identity, raw = _decode(content)
+    if identity != V8_WEIGHT_SHA256:
+        raise ValueError("record_identity_mismatch")
     basket = ObjectValue(raw.get("basket"), "basket")
     positions = tuple(_position(ObjectValue(x, "position")) for x in ListValue(basket.get("positions"), "positions"))
     exits = tuple(_exit(ObjectValue(x, "exit")) for x in ListValue(basket.get("exits"), "exits"))
@@ -293,6 +318,72 @@ def _v8(content: bytes, day: date) -> V8Result:
     return result
 
 
+def _v9_seat(raw: dict[str, object]) -> V9Seat:
+    row = ObjectValue(raw.get("candidate"), "candidate")
+    candidate = V9Candidate(
+        code=_code(row), name=Text(row, "name"), board=Board(Text(row, "board")).value,
+        industry=Text(row, "industry"), price=_number(row, "price"), amount=_number(row, "amount"),
+        quote_source_time=_stamp(row, "quote_source_time"),
+        disposition=ScoredDisposition(Text(row, "disposition")).value,
+        execution_gate=OptionalText(row.get("execution_gate")),
+        predicted_return=_number(row, "predicted_return"), rank_score=_number(row, "rank_score"),
+        risk_probability=_number(row, "risk_probability", low=0, high=1),
+    )
+    if (
+        candidate.price <= 0 or candidate.amount <= 0 or candidate.board == Board.UNSUPPORTED.value
+        or candidate.disposition == ScoredDisposition.REJECT.value
+    ):
+        raise ValueError("invalid_v9_seat")
+    return V9Seat(
+        candidate, Integer(raw, "rank"), _number(raw, "score", low=0, high=100),
+        _number(raw, "return_percentile", low=0, high=100),
+        _number(raw, "rank_percentile", low=0, high=100), _number(raw, "safety_percentile", low=0, high=100),
+    )
+
+
+def _v9(content: bytes, strategy: Strategy, day: date) -> V9Ranking:
+    identity, raw = _decode(content)
+    target = ParsePredictionTargetIdentity(identity)
+    seats = tuple(_v9_seat(ObjectValue(row, "seat")) for row in ListValue(raw.get("seats"), "seats"))
+    result = V9Ranking(
+        strategy, day, identity, _stamp(raw, "observed_at"), _stamp(raw, "generated_at"), _stamp(raw, "trained_at"),
+        date.fromisoformat(Text(raw, "source_cutoff")), Text(raw, "model_hash"), Text(raw, "source_hash"),
+        Integer(raw, "population_count"), Integer(raw, "common_count"), seats,
+    )
+    close = datetime.combine(day, time(15), tzinfo=_SHANGHAI)
+    if (
+        target is None or target.strategy is not strategy or target.identity != identity
+        or raw != EncodeCanonicalValue(result)
+        or not IsSha256Text(result.source_hash) or not IsSha256Text(result.model_hash)
+        or result.source_cutoff >= day or result.observed_at.date() != day
+        or not datetime.combine(result.source_cutoff, time(15), tzinfo=_SHANGHAI) <= result.trained_at <= close
+        or not close <= result.observed_at <= result.generated_at
+        or not 1 <= len(seats) <= 6 or not len(seats) <= result.common_count <= result.population_count
+        or len({seat.code for seat in seats}) != len(seats)
+        or any(n > 4 for n in Counter(seat.candidate.board for seat in seats).values())
+    ):
+        raise ValueError("invalid_v9_result")
+    scale = 2 * max(1, result.common_count - 1)
+    order = []
+    for index, seat in enumerate(seats, 1):
+        if seat.rank != index or not close <= seat.quote_source_time <= result.observed_at:
+            raise ValueError("invalid_v9_rank")
+        values = (seat.return_percentile, seat.rank_percentile, seat.safety_percentile)
+        ranks = tuple(round(value * scale / 100) for value in values)
+        if any(
+            rank * 100 / scale != value or (result.common_count == 1 and rank != 1)
+            for value, rank in zip(values, ranks, strict=True)
+        ):
+            raise ValueError("invalid_v9_percentile")
+        weighted = V9WeightedRank(*ranks)
+        if seat.score != V9Score(weighted, scale):
+            raise ValueError("invalid_v9_score")
+        order.append((-weighted, seat.code))
+    if order != sorted(order):
+        raise ValueError("invalid_v9_order")
+    return result
+
+
 def _read(path: Path) -> bytes | None:
     try:
         return ReadRegularFile(path, maximum_bytes=_MAX_BYTES)
@@ -319,29 +410,38 @@ class BoardRecords:
     def __init__(self, root: Path) -> None:
         self._root = root
 
-    def _v6_path(self, target: PredictionTarget, day: date) -> Path:
-        return self._root / "v6" / target.strategy.value / f"{day.isoformat()}.json"
+    def _v6_path(self, strategy: Strategy, day: date) -> Path:
+        return self._root / "v6" / strategy.value / f"{day.isoformat()}.json"
 
     def _v8_path(self, day: date) -> Path:
         return self._root / "v8" / f"{day.isoformat()}.json"
 
-    def read_v6(self, target: PredictionTarget, day: date) -> V6Ranking | None:
+    def read_v6_history(self, strategy: Strategy, day: date) -> tuple[V6Ranking, PredictionTarget] | None:
         try:
-            content = _read(self._v6_path(target, day))
-            return _v6(content, target, day) if content is not None else None
+            content = _read(self._v6_path(strategy, day))
+            return _v6(content, strategy, day) if content is not None else None
         except _INVALID as exc:
             raise BoardRecordError("v6_record_invalid") from exc
         except OSError as exc:
             raise BoardRecordError("v6_record_unavailable") from exc
 
+    def read_v6(self, target: PredictionTarget, day: date) -> V6Ranking | None:
+        saved = self.read_v6_history(target.strategy, day)
+        if saved is None:
+            return None
+        result, original = saved
+        if original != target:
+            raise BoardRecordError("v6_record_invalid")
+        return result
+
     def publish_v6(self, target: PredictionTarget, result: V6Ranking) -> V6Ranking:
         try:
-            if result.weights is None or result.veto_count is None:
-                raise ValueError("v6_weights_and_voting_required")
+            if result.generated_at is None or result.percentile_count != result.common_count:
+                raise ValueError("v6_generation_and_common_percentiles_required")
             content = _encode(target.identity, result)
-            _v6(content, target, result.trade_date)
-            winner = _publish(self._v6_path(target, result.trade_date), content)
-            return _v6(winner, target, result.trade_date)
+            _v6_for_target(content, target, result.trade_date)
+            winner = _publish(self._v6_path(target.strategy, result.trade_date), content)
+            return _v6_for_target(winner, target, result.trade_date)
         except _INVALID as exc:
             raise BoardRecordError("v6_record_invalid") from exc
         except OSError as exc:
@@ -366,9 +466,29 @@ class BoardRecords:
         except OSError as exc:
             raise BoardRecordError("v8_record_unavailable") from exc
 
-    def dates(self, strategy: Strategy | None = None) -> tuple[date, ...]:
-        folder = self._root / "v6" / strategy.value if strategy is not None else self._root / "v8"
-        lane = "v6" if strategy is not None else "v8"
+    def read_v9(self, strategy: Strategy, day: date) -> V9Ranking | None:
+        try:
+            content = _read(self._root / "v9" / strategy.value / f"{day.isoformat()}.json")
+            return _v9(content, strategy, day) if content is not None else None
+        except _INVALID as exc:
+            raise BoardRecordError("v9_record_invalid") from exc
+        except OSError as exc:
+            raise BoardRecordError("v9_record_unavailable") from exc
+
+    def publish_v9(self, result: V9Ranking) -> V9Ranking:
+        try:
+            content = _encode(result.target_identity, result)
+            _v9(content, result.strategy, result.trade_date)
+            path = self._root / "v9" / result.strategy.value / f"{result.trade_date.isoformat()}.json"
+            return _v9(_publish(path, content), result.strategy, result.trade_date)
+        except _INVALID as exc:
+            raise BoardRecordError("v9_record_invalid") from exc
+        except OSError as exc:
+            raise BoardRecordError("v9_record_unavailable") from exc
+
+    def dates(self, strategy: Strategy | None = None, *, v9: bool = False) -> tuple[date, ...]:
+        lane = ("v9" if v9 else "v6") if strategy is not None else "v8"
+        folder = self._root / lane / strategy.value if strategy is not None else self._root / lane
         dates = []
         try:
             for index, path in enumerate(folder.iterdir()):

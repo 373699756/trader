@@ -34,7 +34,12 @@ def test_dashboard_uses_only_packaged_assets_and_fixed_long_groups() -> None:
     assert 'id="dateSelect"' not in page
     assert 'data-scope="future_growth"' in page
     assert 'data-scope="low_price_potential"' in page
-    assert page.count("summary-item") == 4
+    summary, research = page.split('id="research-summary"', 1)
+    assert summary.count("summary-item") == 4
+    assert research.split("</section>", 1)[0].count("summary-item") == 3
+    assert 'id="research-results"' in page
+    assert client.get("/static/research_boards.js").status_code == 200
+    assert client.get("/static/research_boards.css").status_code == 200
     assert 'id="healthPanel"' not in page
     assert 'id="health-badge"' in page
     assert 'id="error-details-button"' in page

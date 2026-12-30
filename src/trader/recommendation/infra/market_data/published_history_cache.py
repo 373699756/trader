@@ -17,7 +17,7 @@ from trader.download.domain.published_history import (
     PublishedHistoryWindow,
 )
 from trader.infra.cache_contracts import CanonicalJsonBytes
-from trader.recommendation.application.history_quotes import FrozenPriceSource
+from trader.recommendation.application.history_quotes import FrozenPriceSource, FrozenSeatPrices
 from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.market.epochs import DailyFeaturePack, DailyFeatureRow, DataPlaneCoverageEvidence
@@ -702,20 +702,33 @@ class PublishedHistoryCache:
         signal: date,
         through: date,
         check: Callable[[], None],
-    ) -> Mapping[str, tuple[HistoryPriceAnchor, ...]]:
+    ) -> Mapping[str, FrozenSeatPrices]:
         """Read a batch of same-day seats against one verified publication."""
         end = min(through, manifest.data_cutoff)
-        if signal > end or signal not in manifest.calendar_dates:
+        sessions = manifest.calendar_dates
+        position = bisect_right(sessions, signal)
+        if signal > end or not position or sessions[position - 1] != signal:
             return {}
-        windows = history.read_range(manifest, codes, signal, end, frozen_outcomes=True, check=check)
-        return {
-            window.code: tuple(
+        # A prioritized trained seat and a research seat can share a cache key.
+        # Include the prior market session on the first read in either order.
+        start = sessions[max(0, position - 2)]
+        following = tuple(day for day in sessions[position:position + 5] if day <= end)
+        windows = history.read_range(manifest, codes, start, end, frozen_outcomes=True, check=check)
+        result = {}
+        for window in windows:
+            check()
+            points = tuple(
                 HistoryPriceAnchor(cell.trade_date, float(pair[0]), float(pair[1]))
                 for cell in window.cells
                 if cell.status == "complete" and (pair := _observed_paired_close(cell)) is not None
             )
-            for window in windows
-        }
+            tomorrow = _tomorrow_close_window(window, signal, following[0], manifest.snapshot_hash) if following else None
+            d25 = None
+            if len(following) == 5:
+                _, second, third, fourth, fifth = following
+                d25 = _d25_close_window(window, signal, (second, third, fourth, fifth), manifest.snapshot_hash)
+            result[window.code] = FrozenSeatPrices(points, tomorrow, d25)
+        return result
 
     def read_tomorrow_close_evidence(
         self, targets: Sequence[OutcomeTarget], observed_at: datetime

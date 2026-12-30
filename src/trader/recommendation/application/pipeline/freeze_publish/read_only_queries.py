@@ -52,6 +52,7 @@ from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger
+from trader.recommendation.domain.v9 import V9Seat
 
 FreezeViewStatus = Literal["ready", "not_ready", "not_applicable"]
 _PricePath = Callable[[date, str, float | None, datetime, MarketQuote | None], FrozenPerformance]
@@ -229,6 +230,7 @@ class FreezeItemView:
     downside_probability: float | None = None
     neutral_probability: float | None = None
     voters: tuple[ReturnProbabilities, ...] = ()
+    price_volume: V9Seat | None = None
     research_components: ResearchComponentCoverage | None = None
     risk_details: tuple[FreezeRiskDisclosure, ...] = ()
     score_ledger: ScoreLedger | None = None

@@ -111,7 +111,7 @@ def test_selected_profiles_share_resources_and_web_shows_only_selected_buttons(t
     html = client.get("/").get_data(as_text=True)
     profile_buttons = [line for line in html.splitlines() if 'data-profile="' in line]
     assert len(profile_buttons) == len(profiles)
-    for board in ("v6", "v8"):
+    for board in ("v6", "v8", "v9"):
         assert f'data-board="{board}"' in html
         assert f'data-profile="{board}"' not in html
     assert sum('aria-selected="true"' in line for line in profile_buttons) == 1

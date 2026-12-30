@@ -7,7 +7,7 @@ from dataclasses import asdict
 from datetime import date, datetime
 
 from trader.http_api.response.model_quality import ProjectModelQuality
-from trader.http_api.response.research_boards import ProjectV6Votes
+from trader.http_api.response.research_boards import ProjectV6Votes, ProjectV9Signals
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import (
     FreezeBatchPayload,
     FreezeEventPayload,
@@ -383,6 +383,7 @@ def SerializeFreezeItem(item: FreezeItemView) -> dict[str, object]:
             } if item.model_signal_score is not None else {}),
             **({"target_probability": item.target_probability} if item.target_probability is not None else {}),
             **ProjectV6Votes(item.voters),
+            **({"price_volume": ProjectV9Signals(item.price_volume)} if item.price_volume else {}),
             **({
                 "downside_probability": item.downside_probability,
                 "neutral_probability": item.neutral_probability,

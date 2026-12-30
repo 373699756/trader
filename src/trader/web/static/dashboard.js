@@ -983,6 +983,10 @@
       : payload.status === "not_ready" && !recommendations.length ? "待评分"
       : recommendations.length ? `${recommendations.length} / ${payload.scoring_profile === "v8" ? 5 : 6} 只`
       : payload.head_availability?.status === "retained" ? "上次空榜" : "合法空榜";
+    if (presentation.researchScoreTitle) {
+      dom.sixSeatMeta.textContent = "研究榜 · 仅观察，不产生交易动作";
+      return;
+    }
     const summary = presentation.preview
       ? `测试预览${shadow ? " · Shadow 仅观察" : ""} · 推荐 ${counts.recommend} · 关注 ${counts.watch} · 回避 ${counts.avoid}`
       : shadow

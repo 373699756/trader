@@ -28,7 +28,10 @@ show_usage() {
     "  ./run.sh train d25               训练 V1、V2、V3 的 D25 策略" \
     "  ./run.sh train v3 tomorrow       只训练 V3 的 Tomorrow 策略" \
     "  ./run.sh train v2 d25            只训练 V2 的 D25 策略" \
+    "  ./run.sh train v9 tomorrow       单独训练 V9 的 Tomorrow 量价研究模型" \
+    "  ./run.sh train v9 d25            单独训练 V9 的 D25 量价研究模型" \
     "" \
+    "本脚本不启动 V8 计算，已有冻结记录仍可查看。V9 训练可追加 --root <目录>。" \
     "档位以逗号分隔。V5 需显式启动，训练请单独执行 train v5。" \
     "未完成可重跑原命令续传，仍需处理具体失败原因。"
 }
@@ -54,6 +57,7 @@ case "${1:-}" in
     ;;
 esac
 
+CLI_COMMAND="$MODE"
 FORWARD_ARGS=("$@")
 if [[ "$MODE" == "sync" ]]; then
   if (($# > 2)) || { (($# == 2)) && [[ "$1" != "company" || "$2" != "fill" ]]; } ||
@@ -61,6 +65,15 @@ if [[ "$MODE" == "sync" ]]; then
     printf '%s\n' '用法：./run.sh sync [history|company|company fill]。' >&2
     exit 2
   fi
+elif [[ "$MODE" == "train" && "${1:-}" == "v9" ]]; then
+  if [[ "${2:-}" != "tomorrow" && "${2:-}" != "d25" ]] ||
+    (($# != 2 && $# != 4)) ||
+    { (($# == 4)) && [[ "$3" != "--root" || -z "$4" || "$4" == -* ]]; }; then
+    printf '%s\n' '用法：./run.sh train v9 <tomorrow|d25> [--root <目录>]。' >&2
+    exit 2
+  fi
+  CLI_COMMAND="train-v9"
+  FORWARD_ARGS=("${@:2}")
 else
   if [[ "$MODE" == "train" && $# -gt 0 && ( "${!#}" == "tomorrow" || "${!#}" == "d25" ) ]]; then
     set -- "${@:1:$#-1}"
@@ -186,7 +199,7 @@ export TRADER_HOST="${TRADER_HOST:-127.0.0.1}"
 export TRADER_PORT="${TRADER_PORT:-5000}"
 
 if [[ "$COMMAND_KIND" == "server" ]]; then
-  exec "$ENTRYPOINT" --config "$CONFIG_PATH" "${FORWARD_ARGS[@]}"
+  exec "$ENTRYPOINT" --config "$CONFIG_PATH" --no-v8 "${FORWARD_ARGS[@]}"
 fi
 command_log 完成 运行环境检查完成
 trap - ERR
@@ -205,8 +218,8 @@ if [[ "$(uname -s)" == "Linux" ]]; then
       --property=MemorySwapMax=2048M \
       --property=CPUWeight=20 \
       --property=IOWeight=20 \
-      -- "$ENTRYPOINT" --config "$CONFIG_PATH" "$MODE" "${FORWARD_ARGS[@]}"
+      -- "$ENTRYPOINT" --config "$CONFIG_PATH" "$CLI_COMMAND" "${FORWARD_ARGS[@]}"
   fi
   command_log 处理中 '警告：当前用户 systemd scope 不可用；训练仍使用有界资源，但不能提供 cgroup 硬隔离。'
 fi
-exec "$ENTRYPOINT" --config "$CONFIG_PATH" "$MODE" "${FORWARD_ARGS[@]}"
+exec "$ENTRYPOINT" --config "$CONFIG_PATH" "$CLI_COMMAND" "${FORWARD_ARGS[@]}"

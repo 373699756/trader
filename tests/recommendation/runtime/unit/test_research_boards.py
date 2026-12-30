@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event
 from unittest.mock import Mock
@@ -20,7 +21,7 @@ from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.shutdown import ShutdownDeadline
 from trader.recommendation.application.board_history import BoardHistory
-from trader.recommendation.application.history_quotes import HistoryQuoteMonth
+from trader.recommendation.application.history_quotes import FrozenSeatPrices, HistoryQuoteMonth
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.ports.static_reference import StaticReferenceRead
@@ -30,10 +31,12 @@ from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.market.research import ResearchObservation
 from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
+from trader.recommendation.domain.outcomes.models import D25CloseEvidence, TomorrowCloseEvidence
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6Weights
 from trader.recommendation.domain.v8 import V8_WINDOW, V8Basket, V8Position
+from trader.recommendation.infra.board_records import BoardRecords
 from trader.recommendation.infra.derived_boards import BoardEngine, BoardWorker
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.infra.v6_sources import V6SourceReader
@@ -248,7 +251,15 @@ def test_board_history_shares_dates_quotes_and_target_windows_without_accessing_
         dates, prices, 10, quote=None, observed_at=now, snapshot_hash="a" * 64,
     )
     prior = HistoryPriceAnchor(day - timedelta(days=1), 12, 8)
-    owner.price_evidence.return_value = (path, (prior, *prices))
+    next_close = TomorrowCloseEvidence(
+        "600013", day, dates[1], "a" * 64, Decimal(10), Decimal(10), Decimal("10.5"), False,
+        Decimal(10), Decimal("10.5"),
+    )
+    later = D25CloseEvidence(
+        "600013", day, dates[2:], "a" * 64, Decimal(10), Decimal(10),
+        (Decimal(10), Decimal(10), Decimal(10), Decimal("10.4")),
+    )
+    owner.price_evidence.return_value = (path, FrozenSeatPrices((prior, *prices), next_close, later))
     freezes = Mock(spec=UnifiedFreezeQueries)
     services = ProfiledWebServices(
         {"v2": UnifiedWebServices(freezes, UnifiedFreezeEventStream(), lambda: {})}, "v2",
@@ -269,6 +280,21 @@ def test_board_history_shares_dates_quotes_and_target_windows_without_accessing_
     url = f"/api/freezes/tomorrow/history?profile=v6&date={day}"
     row = client.get(url).get_json()["items"][0]
     assert row["code"] == "600012" and row["anchor_quote"]["pct_change"] == 25.0
+    conflict = replace(next_close, code="600012", next_raw_close=Decimal("10.49"))
+    owner.price_evidence.return_value = (path, FrozenSeatPrices(prices, conflict))
+    row = client.get(url).get_json()["items"][0]
+    assert "tomorrow_outcome" not in row and "actual_return_pct" not in row
+    suspended = replace(conflict, next_close=None, confirmed_suspended=True, next_raw_reference=None, next_raw_close=None)
+    missing = FrozenClosePerformance(dates, prices[:1], 10, quote=None, observed_at=now, snapshot_hash="a" * 64)
+    owner.price_evidence.return_value = (missing, FrozenSeatPrices(prices[:1], suspended))
+    row = client.get(url).get_json()["items"][0]
+    assert row["tomorrow_outcome"] == "miss" and "actual_return_pct" not in row
+    owner.prediction_dates.side_effect = None
+    owner.prediction_dates.return_value = dates[2:3]
+    shifted = FrozenClosePerformance((day, *dates[2:]), prices, 10, quote=None, observed_at=now, snapshot_hash="a" * 64)
+    owner.price_evidence.return_value = (shifted, FrozenSeatPrices(prices, replace(next_close, code="600012")))
+    row = client.get(url).get_json()["items"][0]
+    assert "tomorrow_outcome" not in row and "actual_return_pct" not in row
     owner.price_evidence.side_effect = RuntimeError("no calendar")
     unavailable = client.get(url).get_json()
     assert "history_prices_unavailable" in unavailable["read_reasons"] and unavailable["frozen"]
@@ -307,6 +333,45 @@ def test_calendar_and_missing_sources_do_not_write_or_trigger_training(tmp_path:
     with pytest.raises(ValueError, match="v8_weight_digest_mismatch"):
         InstallV8Weights(source, engine.root)
     assert not engine.root.exists()
+
+
+def test_disabled_v8_skips_worker_and_generation_but_reads_existing_history(tmp_path: Path) -> None:
+    now = _DAY
+    day = now.date()
+    settings = LoadRuntimeSettings(_ROOT / "config/runtime.json", offline=True)
+    settings = replace(settings, data_paths=DataPaths(tmp_path))
+    strategy = LoadStrategySettings(settings.strategy_config_path)
+    policy = settings.sqlite_policy.for_medium("ssd")
+    engine = BoardEngine(settings, strategy, policy, lambda: now, v8_enabled=False)
+    enabled = BoardEngine(settings, strategy, policy, lambda: now)
+
+    def calendar():
+        return (day,)
+
+    assert "research-v8" in {worker._name for worker in enabled.workers(calendar)}
+    workers = {worker._name for worker in engine.workers(calendar)}
+    assert "research-v8" not in workers and "research-v6" in workers
+    assert engine.observers("v1")
+    engine.refresh_v6(calendar)
+    engine.refresh_v8(calendar)
+    boards = engine.queries.read(Strategy.TOMORROW)
+    assert boards.v6.status == "v6_waiting_sources" and boards.v8.status == "v8_disabled"
+    assert not engine.root.exists()
+
+    now = now.replace(hour=16)
+    anchor = V8Anchor("600013", "样本", "main", now, 1.5)
+    position = V8Position("600013", "C", 1, -0.2, 1.0, "new_entry", 10.0)
+    targets = strategy.prediction_targets.v1
+    close = V8Close("b" * 64, _DAY, (anchor,), targets.tomorrow.identity, targets.d25.identity)
+    saved = V8Result(day, now, now, "a" * 64, None, V8Basket((position,), (), 1000), close)
+    records = BoardRecords(engine.root)
+    records.publish_v8(saved)
+    engine.refresh_v6(calendar)
+    engine.refresh_v8(calendar)
+    for scope in (Strategy.TOMORROW, Strategy.D25):
+        assert engine.queries.read(scope).v8.status == "v8_disabled"
+        assert engine.history.dates("v8", scope) == (day,)
+    assert records.read_v8(day) == saved
 
 
 def test_invalid_v6_config_blocks_only_new_fusion(tmp_path: Path) -> None:

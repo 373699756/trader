@@ -1,4 +1,4 @@
-"""The public fields of the two research boards. Keep source identities private."""
+"""Public fields of the research boards. Keep source identities private."""
 
 from datetime import date, datetime, time
 
@@ -8,6 +8,7 @@ from trader.recommendation.domain.market.return_probabilities import ReturnProba
 from trader.recommendation.domain.market.static import StaticIssuer
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.v6_ranking import V6_BASE_PROFILES, CountDownsideVotes, V6Seat
+from trader.recommendation.domain.v9 import V9Seat
 
 
 def ProjectV6Votes(voters: tuple[ReturnProbabilities, ...]) -> dict[str, object]:
@@ -56,6 +57,26 @@ def _seat(row: V6Seat, quote: MarketQuote | None, issuer: StaticIssuer | None, d
     }
 
 
+def ProjectV9Signals(seat: V9Seat) -> dict[str, object]:
+    return {
+        "predicted_return": seat.candidate.predicted_return, "risk_probability": seat.candidate.risk_probability,
+        "return_percentile": seat.return_percentile, "rank_percentile": seat.rank_percentile,
+        "safety_percentile": seat.safety_percentile,
+    }
+
+
+def _v9_seat(seat: V9Seat, quote: MarketQuote | None, issuer: StaticIssuer | None, day: date) -> dict[str, object]:
+    row = seat.candidate
+    return {
+        "rank": seat.rank, "code": row.code, "board": row.board, "industry": row.industry,
+        "market": _market(quote, issuer, day, row.quote_source_time) or {"name": row.name, "board": row.board},
+        "price": row.price, "amount": row.amount, "score": seat.score,
+        "quote_source_time": row.quote_source_time.isoformat(),
+        "disposition": row.disposition, "execution_gate": row.execution_gate,
+        **ProjectV9Signals(seat),
+    }
+
+
 def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str, object]:
     v6: dict[str, object] = {
         "status": views.v6.status, "trade_date": views.v6.trade_date.isoformat() if views.v6.trade_date else None,
@@ -69,10 +90,12 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
         v6["failure"] = views.v6.failure
     if ranking is not None:
         quotes = {quote.code: quote for quote in views.v6.quotes}
+        generated = ranking.generated_at.isoformat() if ranking.generated_at else None
         if views.v6.status == "closed":
-            v6.update(frozen=True, frozen_at=ranking.observed_at.isoformat())
+            v6.update(frozen=True, frozen_at=generated)
         v6.update({
             "observed_at": ranking.observed_at.isoformat(), "common_count": ranking.common_count,
+            "generated_at": generated, "percentile_count": ranking.percentile_count,
             **({"veto_count": ranking.veto_count} if ranking.veto_count is not None else {}),
             "population_count": ranking.population_count,
             "seats": [_seat(row, quotes.get(row.code), issuers.get(row.code), ranking.trade_date) for row in ranking.seats],
@@ -119,7 +142,23 @@ def ProjectResearchBoards(strategy: Strategy, views: ResearchBoards) -> dict[str
             ],
             "exits": [{"code": exit_row.code, "reason": exit_row.reason} for exit_row in daily.basket.exits],
         })
-    return {"strategy": strategy.value, "v6": v6, "v8": v8}
+    v9: dict[str, object] = {
+        "status": views.v9.status, "trade_date": views.v9.trade_date.isoformat() if views.v9.trade_date else None,
+    }
+    if views.v9.failure:
+        v9["failure"] = views.v9.failure
+    local = views.v9.result
+    if local:
+        quotes = {quote.code: quote for quote in views.v9.quotes}
+        if views.v9.status == "closed":
+            v9.update(frozen=True, frozen_at=local.generated_at.isoformat())
+        v9.update({
+            "observed_at": local.observed_at.isoformat(), "generated_at": local.generated_at.isoformat(),
+            "trained_at": local.trained_at.isoformat(), "source_cutoff": local.source_cutoff.isoformat(),
+            "population_count": local.population_count, "common_count": local.common_count,
+            "seats": [_v9_seat(row, quotes.get(row.code), issuers.get(row.code), local.trade_date) for row in local.seats],
+        })
+    return {"strategy": strategy.value, "v6": v6, "v8": v8, "v9": v9}
 
 
-__all__ = ["ProjectResearchBoards", "ProjectV6Votes"]
+__all__ = ["ProjectResearchBoards", "ProjectV6Votes", "ProjectV9Signals"]

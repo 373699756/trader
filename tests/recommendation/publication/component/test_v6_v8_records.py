@@ -29,11 +29,12 @@ def _ranking(weights: V6Weights = _WEIGHTS) -> V6Ranking:
         voter_downside=(0.2, 0.3, 0.5), voter_neutral=(0.7, 0.25, 0.47),
     )
     candidates = (first, replace(first, code="600124", v5_probability=0.3)) if weights.tcn else (first,)
-    return RankV6Candidates(
+    result = RankV6Candidates(
         candidates, strategy=_TARGET.strategy, trade_date=_DAY, observed_at=_NOW,
         population_count=190, source_counts=(42, 49, 48, 51) if weights.tcn else (42, 49, 48),
         source_versions=tuple(source + profile for profile in weights.profiles), weights=weights,
     )
+    return replace(result, generated_at=_NOW + timedelta(days=1))
 
 
 def _daily() -> V8Result:
@@ -54,6 +55,7 @@ def test_v6_first_winner_is_bound_to_strategy_day_and_prediction_target(tmp_path
     later = replace(_ranking(_WITH_V5), population_count=200)
     assert BoardRecords(tmp_path).publish_v6(_TARGET, later) == ranking
     assert BoardRecords(tmp_path).read_v6(_TARGET, _DAY) == ranking
+    assert records.read_v6_history(Strategy.TOMORROW, _DAY) == (ranking, _TARGET)
     assert records.read_v6(PredictionTarget(Strategy.D25, 100), _DAY) is None
     with pytest.raises(BoardRecordError, match="v6_record_invalid"):
         records.read_v6(PredictionTarget(Strategy.TOMORROW, 400), _DAY)
@@ -66,11 +68,12 @@ def test_v6_evidence_without_weights_stays_read_only(tmp_path: Path) -> None:
     ranking = records.publish_v6(_TARGET, _ranking())
     path = tmp_path / "v6/tomorrow/2026-12-28.json"
     saved = json.loads(path.read_bytes())
-    del saved["payload"]["result"]["weights"]
+    raw = saved["payload"]["result"]
+    del raw["weights"], raw["generated_at"], raw["percentile_count"]
     saved["sha256"] = CanonicalDigest(saved["payload"])
     original = CanonicalText(saved).encode()
     path.write_bytes(original)
-    historical = replace(ranking, weights=None)
+    historical = replace(ranking, weights=None, generated_at=None, percentile_count=None)
     assert records.read_v6(_TARGET, _DAY) == historical
     assert records.publish_v6(_TARGET, _ranking(_WITH_V5)) == historical
     assert path.read_bytes() == original
@@ -93,14 +96,14 @@ def test_historical_v6_without_votes_stays_readable_and_cannot_be_republished(tm
     path = tmp_path / "v6/tomorrow/2026-12-28.json"
     document = json.loads(path.read_bytes())
     raw = document["payload"]["result"]
-    del raw["veto_count"]
+    del raw["veto_count"], raw["generated_at"], raw["percentile_count"]
     for item in raw["seats"]:
         del item["voter_downside"], item["voter_neutral"]
     document["sha256"] = CanonicalDigest(document["payload"])
     original = CanonicalText(document).encode()
     path.write_bytes(original)
     seat = replace(ranking.seats[0], voter_downside=(), voter_neutral=())
-    old = replace(ranking, seats=(seat,), veto_count=None)
+    old = replace(ranking, seats=(seat,), veto_count=None, generated_at=None, percentile_count=None)
     assert records.read_v6(_TARGET, _DAY) == old
     assert records.publish_v6(_TARGET, _ranking()) == old
     assert path.read_bytes() == original
@@ -114,6 +117,42 @@ def test_complete_veto_is_an_empty_frozen_board(tmp_path: Path) -> None:
     assert records.publish_v6(_TARGET, empty) == empty
     assert BoardRecords(tmp_path).read_v6(_TARGET, _DAY) == empty
     assert records.publish_v6(_TARGET, _ranking()) == empty
+
+
+def test_v6_historical_veto_keeps_original_percentiles_and_no_generation_time(tmp_path: Path) -> None:
+    records = BoardRecords(tmp_path)
+    ranking = _ranking()
+    for invalid in (
+        replace(ranking, generated_at=None),
+        replace(ranking, generated_at=_NOW - timedelta(seconds=1)),
+        replace(ranking, percentile_count=0),
+        replace(ranking, common_count=2, veto_count=1, percentile_count=1),
+    ):
+        with pytest.raises(BoardRecordError, match="v6_record_invalid"):
+            records.publish_v6(_TARGET, invalid)
+    survivor = replace(ranking.seats[0], score=100, local_percentile=100, v1_percentile=100,
+                       v2_percentile=100, v3_percentile=100)
+    fixed = replace(ranking, common_count=2, veto_count=1, percentile_count=2, seats=(survivor,))
+    assert records.publish_v6(_TARGET, fixed) == fixed
+    path = tmp_path / "v6/tomorrow/2026-12-28.json"
+    saved = json.loads(path.read_bytes())
+    raw = saved["payload"]["result"]
+    del raw["generated_at"], raw["percentile_count"]
+    saved["sha256"] = CanonicalDigest(saved["payload"])
+    path.write_bytes(CanonicalText(saved).encode())
+    with pytest.raises(BoardRecordError, match="v6_record_invalid"):
+        records.read_v6_history(Strategy.TOMORROW, _DAY)
+    raw["seats"][0].update(score=50.0, local_percentile=50.0, v1_percentile=50.0,
+                           v2_percentile=50.0, v3_percentile=50.0)
+    saved["sha256"] = CanonicalDigest(saved["payload"])
+    original = CanonicalText(saved).encode()
+    path.write_bytes(original)
+    old = replace(ranking, common_count=2, veto_count=1, generated_at=None, percentile_count=None)
+    assert records.read_v6_history(Strategy.TOMORROW, _DAY) == (old, _TARGET)
+    assert records.publish_v6(_TARGET, ranking) == old
+    assert path.read_bytes() == original
+    with pytest.raises(BoardRecordError, match="v6_record_invalid"):
+        BoardRecords(tmp_path / "new").publish_v6(_TARGET, old)
 
 
 @pytest.mark.parametrize("change", ["weights", "source", "count", "probability", "percentile", "score", "disabled"])

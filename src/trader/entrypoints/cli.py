@@ -137,7 +137,7 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
     profile_override = cast(ScoringProfileId | None, args.profile)
     try:
         config_path = _absolute_config_path(args.config)
-        if args.command in ("research-boards", "v8-panel", "v8-weights"):
+        if args.command in ("research-boards", "v8-panel", "v8-weights", "train-v9"):
             if args.profile is not None:
                 parser.error("research boards do not accept --profile")
             offline = args.command != "v8-panel"
