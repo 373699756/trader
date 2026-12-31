@@ -22,7 +22,10 @@ from trader.training.infra.research.rank_returns import RankModels
 from trader.training.infra.research.return_models import FitReturnModels
 from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyReturnRows
 from trader.training.infra.research.study_fit import AllocateStudyMatrix, StudyFoldInputs
+from trader.training.infra.research.study_scoring import FitStudyScores
 from trader.training.infra.research_settings import LoadResearchPlan
+from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 _CONFIG = Path(__file__).resolve().parents[5] / "config"
 
@@ -78,6 +81,27 @@ def _fold(strategy: Strategy, missing_day: int | None = None) -> tuple[ReturnCan
     return candidate, inputs
 
 
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_daily_rank_uses_the_native_tree_for_each_strategy(strategy: Strategy) -> None:
+    _, inputs = _fold(strategy)
+    expected = (
+        LoadTomorrowFitSettings(_CONFIG.parent, "v3").ranker
+        if strategy is Strategy.TOMORROW else LoadD25TrainingSettings(_CONFIG.parent, "v3").fitting
+    )
+    with patch.object(study_trees, "RankScores", return_value=np.zeros(len(inputs.prediction.labels))) as rank:
+        FitStudyScores(
+            "v3",
+            strategy,
+            "lambdarank",
+            inputs.fitting,
+            inputs.early,
+            inputs.prediction,
+            settings=StudySettingsFixture(),
+            check=lambda: None,
+        )
+    assert rank.call_args.kwargs["tree"] == expected
+
+
 @pytest.mark.parametrize("strategy,grades", [
     (Strategy.TOMORROW, [1, 2, 2, 2, 3, 4, 5]),
     (Strategy.D25, [1, 2, 3, 4, 5, 5, 5]),
@@ -87,8 +111,12 @@ def test_daily_groups_and_return_targets_share_one_independent_probability(
 ) -> None:
     candidate, inputs = _fold(strategy)
     settings = StudySettingsFixture()
-    tree = replace(settings.v3, minimum_leaf_rows=1, boosting_rounds=5, early_stopping_rounds=2)
-    settings = replace(settings, v3=tree)
+    if strategy is Strategy.TOMORROW:
+        tree = replace(settings.v3_tomorrow, minimum_leaf_rows=1, boosting_rounds=5, early_stopping_rounds=2)
+        settings = replace(settings, v3_tomorrow=tree)
+    else:
+        tree = replace(settings.v3_d25, minimum_leaf_rows=1, boosting_rounds=5, early_stopping_rounds=2)
+        settings = replace(settings, v3_d25=tree)
     with patch.object(study_trees.lgb, "train", wraps=study_trees.lgb.train) as train:
         scores = FitReturnModels(candidate, inputs, settings, lambda: None)
     assert len(scores) == 4 and train.call_count == 6
@@ -107,9 +135,12 @@ def test_daily_groups_and_return_targets_share_one_independent_probability(
         )
         assert graded.args[0]["objective"] == "lambdarank"
         assert graded.args[0]["metric"] == "ndcg" and graded.args[0]["ndcg_eval_at"] == [6]
-        for fit in (regression, graded):
+        for fit in (binary, regression, graded):
+            assert fit.args[0]["max_depth"] == tree.max_depth
+            assert fit.args[0]["num_leaves"] == tree.num_leaves
             assert fit.kwargs["num_boost_round"] == tree.boosting_rounds
             assert fit.kwargs["callbacks"][1].stopping_rounds == tree.early_stopping_rounds
+        for fit in (regression, graded):
             np.testing.assert_allclose(fit.args[1].get_weight(), [6.5 / 7] * 7 + [6.5 / 6] * 6)
             np.testing.assert_allclose(
                 fit.kwargs["valid_sets"][0].get_weight(), [6.5 / 6] * 6 + [6.5 / 7] * 7,

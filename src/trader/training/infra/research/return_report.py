@@ -70,8 +70,13 @@ def _verify_ranking(ranking: ReturnRanking, day: date, pool: set[str]) -> None:
         raise ValueError("return_ranking_mismatch")
 
 
-def _verify_trials(study: ReturnStudy | SequenceStudy, trials: tuple[_Trial, ...], check: Check) -> None:
+def _verify_trials(
+    study: ReturnStudy | SequenceStudy, trials: tuple[_Trial, ...], check: Check,
+) -> tuple[tuple[str, ...], ...]:
     dates = study.split.evaluation
+    coverage = study.coverage if isinstance(study, ReturnStudy) else study.days
+    if tuple(item.trade_date for item in coverage) != dates:
+        raise ValueError("return_coverage_dates_mismatch")
     if (
         not dates or tuple(sorted(set(dates))) != dates or not trials
         or any(len(trial.days) != len(dates) for trial in trials)
@@ -99,8 +104,9 @@ def _verify_trials(study: ReturnStudy | SequenceStudy, trials: tuple[_Trial, ...
                     _verify_ranking(reference, day, pool)
         if market is None or grouped is not None and not grouped <= market:
             raise ValueError("return_trial_pool_mismatch")
-        if isinstance(study, ReturnStudy) and not market <= set(study.coverage[index].roster):
+        if not market <= set(coverage[index].roster):
             raise ValueError("return_trial_pool_mismatch")
+    return tuple(item.roster for item in coverage)
 
 
 def _report(
@@ -132,19 +138,16 @@ def BuildReturnReport(
     profile: ScoringProfileId
     if isinstance(study, ReturnStudy):
         profile, target = study.candidate.profile, study.candidate.target
-        if tuple(item.trade_date for item in study.coverage) != study.split.evaluation:
-            raise ValueError("return_coverage_dates_mismatch")
     else:
         profile, target = "v5", study.target
     trials = tuple(_trials(study))
-    _verify_trials(study, trials, check)
+    rosters = _verify_trials(study, trials, check)
     check()
     settled = outcomes(target)
     if tuple(day for day, _ in settled) != study.split.evaluation:
         raise ValueError("return_outcome_dates_mismatch")
     ValidateReturnOutcomes(target, settled)
-    if isinstance(study, ReturnStudy):
-        for coverage, (_, rows) in zip(study.coverage, settled, strict=True):
-            if len(rows) != len(coverage.roster) or {row.code for row in rows} != set(coverage.roster):
-                raise ValueError("return_outcome_population_mismatch")
+    for roster, (_, rows) in zip(rosters, settled, strict=True):
+        if len(rows) != len(roster) or {row.code for row in rows} != set(roster):
+            raise ValueError("return_outcome_population_mismatch")
     return tuple(_report(profile, target, trial, settled, check) for trial in trials)

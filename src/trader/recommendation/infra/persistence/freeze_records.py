@@ -185,6 +185,12 @@ class SQLiteFreezeRecords:
                 if row["record_hash"] != digest or bytes(row["record_bytes"]) != payload:
                     raise FreezeRecordConflictError("freeze record is already committed with different content")
                 return
+            # FreezeItem validates supplied triples. Require them for every new prediction target seat.
+            if record.freeze.prediction_close_key is not None and any(
+                item.selected and (item.downside_probability is None or item.neutral_probability is None)
+                for item in record.freeze.items
+            ):
+                raise InvalidFreezeRecordError("formal seats require all three probabilities", record.payload_hash)
             self._insert(connection, record, payload, digest)
             self._fault_injector("before_commit")
         self._fault_injector("after_commit")

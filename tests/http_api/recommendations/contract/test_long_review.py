@@ -36,7 +36,10 @@ class _Reviews:
         items: tuple[LongWatchItemDefinition, ...],
         quotes: Mapping[str, MarketQuote],
         observed_at: datetime,
+        *,
+        quote_exclusions: frozenset[str],
     ) -> Mapping[str, LongReview]:
+        assert not quote_exclusions
         self.calls.append(items)
         filing = items[1].filing
         assert filing is not None

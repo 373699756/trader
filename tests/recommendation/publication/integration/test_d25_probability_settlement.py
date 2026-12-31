@@ -10,6 +10,7 @@ from hashlib import sha256
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
+from tests.helpers.recommendation.publication.freeze_records import SeedHistoricalRecord
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.http_api.response.freeze_projection import SerializeFreezeView
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
@@ -65,6 +66,8 @@ def _d25_record(target, close_at, *, historical=False, profile="v2"):
                 FreezeModelDiagnostics(80.0, 1.5, 0.2, 1.3, target_probability=0.68) if historical else None
             ),
             d25_probability=None if historical else 0.68,
+            downside_probability=None if historical else 0.12,
+            neutral_probability=None if historical else 0.20,
         ),),
     )
     return CommittedFreezeRecord(committed, close_at, "scheduled")
@@ -86,6 +89,11 @@ def test_d25_profile_checks_the_saved_model_before_committing_reading_and_settli
     close = NOW.replace(hour=15, minute=0)
     target = PredictionTarget(strategy, 100)
     record = _d25_record(target, close, profile=profile)
+    seat, = record.freeze.items
+    incomplete = replace(seat, downside_probability=None, neutral_probability=None)
+    with pytest.raises(InvalidFreezeRecordError, match="three probabilities"):
+        owner.commit(replace(record, freeze=replace(record.freeze, items=(incomplete,))))
+    assert owner.load(strategy, close.date()) is None
     with pytest.raises(InvalidFreezeRecordError, match="different scoring profile"):
         other.commit(record)
     assert not owner.list_dates(strategy)
@@ -105,7 +113,7 @@ def test_d25_profile_checks_the_saved_model_before_committing_reading_and_settli
     legacy = _d25_record(target, close - timedelta(days=1), historical=True)
     with pytest.raises(InvalidFreezeRecordError, match="missing or different scoring profile"):
         owner.commit(legacy)
-    records.commit(legacy)
+    SeedHistoricalRecord(records, legacy)
     assert other.list_dates(strategy, limit=1) == (legacy.trade_date,)
     assert other.recent_history_hashes(strategy, limit=1) == (
         (legacy.trade_date, sha256(CommittedRecordBytes(legacy)).digest()),
@@ -123,7 +131,10 @@ def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historic
     close_at = NOW.replace(hour=15, minute=0)
     record = _d25_record(target, close_at, historical=historical)
     committed = record.freeze
-    records.commit(record)
+    if historical:
+        SeedHistoricalRecord(records, record)
+    else:
+        records.commit(record)
     index = SQLiteOutcomeEvidenceIndex(tmp_path / "research", records, sqlite_policy=policy)
     last_day = close_at + timedelta(days=7)
 
@@ -194,7 +205,10 @@ def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historic
         items=(replace(seat, quote=replace(seat.quote, source_time=next_close)),),
     )
     later_record = CommittedFreezeRecord(later, next_close, "scheduled")
-    records.commit(later_record)
+    if historical:
+        SeedHistoricalRecord(records, later_record)
+    else:
+        records.commit(later_record)
     with pytest.raises(OutcomeEvidenceConflictError):
         service.settle(last_day + timedelta(days=1))
     outcome, = index.target_outcomes(later_record)

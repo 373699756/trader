@@ -23,6 +23,8 @@ from trader.recommendation.domain.market.research import (
 )
 from trader.recommendation.domain.publication.long_groups import LongFilingEvidence, LongWatchItemDefinition
 
+_ISSUER_RISK = "已确认 ST、退市或其他排除风险"
+
 
 @dataclass(frozen=True, slots=True)
 class LongReview:
@@ -41,6 +43,14 @@ class LongReview:
     peer_pb: float | None = None
     filing_verified_on: date | None = None
 
+    @classmethod
+    def unavailable(cls, reviewed_on: date, *, excluded: bool) -> LongReview:
+        """Keep verified quote exclusions even when company evidence cannot be read."""
+        reasons = ("复核资料暂不可用",)
+        if excluded:
+            return cls("fail", (_ISSUER_RISK, *reasons), reviewed_on)
+        return cls("pending", reasons, reviewed_on)
+
 
 @dataclass(frozen=True, slots=True)
 class LongReviewInput:
@@ -53,6 +63,14 @@ class LongReviewInput:
     st_unknown: bool
     excluded: bool
     quote: MarketQuote | None
+
+
+def HasLongQuoteExclusion(quote: MarketQuote) -> bool:
+    """A verified issuer warning is independent of the availability of a usable price."""
+    return bool(
+        quote.is_blacklisted or quote.is_delisting_period_first_session
+        or quote.has_major_regulatory_risk or QuoteStReasons(quote)
+    )
 
 
 def _visible(observation: ResearchObservation, at: datetime) -> bool:
@@ -96,6 +114,15 @@ def _multiple(price: float, denominator: float | None, months: int = 12) -> floa
         return None
     ratio = float(Decimal(str(price)) * months / (Decimal(str(denominator)) * 12))
     return ratio if math.isfinite(ratio) and ratio > 0 else None
+
+
+def _filing_value(label: str, known: float | None, supplied: float | None, missing: list[str]) -> float | None:
+    if supplied is None:
+        return known
+    if known is None or known == supplied:
+        return supplied
+    missing.append(f"补充原件与已发布财报的{label}不一致")
+    return None
 
 
 def _filing_tags(filing: LongFilingEvidence) -> tuple[str, ...]:
@@ -146,10 +173,8 @@ def EvaluateLongReview(inputs: LongReviewInput, policy: LongResearchPolicy) -> L
     missing: list[str] = []
     notes: list[str] = []
     quote = inputs.quote
-    if inputs.excluded or HasStOrDelistingName(item.name) or (
-        quote is not None and (QuoteStReasons(quote) or quote.has_major_regulatory_risk)
-    ):
-        failed.append("已确认 ST、退市或其他排除风险")
+    if inputs.excluded or HasStOrDelistingName(item.name) or (quote is not None and HasLongQuoteExclusion(quote)):
+        failed.append(_ISSUER_RISK)
     elif not inputs.issuer_checked:
         missing.append("证券资格待核")
     if inputs.st_unknown:
@@ -186,29 +211,23 @@ def EvaluateLongReview(inputs: LongReviewInput, policy: LongResearchPolicy) -> L
         revenue = report.revenue_growth_pct
         bps = report.book_value_per_share
         if filing is not None:
-            if not filing.positive_bases_confirmed:
-                missing.append("上年同期营收、归母及扣非的正基数待核")
-            if any(
-                supplied is not None and known is not None and supplied != known
-                for supplied, known in ((filing.revenue_growth_pct, revenue), (filing.book_value_per_share, bps))
-            ):
-                missing.append("补充原件与已发布财报数值不一致")
-            if revenue is None:
-                revenue = filing.revenue_growth_pct
-            if bps is None:
-                bps = filing.book_value_per_share
+            revenue = _filing_value("营收同比", revenue, filing.revenue_growth_pct, missing)
+            bps = _filing_value("每股净资产", bps, filing.book_value_per_share, missing)
         for label, amount in (("累计归母", report.parent_net_profit), ("累计扣非", report.core_net_profit)):
             if amount is None or not math.isfinite(amount):
                 missing.append(label + "利润待核")
             elif amount <= 0:
                 failed.append(label + "利润未达正值")
-        for label, growth in (
-            ("营收", revenue), ("归母", report.net_profit_growth_pct), ("扣非", report.core_profit_growth_pct),
-        ):
-            if growth is None or not math.isfinite(growth):
-                missing.append(label + "同比待核")
-            elif growth < 10:
-                failed.append(f"{label}同比 {growth:g}% 低于 10%")
+        if filing is None or not filing.positive_bases_confirmed:
+            missing.append("上年同期营收、归母及扣非的正基数待核")
+        else:
+            for label, growth in (
+                ("营收", revenue), ("归母", report.net_profit_growth_pct), ("扣非", report.core_profit_growth_pct),
+            ):
+                if growth is None or not math.isfinite(growth):
+                    missing.append(label + "同比待核")
+                elif growth < 10:
+                    failed.append(f"{label}同比 {growth:g}% 低于 10%")
         if filing is None:
             missing.append("缺单季利润、经营现金流及资产负债率原件核验值")
         else:
@@ -279,4 +298,11 @@ def WithPeerComparison(review: LongReview, industry: str, peers: tuple[tuple[flo
     )
 
 
-__all__ = ["EvaluateLongReview", "LongPeerMultiples", "LongReview", "LongReviewInput", "WithPeerComparison"]
+__all__ = [
+    "EvaluateLongReview",
+    "HasLongQuoteExclusion",
+    "LongPeerMultiples",
+    "LongReview",
+    "LongReviewInput",
+    "WithPeerComparison",
+]

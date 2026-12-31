@@ -42,6 +42,7 @@ class SequenceRankings:
 @dataclass(frozen=True, slots=True)
 class SequenceDayResult:
     trade_date: date
+    roster: tuple[str, ...]
     predictions: tuple[SequenceReturnPrediction, ...]
     rankings: SequenceRankings
 
@@ -147,10 +148,11 @@ def RunSequenceStudy(
             universe_size=universe_size, extra_factors=extra,
         )
         days = []
-        for day, rows in groupby(forecast.predictions, key=lambda row: row.trade_date):
+        by_day = groupby(forecast.predictions, key=lambda row: row.trade_date)
+        for (day, rows), roster in zip(by_day, forecast.rosters, strict=True):
             check()
             observations = tuple(rows)
-            days.append(SequenceDayResult(day, observations, _rankings(day, observations, bool(extra))))
+            days.append(SequenceDayResult(day, roster, observations, _rankings(day, observations, bool(extra))))
         if tuple(item.trade_date for item in days) != evaluation:
             raise StudyAlgorithmUnavailableError("sequence_evaluation_dates_incomplete")
     return SequenceStudy(

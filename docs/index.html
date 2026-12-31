@@ -12462,6 +12462,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <div class="example"></div>
 <div class="content">
 <h2 id="e-训练范围">启动训练时怎样选档？</h2>
+<p><strong>训练参数速查</strong>　<a href="#e-2-四档比较">八组模型和输入</a> · <a href="#e-八组训练日历">每组需要多少天</a> · <a href="#e-参数对照">算法和样本门槛</a> · <a href="#e-61-trainingjson现有逐叶配置">训练配置逐项说明</a> · <a href="#e-62-作业资源配置与仍待核对的常量">CPU、内存和缓存</a> · <a href="#e-研究参数">离线研究参数</a></p>
 <ul>
 <li><strong>默认训练</strong>　<code>config/runtime.json</code> 中的 <code>default_training_profiles</code> 默认为 <code>v1,v2,v3,v5</code>。</li>
 <li><strong>单独训练 V5</strong>　执行 <code>./run.sh train v5</code>，可追加 <code>tomorrow</code> 或 <code>d25</code>。也可与其他档位一起训练。<code>research-models</code> 只审计 V5 输入，另有<a href="#e-收益候选">独立的收益研究命令</a>。</li>
@@ -12616,6 +12617,35 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tbody>
 </table></div>
 <p>拟合窗口只统计学习权重的信号日。最少日历长度还计入预热、校准、验证、隔离、标签成熟和适用的早停窗口。两策略共享同一份行情。日历足够时，个股和行业仍须满足数据完整性及样本量要求。</p>
+<h3 id="e-八组训练日历">训练 250 日，为什么要下载更多历史？</h3>
+<p>下表按时间从左到右排列，单位均为交易日。预热只用于生成特征。早停根据独立时段的表现选择树的轮数，校准把模型输出换算成概率，验证用于核对表现。隔离日防止前一区间的未来收益跨入下一段，最后还要等待结果成熟。数字 0 表示没有该段。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead><tr><th>策略与档位</th><th>预热</th><th>拟合</th><th>隔离</th><th>早停</th><th>隔离</th><th>校准</th><th>隔离</th><th>验证</th><th>成熟</th><th>最少合计</th></tr></thead>
+<tbody>
+<tr><th>Tomorrow V1</th><td>0</td><td>250</td><td>5</td><td>0</td><td>0</td><td>20</td><td>5</td><td>20</td><td>1</td><td>301</td></tr>
+<tr><th>Tomorrow V2</th><td>0</td><td>250</td><td>5</td><td>0</td><td>0</td><td>20</td><td>5</td><td>20</td><td>1</td><td>301</td></tr>
+<tr><th>Tomorrow V3</th><td>20</td><td>250</td><td>5</td><td>20</td><td>5</td><td>20</td><td>5</td><td>20</td><td>1</td><td>346</td></tr>
+<tr><th>Tomorrow V5</th><td>61</td><td>250</td><td>5</td><td>0</td><td>0</td><td>20</td><td>5</td><td>20</td><td>1</td><td>362</td></tr>
+<tr><th>D25 V1</th><td>251</td><td>250</td><td>30</td><td>0</td><td>0</td><td>20</td><td>5</td><td>20</td><td>5</td><td>581</td></tr>
+<tr><th>D25 V2</th><td>36</td><td>500</td><td>5</td><td>0</td><td>0</td><td>18</td><td>5</td><td>18</td><td>5</td><td>587</td></tr>
+<tr><th>D25 V3</th><td>61</td><td>250</td><td>5</td><td>20</td><td>5</td><td>20</td><td>5</td><td>20</td><td>5</td><td>391</td></tr>
+<tr><th>D25 V5</th><td>61</td><td>250</td><td>30</td><td>0</td><td>0</td><td>20</td><td>5</td><td>20</td><td>5</td><td>391</td></tr>
+</tbody></table></div>
+<p><strong>Tomorrow</strong>　表中展示诊断用的完整窗口。正式发布前再拟合一次。按当前默认值，拟合、早停和校准各段向最近日期平移 25 个交易日，仍用 250 日拟合，取最后 20 个已有结果的信号日重新校准。两次共用同一段日历。诊断验证期与发布校准期在默认设置下重合，验证指标只能解释诊断模型。</p>
+<p><strong>D25</strong>　每组使用表中一次拟合的结果校准和验证。V1 算 250 日收益需要 251 个收盘价。V2 将校准和验证合计限制在 36 日，另算两段隔离。V3 记录中的 270 日包含 20 日早停。V5 留 30 日隔离，60 个量价步还需额外一个前收盘价。以当前配置同时训练八组，行情日历至少覆盖最长的一组，即 587 个交易日。</p>
+<h3 id="e-参数对照">各档模型有哪些关键参数？</h3>
+<p>在 <code>config/training.json</code> 的 <code>profiles</code> 数组中按 <code>profile</code> 找到档位。表中模型参数适用于正式训练，完整字段、取值范围和单位见<a href="#e-61-trainingjson现有逐叶配置">第 6.1 节</a>。达标阈值由 <code>config/selection.json</code> 的 <code>prediction_targets</code> 按档位设置。四档的 <code>tomorrow_bps</code> 都为 500，<code>d25_bps</code> 都为 100，100 个基点等于 1 个百分点。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead><tr><th>档位和配置位置</th><th>当前模型参数</th><th>生效范围和样本要求</th></tr></thead>
+<tbody>
+<tr><th>V1 · 档位根字段</th><td>多项 Logistic，L2 惩罚 10，至少 1,000 行</td><td>两策略均按全市场拟合。Tomorrow 的诊断与发布两次拟合分别检查样本量。</td></tr>
+<tr><th>V2 · <code>lightgbm</code></th><td>学习率 0.05，最大深度 3，每棵树最多 7 叶，200 轮</td><td>Tomorrow 全市场共用一个模型。D25 按行业分别拟合，每行业至少 20,000 行。</td></tr>
+<tr><th>V3 · <code>tomorrow_lambdarank</code></th><td>学习率 0.05，最大深度 5，最多 23 叶，最多 200 轮，早停耐心 50 轮</td><td>仅 Tomorrow。全市场按交易日分组，10 列输入。</td></tr>
+<tr><th>V3 · <code>lambdarank</code></th><td>学习率 0.05，最大深度 3，最多 7 叶，最多 200 轮，早停耐心 20 轮</td><td>仅 D25。全市场按交易日分组，5 列输入。</td></tr>
+<tr><th>V5 · <code>tra</code></th><td>学习率 0.001，批量 256，10 轮，隐藏宽度 16，3 个专家，路由温度 1.0</td><td>Tomorrow 全市场拟合。D25 按行业拟合，每行业至少 1,250 行。</td></tr>
+</tbody></table></div>
+<p><strong>行业样本怎么算？</strong>　同一行业内，一只股票在一个拟合日有可用输入和已知标签才计一行。D25 V2 的 20,000 行相当于 500 日平均每天 40 只，V5 的 1,250 行相当于 250 日平均每天 5 只。只对全期合计设门槛，同时要求下跌、非负未达标、达标三类齐全。校准和验证行不计入。行业不足时跳过该行业并记录原因。</p>
+<p><strong>V3 何时停止加树？</strong>　两策略各用 20 个交易日核对前六名的排序质量（NDCG@6）。连续 50 轮（Tomorrow）或 20 轮（D25）没有改进就提前停止，保留最佳轮次。配置中的 <code>early_stopping_rounds</code> 控制等待轮数，调整它不会延长日历。</p>
 <p>两策略的 V1 分别训练 Logistic。荐股核验并展示概率，缺失、非有限或超出闭区间 [0, 1] 的值不通过，0% 有效。通过原有资格及风险等硬门后，按扣除本地风险后保留两位小数的 <code>local_score</code> 降序选席，同分按代码升序。概率高低不参与 V1 选席。D25 V2/V5 使用本档达标概率百分位，V3 使用同一达标模型的全市场原始分百分位。</p>
 <p>Tomorrow 的六项信号日输入为收盘相对开盘的收益、日内高低价的对数差、收盘在高低区间的位置、成交股数的 <code>log1p</code>、创业板标记、科创板标记。V3 另有 20 日预热，连续读取 346 个交易日，保留 250 日拟合和 20 日早停窗口。V5 另外使用信号日之前的量价序列。V5 三分类模型默认训练 10 轮。D25 V5 的行业样本门为 1,250 行。资源和参数见<a href="#e-61-trainingjson现有逐叶配置">第6.1节</a>。<a href="../src/trader/recommendation/domain/market/tomorrow_probability.py" title="仓库原文件 · ../src/trader/recommendation/domain/market/tomorrow_probability.py">Tomorrow 特征定义</a></p>
 <p><strong>V5 的三个专家如何选？</strong>两策略都用 LSTM 读取 T 日以前 60 步的六通道量价，再把末步表示与当期辅助列合并。每个专家都输出完整的三档分类分数，专家编号不代表涨跌档。采用 <a href="https://arxiv.org/abs/2106.12950">TRA</a> 的<a href="https://github.com/microsoft/qlib/blob/main/qlib/contrib/model/pytorch_tra.py">特征路由方式（LR）</a>。缺少逐股、逐日且当时已收到的样本外误差，不启用历史误差路由（TPE）。</p>
@@ -13537,16 +13567,16 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tbody>
 </table></div>
 <p><code>training.json</code>、<code>features.json</code>逐叶字段要写当前值、类型、单位、范围、各档含义、解析和最终消费者、身份影响及生效时机。V5 轮数和拟合日期属于质量相关配置，不能作为纯工程参数随意缩减。</p>
-<h3 id="e-61-trainingjson现有逐叶配置">6.1 training.json现有逐叶配置</h3>
-<p><code>config/training.json</code>根对象精确包含<code>profiles</code>和<code>resources</code>：前者是四档拟合设置，后者是HDD/SSD两份作业资源策略，字段见<a href="#e-62-作业资源配置与仍待核对的常量">第6.2节</a>。本节先列<code>profiles[]</code>；它是按<code>profile</code>选择的对象数组。记<code>V1=profiles[profile=v1]</code>、<code>V2=profiles[profile=v2]</code>，其它同理；这只是文档定位写法，不是新增JSON字段。</p>
+<h3 id="e-61-trainingjson现有逐叶配置">6.1 正式训练参数逐项说明</h3>
+<p><a href="../config/training.json"><code>config/training.json</code></a> 中的 <code>profiles</code> 保存模型设置，<code>resources</code> 保存 HDD 和 SSD 两套<a href="#e-62-作业资源配置与仍待核对的常量">作业资源设置</a>。下表的 V1 指 <code>profiles</code> 数组中 <code>profile</code> 等于 <code>v1</code> 的对象，其余档位同理。点号表示下一级字段。按交易日计数的字段和代码固定的窗口合在一起，才得到<a href="#e-八组训练日历">完整日历</a>。</p>
 <p><code>LoadTomorrowFitSettings</code> 读取所选档位的 Tomorrow 拟合参数。D25 V1 经 <code>LoadV1TrainingSettings → ParseV1TrainingSettings</code> 加载独立设置，D25 V2/V3/V5 经 <code>LoadD25TrainingSettings</code> 加载拟合设置与 D25 特征合同。V5 的 TRA 参数由 <code>ParseTraParameters</code> 校验。下表列出各档共用的配置来源与主要消费者。Tomorrow V1 使用六列，V3 使用十列，各自独立拟合和校准。V3 两个策略的树参数必须分别配置。下表数值按 Tomorrow / D25 顺序列出。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
-<th>JSON叶字段</th>
+<th>配置字段</th>
 <th>当前值</th>
-<th>类型/单位、范围</th>
-<th>具体用途/最终消费者</th>
+<th>类型、单位与范围</th>
+<th>作用与适用策略</th>
 </tr>
 </thead>
 <tbody>
@@ -13554,7 +13584,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>各档 <code>.profile</code></td>
 <td><code>v1/v2/v3/v5</code></td>
 <td>string，选中档位必须唯一</td>
-<td>profile选择；不是随意改名的显示文本</td>
+<td>标识训练档位，决定读取哪组模型参数</td>
 </tr>
 <tr>
 <td>V1 <code>.fit_dates</code></td>
@@ -13572,25 +13602,25 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>V1 <code>.calibration_dates</code></td>
 <td>20</td>
 <td>int，≥1，日</td>
-<td>V1 独立校准分区</td>
+<td>D25 校准和 Tomorrow 诊断校准。Tomorrow 发布校准固定使用最近 20 个成熟信号日</td>
 </tr>
 <tr>
 <td>V1 <code>.validation_dates</code></td>
 <td>20</td>
 <td>int，≥1，日</td>
-<td>工程评价分区</td>
+<td>V1 两策略独立验证的交易日数</td>
 </tr>
 <tr>
 <td>V1 <code>.embargo_dates</code></td>
 <td>5</td>
 <td>int，≥5，日</td>
-<td>V1 分区隔离天数，D25 用于校准与验证之间</td>
+<td>Tomorrow 拟合与校准、校准与验证之间的隔离日数。D25 只用于校准与验证之间</td>
 </tr>
 <tr>
 <td>V1 <code>.minimum_training_rows</code></td>
 <td>1000</td>
 <td>int，≥1，行</td>
-<td>V1训练覆盖准入</td>
+<td>两策略每次全市场拟合所需的最少有效样本行数</td>
 </tr>
 <tr>
 <td>V1 <code>.l2_penalty</code></td>
@@ -13632,19 +13662,19 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>V2 <code>.lightgbm.learning_rate</code></td>
 <td>0.05</td>
 <td>number，≥0.000001</td>
-<td>行业LightGBM学习率</td>
+<td>两策略共用 LightGBM 的每轮更新步长。其余 <code>lightgbm</code> 字段同样适用于两策略</td>
 </tr>
 <tr>
 <td>V2 <code>.lightgbm.max_depth</code></td>
 <td>3</td>
 <td>int，≥1</td>
-<td>行业树深</td>
+<td>单棵树的最大深度</td>
 </tr>
 <tr>
 <td>V2 <code>.lightgbm.num_leaves</code></td>
 <td>7</td>
 <td>int，≥2</td>
-<td>行业叶数</td>
+<td>单棵树的最大叶子数</td>
 </tr>
 <tr>
 <td>V2 <code>.lightgbm.minimum_leaf_rows</code></td>
@@ -13716,7 +13746,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>V3 <code>.tomorrow_lambdarank.early_stopping_rounds</code> / <code>.lambdarank.early_stopping_rounds</code></td>
 <td>50 / 20</td>
 <td>int，≥1，轮</td>
-<td>两策略全市场达标排序器独立早停区耐心</td>
+<td>独立早停区均为 20 日。以 NDCG@6 连续无改进的轮数决定何时停止</td>
 </tr>
 <tr>
 <td>V3 <code>.tomorrow_lambdarank.maximum_bins</code> / <code>.lambdarank.maximum_bins</code></td>
@@ -13794,7 +13824,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <td>V5 <code>.tra.compute_dtype</code></td>
 <td><code>float32</code></td>
 <td>string，仅float32/float64</td>
-<td>拟合计算精度，不改变样本块float64编码</td>
+<td>TRA 计算精度。Tomorrow 序列及辅助列按 float32 保存，D25 序列样本块采用 float64 编码</td>
 </tr>
 <tr>
 <td>V5 <code>.tra.compute_threads</code></td>
@@ -13809,6 +13839,13 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <tr><td>V5 <code>.tra.transport_iterations</code></td><td>10</td><td>整数，1–100</td><td>Sinkhorn 迭代次数</td></tr>
 </tbody>
 </table></div>
+<h4 id="e-训练固定项">哪些设置由训练代码固定？</h4>
+<ul>
+<li><a href="../src/trader/training/infra/tomorrow/dates.py">Tomorrow 分区</a>。V2、V3、V5 的诊断校准和验证各 20 日，分区隔离 5 日。四档发布校准均为 20 日。V3 的早停区另占 20 日。V2 的 18 日设置仅影响 D25。</li>
+<li><a href="../src/trader/training/domain/production_diagnostic_dates.py">D25 分区</a>。V3 和 V5 均校准 20 日、验证 20 日，二者之间隔离 5 日。V3 的 20 日早停区前后各隔离 5 日，V5 从拟合到校准隔离 30 日。四档末端均需等待 5 日。</li>
+<li><a href="../src/trader/training/infra/ranking.py">V3 正式排序</a>。目标函数为 <code>lambdarank</code>，按交易日分组，各日总权重相同。三类标签的增益为 <code>[0, 1, 3]</code>，截断位置为 10，关闭 <code>lambdarank_norm</code>，评价位置为前 6 名。两策略只共用这套规则，各自读取树参数。</li>
+<li><strong>V5 输入和诊断。</strong> 两策略各取 60 步、6 通道的序列，另加当期辅助列。每 6 轮及末轮记录诊断，默认记录第 6、10 轮。每批路由的 <code>transport_iterations</code> 只控制 Sinkhorn 分配计算，不计入模型训练轮数。</li>
+</ul>
 <p>拟合日期还须满足历史预算和分区约束。模型复用比较所选策略和档位的实际拟合参数、输入及实现摘要。D25 V1/V2/V3 的请求线程数、V5 的 TRA 参数进入相应身份；Tomorrow 使用该档的拟合设置和目标身份。配置变化对已发布模型的影响在下次显式训练检查复用时体现。</p>
 <p><code>config/features.json.model_contracts[]</code> 指定 V2/V3/V5 的 D25 特征合同，<code>heads.d25</code> 给出标量特征的有序清单。Tomorrow 信号日特征与 D25 V1 十项完成日特征分别由各自的源码合同定义。</p>
 <div class="table-wrap" tabindex="0"><table>
@@ -14450,6 +14487,39 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p><img id="diagram-study-split" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMzIwIiBoZWlnaHQ9Ijk0NyIgdmlld0JveD0iMCAwIDEzMjAgOTQ3IiByb2xlPSJpbWciIGFyaWEtbGFiZWxsZWRieT0idGl0bGUgZGVzYyIgeG1sOmxhbmc9InpoLUNOIj4KICA8dGl0bGUgaWQ9InRpdGxlIj7kuIDnrJTmoLfmnKzvvIzmnIDml6nlk6rlpKnog73nn6XpgZPlroPmmK/lkKbovr7moIfvvJ88L3RpdGxlPgogIDxkZXNjIGlkPSJkZXNjIj5Ub21vcnJvdyDmrKHml6XmlLbnm5jlj6/liKTvvIxEMjUg55yL56ys5LqM6Iez56ys5LqU5Liq5Lqk5piT5pel55qE5rao5bmF5Z2H5YC844CC5oyJ5Lqk5piT5pel5YiH5YiG56CU56m277yM5YiG5Yy65LmL6Ze06ZqU56a76Iez5bCR5LqU5Liq5Lqk5piT5pel5bm25qC45a6e5qCH562+5oiQ54af44CCPC9kZXNjPgogIDxzdHlsZT50ZXh0e2ZvbnQtZmFtaWx5OiJOb3RvIFNhbnMgQ0pLIFNDIiwiTWljcm9zb2Z0IFlhSGVpIiwiUGluZ0ZhbmcgU0MiLHNhbnMtc2VyaWY7Zm9udC12YXJpYW50LW51bWVyaWM6dGFidWxhci1udW1zfXBhdGh7c3Ryb2tlLWxpbmVjYXA6cm91bmQ7c3Ryb2tlLWxpbmVqb2luOnJvdW5kfTwvc3R5bGU+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1hc3QiIHgyPSIxIiB5Mj0iLjIzIj48c3RvcCBzdG9wLWNvbG9yPSIjMGUyNDM5Ii8+PHN0b3Agb2Zmc2V0PSIuNTkiIHN0b3AtY29sb3I9IiMxMjMzNGYiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxNDRmNjUiLz48L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJwYXBlciIgeDI9IjAiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjZWRmNGY3Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjZjZmOWZiIi8+PC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ia2V5bGluZSI+PHN0b3Agc3RvcC1jb2xvcj0iIzM5YzZhYyIvPjxzdG9wIG9mZnNldD0iLjYxIiBzdG9wLWNvbG9yPSIjNTRjZmM2Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNzA5NWU0Ii8+PC9saW5lYXJHcmFkaWVudD4KICAgIDxwYXR0ZXJuIGlkPSJjYWRlbmNlIiB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIxLjI1IiBmaWxsPSIjYWNlZGU0IiBvcGFjaXR5PSIuMjIiLz48L3BhdHRlcm4+CiAgPC9kZWZzPgogIDxzdHlsZT50ZXh0e2ZvbnQtdmFyaWFudC1udW1lcmljOnRhYnVsYXItbnVtczt0ZXh0LXJlbmRlcmluZzpnZW9tZXRyaWNQcmVjaXNpb259cGF0aHtzdHJva2UtbGluZWpvaW46cm91bmQ7c3Ryb2tlLWxpbmVjYXA6cm91bmR9PC9zdHlsZT4KICA8cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMTMyMCIgaGVpZ2h0PSI5NDciIHJ4PSIwIiBmaWxsPSJ1cmwoI3BhcGVyKSIvPgogIDxyZWN0IHg9IjAiIHk9IjAiIHdpZHRoPSIxMzIwIiBoZWlnaHQ9IjE0MiIgcng9IjAiIGZpbGw9InVybCgjbWFzdCkiLz4KICA8cmVjdCB4PSI4NzgiIHdpZHRoPSI0NDIiIGhlaWdodD0iMTQyIiBmaWxsPSJ1cmwoI2NhZGVuY2UpIiBvcGFjaXR5PSIuNTUiLz4KICA8cGF0aCBkPSJNNzUwIDE0Mkw4ODggMGgxMTlMODY5IDE0MnpNOTAyIDE0MkwxMDQwIDBoMjhMOTMwIDE0MnoiIGZpbGw9IiNiMmU3ZjAiIG9wYWNpdHk9Ii4wMzciLz4KICA8cmVjdCB5PSIxMzkiIHdpZHRoPSIxMzIwIiBoZWlnaHQ9IjMiIGZpbGw9InVybCgja2V5bGluZSkiLz4KICA8cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSg1MCAyNi41KSBzY2FsZSgxLjIpIiBmaWxsPSJub25lIiBzdHJva2U9IiNhMGYzZDMiIHN0cm9rZS13aWR0aD0iMS44NSIgZD0iTTIgNWg4djE0SDJ6TTE0IDVoOHYxNGgtOHpNNiA4djNtMCAzdjJNMTggOHYzbTAgM3YyIi8+CiAgPHRleHQgeD0iOTIiIHk9IjUwIiBmb250LXNpemU9IjIyIiBmb250LXdlaWdodD0iNjAwIiBmaWxsPSIjYTBmM2QzIj7mlLbnm4rnoJTnqbYgICAgLyAgICDorq3nu4PkuI7pqozor4E8L3RleHQ+CiAgPHRleHQgeD0iNDgiIHk9IjEwOCIgZm9udC1zaXplPSIzOSIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iI2ZmZmZmZiI+5LiA56yU5qC35pys77yM5pyA5pep5ZOq5aSp6IO955+l6YGT5a6D5piv5ZCm6L6+5qCH77yfPC90ZXh0PgogIDx0ZXh0IHg9IjEyNjYiIHk9IjUwIiBmb250LXNpemU9IjIxIiBmb250LXdlaWdodD0iNTAwIiBmaWxsPSIjZDVlNWYxIiB0ZXh0LWFuY2hvcj0iZW5kIj7noJTnqbbnpLrmhI8gICAgLyAgICDmjInkuqTmmJPml6XorqE8L3RleHQ+CiAgPHJlY3QgeD0iMTA1NSIgeT0iOTIiIHdpZHRoPSIzNCIgaGVpZ2h0PSI3IiByeD0iMy41IiBmaWxsPSIjNzI5N2E5IiBmaWxsLW9wYWNpdHk9Ii42MCIvPgogIDxyZWN0IHg9IjEwOTgiIHk9IjkyIiB3aWR0aD0iMzQiIGhlaWdodD0iNyIgcng9IjMuNSIgZmlsbD0iIzcyOTdhOSIgZmlsbC1vcGFjaXR5PSIuNjAiLz4KICA8cmVjdCB4PSIxMTQxIiB5PSI4OSIgd2lkdGg9IjM0IiBoZWlnaHQ9IjEzIiByeD0iNCIgZmlsbD0iIzdiZjBkNSIvPgogIDxyZWN0IHg9IjExODQiIHk9IjkyIiB3aWR0aD0iMzQiIGhlaWdodD0iNyIgcng9IjMuNSIgZmlsbD0iIzcyOTdhOSIgZmlsbC1vcGFjaXR5PSIuNjAiLz4KICA8cmVjdCB4PSIxMjI3IiB5PSI5MiIgd2lkdGg9IjM0IiBoZWlnaHQ9IjciIHJ4PSIzLjUiIGZpbGw9IiM3Mjk3YTkiIGZpbGwtb3BhY2l0eT0iLjYwIi8+CiAgPHJlY3QgeD0iNDQiIHk9IjE3NCIgd2lkdGg9IjEyMzIiIGhlaWdodD0iMzU5IiByeD0iMTYiIGZpbGw9IiMxMzJjNDkiIG9wYWNpdHk9Ii4wNDQiLz4KICA8cmVjdCB4PSI0NCIgeT0iMTcwIiB3aWR0aD0iMTIzMiIgaGVpZ2h0PSIzNTkiIHJ4PSIxNiIgZmlsbD0iI2ZmZmZmZiIgc3Ryb2tlPSIjY2ZkZWU2Ii8+PHBhdGggZD0iTTQ1IDE5M3Y0MyIgc3Ryb2tlPSIjNDE2NGJmIiBzdHJva2Utd2lkdGg9IjUiLz4KICA8dGV4dCB4PSI3OCIgeT0iMjIwIiBmb250LXNpemU9IjI4IiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjMTAyYzQ2Ij7lhYjnrYnmoIfnrb7miJDnhp88L3RleHQ+CiAgPHRleHQgeD0iMTIzOCIgeT0iMjIwIiBmb250LXNpemU9IjIyIiBmb250LXdlaWdodD0iNDAwIiBmaWxsPSIjNDA1OTZlIiB0ZXh0LWFuY2hvcj0iZW5kIj5UIOS4uuS/oeWPt+aXpeOAguavj+acn+mDveebuOWvuSBUIOaXpeWPr+avlOaUtuebmOiuoeeul+OAgjwvdGV4dD4KICA8dGV4dCB4PSIzNDAiIHk9IjI4MyIgZm9udC1zaXplPSIyMyIgZm9udC13ZWlnaHQ9IjYwMCIgZmlsbD0iIzEwMmM0NiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+VDwvdGV4dD4KICA8cGF0aCBkPSJNMzQwIDMwMEwzNDAgNDQ1IiBzdHJva2U9IiNjZmRlZTYiIHN0cm9rZS13aWR0aD0iMS41IiBmaWxsPSJub25lIi8+CiAgPHRleHQgeD0iNDk2IiB5PSIyODMiIGZvbnQtc2l6ZT0iMjMiIGZvbnQtd2VpZ2h0PSI2MDAiIGZpbGw9IiMxMDJjNDYiIHRleHQtYW5jaG9yPSJtaWRkbGUiPlQgKyAxPC90ZXh0PgogIDxwYXRoIGQ9Ik00OTYgMzAwTDQ5NiA0NDUiIHN0cm9rZT0iI2NmZGVlNiIgc3Ryb2tlLXdpZHRoPSIxLjUiIGZpbGw9Im5vbmUiLz4KICA8dGV4dCB4PSI2NTIiIHk9IjI4MyIgZm9udC1zaXplPSIyMyIgZm9udC13ZWlnaHQ9IjYwMCIgZmlsbD0iIzEwMmM0NiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+VCArIDI8L3RleHQ+CiAgPHBhdGggZD0iTTY1MiAzMDBMNjUyIDQ0NSIgc3Ryb2tlPSIjY2ZkZWU2IiBzdHJva2Utd2lkdGg9IjEuNSIgZmlsbD0ibm9uZSIvPgogIDx0ZXh0IHg9IjgwOCIgeT0iMjgzIiBmb250LXNpemU9IjIzIiBmb250LXdlaWdodD0iNjAwIiBmaWxsPSIjMTAyYzQ2IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5UICsgMzwvdGV4dD4KICA8cGF0aCBkPSJNODA4IDMwMEw4MDggNDQ1IiBzdHJva2U9IiNjZmRlZTYiIHN0cm9rZS13aWR0aD0iMS41IiBmaWxsPSJub25lIi8+CiAgPHRleHQgeD0iOTY0IiB5PSIyODMiIGZvbnQtc2l6ZT0iMjMiIGZvbnQtd2VpZ2h0PSI2MDAiIGZpbGw9IiMxMDJjNDYiIHRleHQtYW5jaG9yPSJtaWRkbGUiPlQgKyA0PC90ZXh0PgogIDxwYXRoIGQ9Ik05NjQgMzAwTDk2NCA0NDUiIHN0cm9rZT0iI2NmZGVlNiIgc3Ryb2tlLXdpZHRoPSIxLjUiIGZpbGw9Im5vbmUiLz4KICA8dGV4dCB4PSIxMTIwIiB5PSIyODMiIGZvbnQtc2l6ZT0iMjMiIGZvbnQtd2VpZ2h0PSI2MDAiIGZpbGw9IiMxMDJjNDYiIHRleHQtYW5jaG9yPSJtaWRkbGUiPlQgKyA1PC90ZXh0PgogIDxwYXRoIGQ9Ik0xMTIwIDMwMEwxMTIwIDQ0NSIgc3Ryb2tlPSIjY2ZkZWU2IiBzdHJva2Utd2lkdGg9IjEuNSIgZmlsbD0ibm9uZSIvPgogIDx0ZXh0IHg9IjgwIiB5PSIzNDciIGZvbnQtc2l6ZT0iMjUiIGZvbnQtd2VpZ2h0PSI3MDAiIGZpbGw9IiMzNjViYjgiPlRvbW9ycm93PC90ZXh0PgogIDxwYXRoIGQ9Ik0zNDAgMzM5TDExMjAgMzM5IiBzdHJva2U9IiNjZmRlZTYiIHN0cm9rZS13aWR0aD0iMyIgZmlsbD0ibm9uZSIvPgogIDxjaXJjbGUgY3g9IjM0MCIgY3k9IjMzOSIgcj0iOSIgZmlsbD0iI2ZmZmZmZiIgc3Ryb2tlPSIjMTAyYzQ2IiBzdHJva2Utd2lkdGg9IjQiLz4KICA8cGF0aCBkPSJNMzUzIDMzOUw0ODggMzM5IiBzdHJva2U9IiMzNjViYjgiIHN0cm9rZS13aWR0aD0iNSIgZmlsbD0ibm9uZSIvPgogIDxjaXJjbGUgY3g9IjQ5NiIgY3k9IjMzOSIgcj0iMTEiIGZpbGw9IiMzNjViYjgiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIwIi8+CiAgPHJlY3QgeD0iNTQ2IiB5PSIzMjAiIHdpZHRoPSIyODAiIGhlaWdodD0iMzgiIHJ4PSIxOSIgZmlsbD0iI2VhZjFmZSIvPgogIDx0ZXh0IHg9IjY4NiIgeT0iMzQ2IiBmb250LXNpemU9IjIxIiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjMzY1YmI4IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7mlLbnm5jmtqjluYUg4omlIDUlIOWNs+i+vuaghzwvdGV4dD4KICA8dGV4dCB4PSI4MCIgeT0iNDQxIiBmb250LXNpemU9IjI1IiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjMDA3OTZlIj5EMjU8L3RleHQ+CiAgPHBhdGggZD0iTTM0MCA0MzNMMTEyMCA0MzMiIHN0cm9rZT0iI2NmZGVlNiIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSJub25lIi8+CiAgPGNpcmNsZSBjeD0iMzQwIiBjeT0iNDMzIiByPSI5IiBmaWxsPSIjZmZmZmZmIiBzdHJva2U9IiMxMDJjNDYiIHN0cm9rZS13aWR0aD0iNCIvPgogIDxwYXRoIGQ9Ik0zNTMgNDMzTDYzNyA0MzMiIHN0cm9rZT0iI2FlYzBjZSIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSJub25lIi8+CiAgPGNpcmNsZSBjeD0iNDk2IiBjeT0iNDMzIiByPSI3IiBmaWxsPSIjZmZmZmZmIiBzdHJva2U9IiM0MDU5NmUiIHN0cm9rZS13aWR0aD0iMyIvPgogIDx0ZXh0IHg9IjQ5NiIgeT0iNDgwIiBmb250LXNpemU9IjIwIiBmb250LXdlaWdodD0iNDAwIiBmaWxsPSIjNDA1OTZlIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7kuI3orqHlhaXlnYflgLw8L3RleHQ+CiAgPHJlY3QgeD0iNjA4IiB5PSIzOTEiIHdpZHRoPSI1NTkiIGhlaWdodD0iODkiIHJ4PSIxMiIgZmlsbD0iI2UzZjZmMiIvPgogIDxwYXRoIGQ9Ik02NTIgNDMzTDExMjAgNDMzIiBzdHJva2U9IiMwMDc5NmUiIHN0cm9rZS13aWR0aD0iNCIgZmlsbD0ibm9uZSIvPgogIDxjaXJjbGUgY3g9IjY1MiIgY3k9IjQzMyIgcj0iMTAiIGZpbGw9IiMwMDc5NmUiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIwIi8+CiAgPGNpcmNsZSBjeD0iODA4IiBjeT0iNDMzIiByPSIxMCIgZmlsbD0iIzAwNzk2ZSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjAiLz4KICA8Y2lyY2xlIGN4PSI5NjQiIGN5PSI0MzMiIHI9IjEwIiBmaWxsPSIjMDA3OTZlIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMCIvPgogIDxjaXJjbGUgY3g9IjExMjAiIGN5PSI0MzMiIHI9IjEwIiBmaWxsPSIjMDA3OTZlIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMCIvPgogIDx0ZXh0IHg9Ijg4NyIgeT0iNDY5IiBmb250LXNpemU9IjIxIiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjMDA3OTZlIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7lm5vkuKrmtqjluYXnmoTlnYflgLwg4omlIDElIOWNs+i+vuaghzwvdGV4dD4KICA8Y2lyY2xlIGN4PSI4NCIgY3k9IjUwNCIgcj0iNC4xIiBmaWxsPSIjMDA3OTZlIi8+PHRleHQgeD0iOTkiIHk9IjUxMiIgZm9udC1zaXplPSIyMCIgZm9udC13ZWlnaHQ9IjQwMCIgZmlsbD0iIzQwNTk2ZSI+VG9tb3Jyb3cg5qyh5pel56Gu6K6k5YGc54mM6K6h5pyq5Lit44CCPC90ZXh0PgogIDxjaXJjbGUgY3g9IjU2MCIgY3k9IjUwNCIgcj0iNC4xIiBmaWxsPSIjMDA3OTZlIi8+PHRleHQgeD0iNTc1IiB5PSI1MTIiIGZvbnQtc2l6ZT0iMjAiIGZvbnQtd2VpZ2h0PSI0MDAiIGZpbGw9IiM0MDU5NmUiPuaOqOWumuWBnOeJjOaIlue8uuihjOaDheS7jeW+heWumuOAgjwvdGV4dD4KCiAgPCEtLSDnoJTnqbbliIbljLrnpLrmhI/vvIzlrr3luqbkuI3ooajnpLrlpKnmlbAgLS0+CiAgPHJlY3QgeD0iNDQiIHk9IjU1MiIgd2lkdGg9IjEyMzIiIGhlaWdodD0iMzE1IiByeD0iMTYiIGZpbGw9IiMxMzJjNDkiIG9wYWNpdHk9Ii4wNDQiLz4KICA8cmVjdCB4PSI0NCIgeT0iNTQ4IiB3aWR0aD0iMTIzMiIgaGVpZ2h0PSIzMTUiIHJ4PSIxNiIgZmlsbD0iI2ZmZmZmZiIgc3Ryb2tlPSIjY2ZkZWU2Ii8+PHBhdGggZD0iTTQ1IDU3MXY0MyIgc3Ryb2tlPSIjMDA3OTZlIiBzdHJva2Utd2lkdGg9IjUiLz4KICA8dGV4dCB4PSI3OCIgeT0iNjAwIiBmb250LXNpemU9IjI4IiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjMTAyYzQ2Ij7lho3mjInml6XmnJ/pmpTnprvnoJTnqbbmoLfmnKw8L3RleHQ+CiAgPHRleHQgeD0iMTIzOSIgeT0iNjAwIiBmb250LXNpemU9IjIxIiBmb250LXdlaWdodD0iNDAwIiBmaWxsPSIjNDA1OTZlIiB0ZXh0LWFuY2hvcj0iZW5kIj7lkIzml6XmiYDmnInogqHnpajov5vlkIzkuIDljLrvvIzmrrXlrr3kuI3ku6PooajlpKnmlbDjgII8L3RleHQ+CiAgPHJlY3QgeD0iNzkiIHk9IjY0MSIgd2lkdGg9IjI4MSIgaGVpZ2h0PSI2NCIgcng9IjgiIGZpbGw9IiMxMDJjNDYiLz4KICA8dGV4dCB4PSIyMTkuNSIgeT0iNjgzIiBmb250LXNpemU9IjI0IiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjZmZmZmZmIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7mi5/lkIg8L3RleHQ+CiAgPHJlY3QgeD0iMzY1IiB5PSI2NDEiIHdpZHRoPSI4NiIgaGVpZ2h0PSI2NCIgcng9IjUiIGZpbGw9IiNlZWY0ZmEiLz4KICA8dGV4dCB4PSI0MDgiIHk9IjY4MSIgZm9udC1zaXplPSIyMCIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iIzQwNTk2ZSIgdGV4dC1hbmNob3I9Im1pZGRsZSI+4omlIDUg5pelPC90ZXh0PgogIDxyZWN0IHg9IjQ1NiIgeT0iNjQxIiB3aWR0aD0iMTkwIiBoZWlnaHQ9IjY0IiByeD0iOCIgZmlsbD0iIzM2NWJiOCIvPgogIDx0ZXh0IHg9IjU1MSIgeT0iNjgzIiBmb250LXNpemU9IjI0IiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjZmZmZmZmIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7ml6nlgZzpooTnlZk8L3RleHQ+CiAgPHJlY3QgeD0iNjUxIiB5PSI2NDEiIHdpZHRoPSI4NiIgaGVpZ2h0PSI2NCIgcng9IjUiIGZpbGw9IiNlZWY0ZmEiLz4KICA8dGV4dCB4PSI2OTQiIHk9IjY4MSIgZm9udC1zaXplPSIyMCIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iIzQwNTk2ZSIgdGV4dC1hbmNob3I9Im1pZGRsZSI+4omlIDUg5pelPC90ZXh0PgogIDxyZWN0IHg9Ijc0MiIgeT0iNjQxIiB3aWR0aD0iMTkwIiBoZWlnaHQ9IjY0IiByeD0iOCIgZmlsbD0iIzNlNjg5YiIvPgogIDx0ZXh0IHg9IjgzNyIgeT0iNjgzIiBmb250LXNpemU9IjI0IiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjZmZmZmZmIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7moKHlh4Y8L3RleHQ+CiAgPHJlY3QgeD0iOTM3IiB5PSI2NDEiIHdpZHRoPSI4NiIgaGVpZ2h0PSI2NCIgcng9IjUiIGZpbGw9IiNlZWY0ZmEiLz4KICA8dGV4dCB4PSI5ODAiIHk9IjY4MSIgZm9udC1zaXplPSIyMCIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iIzQwNTk2ZSIgdGV4dC1hbmNob3I9Im1pZGRsZSI+4omlIDUg5pelPC90ZXh0PgogIDxyZWN0IHg9IjEwMjgiIHk9IjY0MSIgd2lkdGg9IjIwOCIgaGVpZ2h0PSI2NCIgcng9IjgiIGZpbGw9IiMwMDc5NmUiLz4KICA8dGV4dCB4PSIxMTMyIiB5PSI2ODMiIGZvbnQtc2l6ZT0iMjQiIGZvbnQtd2VpZ2h0PSI3MDAiIGZpbGw9IiNmZmZmZmYiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuivhOS7tzwvdGV4dD4KICA8Y2lyY2xlIGN4PSI4NCIgY3k9Ijc0MyIgcj0iNC4xIiBmaWxsPSIjMDA3OTZlIi8+PHRleHQgeD0iOTkiIHk9Ijc1MSIgZm9udC1zaXplPSIyMiIgZm9udC13ZWlnaHQ9IjQwMCIgZmlsbD0iIzQwNTk2ZSI+5q+P5Liq6Ze06ZqU6Iez5bCRIDUg5Liq5Lqk5piT5pel77yM5Y+m5qC45YmN5q615qCH562+5Zyo6L6555WM5YmN5bey5oiQ54af44CCPC90ZXh0PgogIDxjaXJjbGUgY3g9Ijc5NSIgY3k9Ijc0MyIgcj0iNC4xIiBmaWxsPSIjMDA3OTZlIi8+PHRleHQgeD0iODEwIiB5PSI3NTEiIGZvbnQtc2l6ZT0iMjIiIGZvbnQtd2VpZ2h0PSI0MDAiIGZpbGw9IiM0MDU5NmUiPumihOeVmeauteaYr+WQpuS9v+eUqOWPluWGs+S6juaooeWei+OAgjwvdGV4dD4KICA8cGF0aCBkPSJNNzggNzc5TDEyMzggNzc5IiBzdHJva2U9IiNjZmRlZTYiIHN0cm9rZS13aWR0aD0iMS41IiBmaWxsPSJub25lIi8+CiAgPHRleHQgeD0iMTM3IiB5PSI4MzAiIGZvbnQtc2l6ZT0iMjIiIGZvbnQtd2VpZ2h0PSI3MDAiIGZpbGw9IiMxMDJjNDYiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuW8gOWPkeavlOi+gzwvdGV4dD4KICA8dGV4dCB4PSIzOTgiIHk9IjgzMCIgZm9udC1zaXplPSIyMiIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iIzEwMmM0NiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+54us56uL56Gu6K6kPC90ZXh0PgogIDx0ZXh0IHg9Ijc1NCIgeT0iODMwIiBmb250LXNpemU9IjIyIiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjMTAyYzQ2IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7ojrflh4blkI7kuIDmrKHlvIDlkK8g4omlIDIwMCDkuKrmnKrop4HkuqTmmJPml6U8L3RleHQ+CiAgPHRleHQgeD0iMTEyMSIgeT0iODMwIiBmb250LXNpemU9IjIyIiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjMTAyYzQ2IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7liY3nnrvlj4rkurrlt6XmjojmnYM8L3RleHQ+CiAgPHBhdGggZD0iTTI1MCA4MjFoMzRtLTkgLTlsOSA5IC05IDkiIHN0cm9rZT0iIzAwNzk2ZSIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSJub25lIi8+CiAgPHBhdGggZD0iTTQ4MSA4MjFoMzRtLTkgLTlsOSA5IC05IDkiIHN0cm9rZT0iIzAwNzk2ZSIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSJub25lIi8+CiAgPHBhdGggZD0iTTk2MiA4MjFoMzRtLTkgLTlsOSA5IC05IDkiIHN0cm9rZT0iIzAwNzk2ZSIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSJub25lIi8+CiAgPHBhdGggZD0iTTQ4IDg4OEwxMjcyIDg4OCIgc3Ryb2tlPSIjY2ZkZWU2IiBzdHJva2Utd2lkdGg9IjEuNSIgZmlsbD0ibm9uZSIvPgogIDx0ZXh0IHg9IjUwIiB5PSI5MjUiIGZvbnQtc2l6ZT0iMTkiIGZvbnQtd2VpZ2h0PSI0MDAiIGZpbGw9IiM0MDU5NmUiPuWPo+W+hOingeOAiuiuree7g+iuvuiuoeOAi8KnMy4z44CBwqc4IOS4juOAiuivhOWIhuiuvuiuoeOAi8KnMTUuNSAgICDCtyAgICDpooTmtYvor6/lt67mlLnlloTov5jpnIDni6znq4vmoLjpqozmlLbnm4o8L3RleHQ+CiAgPHRleHQgeD0iMTI2OCIgeT0iOTI1IiBmb250LXNpemU9IjE4IiBmb250LXdlaWdodD0iNzAwIiBmaWxsPSIjMjE2NzY5IiB0ZXh0LWFuY2hvcj0iZW5kIj5UUkFERVIgICAvICAg5pS255uK56CU56m2ICAgICAwMyAgIMK3ICAgMDU8L3RleHQ+Cjwvc3ZnPgo=" alt="Tomorrow 等到下一交易日，D25 等到第五个交易日。拟合、早停预留、校准和评价按日期隔离，之后另做独立确认和一次终端留出" width="1320" height="947"></p>
 <p>研究/回溯的字段和存储字典由其实际owner核对：训练拥有样本与工件，推荐拥有决策及结果评价，不为了文档分篇搬动业务owner。历史研究身份、参数和留出记录不能改写成新候选通过。</p>
 <h3 id="e-81-只读日线研究与隔离拟合">8.1 只读日线研究与隔离拟合</h3>
+<h4 id="e-研究参数">离线研究沿用哪些参数，哪些另外设置？</h4>
+<p><strong>先确认研究对象。</strong> V1、V2、V3 的基准拟合日数取自<a href="#e-参数对照">各档正式配置</a>。V3 普通排序、收益研究的达标模型、直接回归和分级排序都按策略取树参数。Tomorrow 使用 <code>tomorrow_lambdarank</code> 的深度 5、叶数上限 23、早停耐心 50 轮，D25 使用 <code>lambdarank</code> 的 3、7、20。研究的特征、标签与评价期另行定义。例如 Tomorrow V3 日线基准使用六列，正式模型使用十列，研究收益不能直接当作正式榜单收益。</p>
+<p>下表列出 <a href="../config/research.json"><code>config/research.json</code></a> 的默认值。日数均按市场交易日计。日线试验在开发期运行，末端留出区单独保留。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead><tr><th>字段</th><th>默认值</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td><code>terminal_holdout_sessions</code></td><td>200 日</td><td>日历末端留出，开发期拟合和比较不使用这段标签</td></tr>
+<tr><td><code>embargo_sessions.tomorrow</code> / <code>.d25</code></td><td>5 / 5 日</td><td>单策略用对应间隔，联合研究用两者中较长的间隔</td></tr>
+<tr><td><code>daily_study.early_sessions</code> / <code>.calibration_sessions</code> / <code>.evaluation_sessions</code></td><td>20 / 20 / 60 日</td><td>早停预留、独立校准、评价。是否用早停区选择轮数由算法决定</td></tr>
+<tr><td><code>daily_study.ridge_penalty</code></td><td>1.0</td><td>V1 收益研究的岭回归惩罚。正式 Logistic 的 <code>l2_penalty</code> 单独为 10</td></tr>
+<tr><td><code>daily_study.rank_bounds_pct.tomorrow</code> / <code>.d25</code></td><td>Tomorrow 为 −5、3、8，D25 为 −5、0.5、3，单位均为 %</td><td>依次为 <code>loss</code>、<code>intermediate</code>、<code>upper</code>。再加入零和各自 V3 达标线，得到五个边界、六个收益等级，等于边界进入较高档</td></tr>
+<tr><td><code>daily_study.default_trials</code> 的 <code>profile</code> 和 <code>trials</code></td><td>V1　<code>equal</code>、<code>no_risk</code>、<code>rolling</code><br>V2　<code>lightgbm_recent</code>、<code>catboost</code>、<code>features</code><br>V3　<code>lambdarank_6</code>、<code>lambdarank_20</code>、<code>lambdarank_graded</code></td><td>模型研究每档在基准外默认比较三项。V3 名称中的 6 和 20 表示排序截断位置，与早停轮数无关</td></tr>
+<tr><td><code>fit_date_candidates</code> 的 <code>profile</code> 和 <code>dates</code></td><td>V1、V3 各 500 / 750 / 1,000 日<br>V2 为 750 / 1,000 / 1,250 日</td><td>附加历史窗口对照。正式拟合上限仍为 500 日。当前下载上限 800 日，无法容纳的试验会缺少日期，程序不会自动扩大下载范围</td></tr>
+<tr><td><code>ablation_arms</code></td><td><code>rule_only</code>、<code>rule_model_gate</code>、<code>profile_model_utility</code>、<code>pooled_model_utility</code></td><td>分别比较规则、模型门槛、分档模型和合并模型的影响</td></tr>
+<tr><td><code>deepseek_comparison_arms</code></td><td><code>local_only</code>、<code>structured_facts_veto</code></td><td>比较仅本地决策和加入结构化证据否决后的决策</td></tr>
+</tbody></table></div>
+<p><strong>V5 收益研究</strong>　<code>sequence_study</code> 单独配置静态模型与 LSTM 对照。更改此处不会修改正式 V5 的 <code>tra</code> 参数。以下字段都位于 <code>sequence_study</code> 内。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead><tr><th>字段</th><th>默认值</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td><code>fit_sessions</code> / <code>steps</code></td><td>250 日 / 60 步</td><td>拟合信号日数和每行序列长度。最后一步为信号日前一交易日，构造首步还需要因子历史</td></tr>
+<tr><td><code>hidden_size</code> / <code>batch_size</code> / <code>epochs</code></td><td>16 / 256 行 / 10 轮</td><td>隐藏宽度、每批行数、训练轮数</td></tr>
+<tr><td><code>learning_rate</code> / <code>seed</code></td><td>0.001 / 0</td><td>优化器学习率、随机种子</td></tr>
+<tr><td><code>compare_local</code></td><td><code>true</code></td><td>额外比较加入本地因子的模型。已有列去重，按当前配置只追加 <code>close_location</code></td></tr>
+<tr><td><code>factors</code></td><td>20 列，按配置顺序输入</td><td>见下方有序清单。序列长度和最长因子所需的历史共同决定预热天数</td></tr>
+</tbody></table></div>
+<details class="supplement"><summary>查看 V5 研究的 20 个基础因子</summary>
+<pre><code>return_1d, return_3d, return_5d, return_10d, return_20d,
+acceleration_5d, acceleration_10d, breakout_deviation_pct, log_trend_slope_20d,
+volume_to_5d_average, volume_to_10d_average, volume_to_20d_average,
+amount_to_5d_average, amount_to_20d_average, volatility_5d, volatility_20d,
+atr20_pct, amplitude_pct, max_drawdown_20d, body_return_pct</code></pre></details>
+<p><strong>核对报告时</strong>，四档均按日保存筛选前的完整信号名单。结算时股票代码可换序，不能缺少、替换、重复或增加股票。未评分股票仍计入样本总体，缺价保留待核。名单不一致会阻止生成报告。</p>
 <h4 id="e-收益候选">四档如何独立验证收益候选？</h4>
 <p>日线研究按实际入选的策略保留隔离期。单策略沿用本策略的间隔，共同评价使用两者较长的间隔。模型研究只在包含 D25 时加载当前行业分组。逐日行业证据仍按当日资料核对。若分行业拟合逐一审查后全部拒绝，报告的 <code>industry_failure</code> 列出失败折、各行业样本数、正例数、覆盖日数和原因，校准和收益指标留空。</p>
 <p>下载、现行训练和候选验证分别启动。现行 <code>./run.sh train</code> 使用已发布行情训练 V1、V2、V3、V5。<code>research-returns</code> 只读本机日线，一次处理一档和一种策略。它在内存中拟合和结算，不发布模型，不改变荐股或冻结。</p>
@@ -24438,6 +24508,8 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 <p>Linux 分组功能回归通过 9,089 项。基础设施 324、下载 3,240、训练 1,780、HTTP／Web 82。只含本批改动的副本复跑荐股 2,913、系统 525、工具 225。公司中断、崩溃恢复等改后另验 120 项，D25 工具参数和结果等另验 16 项，均通过，不重复累加。XML 在 <code>/tmp/trader-353.7wX27yjh/</code>。沙箱内 17 项本机通信受限，基础设施组在本机复验通过。排除格式工具、无关脚本及部分诊断模块，未运行并行新增用例。未执行生产拟合、平台或发布验收。</p>
 <p>供应商组最终整组通过，未放宽时限。旧工程排期已关闭，未覆盖的类型、平台和发布条件按原证据保留。不同批次的测试数不相加。</p>
 <h2 id="g-5-已交付切片与历史证据">5. 已交付切片与历史证据</h2>
+<p><strong>阶段472／修复近两日变更审查确认的六项问题。</strong> <code>completed</code>，基线 <code>493b5fd7</code>。Long 保留缺价时的排除证据，财务正基数未核实或数值冲突时只暂停对应判断。BaoStock 尾窗缺任一侧价格时重查整窗。新增预测目标冻结逐席校验三类概率。V3 研究按策略取树参数，V5 按信号日完整名单核对结算。<a href="#e-训练范围">训练设计</a>补充八组日历、参数适用范围和离线研究配置。</p>
+<p>从基线单独提取本批改动，源码和样本目录分开后，890 项定向回归通过。Ruff、14 个生产文件的 mypy 和差异检查通过。逐项核对正式模型配置、两种介质的资源配置、研究因子顺序和八组日期合计。未启动真实下载、训练、看板重启或改写历史冻结。未做全量回归和收益验收。</p>
 <p><strong>阶段471／切换 Tomorrow V3 十列排序模型。</strong> <code>completed</code>，基线 <code>93642c81</code>。按用户授权采用阶段 468 组合方案，训练和在线评分共用四项量价计算，按日保留缺失位置，树参数与 D25 分开。修正混合窗口内存不足时的重复拆批。独立基线定向测试 160 项通过，联合工作区核对价格基准、回放、训练、评分及实现摘要，Ruff、mypy 通过。</p>
 <p>与阶段 470 统一训练。12 月 31 日 05:36 已重训 Tomorrow V3，新进程加载 10 列、53 棵树。12 月 30 日原 1787 个候选固定不变，按原报价与截至 29 日的日线只读复算，不同达标概率从 44 种增至 1353 种，最高并列从 15 只降至 1 只。该结果只验证区分度，未改写冻结，独立收益验收仍未完成。四档看板重启及实际加载由阶段 470 统一核验。</p>
 <p><strong>阶段470／V5 切换 TRA 与默认四档。</strong> <code>completed</code>，起始基线 <code>93642c81</code>，与阶段 471 合并核对的基线为 <code>8bba0daa</code>。</p>

@@ -572,11 +572,18 @@ def test_new_history_day_uses_tencent_tail_then_same_source_bao_tail(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("reread", "overlap", "request_lengths"),
-    ((1, "complete", [2]), (7, "complete", [8]), (7, "short", [8, 11]), (1, "reconstructed", [11])),
+    ("reread", "tail_case", "request_lengths"),
+    (
+        (1, "complete", [2]),
+        (7, "complete", [8]),
+        (7, "short", [8, 11]),
+        (2, "qfq_missing", [3, 11]),
+        (2, "unadjusted_missing", [3, 11]),
+        (1, "reconstructed", [11]),
+    ),
 )
 def test_baostock_tail_rereads_configured_dates_and_requires_an_observed_anchor(
-    tmp_path, reread, overlap, request_lengths,
+    tmp_path, reread, tail_case, request_lengths,
 ):
     days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(12))
     requests = []
@@ -585,9 +592,16 @@ def test_baostock_tail_rereads_configured_dates_and_requires_an_observed_anchor(
         def fetch_baostock_window(self, security, dates):
             requests.append(dates)
             window = super().fetch_baostock_window(security, dates)
-            if overlap == "short" and len(dates) < 11:
+            if tail_case == "short" and len(dates) < 11:
                 return replace(window, cells=window.cells[1:])
-            if overlap == "reconstructed":
+            if tail_case in ("qfq_missing", "unadjusted_missing") and len(dates) < 11:
+                last = window.cells[-1]
+                missing = (
+                    replace(last, status=tail_case, qfq=None)
+                    if tail_case == "qfq_missing" else replace(last, status=tail_case, unadjusted=None)
+                )
+                return replace(window, cells=(*window.cells[:-1], missing))
+            if tail_case == "reconstructed":
                 return replace(window, cells=tuple(
                     replace(cell, qfq=replace(cell.qfq, reconstructed_from=days[-2]))
                     if cell.trade_date == days[-2] else cell for cell in window.cells

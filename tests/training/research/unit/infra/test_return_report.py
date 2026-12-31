@@ -183,7 +183,7 @@ def test_v5_reports_four_same_pool_arms_without_inventing_an_original_ranking() 
     settings = SequenceReturnSettings(True, 1, 2, 1, 0.01, 1, 5, 2, ("return_1d",))
     study = SequenceStudy(
         _D25, settings, ("return_5d",), StudySplit((), (), (), (_DAY,)),
-        (SequenceDayResult(_DAY, predictions, rankings),),
+        (SequenceDayResult(_DAY, _CODES, predictions, rankings),),
         ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 20, 10, 0.5, False), 100, 80,
     )
     outcomes = Mock(side_effect=_labels)
@@ -194,3 +194,17 @@ def test_v5_reports_four_same_pool_arms_without_inventing_an_original_ranking() 
     assert all(row.profile == "v5" and row.matched_original is None for row in reports)
     assert reports[0].candidate == reports[2].candidate
     assert reports[0].candidate.total.mean_pct != reports[1].candidate.total.mean_pct
+
+    # A missing window removes a forecast, never the underlying security from the settlement roster.
+    unscored = StudyRealization("600006", None, None)
+    _, rows = _labels(_D25)[0]
+    predictions = tuple(replace(row, missing_codes=(unscored.code,)) for row in predictions)
+    day = SequenceDayResult(_DAY, (*_CODES, unscored.code), predictions, rankings)
+    study = replace(study, days=(day,))
+    complete = ((_DAY, (unscored, *rows)),)
+    reports = BuildReturnReport(study, outcomes=lambda _: complete, check=lambda: None)
+    assert all((report.candidate.total.universe, report.candidate.total.scored) == (9, 8) for report in reports)
+    unrelated = replace(unscored, code="600007")
+    for invalid in (rows, (*rows, unrelated), (*rows, unscored, unrelated)):
+        with pytest.raises(ValueError, match="return_outcome_population_mismatch"):
+            BuildReturnReport(study, outcomes=Mock(return_value=((_DAY, invalid),)), check=lambda: None)

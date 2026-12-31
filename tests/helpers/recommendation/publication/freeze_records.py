@@ -1,10 +1,21 @@
 from __future__ import annotations
 
+from hashlib import sha256
+
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CacheDatasetPolicy, CacheGroupPolicy, CachePolicy
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
+from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+
+
+def SeedHistoricalRecord(records: SQLiteFreezeRecords, record: CommittedFreezeRecord) -> None:
+    """Reproduce a row persisted before three-class probabilities were introduced."""
+    payload = CommittedRecordBytes(record)
+    with records._connect(write=True) as connection:
+        records._insert(connection, record, payload, sha256(payload).digest())
 
 
 def BuildCommittedRecord(strategy: Strategy = Strategy.TOMORROW, *, sequence: int = 1) -> CommittedFreezeRecord:

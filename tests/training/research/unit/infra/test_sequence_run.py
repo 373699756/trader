@@ -94,6 +94,13 @@ def test_sequence_base_only_keeps_a_stock_without_local_range(plan: ResearchExec
 
     def sample(day: date) -> ReturnSnapshot:
         observed = SequenceSnapshot(day, _CALENDAR, strategy)
+        if day == _EVALUATION[1]:
+            first, other = observed.day.rows
+            current = other.history[-1]
+            assert current is not None and current.raw_close_price is not None
+            hot = replace(current, raw_preclose=current.raw_close_price / 1.09)
+            other = replace(other, history=(*other.history[:-1], hot))
+            return replace(observed, day=replace(observed.day, rows=(first, other)))
         if day != _EVALUATION[0]:
             return observed
         first, other = observed.day.rows
@@ -104,13 +111,15 @@ def test_sequence_base_only_keeps_a_stock_without_local_range(plan: ResearchExec
         return replace(observed, day=replace(observed.day, rows=(changed, other)))
 
     study = RunSequenceStudy(
-        strategy, plan=plan, calendar=_CALENDAR, evaluation=_EVALUATION[:1], universe_size=2,
+        strategy, plan=plan, calendar=_CALENDAR, evaluation=_EVALUATION[:2], universe_size=2,
         snapshot=sample, budget=TrainingMemoryBudget(1024**3), check=lambda: None,
     )
     assert not study.extra_factors
     ranking = study.days[0].rankings
     assert ranking.local_static is None and ranking.local_lstm is None
     assert set(ranking.static.seats.selected) == set(ranking.lstm.seats.selected) == {"600001", "600002"}
+    assert study.days[1].roster == ("600001", "600002")
+    assert study.days[1].rankings.static.seats.ordered == ("600001",)
 
 
 @pytest.mark.parametrize("strategy", [Strategy.TOMORROW, Strategy.D25])

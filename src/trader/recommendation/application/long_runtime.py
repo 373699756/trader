@@ -12,11 +12,15 @@ from typing import Literal
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.ports.long import LongRefreshRequest, LongReviewPort
-from trader.recommendation.application.ports.market_data import LongQuoteReaderPort, TargetedQuotes
+from trader.recommendation.application.ports.market_data import (
+    LONG_QUOTE_OBSERVATION_LIMIT_SECONDS,
+    LongQuoteReaderPort,
+    TargetedQuotes,
+)
 from trader.recommendation.application.runtime.latest_wins import LatestWinsStatus, LatestWinsWorker
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.application.runtime.trading_session import SessionGuard, StaleSessionError
-from trader.recommendation.domain.market.long_review import LongReview
+from trader.recommendation.domain.market.long_review import HasLongQuoteExclusion, LongReview
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.quote_freshness import (
     DEFAULT_QUOTE_SESSION_TIMES,
@@ -204,10 +208,8 @@ class LongRuntime:
                 self._last_error_code = "long_quote_unavailable" if unavailable else "long_quotes_partial"
         with SessionGuard(request.session):
             completed_at = max(request.observed_at, _shanghai(self._now()))
-            available = _validated_quotes(result.quotes, frozenset(self._codes), completed_at, request.preview_context)
             items, next_retained, live_count, retained_count, missing_count = self._projection_items(
-                available,
-                result.failed_codes,
+                result,
                 completed_at,
                 request.preview_context,
             )
@@ -258,17 +260,24 @@ class LongRuntime:
 
     def _projection_items(
         self,
-        available: dict[str, MarketQuote],
-        failed_codes: frozenset[str],
+        result: TargetedQuotes,
         observed_at: datetime,
         preview_context: PreviewContext | None,
     ) -> tuple[tuple[LongProjectionItem, ...], dict[str, MarketQuote], int, int, int]:
         trade_date = observed_at.date()
         with self._lock:
             retained = dict(self._retained_quotes) if self._retained_trade_date == trade_date else {}
+        allowed_codes = frozenset(self._codes)
+        available, quote_exclusions = _validated_quotes(
+            result,
+            allowed_codes,
+            observed_at,
+            preview_context,
+            self._quote_sessions,
+        )
         accepted_fresh: dict[str, MarketQuote] = {}
         for code, candidate_quote in available.items():
-            if code in failed_codes:
+            if code in result.failed_codes:
                 # A shared earlier cut can supply a price on a cold Long start,
                 # but cannot replace Long's own last successful observation.
                 retained.setdefault(code, candidate_quote)
@@ -335,16 +344,19 @@ class LongRuntime:
             )
         if self._review_items:
             # Review cannot remove members, replace prices, or block the quote projection on a data failure.
-            pending = LongReview("pending", ("复核资料暂不可用",), observed_at.date())
             try:
-                reviews = self._reviews.review(self._review_items, retained, observed_at) if self._reviews else None
+                reviews = self._reviews.review(
+                    self._review_items, retained, observed_at, quote_exclusions=quote_exclusions,
+                ) if self._reviews else None
             except (OSError, RuntimeError, ValueError):
                 reviews = None
-            projection_items = [
-                replace(row, long_review=reviews.get(row.code, pending) if reviews is not None else pending)
-                if row.code in self._review_codes else row
-                for row in projection_items
-            ]
+            for position, row in enumerate(projection_items):
+                if row.code not in self._review_codes:
+                    continue
+                review = reviews.get(row.code) if reviews is not None else None
+                if review is None:
+                    review = LongReview.unavailable(observed_at.date(), excluded=row.code in quote_exclusions)
+                projection_items[position] = replace(row, long_review=review)
         return tuple(projection_items), retained, live_count, retained_count, missing_count
 
 
@@ -374,13 +386,15 @@ def _group_ownership(
 
 
 def _validated_quotes(
-    quotes: tuple[MarketQuote, ...],
+    result: TargetedQuotes,
     allowed_codes: frozenset[str],
     observed_at: datetime,
-    preview_context: PreviewContext | None = None,
-) -> dict[str, MarketQuote]:
+    preview_context: PreviewContext | None,
+    sessions: QuoteSessionTimes,
+) -> tuple[dict[str, MarketQuote], frozenset[str]]:
     candidates: dict[str, list[MarketQuote]] = {}
-    for quote in quotes:
+    exclusions = set(result.quote_exclusions & allowed_codes)
+    for quote in result.quotes:
         try:
             source_time = _shanghai(quote.source_time)
             received_time = _shanghai(quote.received_time)
@@ -391,12 +405,15 @@ def _validated_quotes(
             or source_time > observed_at
             or received_time > observed_at
             or (preview_context is not None and not preview_context.accepts_quote(source_time, observed_at))
-            or quote.price is None
-            or not math.isfinite(quote.price)
-            or quote.price <= 0.0
             or not quote.source
             or not quote.data_version
         ):
+            continue
+        if HasLongQuoteExclusion(quote) and QuoteFreshnessAgeSeconds(
+            source_time, observed_at, preview_context=preview_context, sessions=sessions,
+        ) <= LONG_QUOTE_OBSERVATION_LIMIT_SECONDS:
+            exclusions.add(quote.code)
+        if quote.price is None or not math.isfinite(quote.price) or quote.price <= 0.0:
             continue
         normalized = replace(
             quote,
@@ -415,7 +432,7 @@ def _validated_quotes(
         if any(value != newest[0] for value in newest[1:]):
             continue
         selected[code] = newest[0]
-    return selected
+    return selected, frozenset(exclusions)
 
 
 def _quote_order(quote: MarketQuote) -> tuple[datetime, datetime, str]:

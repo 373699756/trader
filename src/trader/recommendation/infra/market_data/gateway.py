@@ -23,6 +23,7 @@ from trader.infra.market_data.source_identity import SourceName
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.pipeline.data_source.input_identity import InputVersionClock
 from trader.recommendation.application.ports.market_data import (
+    LONG_QUOTE_OBSERVATION_LIMIT_SECONDS,
     FullMarketQuotes,
     MarketDataDeadlineExceededError,
     MarketDataFailedError,
@@ -34,6 +35,7 @@ from trader.recommendation.application.runtime.latency import LatencyWaterfall
 from trader.recommendation.application.runtime.schedule import PhaseAt, ShanghaiNow
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler, SourceRequestSupersededError
 from trader.recommendation.domain.market.eligibility import QuoteStReasons
+from trader.recommendation.domain.market.long_review import HasLongQuoteExclusion
 from trader.recommendation.domain.market.models import (
     CanonicalMarketSnapshot,
     MarketQuote,
@@ -483,7 +485,7 @@ class MarketDataGateway:
                     deadline,
                     isolated=True,
                     dataset="long_quotes",
-                    max_observation_age_seconds=300.0 if observed_at is not None else None,
+                    max_observation_age_seconds=LONG_QUOTE_OBSERVATION_LIMIT_SECONDS if observed_at is not None else None,
                     preview_context=preview_context,
                 )
             )
@@ -553,6 +555,9 @@ class MarketDataGateway:
         exclusions = tuple(
             quote for quote in snapshot.quotes if quote.code in requested_codes and QuoteStReasons(quote)
         ) if request.record_exclusions is not None else ()
+        long_exclusions = frozenset(
+            quote.code for quote in snapshot.quotes if quote.code in requested_codes and HasLongQuoteExclusion(quote)
+        ) if isolated else frozenset()
         target_identities = {
             (item.subject_key, SourceName(item.source), item.source_time, item.received_at, item.data_version)
             for item in observations if _has_positive_target_price(item)
@@ -583,7 +588,7 @@ class MarketDataGateway:
             )
         if exclusions and request.record_exclusions is not None:
             request.record_exclusions(exclusions, requested_at)
-        return prices
+        return replace(prices, quote_exclusions=long_exclusions) if long_exclusions else prices
 
     def _fixed_session_quotes(
         self,

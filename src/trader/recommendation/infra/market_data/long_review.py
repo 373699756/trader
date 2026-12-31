@@ -14,10 +14,10 @@ from trader.recommendation.application.runtime.schedule import FREEZE_TIME, SHAN
 from trader.recommendation.domain.market.eligibility import (
     HasStOrDelistingName,
     IsPermanentExclusionReason,
-    QuoteStReasons,
 )
 from trader.recommendation.domain.market.long_review import (
     EvaluateLongReview,
+    HasLongQuoteExclusion,
     LongPeerMultiples,
     LongReview,
     LongReviewInput,
@@ -74,16 +74,14 @@ class _ReviewBatch:
     history_identity: str
     company_identity: str | None
     exclusions: frozenset[str] | None
+    quote_exclusions: frozenset[str]
     quotes: Mapping[str, MarketQuote]
 
     def excluded(self, code: str, index: int | None) -> bool:
-        if self.exclusions is not None and code in self.exclusions:
+        if code in self.quote_exclusions or (self.exclusions is not None and code in self.exclusions):
             return True
         quote = self.quotes.get(code)
-        if quote is not None and (
-            quote.is_blacklisted or quote.is_delisting_period_first_session
-            or quote.has_major_regulatory_risk or QuoteStReasons(quote)
-        ):
+        if quote is not None and HasLongQuoteExclusion(quote):
             return True
         if self.reference is None or index is None:
             return False
@@ -127,6 +125,8 @@ class LongReviewSource:
         items: tuple[LongWatchItemDefinition, ...],
         quotes: Mapping[str, MarketQuote],
         observed_at: datetime,
+        *,
+        quote_exclusions: frozenset[str] = frozenset(),
     ) -> Mapping[str, LongReview]:
         if not items:
             return MappingProxyType({})
@@ -147,6 +147,7 @@ class LongReviewSource:
                 frozenset(code for code, reason in eligibility.known_reasons if IsPermanentExclusionReason(reason))
                 if eligibility is not None else None
             ),
+            quote_exclusions=quote_exclusions,
             quotes=MappingProxyType({
                 code: quote for code, quote in quotes.items()
                 if quote.code == code and quote.source_time.utcoffset() is not None

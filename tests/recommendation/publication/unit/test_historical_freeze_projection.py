@@ -30,6 +30,7 @@ from trader.recommendation.domain.publication.freeze_identity import CommittedFr
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit, HistoricalStageStatus
 from trader.recommendation.domain.publication.model_use import ModelUse, PredictionDates
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import WEIGHTED_EVIDENCE_SCORE_SCALE
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import ReportSettlementHistory, SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex, _observation_from_bytes
@@ -89,9 +90,17 @@ def test_settlement_scans_past_original_writer_bytes_on_every_pass(tmp_path, cap
         template.freeze, trade_date=day.date(), observed_at=day, is_formal=True,
         input_versions=(
             ("prediction_target", target.identity), ("native", "current"),
+            ("scoring_profile", "v1"), ("score_scale", WEIGHTED_EVIDENCE_SCORE_SCALE),
+            ("score_model", "current"), ("score_model_id", "current"), ("score_contract_hash", "current"),
             ("tomorrow_close_evidence", "official-close:current"),
         ),
-        items=(replace(item, quote=replace(item.quote, source_time=day)),),
+        items=(replace(
+            item,
+            quote=replace(item.quote, source_time=day),
+            tomorrow_probability=0.0,
+            downside_probability=0.75,
+            neutral_probability=0.25,
+        ),),
     ), day, "scheduled")
     freezes.commit(current)
     index = SQLiteOutcomeEvidenceIndex(tmp_path / "outcomes", freezes, sqlite_policy=policy)

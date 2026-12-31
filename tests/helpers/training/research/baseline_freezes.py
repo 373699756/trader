@@ -101,6 +101,8 @@ def BuildBaselineRecord(
             local_score=local, final_score=local if profile == "v1" else probability * 100.0 if tomorrow else percentile,
             tomorrow_probability=probability if tomorrow else None,
             d25_probability=probability if not tomorrow else None,
+            downside_probability=(1.0 - probability) / 2,
+            neutral_probability=(1.0 - probability) / 2,
         ))
     pipeline = BuildFreezePipeline()
     snapshots = BuildStageSnapshots(close, count=count)

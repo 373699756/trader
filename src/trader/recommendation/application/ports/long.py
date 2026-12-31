@@ -38,7 +38,12 @@ class LongRefreshPort(Protocol):
 
 class LongReviewPort(Protocol):
     def review(
-        self, items: tuple[LongWatchItemDefinition, ...], quotes: Mapping[str, MarketQuote], observed_at: datetime,
+        self,
+        items: tuple[LongWatchItemDefinition, ...],
+        quotes: Mapping[str, MarketQuote],
+        observed_at: datetime,
+        *,
+        quote_exclusions: frozenset[str],
     ) -> Mapping[str, LongReview]: ...
 
 

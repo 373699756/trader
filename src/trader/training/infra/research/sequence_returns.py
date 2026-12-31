@@ -73,6 +73,7 @@ class SequenceReturnPrediction:
 @dataclass(frozen=True, slots=True)
 class SequenceForecast:
     predictions: tuple[SequenceReturnPrediction, ...]
+    rosters: tuple[tuple[str, ...], ...]
     calibration: ProbabilityCalibration
     hit_rows: int
     return_rows: int
@@ -482,6 +483,7 @@ def RunSequenceReturns(
     hit_transforms = _transforms(fitting, settings.batch_size, check, binary=True)
     return_transforms = _transforms(fitting, settings.batch_size, check, binary=False)
     predictions: list[SequenceReturnPrediction] = []
+    rosters: list[tuple[str, ...]] = []
     try:
         import torch
     except ImportError as exc:
@@ -534,6 +536,8 @@ def RunSequenceReturns(
         for day in split.evaluation:
             check()
             observed = snapshot(day)
+            # Settlement must include even rejected securities and incomplete windows.
+            rosters.append(tuple(row.code for row in observed.day.rows))
             rows = _rows(observed, day, candidate, universe_size)
             boards = {row.code: row.board for row in rows}
             actions = dict(observed.actions)
@@ -566,4 +570,10 @@ def RunSequenceReturns(
             present = {result.code for result in daily}
             missing = tuple(row.code for row in rows if row.code not in present)
             predictions.extend(replace(result, missing_codes=missing) for result in daily)
-    return SequenceForecast(tuple(predictions), calibration, hit_rows, return_rows)
+    return SequenceForecast(
+        tuple(predictions),
+        tuple(rosters),
+        calibration,
+        hit_rows,
+        return_rows,
+    )

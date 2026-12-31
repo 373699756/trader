@@ -28,6 +28,7 @@ def RankModels(
     """Calibrate one hit model independently of both single-stage ordering models."""
     check()
     strategy = candidate.target.strategy
+    tree = settings.rank_tree(strategy)
     prediction = inputs.prediction.features
     evaluation = prediction[len(inputs.calibration_labels) :]
     # Reject a lost day before either comparison can be emitted. Suspended misses
@@ -40,7 +41,7 @@ def RankModels(
         inputs.early,
         prediction,
         check,
-        tree=settings.v3,
+        tree=tree,
         edges=(),
     )
     check()
@@ -49,7 +50,7 @@ def RankModels(
         settled.returns_pct.astype(np.float64, copy=False),
         evaluation,
         check,
-        tree=settings.v3,
+        tree=tree,
         early=early,
     )
     regression = result("direct", logits, direct)
@@ -61,7 +62,7 @@ def RankModels(
         early,
         evaluation,
         check,
-        tree=settings.v3,
+        tree=tree,
         edges=settings.rank_edges(strategy),
     )
     yield replace(regression, model="lambdarank_graded", order_values=ranking)

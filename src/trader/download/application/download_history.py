@@ -39,6 +39,7 @@ from trader.download.domain.history_maintenance import (
 )
 from trader.download.domain.history_price_qualification import (
     HISTORY_UNIVERSE_CONTRACT,
+    HasSupplierPair,
     HistoryPriceQualificationError,
     QualifyReplacementWindow,
 )
@@ -460,9 +461,7 @@ class DownloadHistoryUseCase:
                 try:
                     candidate = None
                     if previous is not None:
-                        obtained = tuple(
-                            cell for cell in previous.cells if cell.status in ("complete", "supplier_marked_suspended")
-                        )
+                        obtained = tuple(cell for cell in previous.cells if HasSupplierPair(cell))
                         reread = self.configuration.reread_sessions
                         overlap = obtained[-reread:]
                         missing = dates[len(obtained):]
@@ -484,7 +483,11 @@ class DownloadHistoryUseCase:
                             if self.cancel():
                                 raise KeyboardInterrupt
                             returned_dates = tuple(cell.trade_date for cell in tail.cells)
-                            if tail.code == security.code and returned_dates == tail_dates:
+                            if (
+                                tail.code == security.code
+                                and returned_dates == tail_dates
+                                and all(HasSupplierPair(cell) for cell in tail.cells)
+                            ):
                                 candidate = MergeDailyTail(previous, tail, dates)
                     if candidate is None:
                         candidate = fetch_repair(security, dates)

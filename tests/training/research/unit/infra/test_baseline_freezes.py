@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.helpers.recommendation.publication.freeze_records import SeedHistoricalRecord
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.research.baseline_freezes import BuildBaselineRecord, WriteBaselineFreeze
 from tests.helpers.training.research.baseline_training import BaselineModelIdentity, WriteBaselineTraining
@@ -57,10 +58,13 @@ TOMORROW = PredictionTarget(Strategy.TOMORROW, 500)
 D25 = PredictionTarget(Strategy.D25, 100)
 
 
-def _commit(root: Path, profile: ScoringProfileId, record: CommittedFreezeRecord) -> None:
+def _commit(root: Path, profile: ScoringProfileId, record: CommittedFreezeRecord, *, historical: bool = False) -> None:
     records = SQLiteFreezeRecords(DataPaths(root).recommendation(profile) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
-    records.commit(record)
+    if historical:
+        SeedHistoricalRecord(records, record)
+    else:
+        records.commit(record)
 
 
 def test_saved_downside_flags_drive_anonymous_rank_comparison_independently_of_actions(tmp_path: Path) -> None:
@@ -208,22 +212,29 @@ def test_exact_tomorrow_seat_probabilities_survive_baseline_replay(tmp_path: Pat
     day = reader.read(profile, Strategy.TOMORROW, TOMORROW, DAY).day
     assert day is not None
     assert [(seat.code, seat.probability) for seat in day.seats] == [(second.code, higher), (first.code, lower)]
-    assert not _fixed_seats((replace(ranked[0], tomorrow_probability=None), ranked[1]), profile)
+    missing = replace(ranked[0], tomorrow_probability=None, downside_probability=None, neutral_probability=None)
+    assert not _fixed_seats((missing, ranked[1]), profile)
     assert not _fixed_seats((replace(ranked[0], final_score=90.0), ranked[1]), profile)
     with pytest.raises(ValueError, match="probability order"):
         replace(freeze, items=(replace(first, tomorrow_probability=lower), replace(second, tomorrow_probability=higher)))
     with pytest.raises(ValueError, match="matching seat probabilities"):
-        replace(freeze, items=(replace(ranked[0], tomorrow_probability=None), ranked[1]))
+        replace(freeze, items=(missing, ranked[1]))
 
 
 def test_score_only_tomorrow_tie_keeps_frozen_rank_and_missing_probabilities(tmp_path: Path) -> None:
     record = BuildBaselineRecord("v2", TOMORROW, DAY, "a" * 64, (0.5, 0.5))
     first, second = record.freeze.items
     items = (
-        replace(first, code=second.code, quote=second.quote, tomorrow_probability=None),
-        replace(second, code=first.code, quote=first.quote, tomorrow_probability=None),
+        replace(
+            first, code=second.code, quote=second.quote,
+            tomorrow_probability=None, downside_probability=None, neutral_probability=None,
+        ),
+        replace(
+            second, code=first.code, quote=first.quote,
+            tomorrow_probability=None, downside_probability=None, neutral_probability=None,
+        ),
     )
-    _commit(tmp_path, "v2", replace(record, freeze=replace(record.freeze, items=items)))
+    _commit(tmp_path, "v2", replace(record, freeze=replace(record.freeze, items=items)), historical=True)
     reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     day = reader.read("v2", TOMORROW.strategy, TOMORROW, DAY).day
     assert day is not None
@@ -394,6 +405,7 @@ def test_old_v1_decisions_do_not_gain_the_current_seat_rule(tmp_path: Path, targ
     original = BuildBaselineRecord("v1", target, DAY, "a" * 64, (0.8,))
     versions = dict(original.freeze.input_versions)
     item, = original.freeze.items
+    item = replace(item, downside_probability=None, neutral_probability=None)
     if target.strategy is Strategy.TOMORROW:
         versions["score_scale"] = TOMORROW_PROBABILITY_SCORE_SCALE
         item = replace(item, tomorrow_probability=None, final_score=80.0)
@@ -404,7 +416,7 @@ def test_old_v1_decisions_do_not_gain_the_current_seat_rule(tmp_path: Path, targ
             item, d25_probability=None, model_diagnostics=FreezeModelDiagnostics(50.0, 2.0, 1.0, 1.0, target_probability=0.8),
         )
     old = replace(original.freeze, input_versions=tuple(versions.items()), items=(item,))
-    _commit(tmp_path, "v1", replace(original, freeze=old))
+    _commit(tmp_path, "v1", replace(original, freeze=old), historical=True)
     reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert reader.read("v1", target.strategy, target, DAY).reason == "freeze_model_mismatch"
 

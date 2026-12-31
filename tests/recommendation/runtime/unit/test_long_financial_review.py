@@ -80,6 +80,38 @@ def test_loss_or_growth_or_valuation_failure(report: FinancialReport) -> None:
     assert EvaluateLongReview(replace(_INPUT, observation=observation), _POLICY).status == "fail"
 
 
+@pytest.mark.parametrize("filing", [None, replace(_FILING, positive_bases_confirmed=False)])
+def test_growth_requires_verified_positive_bases_even_with_reported_rates(filing: LongFilingEvidence | None) -> None:
+    report = replace(_REPORT, revenue_growth_pct=9, net_profit_growth_pct=-3, core_profit_growth_pct=0)
+    observation = replace(_OBSERVATION, financial=report, financial_history=(report,))
+    inputs = replace(_INPUT, observation=observation, item=replace(_ITEM, filing=filing))
+    review = EvaluateLongReview(inputs, _POLICY)
+    assert review.status == "pending" and not review.tags
+    assert any("正基数待核" in reason for reason in review.reasons)
+    assert not any("低于 10%" in reason for reason in review.reasons)
+    assert EvaluateLongReview(replace(inputs, excluded=True), _POLICY).status == "fail"
+
+
+@pytest.mark.parametrize(
+    "report,filing",
+    [
+        (replace(_REPORT, revenue_growth_pct=9), replace(_FILING, revenue_growth_pct=10)),
+        (replace(_REPORT, book_value_per_share=6.5), replace(_FILING, book_value_per_share=7)),
+        (_REPORT, replace(_FILING, book_value_per_share=6.5)),
+    ],
+)
+def test_conflicting_filing_only_suspends_affected_checks(report: FinancialReport, filing: LongFilingEvidence) -> None:
+    observation = replace(_OBSERVATION, financial=report, financial_history=(report,))
+    inputs = replace(_INPUT, observation=observation, item=replace(_ITEM, filing=filing))
+    review = EvaluateLongReview(inputs, _POLICY)
+    assert review.status == "pending" and not review.tags
+    assert any("不一致" in reason for reason in review.reasons)
+    assert (review.pb is None) == (filing.book_value_per_share is not None)
+    failed = replace(report, core_profit_growth_pct=9)
+    observation = replace(observation, financial=failed, financial_history=(failed,))
+    assert EvaluateLongReview(replace(inputs, observation=observation), _POLICY).status == "fail"
+
+
 @pytest.mark.parametrize("inputs", [
     replace(_INPUT, close_price=None),
     replace(_INPUT, issuer_checked=False),

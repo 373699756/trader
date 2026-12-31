@@ -48,6 +48,7 @@ from trader.recommendation.application.pipeline.local_score.tomorrow_probability
 from trader.recommendation.application.ports.freeze_records import (
     FreezeRecordConflictError,
     FreezeRecordUnavailableError,
+    InvalidFreezeRecordError,
 )
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
 from trader.recommendation.application.ports.runtime import SettlementUnavailableError
@@ -100,7 +101,14 @@ def _current(*, close_evidence: bool, quote_time, target=None, profile=None):
         observed_at=quote_time.replace(hour=15, minute=1),
         trade_date=quote_time.date(),
         input_versions=versions,
-        items=(replace(item, quote=replace(item.quote, source_time=quote_time, price=100.0), final_score=25.0),),
+        items=(replace(
+            item,
+            quote=replace(item.quote, source_time=quote_time, price=100.0),
+            final_score=25.0,
+            tomorrow_probability=0.25,
+            downside_probability=0.0,
+            neutral_probability=0.75,
+        ),),
     )
 
 
@@ -122,7 +130,7 @@ def test_profile_write_rejects_intraday_and_restores_only_the_matching_formal_re
     owner.initialize()
     day = NOW.date()
     draft = _current(close_evidence=False, quote_time=NOW, target=target, profile="v2")
-    draft = replace(draft, observed_at=NOW, items=(replace(draft.items[0], tomorrow_probability=0.25),))
+    draft = replace(draft, observed_at=NOW)
     close = NOW.replace(hour=15, minute=0)
     for timestamp in (NOW, close):
         with pytest.raises(ValueError, match="formal closing"):
@@ -139,6 +147,10 @@ def test_profile_write_rejects_intraday_and_restores_only_the_matching_formal_re
     with pytest.raises(ValueError, match="15:00"):
         CommittedFreezeRecord(formal, close + timedelta(seconds=1), "scheduled")
     record = CommittedFreezeRecord(formal, close, "close_fallback")
+    incomplete = replace(formal.items[0], downside_probability=None, neutral_probability=None)
+    with pytest.raises(InvalidFreezeRecordError, match="three probabilities"):
+        owner.commit(replace(record, freeze=replace(formal, items=(incomplete,))))
+    assert owner.load(strategy, day) is None
     owner.commit(record)
     assert owner.load(strategy, day) == record
     assert owner.list_dates(strategy) == (day,)

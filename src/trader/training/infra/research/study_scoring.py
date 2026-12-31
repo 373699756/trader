@@ -43,8 +43,16 @@ class StudyFittingSettings:
     research: ResearchSettings
     v1: V1TrainingSettings
     v2: LightGBMFittingParameters
-    v3: LightGBMFittingParameters
+    v3_tomorrow: LightGBMFittingParameters
+    v3_d25: LightGBMFittingParameters
     v3_targets: ProfilePredictionTargets
+
+    def rank_tree(self, strategy: Strategy) -> LightGBMFittingParameters:
+        if strategy is Strategy.TOMORROW:
+            return self.v3_tomorrow
+        if strategy is Strategy.D25:
+            return self.v3_d25
+        raise ValueError("study_rank_strategy_invalid")
 
     def rank_edges(self, strategy: Strategy) -> tuple[float, ...]:
         if strategy is Strategy.TOMORROW:
@@ -63,15 +71,24 @@ def LoadStudyFittingSettings(project_root: Path, plan: ResearchExecutionPlan) ->
     _, v2, _ = ParseIndustryFittingSettings(
         ProfileMapping(profiles, "v2", "training.profiles"), "v2", strategy=Strategy.D25,
     )
-    _, v3, _ = ParseIndustryFittingSettings(
-        ProfileMapping(profiles, "v3", "training.profiles"), "v3", strategy=Strategy.D25,
-    )
-    if (
-        not isinstance(v2, LightGBMFittingParameters) or v2.minimum_industry_training_rows is None
-        or not isinstance(v3, LightGBMFittingParameters) or v3.early_stopping_rounds is None
-    ):
+    if not isinstance(v2, LightGBMFittingParameters) or v2.minimum_industry_training_rows is None:
         raise ValueError("study_fitting_settings_invalid")
-    return StudyFittingSettings(plan.settings, v1, v2, v3, plan.prediction_targets.v3)
+    v3 = ProfileMapping(profiles, "v3", "training.profiles")
+
+    def parse_ranker(strategy: Strategy) -> LightGBMFittingParameters:
+        _, tree, _ = ParseIndustryFittingSettings(v3, "v3", strategy=strategy)
+        if not isinstance(tree, LightGBMFittingParameters) or tree.early_stopping_rounds is None:
+            raise ValueError("study_fitting_settings_invalid")
+        return tree
+
+    return StudyFittingSettings(
+        plan.settings,
+        v1,
+        v2,
+        v3_tomorrow=parse_ranker(Strategy.TOMORROW),
+        v3_d25=parse_ranker(Strategy.D25),
+        v3_targets=plan.prediction_targets.v3,
+    )
 
 
 def FitStudyScores(
@@ -152,7 +169,7 @@ def _scores(
     if profile == "v3" and algorithm != "rankglu":
         from trader.training.infra.research.study_trees import RankScores
         return RankScores(
-            algorithm, fitting, early, prediction.features, check, collect_rank, tree=settings.v3,
+            algorithm, fitting, early, prediction.features, check, collect_rank, tree=settings.rank_tree(strategy),
             edges=settings.rank_edges(strategy) if algorithm == "lambdarank_graded" else (),
         )
     if profile == "v2" and algorithm not in {"lightgbm", "lightgbm_recent", "catboost"}:

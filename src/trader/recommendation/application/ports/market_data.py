@@ -17,6 +17,9 @@ from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQu
 from trader.recommendation.domain.market.refresh import IntradayRefreshResult
 from trader.recommendation.domain.publication.preview import PreviewContext
 
+# Admission of a directed response is distinct from the shorter live-price display threshold.
+LONG_QUOTE_OBSERVATION_LIMIT_SECONDS = 300.0
+
 
 class MarketDataUnavailableError(RuntimeError):
     """No usable current or cached market data is available."""
@@ -93,10 +96,11 @@ class FullMarketQuotes:
 
 @dataclass(frozen=True, slots=True)
 class TargetedQuotes:
-    """A retained price can coexist with a failed refresh for that code."""
+    """A retained price can coexist with a failed refresh and a new issuer warning."""
 
     quotes: tuple[MarketQuote, ...]
     failed_codes: frozenset[str] = frozenset()
+    quote_exclusions: frozenset[str] = field(default=frozenset(), kw_only=True)
 
 
 @dataclass(frozen=True)

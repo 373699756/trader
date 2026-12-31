@@ -53,6 +53,11 @@ def RetainTencentRawFacts(
     return replace(incoming, cells=tuple(cells))
 
 
+def HasSupplierPair(cell: PublishedHistoryCell) -> bool:
+    """Only an observed pair or an explicit suspension qualifies for replacement."""
+    return cell.status in ("complete", "supplier_marked_suspended")
+
+
 def QualifyReplacementWindow(
     expected: tuple[date, ...],
     previous: PublishedHistoryWindow,
@@ -90,7 +95,7 @@ def QualifyReplacementWindow(
             ):
                 retained[cell.trade_date] = before
                 continue
-        if cell.status not in {"complete", "supplier_marked_suspended"}:
+        if not HasSupplierPair(cell):
             raise RuntimeError("price_replacement_window_incomplete")
         if before is None or before.unadjusted is None:
             continue

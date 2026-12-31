@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from itertools import count
 from pathlib import Path
 from time import monotonic
 from zoneinfo import ZoneInfo
@@ -28,16 +29,23 @@ from tests.helpers.recommendation.market_data import (
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.company_exclusions import PublishCompanyExclusions
 from trader.infra.settings import LoadRuntimeSettings
+from trader.recommendation.application.long_runtime import LongRuntime, LongRuntimeDependencies
 from trader.recommendation.application.pipeline.dynamic_market.market_snapshot_service import DynamicSourceHealth
-from trader.recommendation.application.ports.market_data import MarketDataDeadlineExceededError
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.application.ports.long import LongRefreshRequest
+from trader.recommendation.application.ports.market_data import MarketDataDeadlineExceededError, TargetedQuotes
 from trader.recommendation.application.runtime.cadence import CadencePlanner, CadencePolicy
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
 from trader.recommendation.domain.candidate.filters import LevelOneFilterRules
 from trader.recommendation.domain.market.eligibility import EligibilityFactsFromQuote
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, QuoteSessionTimes
+from trader.recommendation.domain.publication.freeze_identity import LongProjection
+from trader.recommendation.domain.publication.long_groups import LongGroupDefinition, LongWatchItemDefinition
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
+from trader.recommendation.infra.market_data.long_review import LongReviewSource
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.normalization.merge import ObservationFromQuote
 
@@ -136,6 +144,75 @@ def test_directed_issuer_warning_precedes_history_and_minutes(
         retained, = service.quotes.candidate_snapshot(codes)
         assert "market_data_degraded" in retained.execution_restrictions
         assert replace(retained, execution_restrictions=old.execution_restrictions) == old
+
+
+@pytest.mark.parametrize("through_gateway", [True, False])
+@pytest.mark.parametrize(
+    "name,is_st,price,offset,expected",
+    [
+        ("*ST测试", False, 0.0, 0, "fail"),
+        ("测试股份", True, None, 0, "fail"),
+        ("测试退", False, None, 0, "fail"),
+        ("*ST测试", True, 0.0, -301, "pending"),
+        ("*ST测试", True, 0.0, 1, "pending"),
+    ],
+)
+def test_long_review_uses_current_issuer_warning_without_replacing_price_or_short_term_eligibility(
+    directed_market, monkeypatch, through_gateway, name, is_st, price, offset, expected,
+):
+    build, gateway, directed, _, _ = directed_market
+    service = build()
+    monkeypatch.setattr(service.history, "loaded_identity", service.history.input_identity, raising=False)
+    old, = gateway.fetch_market(observed_at=AFTERNOON, force=True).quotes
+    if not through_gateway:
+        monkeypatch.setattr(service, "refresh_long_quotes", lambda *args, **kwargs: TargetedQuotes(directed.quotes))
+    now = AFTERNOON.astimezone(_SHANGHAI)
+    warning = replace(
+        directed.quotes[0],
+        name=name,
+        is_st=is_st,
+        price=price,
+        source_time=now + timedelta(seconds=offset),
+    )
+    index = UnifiedFreezeIndex()
+    runtime = LongRuntime(
+        LongRuntimeDependencies(
+            quotes=service,
+            reviews=LongReviewSource(service, LONG_POLICY),
+            index=index,
+            now=lambda: now,
+            next_sequence=count(1).__next__,
+            quote_max_age_seconds=30,
+        ),
+        config_version="test-config",
+        watchlist_version="test-list",
+        items=(LongWatchItemDefinition(old.code, "测试股份", "设备", now.date(), 10.0),),
+        groups=(LongGroupDefinition("设备", "low_price_potential", (old.code,)),),
+    )
+    for response, status in (((warning,), expected), ((), "pending")):
+        directed.quotes = response
+        runtime._execute(LongRefreshRequest(now, "afternoon_main", force=True))
+        projection = index.snapshot(Strategy.LONG).current
+        assert isinstance(projection, LongProjection)
+        row, = projection.items
+        if through_gateway:
+            assert (row.quote_status, row.price, row.source_time) == ("retained", old.price, old.source_time)
+        else:
+            assert (row.quote_status, row.price, row.source_time) == ("missing", None, None)
+        assert row.long_review is not None and row.long_review.status == status
+        assert any("已确认 ST" in reason for reason in row.long_review.reasons) == (status == "fail")
+        assert not service.eligibility.facts()
+
+    def unavailable():
+        raise OSError("company facts unavailable")
+
+    monkeypatch.setattr(service.research, "replay_adoption", unavailable)
+    directed.quotes = (warning,)
+    runtime._execute(LongRefreshRequest(now, "afternoon_main", force=True))
+    projection = index.snapshot(Strategy.LONG).current
+    assert isinstance(projection, LongProjection)
+    review = projection.items[0].long_review
+    assert review is not None and review.status == expected and "复核资料暂不可用" in review.reasons
 
 
 def test_suspended_st_shared_by_all_profiles_before_minute_union(directed_market):
