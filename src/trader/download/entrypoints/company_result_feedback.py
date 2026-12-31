@@ -110,6 +110,8 @@ _ROUND_REASON_EXPLANATIONS = {
     "cninfo_duplicate_page_links": "巨潮目录出现重复公告链接，本页无法确认覆盖完整",
     "cninfo_partition_split_page_limit": "巨潮目录查询范围超过单个分区的100页上限",
     "cninfo_query_coverage_mismatch": "巨潮分组去重结果与总目录不一致，尚未确认覆盖",
+    "http_555": "来源返回 HTTP 555，未取得可用资料",
+    "cninfo_document_cooldown": "巨潮正文连续返回 HTTP 555，已暂缓后续下载。若收尾提示待续，到期后重跑原命令",
     "supplier_input_rejected": "来源返回内容未通过校验，具体原因见错误码",
     "source_retry_pending": "来源请求暂时失败，冷却到期后继续复核",
     "announcement_retry_pending": "公告资料正在冷却或等待续传，其余可处理资料已调度",

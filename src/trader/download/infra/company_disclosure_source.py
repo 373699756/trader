@@ -66,6 +66,9 @@ from trader.infra.http_contracts import (
 from trader.infra.regular_file import OpenRegularFile
 
 CNINFO_DIRECTORY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
+CNINFO_DOCUMENT_PREFIX = "https://static.cninfo.com.cn/finalpage/"
+_CNINFO_HEADERS = (("User-Agent", "Mozilla/5.0"), ("Referer", "https://www.cninfo.com.cn/"))
+_DOCUMENT_HEADERS = (*_CNINFO_HEADERS, ("Accept-Encoding", "identity"))
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _DOWNLOAD_VALIDATOR_MAX_BYTES = 8192
 _DEFAULT_POLICIES = CompanyDocumentPolicies("text_4:poppler-path", "ocr_3:unavailable", "limits_1:default")
@@ -90,8 +93,8 @@ class CninfoMarketDisclosureSource:
             "directory": CNINFO_DIRECTORY_URL,
             "annual_income": CNINFO_DIRECTORY_URL,
             "financial": CNINFO_DIRECTORY_URL,
-            "download": "https://static.cninfo.com.cn/finalpage/",
-            "risk_documents": "https://static.cninfo.com.cn/finalpage/",
+            "download": CNINFO_DOCUMENT_PREFIX,
+            "risk_documents": CNINFO_DOCUMENT_PREFIX,
             "text": "local_pdf_text_extraction",
             "ocr": "local_pdf_ocr",
         }.get(component, "")
@@ -152,7 +155,7 @@ class CninfoMarketDisclosureSource:
         return self._session.post(
             CNINFO_DIRECTORY_URL,
             data=_directory_page_form(partition, order=order),
-            headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.cninfo.com.cn/"},
+            headers=dict(_CNINFO_HEADERS),
             timeout=self._timeout,
             deadline=self._monotonic() + self._timeout,
             cancel_requested=self._cancel_requested,
@@ -377,7 +380,7 @@ class CninfoMarketDisclosureSource:
         """Check retained bytes or replace a missing body bound to the original supplier validator."""
         if self._raw_files is None or self._retain_document_response is None:
             return False
-        if item.source != "cninfo" or not item.url.startswith("https://static.cninfo.com.cn/finalpage/"):
+        if item.source != "cninfo" or not item.url.startswith(CNINFO_DOCUMENT_PREFIX):
             return False
         directory = self._raw_files.directory(item)
         path = directory / "download.part"
@@ -485,7 +488,7 @@ class CninfoMarketDisclosureSource:
 
         self._pace()
         self._session.execute(HttpRequest("GET", item.url, self._document_download_timeout,
-            headers=(("Accept-Encoding", "identity"),), deadline=self._monotonic() + self._document_download_timeout,
+            headers=_DOCUMENT_HEADERS, deadline=self._monotonic() + self._document_download_timeout,
             max_response_bytes=limit, cancel_requested=self._cancel_requested, io_timeout_seconds=self._timeout,
             receive_headers=headers, receive_chunk=chunk, receive_complete=complete))
         if not completed or not self.recover_document_transfer(item, received, streamed.digest()):
@@ -504,7 +507,7 @@ class CninfoMarketDisclosureSource:
             raise ValueError("company_document_attempt_limit_invalid")
         if self._raw_files is None:
             raise RuntimeError("company_raw_files_required")
-        if not item.url.startswith("https://static.cninfo.com.cn/finalpage/"):
+        if not item.url.startswith(CNINFO_DOCUMENT_PREFIX):
             raise CompanyDocumentFailure("disclosure_document_unavailable")
         local = self._raw_files.local(item, check=self._document_read_check())
         if local is not None:
@@ -552,7 +555,7 @@ class CninfoMarketDisclosureSource:
         metadata = AtomicReadJson(metadata_path) if metadata_path.exists() else None
         validator = metadata.get("validator", "") if isinstance(metadata, dict) else ""
         offset = partial_path.stat().st_size if partial_path.exists() and isinstance(validator, str) and validator else 0
-        headers: tuple[tuple[str, str], ...] = (("Accept-Encoding", "identity"),)
+        headers: tuple[tuple[str, str], ...] = _DOCUMENT_HEADERS
         if offset:
             headers += (("Range", f"bytes={offset}-"), ("If-Range", validator))
         expected: int | None = None
@@ -977,6 +980,7 @@ def _layout_policy(policy: str) -> str:
 
 __all__ = [
     "CNINFO_DIRECTORY_URL",
+    "CNINFO_DOCUMENT_PREFIX",
     "CninfoMarketDisclosureSource",
     "CompanyDownloadCapacityError",
     "DecodeCninfoDirectoryResponse",

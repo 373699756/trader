@@ -32,6 +32,7 @@ from trader.download.domain.company_evidence import (
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
 from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.infra.company_http import CheckCompanyResponse
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.download.infra.terminal_progress import RenderProgress
@@ -407,6 +408,108 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
             assert pages[1][0] != pages[0][0] and pages[1][1] == 0 and pages[2][1] == clock[0]
         else:
             assert downloads == [0, config.document_transient_retry_seconds] and all(at == 0 for _, at in pages)
+
+
+def test_repeated_pdf_rejections_pause_only_remote_bodies_and_survive_restart(tmp_path):
+    runtime, _, fixture_transport, _ = BuildCompanyRuntime(tmp_path)
+    fixture_transport.close()
+    scope = replace(SYNC_SCOPE, families=(CompanySyncFamily.ANNOUNCEMENTS,))
+    runtime.initialize(scope.codes, scope.cutoff)
+    items = tuple(
+        Disclosure(
+            "cninfo",
+            str(index),
+            scope.codes,
+            "关于收到立案告知书的公告",
+            scope.cutoff,
+            f"https://static.cninfo.com.cn/finalpage/2026-11-17/{index}.PDF",
+            str(index) * 64,
+        )
+        for index in range(1, 9)
+    )
+    runtime.material.register_disclosures(items)
+    config = replace(CompanySyncConfigurationFixture(), document_transient_retry_seconds=90)
+    policies = BuildCompanyDocumentPolicies(config, "ocr-test")
+    journal = runtime.journal
+    elapsed = 0
+    downloads, extracted, pages = [], [], []
+
+    def respond(request):
+        if request.method == "POST":
+            pages.append(request.url)
+            return HttpResponse(200, b"ok")
+        downloads.append(request.url)
+        if len(downloads) in (1, 2, 4, 5, 6):
+            return HttpResponse(555, b"")
+        return HttpResponse(200, b"%PDF-fixture")
+
+    class Source:
+        def fetch(self, partition, *, order):
+            transport.post("https://www.cninfo.com.cn/new/hisAnnouncement/query", timeout=1)
+            return DisclosurePage(items, len(items), False)
+
+        def document_ready(self, item):
+            return item == items[-1]
+
+        def document_payload_hash(self, item):
+            return b"p" * 32 if self.document_ready(item) else None
+
+        def download_document(self, item, *, attempt_limit):
+            assert attempt_limit == 1
+            CheckCompanyResponse(transport.get(item.url, timeout=1))
+
+        def extract_document(self, item, *, route):
+            extracted.append(item.identity)
+            return CompanyDocumentExtraction(ISSUER_INVESTIGATION, "text", b"p" * 32, "test_text")
+
+    def run():
+        producer = CompanyAnnouncementProducer(
+            runtime.inputs,
+            runtime.material,
+            Source(),
+            scope,
+            sqlite_policy=SQLitePolicyFixture(),
+            extraction_hash=runtime.facts.extraction_hash,
+            configuration=config,
+            policies=policies,
+            wall_clock=lambda: scope.cutoff + timedelta(seconds=elapsed),
+            latest_only=True,
+        )
+        producer.restore_document_cooldown(journal.recent_document_rejections())
+        return RunCompanySyncRound(
+            journal,
+            (producer,),
+            scope,
+            CompanySyncBudget(30, None, None, float("inf")),
+            monotonic=lambda: elapsed,
+            cancel_requested=lambda: False,
+            sleeper=lambda _: pytest.fail("long cooldown should return for resumption"),
+        )
+
+    with RequestsHttpTransport(
+        authorize=journal.authorize_request, observe=journal.observe_attempt, execute_request=respond, monotonic=lambda: 0,
+    ) as transport:
+        paused = run()
+        assert paused.needs_retry and paused.families[0].result.retry_after_seconds == 90
+        assert "cninfo_document_cooldown" in paused.families[0].result.gaps
+        messages = []
+        progress = CompanyRoundProgress(SyncProgress(messages.append, lambda: 0), lambda: 0)
+        progress.advance(paused.families[0])
+        assert "巨潮正文连续返回 HTTP 555" in RenderProgress(messages[-1])
+        assert downloads == [item.url for item in items[:6]]
+        assert extracted == ["3", "8"] and len(pages) == 1
+        assert runtime.material.document_retry(items[6], policies.standard) is None
+        elapsed = 45
+        early = run()
+        assert early.round_id == paused.round_id and early.families[0].result.retry_after_seconds == 45
+        assert journal.source_calls(paused.round_id) == 7
+        elapsed = 90
+        resumed = run()
+        assert downloads == [item.url for item in items[:7]] and extracted == ["3", "8", "7"]
+        assert "cninfo_document_cooldown" not in resumed.families[0].result.gaps
+        assert journal.recent_document_rejections() == ()
+        assert journal.source_calls(paused.round_id) == 8
+        assert runtime.material.document_retry(items[0], policies.standard).failure == "http_555"
 
 
 def test_directory_timeout_short_retry_survives_restart_then_uses_long_cooldown(tmp_path):

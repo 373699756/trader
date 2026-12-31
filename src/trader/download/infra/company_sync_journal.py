@@ -12,6 +12,7 @@ from threading import get_ident
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from trader.download.application.company_failures import CNINFO_DOCUMENT_REJECTION_LIMIT
 from trader.download.application.company_round_progress import CompanyRequestProgress
 from trader.download.application.company_sync import (
     CompanyDirectoryResponseReceipt,
@@ -32,7 +33,11 @@ from trader.download.domain.company_sync import (
     CompanySyncStepResult,
     UnconfirmedDirectoryRequestError,
 )
-from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL, CompanyDownloadCapacityError
+from trader.download.infra.company_disclosure_source import (
+    CNINFO_DIRECTORY_URL,
+    CNINFO_DOCUMENT_PREFIX,
+    CompanyDownloadCapacityError,
+)
 from trader.download.infra.company_document_transfer import (
     CompanyDocumentVerificationRetryFailure,
     ReadCompanyDocumentRequest,
@@ -65,6 +70,7 @@ from trader.infra.sqlite_connection import (
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _DIRECTORY_HOST = urlsplit(CNINFO_DIRECTORY_URL).hostname
+_DOCUMENT_HOST = urlsplit(CNINFO_DOCUMENT_PREFIX).hostname
 _DIRECTORY_RESPONSE_LIMIT = 16 * 1024 * 1024
 # The journal uses a NOT NULL integer. Zero reserves a deliberately offline
 # run, so use a distinct value for a run with no request ceiling.
@@ -355,6 +361,20 @@ class SQLiteCompanySyncRoundJournal:
             connection.run("UPDATE company_sync_round SET active=0 WHERE round_id=? AND active=1", (round_id,))
         return True
 
+    def recent_document_rejections(self) -> tuple[str, ...]:
+        """Return the uninterrupted run of observed HTTP 555 PDF requests, newest first."""
+        rejected: list[str] = []
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            for row in connection.run(
+                """SELECT request_hash,observed,status FROM company_sync_request
+                   WHERE host=? AND method='GET' ORDER BY attempt DESC LIMIT ?""",
+                (_DOCUMENT_HOST, CNINFO_DOCUMENT_REJECTION_LIMIT),
+            ):
+                if not row[1] or row[2] != 555:
+                    break
+                rejected.append(row[0])
+        return tuple(rejected)
+
     def _request_counts(self, connection: SQLiteConnection, round_id: str) -> tuple[int, int]:
         if connection is self._writer and self._projection is not None:
             return self._projection.request_counts(round_id)
@@ -630,7 +650,7 @@ class SQLiteCompanySyncRoundJournal:
     def retain_document_response(self, item: Disclosure, status: int, size: int, digest: bytes) -> None:
         executing = self._executing
         if (executing is None or executing[1] is not CompanySyncFamily.ANNOUNCEMENTS or status not in (200, 206)
-            or item.source != "cninfo" or len(item.codes) != 1 or not item.url.startswith("https://static.cninfo.com.cn/finalpage/")):
+            or item.source != "cninfo" or len(item.codes) != 1 or not item.url.startswith(CNINFO_DOCUMENT_PREFIX)):
             raise ValueError("company_document_transfer_outside_source_step")
         round_id, family, step = executing
         request_hash = CompanySyncRequestHash("GET", item.url)

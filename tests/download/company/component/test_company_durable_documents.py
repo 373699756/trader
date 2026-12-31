@@ -445,7 +445,11 @@ def test_incomplete_download_uses_validated_range_without_restarting_bytes(tmp_p
     class Transport:
         def execute(self, request):
             fields = dict(request.headers)
+            assert fields["User-Agent"] == "Mozilla/5.0"
+            assert fields["Referer"] == "https://www.cninfo.com.cn/"
+            assert fields["Accept-Encoding"] == "identity"
             offset = int(fields["Range"].split("=")[1].split("-")[0]) if "Range" in fields else 0
+            assert fields.get("If-Range") == ('"one"' if offset else None)
             offsets.append(offset)
             headers = (("ETag", '"one"'), ("Content-Length", str(len(payload) - offset)))
             if offset:

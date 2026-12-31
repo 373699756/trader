@@ -9,7 +9,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-from trader.download.application.company_failures import COMPANY_DIRECTORY_TIMEOUTS, CompanyFailureCode
+from trader.download.application.company_failures import (
+    CNINFO_DOCUMENT_REJECTION_LIMIT,
+    COMPANY_DIRECTORY_TIMEOUTS,
+    CompanyFailureCode,
+)
 from trader.download.application.company_source_ports import (
     CompanyOfficialDocumentSourcePort,
     CompanyRatioSourcePort,
@@ -74,7 +78,7 @@ from trader.download.domain.company_unlock_notice import (
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete
 from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
-from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
+from trader.download.infra.company_disclosure_source import CNINFO_DOCUMENT_PREFIX, DecodeCninfoDirectoryResponse
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
@@ -200,6 +204,8 @@ class CompanyAnnouncementProducer:
         self._io_budget = io_budget
         self._configuration, self._policies, self._wall_clock = configuration, policies, wall_clock
         self._next_retry: datetime | None = None
+        self._document_rejections = 0
+        self._downloads_resume_at: datetime | None = None
         self._observe_download = observe_download
         self._latest_only = latest_only
         self._defer_research = latest_only and defer_research
@@ -334,6 +340,36 @@ class CompanyAnnouncementProducer:
             self._next_retry = min(self._next_retry or retry_at, retry_at)
         return True
 
+    def restore_document_cooldown(self, rejected: tuple[str, ...]) -> None:
+        """Recover the last PDF rejection's existing deadline without extending it on restart."""
+        if not rejected or self._wall_clock is None:
+            return
+        self._document_rejections = len(rejected)
+        if len(rejected) < CNINFO_DOCUMENT_REJECTION_LIMIT:
+            return
+        with self._session(self._material.path) as connection:
+            rows = connection.run(
+                """SELECT d.url,r.retry_at FROM document_retries r
+                   JOIN disclosures d ON d.id=r.disclosure_id AND d.record_hash=r.record_hash
+                   WHERE d.source='cninfo' AND r.failure='http_555' AND r.retry_at>?
+                   ORDER BY r.attempted_at DESC""",
+                (self._wall_clock().isoformat(),),
+            )
+            for url, retry_at in rows:
+                if CompanySyncRequestHash("GET", url) == rejected[0]:
+                    self._downloads_resume_at = datetime.fromisoformat(retry_at)
+                    break
+
+    def _download_deferred(self, item: Disclosure) -> bool:
+        if self._downloads_resume_at is None or self._wall_clock is None:
+            return False
+        if self._downloads_resume_at <= self._wall_clock():
+            self._downloads_resume_at = None
+            return False
+        if not item.url.startswith(CNINFO_DOCUMENT_PREFIX) or self._source.document_ready(item):
+            return False
+        return self._cooling("http_555", self._downloads_resume_at)
+
     def _body_pending(
         self, scope: CompanySyncRoundScope, item: Disclosure, retry: DocumentRetry, *, required: bool = False,
     ) -> bool:
@@ -467,6 +503,8 @@ class CompanyAnnouncementProducer:
                 )
                 if (not self._inputs.task_done(scope.identity, "announcements", "document:" + _required_identity(required))
                     and not self._inputs.task_done(scope.identity, "announcements", "ineligible_document:" + _required_identity(required))):
+                    if dependency.code in self._current_codes and self._download_deferred(item):
+                        continue
                     if required.for_recommendation:
                         return required
                     if deferred is None:
@@ -511,7 +549,9 @@ class CompanyAnnouncementProducer:
         policies = self._policies
         def can_process(item: Disclosure) -> bool:
             retry = self._material.document_retry(item, policies.standard)
-            return retry is None or not self._body_pending(scope, item, retry)
+            if retry is not None and self._body_pending(scope, item, retry):
+                return False
+            return not self._download_deferred(item)
         with self._session(self._material.path) as connection, SQLiteTransaction(connection), ExitStack() as sessions:
             formal: SQLiteConnection | None = None
 
@@ -841,8 +881,12 @@ class CompanyAnnouncementProducer:
         document = work
         if document is None:
             if self._next_retry is not None and self._wall_clock is not None:
-                delay = max(0.0, (self._next_retry - self._wall_clock()).total_seconds())
-                return CompanySyncStepResult(False, True, gaps=("announcement_retry_pending",), deferred=True,
+                now = self._wall_clock()
+                delay = max(0.0, (self._next_retry - now).total_seconds())
+                gaps: tuple[str, ...] = ("announcement_retry_pending",)
+                if self._downloads_resume_at is not None and self._downloads_resume_at > now:
+                    gaps = (*gaps, "cninfo_document_cooldown")
+                return CompanySyncStepResult(False, True, gaps=gaps, deferred=True,
                     retry_after_seconds=delay)
             gaps = self._original_gaps()
             if self._blocked_directories:
@@ -972,6 +1016,8 @@ class CompanyAnnouncementProducer:
                     retry = DocumentRetry(failure, datetime.fromisoformat(row["retry_at"]), row["ocr_policy_id"])
                     if self._body_pending(scope, item, retry):
                         continue
+                if self._download_deferred(item):
+                    continue
                 if ratio_kind is not None or is_risk:
                     if (ratio_kind is not None) == prefer_unlock:
                         return item
@@ -1078,6 +1124,10 @@ class CompanyAnnouncementProducer:
         self._material.document_failure(item, self._policies.standard, code, attempted_at, retry_at,
             payload_hash=exc.payload_hash if isinstance(exc, CompanyDocumentFailure) else None,
             diagnostic=exc.diagnostic if isinstance(exc, CompanyDocumentFailure) else None, ocr_policy=self._policies.ocr_retry)
+        if operation.kind == "document_download" and item.url.startswith(CNINFO_DOCUMENT_PREFIX):
+            self._document_rejections = self._document_rejections + 1 if code == "http_555" else 0
+            if self._document_rejections >= CNINFO_DOCUMENT_REJECTION_LIMIT:
+                self._downloads_resume_at = retry_at
         if gap == "latest_announcement_original_unverified":
             self._emit_download(CompanyDownloadIssue(
                 operation,
@@ -1096,6 +1146,7 @@ class CompanyAnnouncementProducer:
         self, item: Disclosure, target: CompanyDocumentDownloadTarget, *, recovered: bool,
     ) -> None:
         self._source.download_document(item, attempt_limit=1)
+        self._document_rejections = 0
         self._emit_download(CompanyDocumentDownloadProgress(
             code=target.code,
             source=target.source,

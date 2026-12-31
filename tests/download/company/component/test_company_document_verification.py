@@ -55,7 +55,12 @@ def _verify_interrupted_get(tmp_path, case, *, empty):
     clock = [scope.cutoff]
 
     def get(request):
-        assert dict(request.headers) == {"Accept-Encoding": "identity"} and request.url == item.url
+        assert request.url == item.url
+        assert dict(request.headers) == {
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://www.cninfo.com.cn/",
+            "Accept-Encoding": "identity",
+        }
         calls.append(request.url)
         if case == "second_interruption":
             raise RuntimeError("no_verification_response")

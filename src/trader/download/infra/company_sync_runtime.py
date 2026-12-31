@@ -477,6 +477,8 @@ class CompanySyncRuntime:
             wall_clock=self._wall_clock, observe_download=self._observe_download, latest_only=latest_only,
             financial_documents=CompanyFinancialDocumentWork(closed_reports, eligible_codes, scope, self._financial_revision_proofs),
             defer_research=self._defer_research)
+        if self._document_configuration is not None:
+            announcements.restore_document_cooldown(self.journal.recent_document_rejections())
         annual = CompanyAnnualIncomeProducer(self.inputs, self._annual_source, annual_facts,
             current_codes=eligible_codes, observe_download=self._observe_download)
         ratios = (

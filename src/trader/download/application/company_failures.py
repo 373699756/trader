@@ -12,6 +12,7 @@ from trader.download.domain.company_evidence import (
 )
 
 COMPANY_DIRECTORY_TIMEOUTS = frozenset({"timeout", "http_408", "http_504"})
+CNINFO_DOCUMENT_REJECTION_LIMIT = 3
 
 @dataclass
 class CompanySourceCircuit:
