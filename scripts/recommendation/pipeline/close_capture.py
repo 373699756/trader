@@ -17,6 +17,7 @@ from scripts.core.paths import ExternalPath
 from trader.bootstrap import BuildSQLitePolicy
 from trader.entrypoints import performance
 from trader.infra.cache import BoundedLruCache
+from trader.infra.process_memory import ReadPerformanceMemory
 from trader.infra.settings import RuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.shutdown import ShutdownDeadline
@@ -31,7 +32,6 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.infra.performance import pipeline_workload
 from trader.recommendation.infra.performance.model_workload import PerformanceProfileWorkload
-from trader.recommendation.infra.performance.process_memory import ReadPerformanceMemory
 from trader.recommendation.infra.persistence import replay_capture
 from trader.recommendation.infra.persistence.freeze_trace_index import ResearchTraceLimits, SQLiteFreezeTraceIndex
 from trader.recommendation.infra.scoring.company_replay_runtime import LoadCompanyReplayRuntimeSettings

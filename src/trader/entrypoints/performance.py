@@ -21,6 +21,7 @@ from typing import cast
 
 from trader.bootstrap import BuildPerformanceExecutor
 from trader.http_api.route_services import UnifiedWebServices
+from trader.infra.process_memory import ReadPerformanceMemory
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
@@ -87,7 +88,6 @@ from trader.recommendation.infra.performance.pipeline_workload import (
     MeasureContinuousPipeline,
     PipelineReplayWorkload,
 )
-from trader.recommendation.infra.performance.process_memory import ReadPerformanceMemory
 from trader.recommendation.infra.performance.raw_factor_reuse import RAW_FACTOR_REUSE_CANDIDATE
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError

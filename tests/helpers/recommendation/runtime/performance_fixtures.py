@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from trader.infra.process_memory import PerformanceMemorySample
 from trader.infra.settings.models import (
     DatabaseMediumPerformanceSettings,
     DatabasePerformanceSettings,
@@ -25,7 +26,6 @@ from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.training_settings import LoadRuntimeTrainingSettings
 

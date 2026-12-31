@@ -1,9 +1,10 @@
-"""Compare independent and shared price scans against one isolated SQLite fixture."""
+"""Compare scan schedules on fixtures or window reuse on a read-only published slice."""
 
 from __future__ import annotations
 
 import hashlib
 import resource
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, ThreadPoolExecutor
@@ -11,6 +12,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
+from statistics import median
 from typing import TypeVar
 from zoneinfo import ZoneInfo
 
@@ -29,8 +31,10 @@ from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.domain.history_sync import MAX_HISTORY_DOWNLOAD_SESSIONS
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, _with_training_industry
 from trader.infra.disk_types import DiskKind
+from trader.infra.process_memory import ReadProcessPeakRssBytes
 from trader.infra.settings.models import RuntimeSettings
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
@@ -119,11 +123,15 @@ def _d25_task(fixture: _Fixture, path: Path, profile_id: ScoringProfileId, *, re
     )
     window = ProductionTrainingWindow(split, dates)
     names = profile.heads[0].feature_manifest.names
+    layout = None
+    if profile.algorithm == "tra":
+        channels = len(SEQUENCE_CHANNELS)
+        layout = SampleSequenceLayout(len(names) - SEQUENCE_STEPS * channels, SEQUENCE_STEPS, channels)
 
     def build(rows: Iterator[HistoryTrainingRow]) -> int:
         with SQLiteTrainingSampleIndex(
             path, names, sqlite_policy=fixture.policy, sample_settings=samples,
-            sequence_layout=SampleSequenceLayout(len(names) - 360, 60, 6) if profile.algorithm == "tra" else None,
+            sequence_layout=layout,
             prepared_split_hash=split.content_hash if reuse else None,
         ) as index:
             if reuse:
@@ -330,5 +338,120 @@ def CompareSharedScan(
     }
     if check_boundaries:
         report["boundaries"] = _check_boundaries(fixture, root, expected)
-    report["process_peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+    report["process_peak_rss_bytes"] = ReadProcessPeakRssBytes()
     return report
+
+
+@dataclass(frozen=True)
+class _WindowTrial:
+    reuse: bool
+    tomorrow_seconds: float
+    d25_seconds: float
+    cpu_seconds: float
+    v1_days: int
+    samples: tuple[_Samples, ...]
+
+
+def _window_trial(
+    fixture: _Fixture, directory: Path, rows: tuple[HistoryTrainingRow, ...], stocks: int, prefix_rows: int,
+) -> _WindowTrial:
+    snapshot = fixture.source.snapshot
+    reuse = fixture.resources.samples.reuse_window_state
+    tomorrow = MeasureTomorrowV5(
+        fixture.checkout, rows, snapshot.calendar.open_dates, stocks,
+        fixture.targets.for_profile("v5", Strategy.TOMORROW), reuse_sequence_steps=reuse,
+        source_identity=snapshot.snapshot_hash, listing_intervals=snapshot.listing_intervals,
+        expected_prefix_rows=prefix_rows,
+    )
+    observer = TrainingExecutionMeasurements(SCORING_PROFILE_IDS, time.monotonic)
+    tasks = tuple(
+        _d25_task(fixture, directory / f"{profile}.sqlite3", profile, reuse=False)
+        for profile in SCORING_PROFILE_IDS
+    )
+    started, cpu = time.perf_counter(), time.process_time()
+    with ThreadPoolExecutor(max_workers=len(tasks)) as executor:
+        run = _dispatch_d25(fixture, tasks, executor, observer, iter(rows), shared=True)
+        counts = _results(run)
+    elapsed, cpu_seconds = time.perf_counter() - started, time.process_time() - cpu
+    if min(counts) <= 0 or run.history_scan_passes != 1:
+        raise ValueError("window_reuse_incomplete_samples")
+    samples = (
+        _Samples("tomorrow_v5", tomorrow["samples"], tomorrow["numeric_hash"]),
+        *(
+            _Samples(f"d25_{task.profile}", count, SampleTableDigest(directory / f"{task.profile}.sqlite3", fixture.policy)[0])
+            for task, count in zip(tasks, counts, strict=True)
+        ),
+    )
+    return _WindowTrial(
+        reuse, tomorrow["seconds"], elapsed, tomorrow["cpu_seconds"] + cpu_seconds, len(tasks[0].readable_dates), samples,
+    )
+
+
+def ComparePublishedWindows(
+    runtime: RuntimeSettings, scratch: Path, *, stocks: int, rounds: int,
+) -> dict[str, object]:
+    """Replay the same bounded, sparse slice. Exclude the source read, digests and fitting from both timings."""
+    from scripts.training.jobs.history_inputs import PublishedInputSignature, RequireHistoryCopyReference
+    from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
+    from trader.bootstrap import ReadIndustrySnapshot
+    from trader.infra.disk_probe import DiskProbe
+    from trader.training.infra.tomorrow.dates import TomorrowWindows
+    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+
+    if type(stocks) is not int or type(rounds) is not int or not 2 <= stocks <= 128 or not 1 <= rounds <= 10:
+        raise ValueError("window_reuse_invalid_dimensions")
+    checkout, history = runtime.project_root, runtime.data_paths.history
+    for protected in (PROJECT_ROOT, checkout, runtime.data_paths.root, runtime.runtime_dir):
+        RequireIndependentOutput(scratch, protected)
+    if not scratch.is_absolute() or not scratch.is_dir() or scratch.is_symlink():
+        raise ValueError("window_reuse_requires_external_scratch_directory")
+    if trader.__file__ is None or not Path(trader.__file__).resolve().is_relative_to(checkout.resolve()):
+        raise ValueError("window_reuse_checkout_mismatch")
+    medium = runtime.disk_medium or DiskProbe().inspect(runtime.data_paths.root).kind
+    if medium not in ("hdd", "ssd"):
+        raise ValueError("window_reuse_requires_known_medium")
+    policy = runtime.sqlite_policy.for_medium(medium)
+    resources = LoadTrainingResourceSettings(checkout, medium)
+    targets = LoadPredictionTargets(runtime.strategy_config_path)
+    signature = PublishedInputSignature(history)
+    with ReadOnlyTrainingSource(history):
+        RequireHistoryCopyReference(history, policy)
+        industry = ReadIndustrySnapshot(runtime.data_paths.reference, datetime.now(ZoneInfo("Asia/Shanghai")), policy)
+        source = SQLiteHistoryTrainingInputSnapshot.open(history, industry_snapshot=industry, sqlite_policy=policy)
+        snapshot = source.snapshot
+        days, universe = snapshot.calendar.open_dates, snapshot.training_codes
+        if stocks > len(universe) or len(days) != MAX_HISTORY_DOWNLOAD_SESSIONS:
+            raise ValueError("window_reuse_insufficient_history")
+        codes = tuple(universe[index * (len(universe) - 1) // (stocks - 1)] for index in range(stocks))
+        reader = HistorySnapshotReader(history, sqlite_policy=policy)
+        with closing(reader.iter_training_rows(source.published_snapshot, days, codes, industry_snapshot=None)) as stream:
+            rows = tuple(stream)
+    if {row.code for row in rows} != set(codes) or {row.trade_date for row in rows} != set(days):
+        raise ValueError("window_reuse_history_coverage_incomplete")
+    window = TomorrowWindows(LoadTomorrowFitSettings(checkout, "v5"))
+    first = days[-(window.fitting + window.reserve + SEQUENCE_STEPS + 2)]
+    prefix_rows = sum(row.trade_date < first for row in rows)
+    trials: list[_WindowTrial] = []
+    for _ in range(rounds):
+        for reuse in (False, True, False):
+            settings = replace(resources, samples=replace(resources.samples, reuse_window_state=reuse))
+            fixture = _Fixture(checkout, source, policy, settings, targets)
+            with tempfile.TemporaryDirectory(dir=scratch, prefix="window-") as directory:
+                trial = _window_trial(fixture, Path(directory), rows, stocks, prefix_rows)
+            if trials and trial.samples != trials[0].samples:
+                raise ValueError("window_reuse_sample_mismatch")
+            trials.append(trial)
+    if signature != PublishedInputSignature(history):
+        raise ValueError("window_reuse_source_changed")
+    totals = [item.tomorrow_seconds + item.d25_seconds for item in trials]
+    ratios = [totals[i + 1] / min(totals[i], totals[i + 2]) for i in range(0, len(totals), 3)]
+    return {
+        "scope": "published_sample_construction_only", "medium": medium,
+        "source_hash": snapshot.training_input_hash, "implementation_hash": TrainingImplementationIdentity(),
+        "codes_hash": hashlib.sha256(",".join(codes).encode()).hexdigest(),
+        "sessions": len(days), "codes": stocks, "rows": len(rows),
+        "samples": [asdict(item) for item in trials[0].samples],
+        "trials": [{key: value for key, value in asdict(item).items() if key != "samples"} for item in trials],
+        "ratios": ratios, "median_ratio": median(ratios), "wins": sum(value < 1 for value in ratios),
+        "process_peak_rss_bytes": ReadProcessPeakRssBytes(),
+    }

@@ -1,6 +1,7 @@
 """One training configuration schema, parsed only for offline training."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from trader.infra.disk_types import DiskKind
@@ -36,7 +37,9 @@ def LoadTrainingResourceSettings(project_root: Path, medium: DiskKind) -> Traini
     ssd = _resource_settings(RequireMapping(profiles, "ssd"))
     if medium not in {"hdd", "ssd", "unknown"}:
         raise ConfigurationError("training resource medium must be hdd, ssd or unknown")
-    # Match the existing explicit conservative disk policy for unknown devices.
+    if medium == "unknown":
+        # Keep HDD budgets but only reuse windows on a verified medium.
+        return replace(hdd, samples=replace(hdd.samples, reuse_window_state=False))
     return ssd if medium == "ssd" else hdd
 
 

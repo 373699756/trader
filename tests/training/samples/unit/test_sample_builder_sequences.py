@@ -55,11 +55,15 @@ def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_p
     )
     window = TomorrowTrainingWindow(split)
     fault_day = split.model_fit_dates[5]
+    # A spike on the final signal day puts the T+2..T+5 mean above 1% for
+    # four earlier signals. Buying the spike loses money. Other gains stay below 1%.
+    spike_day = split.model_fit_dates[-1]
+    hit_days = split.model_fit_dates[-6:-2]
     rows = []
     for number, day in enumerate(calendar):
         if day not in window.readable_dates or day == fault_day and fault == "gap":
             continue
-        close = 10.0 + number / 100
+        close = 10.0 + number / 100 + (2.0 if day == spike_day else 0.0)
         point = HistoryTrainingPoint(
             day,
             close,
@@ -188,8 +192,10 @@ def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_p
             for batch in samples.iter_batches("fixture", head, "training"):
                 for day, sequence in zip(batch.trade_dates, batch.features[:, -360:], strict=True):
                     actual[day] = sequence
-                np.testing.assert_array_equal(batch.labels, np.zeros(len(batch.labels)))
+                expected_labels = [0 if day == spike_day else 2 if day in hit_days else 1 for day in batch.trade_dates]
+                np.testing.assert_array_equal(batch.labels, expected_labels)
             assert actual.keys() == expected_head.keys()
+            assert spike_day in actual and set(hit_days) <= actual.keys()
             for day, values in actual.items():
                 assert values.tobytes() == np.asarray(expected_head[day]).tobytes()
     assert bool(steps) == reuse

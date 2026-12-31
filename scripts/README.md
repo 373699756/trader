@@ -453,7 +453,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/samples/d25_history_coverage.py` | 对照原封存样本的前置日数 | 读取样本键与历史 | `d25_industry.py`、`d25_listing_impact.py` |
 | `training/samples/d25_listing_impact.py` | 复算上市天数边界对验证截面的影响 | 只读原样本与历史 | `d25_industry.py` |
 | `training/samples/d25_tree_windows.py` | 向前扩展 V2 研究窗口 | 读封存样本，写独立前缀样本 | `d25_tree_comparison.py` |
-| `training/samples/shared_scan.py` | 对照共享与各自扫描的样本等价性 | 新建隔离 SQLite 夹具与样本，不拟合 | `sample_comparison_worker.py` |
+| `training/samples/shared_scan.py` | 对照共享扫描和窗口复用的耗时与样本等价性 | 扫描对照使用合成库。窗口对照只读 800 日发布，样本写入仓库外临时目录，不拟合 | `sample_comparison_worker.py`、`ComparePublishedWindows(runtime, scratch, stocks=96, rounds=5)` |
 | `training/samples/computation_candidates.py` | Explicit process-local sample experiments; production never imports this module. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `training/execution/unit/test_computation_candidates.py`、`training/jobs/training_alignment.py`、`training/samples/sample_comparison_worker.py` |
 | `training/samples/sample_comparison_worker.py` | One isolated checkout's sample write/read measurements; never trains or publishes models. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`infra/database/database_baseline.py`、`infra/database/database_layout_comparison.py`、`training/execution/unit/test_computation_candidates.py`、`training/execution/unit/test_training_output_isolation.py`、`training/samples/training_samples.py` |
 | `training/samples/sample_component_timing.py` | Measure components of sample construction in an isolated training worker. | 显式隔离输入和测量，不写活动模型 | `training/jobs/workload_measurement.py` |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import sys
@@ -13,7 +14,10 @@ from dataclasses import replace
 import pytest
 
 from trader.infra.progress_format import DisplayWidth
+from trader.infra.shutdown import ShutdownSignalController, ShutdownStep
+from trader.infra.signal_cancellation import ManualCancellationScope
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.resources import TrainingProfileTiming, TrainingResourceTiming
 from trader.training.application.training_progress import (
     TrainingFitCounts,
     TrainingFitDetail,
@@ -21,6 +25,8 @@ from trader.training.application.training_progress import (
     TrainingSampleDiagnostics,
     TrainingValidationProgress,
 )
+from trader.training.entrypoints import selected_training
+from trader.training.entrypoints.report_output import TrainingReportOutput
 from trader.training.entrypoints.training_progress import (
     ReadTrainingProgressLayout,
     TrainingProgressLayout,
@@ -46,6 +52,26 @@ class _MutableClock:
 
     def __call__(self) -> float:
         return self.now
+
+
+@pytest.mark.parametrize(
+    ("peak", "label", "code"), ((3 * 1024**2 // 2, "1.5 MiB", 0), (None, "不可用", 0), (None, "不可用", 130)),
+)
+def test_batch_peak_only_appears_in_terminal_summary(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], peak: int | None, label: str, code: int,
+) -> None:
+    monkeypatch.setattr(selected_training, "ReadProcessPeakRssBytes", lambda: peak)
+    progress = selected_training._ProfileProgress(("v1", "v2", "v3", "v5"), TrainingReportOutput(json_output=True))
+    command = TrainingProgressPrinter(command_label="train")
+    cancelled = ManualCancellationScope(ShutdownSignalController(timeout_seconds=1, on_first_signal=lambda _: None))
+    result = selected_training._finish_command(
+        {}, code, None, command.started_at, progress, command, cancelled, ShutdownStep("training_executor", True, False), None,
+    )
+    assert result == code
+    output = capsys.readouterr()
+    assert output.err.count("峰值 RSS") == 1
+    assert f"整批进程峰值 RSS {label}" in output.err
+    assert set(json.loads(output.out)) == {"status", "training_status", "elapsed_seconds", "shutdown", "progress_shutdown"}
 
 
 def test_heartbeat_only_observes_the_current_stage_for_each_profile(capsys) -> None:
@@ -460,6 +486,37 @@ def test_duplicate_completion_does_not_double_count_stage_duration() -> None:
     output.publish(TrainingProgress("target_statistics", "started", 0, 1))
     output.publish(TrainingProgress("sample_index", "completed", 1, 1))
     assert output.stage_durations == (("sample_index", 10.0),)
+
+
+def test_d25_progress_separates_resource_wait_from_the_completed_fit(capsys: pytest.CaptureFixture[str]) -> None:
+    clock = _MutableClock()
+    output = TrainingProgressPrinter(monotonic=clock, command_label="train·V3")
+    pending = TrainingProgress("event_model_fit", "running", 0, 1)
+    output.publish(pending)
+    clock.now = 600
+    output.publish(pending)
+    queued = _compact(capsys.readouterr().err)
+    assert "D25·拟合资源 00:10:00 | 等待 | 等待 CPU 或内存配额" in queued
+    assert "达标概率拟合" not in queued and "任务 0/1" not in queued
+    assert output.stage_durations == ()
+
+    output.publish(replace(pending, state="started", strategy=Strategy.D25))
+    clock.now = 606
+    output.publish(replace(pending, state="completed", strategy=Strategy.D25, completed_units=1))
+    clock.now = 613
+    timing = TrainingProfileTiming(
+        "v3", 0, 613, 0, 0, TrainingResourceTiming(592, 21, 1, 0, 0),
+        TrainingResourceTiming(8, 13, 1, 0, 0), 8,
+    )
+    output.report_d25_timing(timing)
+    fitted = _compact(capsys.readouterr().err)
+    assert "D25·达标概率拟合 00:00:06 | 完成" in fitted
+    assert "等待 CPU 00:09:52，等待内存 00:00:08，拟合阶段 00:00:06" in fitted
+    assert output.stage_durations == (("event_model_fit", 6.0),)
+    idle = TrainingResourceTiming(0, 0, 0, 0, 0)
+    output.report_d25_timing(replace(timing, cpu=idle, memory=idle))
+    TrainingProgressPrinter(monotonic=clock).report_d25_timing(timing)
+    assert capsys.readouterr().err == ""
 
 
 def test_fit_detail_retains_latest_batch_and_reports_each_skip_immediately(capsys) -> None:

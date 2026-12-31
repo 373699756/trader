@@ -24,6 +24,7 @@ from trader.infra.progress_heartbeat import ProgressHeartbeat
 from trader.infra.shutdown import ShutdownStep
 from trader.infra.signal_cancellation import ManualCancellationScope
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.resources import TrainingProfileTiming
 from trader.training.application.training_progress import (
     TrainingAlignmentProgress,
     TrainingFitDetail,
@@ -239,6 +240,18 @@ class TrainingProgressPrinter:
         with self._lock:
             return tuple(self._stage_durations.items())
 
+    def report_d25_timing(self, timing: TrainingProfileTiming) -> None:
+        """Show the fitting stage alongside the two admission waits, excluding publication."""
+        fitted = next((elapsed for stage, elapsed in self.stage_durations if stage == "event_model_fit"), None)
+        if fitted is None or not timing.cpu.acquired_count or not timing.memory.acquired_count:
+            return
+        self.report_notice(
+            "D25·耗时汇总",
+            f"等待 CPU {ProgressDuration(timing.cpu.wait_seconds)}，"
+            f"等待内存 {ProgressDuration(timing.memory.wait_seconds)}，拟合阶段 {ProgressDuration(fitted)}",
+            state="完成",
+        )
+
     def publish_cancelled(self) -> None:
         now = self._monotonic()
         with self._lock:
@@ -303,9 +316,13 @@ class TrainingProgressPrinter:
                 self._emit(self._latest, now, waiting=True)
 
     def _stage_label(self, progress: TrainingProgress) -> str:
+        if _waiting_for_d25_resources(progress):
+            return "D25·拟合资源"
         return "验证" if progress.validation is not None else _STAGE_LABELS[progress.stage]
 
     def _count(self, progress: TrainingProgress) -> str:
+        if _waiting_for_d25_resources(progress):
+            return "等待 CPU 或内存配额"
         if progress.sample_progress is not None:
             value = progress.sample_progress
             window = "本档输入处理 " + _day_count(value)
@@ -374,8 +391,9 @@ class TrainingProgressPrinter:
         if progress.strategy is not None:
             label = f"{_HEAD_LABELS[progress.strategy]}·{label}"
         key = _display_key(progress)
+        state = "等待" if waiting or _waiting_for_d25_resources(progress) else _STATE_LABELS[progress.state]
         prefix = ProgressPrefix(now - self._started_at, f"{self._command_label}·{label}",
-                                now - self._display_started[key], "等待" if waiting else _STATE_LABELS[progress.state],
+                                now - self._display_started[key], state,
                                 stage_width=36)
         details = [self._count(progress)]
         sample = progress.sample_progress
@@ -446,6 +464,11 @@ def _day_count(value: TrainingSampleProgress | TrainingAlignmentProgress) -> str
 
 def _fit_position(detail: TrainingFitDetail | None) -> tuple[str, TrainingFitPhase, int, int] | None:
     return None if detail is None else (detail.industry, detail.phase, detail.epoch, detail.completed_batches)
+
+
+def _waiting_for_d25_resources(progress: TrainingProgress) -> bool:
+    # Admission heartbeats precede the strategy-specific fit start and have their own display clock.
+    return progress.stage == "event_model_fit" and progress.state == "running" and progress.strategy is None
 
 
 def _display_key(progress: TrainingProgress) -> tuple[str, Strategy | None]:

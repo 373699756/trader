@@ -11,6 +11,7 @@ from datetime import datetime
 from threading import Lock
 from zoneinfo import ZoneInfo
 
+from trader.infra.process_memory import ReadProcessPeakRssBytes
 from trader.infra.settings import RuntimeSettings
 from trader.infra.shutdown import ShutdownStep
 from trader.infra.signal_cancellation import ManualCancellation, ManualCancellationScope
@@ -117,6 +118,9 @@ def RunSelectedTraining(
                 )
                 run = TrainSelectedProfiles(prepare_training(request), WorkerFutureExecutor(executor))
                 _report_tomorrow(command, run.tomorrow_probability)
+                if run.timing is not None:
+                    for timing in run.timing.profiles:
+                        progress.output_for(timing.profile).report_d25_timing(timing)
                 # Closing the first heartbeat starts the shared shutdown deadline.
                 # Finish maintenance reads first, but keep report writes under that deadline.
                 maintenance = _check_maintenance(run, request, sqlite_policy, load_expectation)
@@ -515,8 +519,10 @@ def _finish_command(
     if shutdown_error is not None:
         summary["shutdown_diagnostic"] = ProjectTrainingError(shutdown_error)
     progress.reports.emit(summary)
+    peak = ReadProcessPeakRssBytes()
+    peak_label = "不可用" if peak is None else f"{peak / 1024**2:.1f} MiB"
     command.report_notice(
-        "结果汇总", f"档位 {','.join(progress.profiles)} | 退出码 {code}",
+        "结果汇总", f"档位 {','.join(progress.profiles)} | 退出码 {code} | 整批进程峰值 RSS {peak_label}",
         state="取消" if code == 130 else "失败" if code else "完成",
     )
     return code

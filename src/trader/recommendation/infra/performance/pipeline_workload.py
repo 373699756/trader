@@ -23,6 +23,7 @@ from lightgbm import Booster
 
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CacheIdentity, CachePolicy, CacheStats
+from trader.infra.process_memory import PerformanceMemorySample
 from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import CandidatePlanningContext
 from trader.recommendation.application.pipeline.candidate_pool.candidate_pipeline import ExecuteCandidatePipeline
@@ -61,7 +62,6 @@ from trader.recommendation.infra.performance.cpu_trace import PerformanceCpuTrac
 from trader.recommendation.infra.performance.fixtures import BuildPerformanceHistory
 from trader.recommendation.infra.performance.industry_prediction import ParallelIndustryPrediction
 from trader.recommendation.infra.performance.model_workload import PerformanceProfileWorkload
-from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
 from trader.recommendation.infra.performance.raw_factor_reuse import RAW_FACTOR_REUSE_CANDIDATE, RawFactorReuseBuilder
 from trader.recommendation.infra.performance.scoring_inputs_reuse import ScoringInputsReuse
 from trader.recommendation.infra.settings.models import StrategySettings

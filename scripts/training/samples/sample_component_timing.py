@@ -184,8 +184,9 @@ def MeasureTomorrowV5(
     reuse_sequence_steps: bool,
     source_identity: str = "a" * 64,
     listing_intervals: tuple[tuple[str, date, date | None], ...] = (),
+    expected_prefix_rows: int | None = None,
 ) -> TomorrowV5Measurement:
-    """Measure the full prefix and sample window separately, without fitting."""
+    """Require a dense fixture unless the caller supplies a verified sparse prefix count."""
     from trader.recommendation.domain.market.v5.features import SEQUENCE_STEPS
     from trader.training.application.training_progress import TrainingProgress
     from trader.training.infra.tomorrow.dates import TomorrowWindows
@@ -199,36 +200,45 @@ def MeasureTomorrowV5(
     prefix = len(dates) - len(calendar)
     if prefix <= 0:
         raise ValueError("tomorrow_v5_fixture_requires_alignment_prefix")
+    prefix_rows = prefix * stocks if expected_prefix_rows is None else expected_prefix_rows
+    if type(prefix_rows) is not int or not prefix <= prefix_rows <= prefix * stocks:
+        raise ValueError("tomorrow_v5_fixture_prefix_mismatch")
+    capacity = signals * stocks
     boundary: float | None = None
 
     def observe(event: TrainingProgress) -> None:
         nonlocal boundary
         alignment = event.sample_progress.alignment if event.sample_progress is not None else None
         if alignment is not None and alignment.completed_days == prefix:
-            if alignment.processed_rows != prefix * stocks or alignment.last_date != dates[prefix - 1]:
+            if alignment.processed_rows != prefix_rows or alignment.last_date != dates[prefix - 1]:
                 raise ValueError("tomorrow_v5_fixture_prefix_mismatch")
             boundary = time.perf_counter()
 
     started = time.perf_counter()
     cpu = time.process_time()
     samples = _collect_samples(
-        rows, calendar, signals * stocks, lambda: None, target, warmup=warmup,
+        rows, calendar, capacity, lambda: None, target, warmup=warmup,
         source_identity=source_identity, alignment_calendar=dates, listing_intervals=listing_intervals, progress=observe,
         reuse_sequence_steps=reuse_sequence_steps,
     )
     finished = time.perf_counter()
     cpu_seconds = time.process_time() - cpu
-    if boundary is None or len(samples.labels) != signals * stocks:
+    count = len(samples.labels)
+    if (
+        boundary is None or not 0 < count <= capacity
+        or (expected_prefix_rows is None and count != capacity)
+        or samples.returns is None or len(samples.returns) != count
+    ):
         raise ValueError("tomorrow_v5_fixture_incomplete")
     digest = hashlib.sha256()
-    for column in (samples.features, samples.labels, samples.codes, samples.boards):
+    for column in (samples.features, samples.labels, samples.codes, samples.boards, samples.returns):
         digest.update(repr((column.shape, column.dtype.str)).encode())
         for start in range(0, column.shape[0], 256):
             digest.update(column[start:start + 256].tobytes())
     digest.update(repr((samples.offsets, samples.pending_offsets, samples.missing_offsets)).encode())
     return {
-        "prefix_days": prefix, "prefix_rows": prefix * stocks, "window_days": len(calendar),
-        "samples": len(samples.labels), "numeric_hash": digest.hexdigest(),
+        "prefix_days": prefix, "prefix_rows": prefix_rows, "window_days": len(calendar),
+        "samples": count, "numeric_hash": digest.hexdigest(),
         "prefix_seconds": boundary - started, "window_seconds": finished - boundary,
         "seconds": finished - started, "cpu_seconds": cpu_seconds,
     }

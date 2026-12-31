@@ -43,6 +43,21 @@ def ReadPerformanceMemory() -> PerformanceMemorySample:
     raise RuntimeError("performance process memory platform is unsupported")
 
 
+def ReadProcessPeakRssBytes() -> int | None:
+    """Read the process lifetime peak directly, without sampling current RSS or starting a child."""
+
+    try:
+        if os.name == "nt":
+            peak = _windows_memory().peak_rss_bytes
+        elif sys.platform.startswith("linux") or sys.platform == "darwin":
+            peak = _resource_peak()
+        else:
+            return None
+    except (ImportError, AttributeError, KeyError, OSError, ValueError, OverflowError):
+        return None
+    return peak if peak > 0 else None
+
+
 def _resource_peak() -> int:
     import resource
 
@@ -89,4 +104,4 @@ def _windows_memory() -> PerformanceMemorySample:
     return PerformanceMemorySample(int(counters.WorkingSetSize), int(counters.PeakWorkingSetSize))
 
 
-__all__ = ["PerformanceMemorySample", "ReadPerformanceMemory"]
+__all__ = ["PerformanceMemorySample", "ReadPerformanceMemory", "ReadProcessPeakRssBytes"]

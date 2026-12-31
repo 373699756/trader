@@ -13,6 +13,7 @@ from tests.helpers.recommendation.runtime.performance_fixtures import MemoryWith
 from tests.helpers.recommendation.scoring.performance_models import _install_performance_models, _workload
 from trader.entrypoints import performance
 from trader.infra.cache import BoundedLruCache
+from trader.infra.process_memory import ReadPerformanceMemory
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
@@ -20,7 +21,6 @@ from trader.recommendation.infra.performance.cpu_trace import PerformanceCpuTrac
 from trader.recommendation.infra.performance.fixtures import BuildPerformanceFixtures
 from trader.recommendation.infra.performance.model_workload import PerformanceProfileWorkload
 from trader.recommendation.infra.performance.pipeline_workload import MeasureContinuousPipeline, PipelineReplayWorkload
-from trader.recommendation.infra.performance.process_memory import ReadPerformanceMemory
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 

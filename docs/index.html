@@ -13888,7 +13888,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </table></div>
 <p><code>factor_index/factor_contract/news_signal</code>由A维护公式与解析，C只提出列、单位、锚点和缺失需求，不修改这些公共配置。</p>
 <h3 id="e-62-作业资源配置与仍待核对的常量">6.2 作业资源配置与仍待核对的常量</h3>
-<p><code>config/training.json.resources</code>必含<code>hdd</code>及<code>ssd</code>两份独立机器策略，每份具有下表字段；CPU 和内存上限仍由各自配置和宿主资源决定。两台个人电脑分别依据自身实测调整对应策略，另一策略不随之变化。组合根按runtime的<code>disk_medium</code>或原磁盘探测结果选取，unknown明确沿用现行保守HDD策略；无静默补默认值，任一机器段缺字段、未知字段、bool冒充整数或非法范围均拒绝。</p>
+<p><code>config/training.json.resources</code> 必含 <code>hdd</code> 及 <code>ssd</code> 两份策略，每份具有下表字段。每台电脑按自身实测独立调整。组合根按运行配置的 <code>disk_medium</code> 或磁盘探测结果选取。未知介质沿用 HDD 资源预算，关闭窗口复用。任一机器段缺字段、含未知字段、用布尔值冒充整数或数值越界均拒绝。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -13980,7 +13980,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tr>
 <tr id="e-field-88-samples.reuse_window_state">
 <td><code>samples.reuse_window_state</code></td>
-<td>布尔值，SSD 为 true，HDD 和未知介质为 false</td>
+<td>布尔值。HDD 和 SSD 各自配置，当前均为 true。未知介质关闭</td>
 <td>D25 只向分发器输出最早需求日及以后的对齐行，V1 滚动维护 20 日收益和 60 日最高收盘价。Tomorrow 与 D25 的 V5 在同股相邻有效窗口复用前 59 步</td>
 </tr>
 </tbody>
@@ -14103,6 +14103,8 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>内存 v1 将 <code>memory.limit_in_bytes</code> 与本级 <code>memory.usage_in_bytes</code> 配对，v2 将 <code>memory.max</code> 和 <code>memory.high</code> 与本级 <code>memory.current</code> 配对。创建作业预算时，在每个有限层级扣去当下占用和配置预留（默认 1.5 GiB），再收紧现有拟合预算；没有启用控制器或明确无限值不增加限制。<code>memory.high</code>用于保守预算，不是硬隔离，语义见<a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">Linux cgroup v2文档</a>；v1字段见<a href="https://docs.kernel.org/admin-guide/cgroup-v1/memory.html">Linux内存控制器文档</a>。预约顺序、安全常量和调度策略不因资源配置接线而改变；线程/RSS峰值及性能由C唯一后台按<a href="#g-45-codexc后台承接原d全部性能实测">施工进度第4.5节</a>实测。</p>
 <p>测量必须分别输出请求、授权和实际原生线程数，预约等待、持CPU等内存时长、实际并行区间、取消至归还时间和最终在途数。<code>model_fit</code> 心跳把多种等待放在同一阶段，不能据该阶段总时长反推CPU或内存等待各占多少；现有作业计量按第6.4节分开报告预约与队列区间。</p>
 <h3 id="e-64-作业耗时的实际计量口径">6.4 作业耗时的实际计量口径</h3>
+<p><strong>终端怎么看。</strong> D25 完成拟合的档位分别列出等待 CPU、等待内存和拟合阶段耗时。V2、V3、V5 排队期间还会提示等待资源。拟合阶段从本档收到拟合开始事件计到完成，可能包含读取矩阵、校准或验证集推理。没有拟合的档位不报拟合时长。多档并行时不要把各档耗时相加。</p>
+<p>整批结果汇总显示进程从启动至汇总时的峰值常驻内存（RSS，MiB）。同一进程运行多次任务时，峰值包含之前的工作。该值不能分摊到各档，也不等于内存预约量。系统不提供读数时显示“不可用”。两项提示只写入标准错误流，JSON 字段不变。</p>
 <p>来源：<code>training/application/resources.py</code>的不可变计量类型、<code>infra/execution_timing.py::TrainingExecutionMeasurements</code>和 <code>entrypoints/training_timing_projection.py</code>的白名单投影。每次所选档位作业一份计量对象，注入单调时钟；不增加后台采样线程、不读取活动数据库，也不参与资源准入决策。</p>
 <p><code>selected_training_result.timing</code>在成功、失败和取消报告中提供观测。纯编排测试或没有返回计量的调用保留null；尚未开始的档位起止为null，不能以0秒冒充已完成。现有统一训练诊断把该结果保留在 <code>summary.initial.execution</code>和 <code>summary.repeat.execution</code>，没有增加第二个入口或改A的公共分派。</p>
 <div class="table-wrap" tabindex="0"><table>
@@ -14230,6 +14232,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>线程CPU由可注入<code>thread_time</code>读取，<code>thread_cpu_scope</code>及样本/队列scope白名单说明调用线程、嵌套和观测点边界；observer提供具名类型端口，不参与调度或资源准入。需要从另一个进程监控正常train时，沿<code>scripts/training/resources/training_process_measurement.py::ReadTrainingProcessSnapshot</code>读取目标<code>/proc</code>累计计数，并以<code>ProjectTrainingProcessSnapshot</code>显式投影；前后校验PID出生ticks，后续调用须携带原出生身份，退出/复用返回null、线程消失单列，其它读取/格式错误保留。进程和线程读数位于明确的非原子读取时间窗，分别按相同PID/出生身份、native_id/出生身份计算差值，不拿观察者<code>process_time</code>或<code>RUSAGE_SELF</code>替代目标CPU/缺页。原<code>TrainingProcessMeasurement</code>继续只服务当前诊断调用的自身资源计量；新能力不改变原生线程或模型计算。</p>
 <p>计量继续包住原 <code>TrainingCpuAdmissionPort/TrainingMemoryAdmissionPort</code>，原请求、授权、心跳、异常及释放语义不变；V1和其它三档都接入。全部工件复用时没有源批读或拟合预约，必须同时看到扫描0和预约授权0，不能只看耗时很短。</p>
 <p>生产使用 <code>LaneTrainingImplementationIdentity</code> 对每个策略、档位的训练实现和声明的共享输入分别求摘要。改动某档专属文件会影响该档，改动共享依赖会影响引用它的各档。显式离线研究使用 <code>TrainingImplementationIdentity</code>，覆盖 <code>training</code>、<code>download/domain</code>、<code>recommendation/domain</code> 和声明的共享文件。复用验收须匹配对应入口实际使用的身份。</p>
+<p>窗口复用可用 <code>scripts/training/samples/shared_scan.py</code> 的 <code>ComparePublishedWindows</code> 做分项对照。在同一份 800 日发布上等间距选取股票，只读一次并保留稀疏历史。每组依次关闭、开启、关闭复用，比较开启时与前后两次较快值的比率。计时包含 Tomorrow V5 与 D25 四档构样，排除最初读取、样本摘要核对和拟合。五套样本逐次核对，数量或内容变化即拒绝本次对照。</p>
 <h3 id="e-65-调度策略的隔离对照">6.5 调度策略的隔离对照</h3>
 <p>P53候选仅由既有<code>training_alignment</code>worker的<code>--scheduling-candidate</code>显式选择，默认baseline；生产组合根及训练准入不导入该诊断模块。fixed使用每档份额上限，long_task_first在当前已就绪的等待者中按C后台提供的拟合耗时降序授权，borrowing允许就绪者一次借用当前空闲容量；都不抢占运行中的拟合，不把尚未就绪的长任务当作必须等待的任务。</p>
 <p>份额为max(原生基线, 总CPU预算/本次档数的整数部分)，是每档上限而非各自独立的一份总预算。实际授权始终≤算法请求且≤原CPU容量，原生基线必需预约仍扣除；借用可以在只剩部分空闲容量时少于原请求，不能超请求加线程，模型拟合中不动态升降线程。原<code>TrainingCpuBudget</code>仍最终预约及管理原生限制，原CPU后内存顺序和内存预算不变。当前 D25 各档默认请求2线程，原生基线也是2线程，这些设置可能让策略没有可用收益，不能因此删除约束或宣称已提速。</p>
@@ -24510,6 +24513,15 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 <p>Linux 分组功能回归通过 9,089 项。基础设施 324、下载 3,240、训练 1,780、HTTP／Web 82。只含本批改动的副本复跑荐股 2,913、系统 525、工具 225。公司中断、崩溃恢复等改后另验 120 项，D25 工具参数和结果等另验 16 项，均通过，不重复累加。XML 在 <code>/tmp/trader-353.7wX27yjh/</code>。沙箱内 17 项本机通信受限，基础设施组在本机复验通过。排除格式工具、无关脚本及部分诊断模块，未运行并行新增用例。未执行生产拟合、平台或发布验收。</p>
 <p>供应商组最终整组通过，未放宽时限。旧工程排期已关闭，未覆盖的类型、平台和发布条件按原证据保留。不同批次的测试数不相加。</p>
 <h2 id="g-5-已交付切片与历史证据">5. 已交付切片与历史证据</h2>
+<p><strong>阶段474／四档训练构样与排队。</strong> <code>completed</code>。隔离实测基线 <code>493b5fd7</code>，交付前已快进至 <code>eb9de7cd</code>。HDD 开启相邻窗口复用，SSD 原设置不变，未知介质继续关闭。训练日期、算法、轮数和线程预算不变。</p>
+<ul>
+<li><strong>构样对照。</strong> 12 月 31 日按第 4.5 节 P50–P54 队列，从截至 12 月 29 日的 800 日发布取 96 股、75,066 行。每组关闭、开启、关闭复用，五组都快于前后两次较快值。合计耗时中位数 20.32→13.80 秒，配对比率中位数 0.677。Tomorrow V5 为 3.58→0.84 秒，D25 四档为 16.78→12.96 秒。15 次的五套样本数量和内容摘要一致。</li>
+<li><strong>整批训练。</strong> 首次隔离备份与训练共用内存配额，预检仅剩 1 字节，该次取消。分进程后用 4,366 股历史副本重新测量，训练用时 2,700.208 秒，另计备份 77.62 秒。进程峰值 RSS 1,746.9 MiB，采样峰值交换量 3.625 MiB。八份模型的输入和模型数值摘要均与现场一致，Tomorrow 四份模型文件逐字节一致，诊断一致。同进程复跑 7.421 秒，八份均复用，历史扫描及拟合预约均为零。原发布签名不变。</li>
+<li><strong>分档耗时。</strong> Tomorrow 前三档共享构样 1 分 17 秒，V5 构样 2 分 16 秒，拟合及重拟合分别 8 分 48 秒、8 分 36 秒。D25 共享构样约 12 分 38 秒，V1、V2、V3、V5 拟合阶段依次为 19、41、8、518 秒，另等 CPU 约 0、519、0、6 秒。终端已分列两类等待和拟合耗时，并在汇总输出一次整批进程峰值。</li>
+<li><strong>验证。</strong> 复用开关两侧的 20 个 V5 序列用例曾沿用二分类预期。改用覆盖三档的固定价格序列后通过。定向 pytest 593 项、受影响范围 Ruff、10 份源码及脚本 mypy 和差异检查通过。八份正式训练实现摘要不变。</li>
+<li><strong>边界。</strong> 整批为一次隔离实测，未完成空闲机整批五组对照，不能据此认定整批提速比例或内存降幅。未更新现场模型、重启看板、改写冻结或执行发布验收。</li>
+</ul>
+<p>将进程内存读取从 <code>recommendation/infra/performance/process_memory.py</code> 移至共享 <code>infra/process_memory.py</code>，删除原路径。性能入口、模型和流水线负载、收盘采集脚本、相关测试与训练终端统一读取同一平台实现。</p>
 <p><strong>阶段473／巨潮公告正文 HTTP 555。</strong> <code>completed</code>，基线 <code>ccf52bd3</code>。统一目录、正文和独立核验请求头。连续拒绝时暂缓巨潮正文下载，沿原账本和单篇重试记录恢复，保留目录与本地提取。见<a href="#d-公司识别重试">下载设计第 5.5 节</a>。</p>
 <p>同一公开公告对照复现默认请求返回 555，单改 User-Agent 即返回 PDF。修复后的下载器在仓库外一次取回完整原件，提取正文并核对证券代码。定向 pytest 362 项通过，限定正文地址并补充终端提示断言后复跑相关 109 项通过。9 个文件 Ruff、6 个源码文件 mypy 和差异检查通过。未执行活动库批量补取、全仓回归或发布验收。</p>
 <p><strong>阶段472／修复近两日变更审查确认的六项问题。</strong> <code>completed</code>，基线 <code>493b5fd7</code>。Long 保留缺价时的排除证据，财务正基数未核实或数值冲突时只暂停对应判断。BaoStock 尾窗缺任一侧价格时重查整窗。新增预测目标冻结逐席校验三类概率。V3 研究按策略取树参数，V5 按信号日完整名单核对结算。<a href="#e-训练范围">训练设计</a>补充八组日历、参数适用范围和离线研究配置。</p>

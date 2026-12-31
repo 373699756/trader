@@ -39,7 +39,7 @@ def test_each_machine_has_its_own_policy_and_preserves_default_behavior(tmp_path
     _write(tmp_path, document)
     settings = LoadTrainingResourceSettings(tmp_path, medium)
     assert settings.cpu.maximum_threads == (5 if medium == "ssd" else None)
-    assert settings.samples.reuse_window_state is (medium == "ssd")
+    assert settings.samples.reuse_window_state is (medium != "unknown")
     assert settings.fanout.batch_rows == (17 if medium == "ssd" else 256)
     assert TrainingResourceSettingsFixture().memory.maximum_bytes == 3 * 1024**3
 
@@ -110,7 +110,9 @@ def test_nondefault_machine_settings_reach_training_composition_root(tmp_path, m
         resource["cpu"].update(maximum_threads=maximum, native_threads=native, coordinator_cpus=2)
         resource["memory"].update(maximum_bytes=1000, reserve_bytes=100, minimum_available_bytes=50)
         resource["fanout"].update(batch_rows=batch, queue_batches=queues)
-        resource["samples"].update(sqlite_cache_bytes=8192, v1_batch_rows=batch, matrix_memory_bytes=0)
+        resource["samples"].update(
+            sqlite_cache_bytes=8192, v1_batch_rows=batch, matrix_memory_bytes=0, reuse_window_state=name == "ssd",
+        )
     _write(tmp_path, document)
     runtime = replace(LoadRuntimeSettings(ROOT / "config/runtime.json"), project_root=tmp_path, disk_medium=medium)
     observed = []

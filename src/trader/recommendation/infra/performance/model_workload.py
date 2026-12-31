@@ -15,6 +15,7 @@ from types import CodeType
 
 from lightgbm import Booster
 
+from trader.infra.process_memory import PerformanceMemorySample
 from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredLocal,
@@ -37,7 +38,6 @@ from trader.recommendation.domain.market.tomorrow_probability import TomorrowPro
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
 
 

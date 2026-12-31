@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -138,13 +139,15 @@ def test_sample_policy_uses_selected_medium_and_preserves_unknown_configuration(
     (checkout / "config").mkdir(parents=True)
     document = json.loads((sample_comparison_worker.TOOL_ROOT / "config/training.json").read_text())
     document["resources"]["ssd"]["samples"]["v1_batch_rows"] = 8192
+    document["resources"]["hdd"]["samples"]["reuse_window_state"] = True
     (checkout / "config/training.json").write_text(json.dumps(document))
     selected = sample_comparison_worker.SampleArgumentsForCheckout(checkout, medium="ssd")
     other = sample_comparison_worker.SampleArgumentsForCheckout(checkout, medium="hdd")
     assert selected["sample_settings"].v1_batch_rows == 8192
     assert other["sample_settings"].v1_batch_rows == 4096
     unknown = sample_comparison_worker.SampleArgumentsForCheckout(checkout, medium="unknown")
-    assert unknown["sample_settings"] == other["sample_settings"]
+    assert other["sample_settings"].reuse_window_state
+    assert unknown["sample_settings"] == replace(other["sample_settings"], reuse_window_state=False)
 
 
 def test_function_profile_requires_feature_construction_before_configuration_reads(tmp_path, monkeypatch):
