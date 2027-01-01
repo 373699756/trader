@@ -7,12 +7,19 @@
 ```bash
 .venv/bin/python3 scripts/tools.py --list
 .venv/bin/python3 scripts/tools.py infra disk profile
+.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/shared --build-manifest --cutoff 2027-01-04T09:00:00+08:00
+.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/shared
+.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/shared --previous-root /external/previous/shared
 .venv/bin/python3 scripts/tools.py recommendation web health --scoring-profile v3
 .venv/bin/python3 scripts/tools.py download company coverage --company-database-audit
 .venv/bin/python3 scripts/tools.py download company field-coverage
 .venv/bin/python3 scripts/tools.py download company project -- --company-database /external/company_published.sqlite3 --shared-root /external/shared
 .venv/bin/python3 scripts/tools.py recommendation assets consistency
 ```
+
+`infra shared preview` 在仓库外独立目录处理完整的 Company 五文件、八组模型或两者组合。先用对应投影或模型交接命令准备业务文件，再以实际业务截止替换示例时间。仅显式加 `--build-manifest` 才会原子写入 `shared/manifest.json`，相同内容不重写。清单记录相对路径、SHA-256、字节数、记录数、文件依赖及上海业务截止。模型按每件一个 JSON 对象计数。
+
+默认只读，校验清单、目录、字段、时刻及模型。加 `--previous-root` 后分别核验两份隔离副本，按文件报告新增、修改和删除的记录数。预览不输出业务原文，不导入或切换运行数据。参考资料和正式历史尚未接入此入口，会被拒收。
 
 `download/company/field-coverage` 离线只读当前公司同步轮次的股票名单、来源库和正式库，以该轮股票数为分母，同时列出有值和缺值的股数与比例。Excel 按股票和报告期对照八项财务来源、保留财报与最新财报，分别列出多修订、整报原件回执、逐字段补证、D25 可读观测与同期冲突。只在同股同期比较数值。事件按适用证券和逐项状态统计，登记原因同时列出记录数与组内去重股数。另列财务缺值名单及正式库各物理列。财报、质押、解禁和年度公告风险均列出完整核验与至少部分覆盖，后者包含前者。公告来源按轮次截止前的年度窗口分别统计至少有一条目录记录和至少有一份留存正文的股票。默认写到配置的运行目录下的 `reports/`，终端打印文件路径。可追加 `-- --output /path/company-fields.xlsx` 指定新文件，或用 `--runtime-config` 选择配置。
 
@@ -375,6 +382,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `engineering/skills/trace.py` | Decode Codex exec JSONL conservatively; unknown events never prove a pass. | compare只读；run为显式付费推理与外部合成目录 | `engineering/skills/cli.py`、`tooling/quality/unit/test_skill_evaluation.py` |
 | `engineering/skills/workspace.py` | Disposable repositories, with no production files or original remote copied. | compare只读；run为显式付费推理与外部合成目录 | `engineering/skills/cli.py`、`engineering/skills/scoring.py`、`tooling/quality/unit/test_skill_evaluation.py` |
 | `infra/__init__.py` | Internal checks selected by scripts/tools.py. | 包初始化；导入不执行动作 | 所属包导入 |
+| `infra/shared_preview.py` | 仓库外核验 Company 五文件及八组模型，预览文件和记录差异。 | 默认只读，显式生成隔离清单 | `core/catalog.py`、`infra/filesystem/unit/test_shared_preview.py` |
 | `infra/database/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
 | `infra/database/cli.py` | Parse only the selected infra/database action and validate its inputs. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py` |
 | `infra/database/commands.py` | Build only the selected infra/database invocation. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py` |
