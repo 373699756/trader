@@ -16,7 +16,14 @@ ROOT = Path(__file__).resolve().parents[4]
 DOCS = ROOT / "docs"
 PRODUCT_CODE_ROOT = ROOT / "src" / "trader"
 HANDBOOK = DOCS / "index.html"
-ARTICLES = ("a", "b", "c", "d", "e", "h", "review", "f", "g", "models")
+ARTICLES = ("a", "b", "c", "d", "e")
+MARKDOWN = {
+    "h": DOCS / "h_需求文档.md",
+    "review": DOCS / "review.md",
+    "f": DOCS / "f_人工审核.md",
+    "g": DOCS / "g_施工进度.md",
+    "models": DOCS / "预训练模型选型.md",
+}
 
 
 def _table(doc: str, title: str) -> tuple[tuple[str, ...], ...]:
@@ -176,16 +183,20 @@ def test_document_anchor_extraction(content: str, expected: set[str]) -> None:
     assert _document_anchors(content) == expected
 
 
-@pytest.mark.parametrize("doc", ARTICLES)
+@pytest.mark.parametrize("doc", (*ARTICLES, *MARKDOWN))
 def test_each_document_has_one_explicit_responsibility(doc: str) -> None:
+    if doc in MARKDOWN:
+        content = ReadSourceText(MARKDOWN[doc])
+        assert len(re.findall(r"^# +\S", content, re.MULTILINE)) == 1
+        return
     assert ReadDocumentHtml(doc).count("<h1 ") == 1
     if doc in ("b", "c", "d", "e"):
         assert "唯一" in ReadDocumentText(doc)
 
 
 def test_progress_has_one_explicit_responsibility() -> None:
-    assert "唯一活动台账" in ReadDocumentText("g")
-    assert not list(DOCS.glob("*.md"))
+    assert "唯一活动台账" in ReadSourceText(MARKDOWN["g"])
+    assert set(DOCS.glob("*.md")) == set(MARKDOWN.values())
 
 
 def test_retired_blueprints_are_removed_without_forwarding_stubs() -> None:
@@ -197,38 +208,44 @@ def test_retired_blueprints_are_removed_without_forwarding_stubs() -> None:
 
 
 def test_current_document_links_resolve() -> None:
-    handbook = _HtmlAnchors()
-    handbook.feed(ReadSourceText(HANDBOOK))
-    handbook.close()
+    pages = {}
+    for path in (HANDBOOK, DOCS / "gpt.html"):
+        page = _HtmlAnchors()
+        page.feed(ReadSourceText(path))
+        page.close()
+        pages[path] = page
+    handbook = pages[HANDBOOK]
     assert "guide" in handbook.anchors
+    assert handbook.anchors.isdisjoint(MARKDOWN)
     assert len(handbook.tabs) == len(handbook.panels) == len(ARTICLES)
     for doc in ARTICLES:
         assert (f"tab-{doc}", doc, f"#{doc}") in handbook.tabs
         assert (doc, f"tab-{doc}") in handbook.panels
     paths = [
-        HANDBOOK,
+        *pages,
+        *MARKDOWN.values(),
         ROOT / "AGENTS.md",
         ROOT / "README.md",
         ROOT / "scripts/README.md",
         *(ROOT / ".agents/skills/python-engineering-guide").rglob("*.md"),
     ]
+    anchors = {path: page.anchors for path, page in pages.items()}
     failures = []
     for path in paths:
         content = ReadSourceText(path)
-        targets = handbook.links if path == HANDBOOK else re.findall(r"\[[^\]]*\]\(([^)]+)\)", content)
+        targets = pages[path].links if path in pages else re.findall(r"\[[^\]]*\]\(([^)]+)\)", content)
         for target in targets:
-            if target.startswith(("http:", "https:", "mailto:")) or (path != HANDBOOK and target.startswith("#")):
+            if target.startswith(("http:", "https:", "mailto:")) or (path.parent != DOCS and target.startswith("#")):
                 continue
             relative, _, anchor = unquote(target).partition("#")
             destination = (path.parent / relative).resolve() if relative else path
-            if destination == HANDBOOK and anchor and anchor not in handbook.anchors:
-                failures.append(f"{path.relative_to(ROOT)} -> missing anchor {target}")
-            elif not destination.is_file():
+            if not destination.is_file():
                 failures.append(f"{path.relative_to(ROOT)} -> {target}")
-            elif anchor and destination.suffix == ".md":
-                anchors = _document_anchors(ReadSourceText(destination))
-                if anchor not in anchors:
-                    failures.append(f"{path.relative_to(ROOT)} -> missing anchor {target}")
+                continue
+            if anchor and destination.suffix == ".md" and destination not in anchors:
+                anchors[destination] = _document_anchors(ReadSourceText(destination))
+            if anchor and destination in anchors and anchor not in anchors[destination]:
+                failures.append(f"{path.relative_to(ROOT)} -> missing anchor {target}")
     assert failures == []
 
 

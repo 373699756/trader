@@ -146,7 +146,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     </a>
     <nav aria-label="文档操作">
       <a href="index.html">项目文档</a>
-      <a href="index.html#g">施工进度</a>
+      <a href="g_施工进度.md">施工进度</a>
       <button type="button" id="print" hidden>打印全部</button>
     </nav>
   </div>
@@ -198,7 +198,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   <section id="overview">
     <h2><span class="num">01</span>总体目标</h2>
     <h3 id="p1">优先解决 7 项 P1，再启用整套流程</h3>
-    <p>三组先并行处理下表中的问题，在隔离环境逐项复验。任一项未通过或证据不足，保留现有运行方式。下表列出实施要求，实际结果见<a href="index.html#g-gpt-plan-order">施工进度</a>，原始反例见<a href="index.html#f-gpt-plan-review">专项审核</a>。</p>
+    <p>三组先并行处理下表中的问题，在隔离环境逐项复验。任一项未通过或证据不足，保留现有运行方式。下表列出实施要求，实际结果见<a href="g_施工进度.md#g-gpt-plan-order">施工进度</a>，原始反例见<a href="f_人工审核.md#f-gpt-plan-review">专项审核</a>。</p>
     <div class="scroll">
       <table class="compact" id="p1-checks">
         <thead><tr><th>审核项</th><th>对应任务</th><th>验收条件</th></tr></thead>
@@ -213,7 +213,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         </tbody>
       </table>
     </div>
-    <p>本页是实施方案。当前运行合同见<a href="index.html#b">系统设计</a>、<a href="index.html#c">评分设计</a>、<a href="index.html#d">下载设计</a>和<a href="index.html#e">训练设计</a>。实现状态、阶段号与交付证据只在<a href="index.html#g">施工进度</a>登记。</p>
+    <p>本页是实施方案。当前运行合同见<a href="index.html#b">系统设计</a>、<a href="index.html#c">评分设计</a>、<a href="index.html#d">下载设计</a>和<a href="index.html#e">训练设计</a>。实现状态、阶段号与交付证据只在<a href="g_施工进度.md">施工进度</a>登记。</p>
     <div class="grid">
       <div><strong>每天怎样运行</strong>Python 更新资料。GPT 负责独立选股、市场热点和风险复核。缺字段时才手动请 GPT 找原件。</div>
       <div><strong>盘中看什么</strong>当前列表上方单独展示三行热点，附一两只代表股。原列表继续逐股展示原因和风险复核。</div>
@@ -332,7 +332,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <h2><span class="num">06</span>数据库与共享文件设计</h2>
     <p><strong>本地用 SQLite 做查询和事务，Git 只交换稳定的最终结果。</strong>逐股或逐事件数据用 JSONL，一行一条记录。小型整体对象和模型用 JSON。只按功能和变化频率分文件，四千多股无需再按代码拆成 00、01 等目录。</p>
     <h3>Company 固定五个文件</h3>
-    <p class="note">路径相对拟议的私有数据仓库。以下表格描述目标字段。本机样本只提炼已存在的正式证据，尚无独立确认时刻或完整覆盖的项目不能补造。实际范围见<a href="index.html#g-gpt-execution">施工进度</a>。</p>
+    <p class="note">路径相对拟议的私有数据仓库。以下表格描述目标字段。本机样本只提炼已存在的正式证据，尚无独立确认时刻或完整覆盖的项目不能补造。实际范围见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>。</p>
     <p>用 <code>download company project</code> 读取仓库外带封签的正式库副本。按证券或事件排序，每行写一个 JSON 对象，保留代码、业务日期、用途、缺证原因和证据摘要。公告原件、整库及访问凭据留在本机。用 <code>infra shared preview</code> 生成并核验 <code>shared/manifest.json</code> 的文件摘要、行数及业务截止。</p>
     <p>本机样本的财务、质押和覆盖各 4,405 行。风险 213 行由 179 条风险事件和 34 条手动排除凭据组成，解禁 20 行。读入时按记录类型和来源区分风险事件、配置黑名单和独立的 ST 证据。</p>
     <div class="scroll">
@@ -602,7 +602,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="parallel">
     <h2><span class="num">16</span>可并行施工总览</h2>
-    <p>沿用<a href="index.html#g-41-文件所有权与交接">现有文件所有权与交接</a>。下列 A1 至 C6 仅用于说明任务依赖，实施时沿用施工进度中的正式阶段号。每组可先用同一组隔离样本开发，真实接线按依赖顺序进行。</p>
+    <p>沿用<a href="g_施工进度.md#g-41-文件所有权与交接">现有文件所有权与交接</a>。下列 A1 至 C6 仅用于说明任务依赖，实施时沿用施工进度中的正式阶段号。每组可先用同一组隔离样本开发，真实接线按依赖顺序进行。</p>
     <div class="grid">
       <div><strong>A · 荐股和系统集成</strong>9 项。先交付外呼、任务时钟和预算接口，再并行接入热点、风险、全市场选股和页面，最后合并正式发布链。</div>
       <div><strong>B · 下载与有效数据</strong>6 项。先核对时效和实际消费字段，同时提取行业、ST 最终分类。完成补缺、导出和两机一致性检查。</div>
@@ -735,7 +735,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="batches">
     <h2><span class="num">18</span>并行施工批次与依赖</h2>
-    <p>先落实<a href="#p1">7 项 P1</a>。各组按下表并行开发，在隔离环境联调。七项均通过复验后再评估正式启用。分工与证据归属见<a href="index.html#g-gpt-plan-order">施工进度的交接顺序</a>。</p>
+    <p>先落实<a href="#p1">7 项 P1</a>。各组按下表并行开发，在隔离环境联调。七项均通过复验后再评估正式启用。分工与证据归属见<a href="g_施工进度.md#g-gpt-plan-order">施工进度的交接顺序</a>。</p>
     <div class="scroll">
       <table class="wide">
         <thead><tr><th>批次</th><th>A · 荐股</th><th>B · 下载</th><th>C · 训练与验证</th><th>进入下一步的条件</th></tr></thead>
@@ -749,7 +749,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         </tbody>
       </table>
     </div>
-    <p>性能实测沿用<a href="index.html#g-45-codexc后台承接原d全部性能实测">C 后台既有队列</a>。当前按已确认的 HDD 批次执行，SSD 原记录保留。只在冻结代码、输入固定、机器空闲或独立时运行。发生资源争用只暂停或作废本轮实测，不停止用户进程或其他组开发。</p>
+    <p>性能实测沿用<a href="g_施工进度.md#g-45-codexc后台承接原d全部性能实测">C 后台既有队列</a>。当前按已确认的 HDD 批次执行，SSD 原记录保留。只在冻结代码、输入固定、机器空闲或独立时运行。发生资源争用只暂停或作废本轮实测，不停止用户进程或其他组开发。</p>
   </section>
   <section id="tests">
     <h2><span class="num">19</span>验证清单</h2>
@@ -816,9 +816,9 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       </table>
     </div>
     <p class="warn"><strong>本次交付范围为计划文档。</strong>新增命令、自动调度、真实外呼、共享仓库与页面功能均待实施。业务切换时再同步对应权威篇章。真实数据切换、删除重下、对外发布数据和生产启用分别按授权执行。</p>
-    <p>实施时按现有施工台账接续，逐批核对影响范围、完整差异和验证证据。单独提交本批文件并核实上游。历史、模型、冻结和预算不随下载资料处理。相关检查见<a href="index.html#review">工程审查</a>。</p>
+    <p>实施时按现有施工台账接续，逐批核对影响范围、完整差异和验证证据。单独提交本批文件并核实上游。历史、模型、冻结和预算不随下载资料处理。相关检查见<a href="review.md">工程审查</a>。</p>
   </section>
-  <footer>Trader · GPT 专项实施计划　<a href="#top">返回顶部</a>　<a href="index.html#g">查看施工进度</a></footer>
+  <footer>Trader · GPT 专项实施计划　<a href="#top">返回顶部</a>　<a href="g_施工进度.md">查看施工进度</a></footer>
 </main>
 </div>
 <script>
