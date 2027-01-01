@@ -259,6 +259,7 @@ class MarketFeatureService:
             return FullMarketFeatureBatch(
                 features, eligibility_batch, static_stages, dynamic,
                 raw_quotes=quotes, used_fallback=cached_read.used_fallback,
+                issuer_exclusions=tuple(self.eligibility.view(observed_at).reasons.items()),
             )
         acquisition_started = self._monotonic()
 
@@ -366,6 +367,7 @@ class MarketFeatureService:
         return FullMarketFeatureBatch(
             tuple(published), eligibility_batch, static_stages, dynamic,
             raw_quotes=raw_quotes, used_fallback=collection.used_fallback,
+            issuer_exclusions=tuple(self.eligibility.view(observed_at).reasons.items()),
         )
 
     def _elapsed_ms(self, started: float) -> int:

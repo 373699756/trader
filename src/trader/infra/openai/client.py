@@ -30,6 +30,27 @@ class OpenAIClient:
     sleep: Callable[[float], None]
     jitter: Callable[[], float]
 
+    def can_cover(self, requests: tuple[OpenAIRequest, ...], *, deadline: float) -> bool:
+        """Preflight a complete scan. Every physical send still reserves its own budget."""
+        if (
+            not self.settings.enabled or self.settings.credential_error or not self.settings.api_key
+            or not math.isfinite(deadline) or self._stopped(deadline)
+        ):
+            return False
+        grant = self.authorize()
+        if grant is None:
+            return False
+        try:
+            limits = tuple((request, BuildResponsesPayload(
+                request, correction=False, verified_search_input_limit=grant.verified_search_input_limit,
+            ).input_limit) for request in requests)
+            if self._stopped(deadline):
+                return False
+            self.budget.require_coverage(limits, grant, timeout_seconds=max(0.0, deadline - self.monotonic()))
+        except (ValueError, RecursionError, BudgetError):
+            return False
+        return not self._stopped(deadline)
+
     def respond(
         self, request: OpenAIRequest, *, deadline: float, parse: Callable[[object], T]
     ) -> OpenAIResult[T]:

@@ -139,8 +139,8 @@
     }
   }
 
-  function sync({ strategy, profile, releaseMismatch }, readOptions) {
-    const enabled = !releaseMismatch && profile && (strategy === "tomorrow" || strategy === "d25");
+  function sync({ strategy, profile, source, releaseMismatch }, readOptions) {
+    const enabled = source !== "gpt" && !releaseMismatch && profile && (strategy === "tomorrow" || strategy === "d25");
     if (enabled && active?.strategy === strategy && active.profile === profile) return;
     if (!enabled && !active) return;
     active = enabled ? { strategy, profile, readOptions } : null;

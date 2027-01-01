@@ -13,6 +13,8 @@ from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.market.eligibility import HistoricalStEligibilitySnapshot, QuoteStReasons
 from trader.recommendation.domain.market.models import Board, MarketQuote
 
+HOTSPOT_SOURCE_DOMAINS = ("sse.com.cn", "szse.cn", "cninfo.com.cn", "csrc.gov.cn")
+
 
 @dataclass(frozen=True, slots=True)
 class NewsEvidence:
@@ -153,6 +155,6 @@ def VerifyHotspots(
 
 
 __all__ = [
-    "HotspotBriefing", "HotspotSnapshot", "HotspotStock", "HotspotTheme", "HotspotView",
+    "HOTSPOT_SOURCE_DOMAINS", "HotspotBriefing", "HotspotSnapshot", "HotspotStock", "HotspotTheme", "HotspotView",
     "NewsContext", "NewsEvidence", "VerifyHotspots",
 ]

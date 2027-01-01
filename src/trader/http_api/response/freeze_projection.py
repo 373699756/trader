@@ -12,6 +12,7 @@ from trader.recommendation.application.pipeline.freeze_publish.event_stream impo
     FreezeEventPayload,
     FreezeReplacementPatch,
     OverlayEventPayload,
+    ResearchEventPayload,
     ResyncEventPayload,
     UnifiedPublishedEvent,
 )
@@ -492,6 +493,8 @@ def SerializeEvent(
             quotes=[_serialize_overlay_quote(quote) for quote in payload.quotes],
             scoring_profile=payload.profile,
         )
+    elif isinstance(payload, ResearchEventPayload):
+        common.update(surface=payload.surface, trade_date=payload.trade_date.isoformat())
     elif isinstance(payload, ResyncEventPayload):
         common["reason"] = payload.reason
     return common

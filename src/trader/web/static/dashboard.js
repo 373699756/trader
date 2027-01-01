@@ -2,6 +2,7 @@
   "use strict";
 
   const state = {
+    source: "local",
     profile: configuredScoringProfile(),
     longProfile: configuredLongProfile(),
     strategy: "tomorrow",
@@ -67,7 +68,7 @@
 
   function updateHistoryWatch() {
     const months = new Map();
-    if (state.strategy !== "long" && document.visibilityState !== "hidden") {
+    if (state.source !== "gpt" && state.strategy !== "long" && document.visibilityState !== "hidden") {
       if (dom.dateCalendar && !dom.dateCalendar.hidden) {
         months.set(`${state.calendarYear}-${state.calendarMonth}`, { year: state.calendarYear, month: state.calendarMonth });
       }
@@ -151,7 +152,7 @@
   const streamController = (window.TraderDashboardStream || fallbackDashboardStream()).create({
     state, dom, patches, formatters, diagnostics, patchToPaintSamples,
     loadRecommendations, loadStatus, applyRecommendationPatch, applyRecommendationBatch, applyOverlayPatch,
-    requestRecommendationResync, recordBrowserError,
+    requestRecommendationResync, recordBrowserError, refreshResearch,
   });
   window.TraderDashboardDiagnostics = Object.freeze({
     snapshot: () => ({
@@ -167,6 +168,8 @@
   let errorDrawer;
   let detailDrawer;
   let stateRenderer;
+  let hotspots;
+  let research;
   document.addEventListener("DOMContentLoaded", init);
   function init() {
     for (const key of [
@@ -187,13 +190,24 @@
     }
     Object.assign(dom, { resultLayout: document.getElementById("recommendation-layout"), longSidebar: document.getElementById("long-sidebar"), longTitle: document.getElementById("long-panel-title"), longMeta: document.getElementById("long-panel-meta") });
     stateRenderer = statusView.createDashboardStateRenderer(dom, state, selection, window.TraderRender, renderModelPanel);
+    hotspots = window.TraderHotspots?.create(document.getElementById("market-hotspots"), state, readOptions, selection.shanghaiDate);
     errorDrawer = window.TraderErrorDrawer.createErrorDrawer(dom, closeDrawer, syncDrawerBackdrop);
     detailDrawer = window.TraderDetailDrawer.create(dom.drawerContent);
+    research = window.TraderResearch?.create({
+      dom, state, hotspots, readOptions, selection, closeDrawer, openDrawer, renderModelPanel,
+      closeCalendar: () => closeDateCalendar(false), updateHistoryWatch,
+    });
     document.querySelectorAll(".strategy-tab").forEach((button) => {
-      button.addEventListener("click", () => selectStrategy(button.dataset.strategy));
+      button.addEventListener("click", () => {
+        if (!research?.switchStrategy(button.dataset.strategy)) selectStrategy(button.dataset.strategy);
+      });
     });
     document.querySelectorAll(".profile-tab").forEach((button) => {
-      button.addEventListener("click", () => selectProfile(button.dataset.profile));
+      button.addEventListener("click", () => {
+        if (button.dataset.source === "gpt") return research?.enter();
+        research?.leave();
+        selectProfile(button.dataset.profile);
+      });
     });
     longGroups.bindReviewFilters(dom.longReviewFilters, state, () => {
       if (state.payload) renderPayload(state.payload);
@@ -221,7 +235,11 @@
     document.addEventListener("click", (event) => {
       if (!dom.datePicker.contains(event.target)) closeDateCalendar(false);
     });
-    dom.refreshButton.addEventListener("click", () => loadRecommendations("manual"));
+    dom.refreshButton.addEventListener("click", () => {
+      hotspots?.refresh(true);
+      research?.refresh(true);
+      if (state.source !== "gpt") loadRecommendations("manual");
+    });
     dom.tableBody.addEventListener("click", selectRow);
     dom.tableBody.addEventListener("keydown", selectRow);
     dom.observationStageList.addEventListener("click", toggleObservationStage);
@@ -239,6 +257,10 @@
 
     showProfile();
     document.addEventListener("visibilitychange", updateHistoryWatch);
+    document.addEventListener("visibilitychange", () => {
+      hotspots?.refresh();
+      research?.refresh();
+    });
     window.addEventListener("pagehide", () => {
       if (!historyWatchNeedsRelease) return;
       fetch(`/api/freezes/history/watches/${encodeURIComponent(historyViewer)}`, { method: "DELETE", keepalive: true }).catch(() => {});
@@ -251,10 +273,14 @@
     }, 30000);
     connectStream();
     window.setInterval(loadStatus, 15000);
-    window.setInterval(() => statusView.updateQuoteAge(dom), 1000);
+    window.setInterval(() => {
+      statusView.updateQuoteAge(dom);
+      hotspots?.clearPreviousDay();
+      research?.clearPreviousDay();
+    }, 1000);
     let historyTick = 0;
     window.setInterval(() => {
-      if (!state.date || document.visibilityState === "hidden") return;
+      if (state.source === "gpt" || !state.date || document.visibilityState === "hidden") return;
       historyTick += 1;
       const loading = state.selectedDateAvailability === "pending" || state.payload?.items?.some(
         item => item.performance?.status === "loading" || item.quote_status === "missing",
@@ -530,6 +556,8 @@
   }
 
   function updateDatePickerButton() {
+    hotspots?.visibility();
+    research?.visibility();
     renderModelPanel();
     if (!dom.datePickerLabel) return;
     dom.datePickerLabel.textContent = state.date;
@@ -576,8 +604,10 @@
     state.etags.delete(key);
     state.selectedDateAvailability = "missing";
     dom.refreshButton.classList.remove("is-busy");
-    if (dom.detailDrawer.contains(document.activeElement)) dom.datePickerButton.focus({ preventScroll: true });
-    closeDrawer();
+    if (state.source !== "gpt") {
+      if (dom.detailDrawer.contains(document.activeElement)) dom.datePickerButton.focus({ preventScroll: true });
+      closeDrawer();
+    }
     stateRenderer.renderHistoryState(strategy, selectedDate, state.selectedDateAvailability);
     renderHealth();
   }
@@ -934,6 +964,7 @@
       payload, statusView.recommendationReadinessStatus(payload, state.statusPayload),
     ).message);
     stampRowIdentities(payload);
+    research?.annotate();
   }
   function renderSixSeatSummary(payload, recommendations) {
     if (payload.strategy === "long") {
@@ -971,6 +1002,11 @@
     dom.drawerCode.textContent = [item.code || "-", item.industry].filter(Boolean).join(" · ");
     dom.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
     detailDrawer.render(item, payload, deliveryProfile(payload.strategy));
+    research?.annotate();
+    openDrawer();
+  }
+  function openDrawer() {
+    errorDrawer.close(false);
     dom.detailDrawer.classList.add("is-open");
     dom.detailDrawer.inert = false;
     dom.detailDrawer.setAttribute("aria-hidden", "false");
@@ -979,6 +1015,7 @@
   }
 
   function refreshSelectedDetail(payload) {
+    if (state.source === "gpt") return;
     if (!state.selectedCode || !dom.detailDrawer.classList.contains("is-open")) return;
     const item = selection.detailItem(payload, state.selectedCode);
     if (!item) {
@@ -988,9 +1025,11 @@
     dom.drawerCode.textContent = [item.code, item.industry].filter(Boolean).join(" · ");
     dom.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
     detailDrawer.render(item, payload, deliveryProfile(payload.strategy));
+    research?.annotate();
   }
 
   function closeDrawer(restoreFocus = false) {
+    research?.clearDetail(restoreFocus);
     if (restoreFocus && state.selectedCode) {
       // A refresh can replace the original DOM node while the drawer is open.
       const rows = dom.tableBody.querySelectorAll("tr[data-code]");
@@ -1012,6 +1051,8 @@
   }
 
   function loadStatus() {
+    hotspots?.refresh();
+    research?.refresh();
     if (statusRead?.profile === state.profile) return statusRead.promise;
     statusRead?.controller.abort();
     const controller = new AbortController();
@@ -1041,6 +1082,7 @@
       }
       const recoveredFromReleaseMismatch = state.releaseMismatch;
       state.releaseMismatch = false;
+      if (recoveredFromReleaseMismatch) hotspots?.visibility();
       state.statusPayload = payload;
       renderModelPanel();
       const running = Boolean(payload.runtime_started);
@@ -1097,6 +1139,8 @@
     dom.sixSeatStatus.textContent = "数据结构不一致";
     dom.sixSeatMeta.textContent = "请刷新页面";
     state.releaseMismatch = true;
+    research?.leave();
+    hotspots?.visibility();
     state.statusPayload = null;
     renderModelPanel();
     if (dom.listModel) dom.listModel.hidden = true;
@@ -1308,6 +1352,7 @@
     state.payloads.set(recommendationKey(state.strategy, state.date, state.view), state.payload);
     diagnostics.overlayPatchesApplied += 1;
     refreshOverlaySummary(state.payload);
+    research?.annotate();
     return true;
   }
 
@@ -1352,6 +1397,11 @@
   }
 
   function requestRecommendationResync(reason) {
+    if (reason === "stream_reconnected" || reason === "server_resync") {
+      hotspots?.refresh(true);
+      research?.refresh(true);
+      if (state.date) return;
+    }
     if (!state.date && state.strategy !== "long" && state.inflight.has("current_batch")) {
       confirmCurrentBatch(reason);
       return;
@@ -1359,6 +1409,12 @@
     diagnostics.resyncRequests += 1;
     diagnostics.resyncReasons[reason] = (diagnostics.resyncReasons[reason] || 0) + 1;
     loadRecommendations(`resync_${reason}`);
+  }
+
+  function refreshResearch(payload) {
+    if (payload?.trade_date !== selection.shanghaiDate()) return;
+    if (payload.surface === "hotspots") hotspots?.refresh(true);
+    if (payload.surface === "current") research?.refresh(true);
   }
 
   function recordBrowserError(kind, detail) {

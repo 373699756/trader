@@ -63,7 +63,7 @@
         if (reconnecting) {
           reconnecting = false;
           // The HTTP read at disconnect may precede a formal freeze committed during backoff.
-          if (!state.date) requestRecommendationResync("stream_reconnected");
+          if (!state.date || state.source === "gpt") requestRecommendationResync("stream_reconnected");
         }
       };
       const refreshFreeze = (event) => {
@@ -99,10 +99,18 @@
       stream.addEventListener("batch", replaceBatch);
       stream.addEventListener("freeze", refreshFreeze);
       stream.addEventListener("overlay", refreshOverlay);
+      stream.addEventListener("research", (event) => {
+        if (state.stream !== stream) return;
+        rememberEvent(event);
+        diagnostics.incrementalSseBytes += formatters.utf8Bytes(event.data || "");
+        if (state.source === "gpt" || (!state.date && state.strategy !== "long")) {
+          dependencies.refreshResearch?.(eventPayload(event));
+        }
+      });
       stream.addEventListener("resync_required", (event) => {
         if (state.stream !== stream) return;
         rememberEvent(event);
-        if (!state.date) requestRecommendationResync("server_resync");
+        if (!state.date || state.source === "gpt") requestRecommendationResync("server_resync");
       });
       stream.onerror = () => {
         if (state.stream !== stream) return;
@@ -111,7 +119,7 @@
         if (state.stream === stream) state.stream = null;
         dom.streamStatus.textContent = "轮询";
         startPolling();
-        if (!state.date && !state.releaseMismatch) {
+        if ((!state.date || state.source === "gpt") && !state.releaseMismatch) {
           loadStatus().finally(() => {
             if (!state.date && !state.releaseMismatch) loadRecommendations("stream_disconnect");
           });

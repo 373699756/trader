@@ -9,10 +9,12 @@ from types import MappingProxyType
 from trader.recommendation.application.history_quotes import HistoryQuotes
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
+from trader.recommendation.domain.evidence.hotspots import HotspotView
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.model_overview import ModelOverviewRow
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+from trader.recommendation.domain.selection.current import ResearchCurrent, ResearchStatus
 
 StatusProvider = Callable[[], dict[str, object]]
 
@@ -31,6 +33,9 @@ class UnifiedWebServices:
     config: WebApiConfig = WebApiConfig()
     profile_id: str = "v2"
     model_overview: Callable[[], tuple[ModelOverviewRow, ...]] | None = None
+    read_hotspots: Callable[[], HotspotView] | None = None
+    read_research: Callable[[], ResearchCurrent] | None = None
+    research_status: Callable[[], ResearchStatus] | None = None
 
     def __post_init__(self) -> None:
         if self.profile_id not in SCORING_PROFILE_IDS:

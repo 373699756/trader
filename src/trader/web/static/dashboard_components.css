@@ -34,6 +34,72 @@
 .model-facts dt { font-weight: 600; }
 .model-facts dd { margin: 2px 0; color: var(--text); overflow-wrap: anywhere; }
 
+#market-hotspots:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 22px;
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  line-height: 1.65;
+  font-size: 13px;
+}
+#market-hotspots h2 { margin: 0; font-size: 14px; }
+#market-hotspots time, #market-hotspots dt,
+#market-hotspots[data-status="unavailable"] [role="status"] { color: var(--muted); }
+#market-hotspots[data-status="stale"] time, #market-hotspots dt:last-of-type { color: var(--amber); }
+#market-hotspots dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+}
+#market-hotspots dd { margin: 0; overflow-wrap: anywhere; }
+#market-hotspots .hotspot-themes { display: flex; flex-wrap: wrap; gap: 2px 20px; }
+#market-hotspots a {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  color: #8cbaff;
+}
+#market-hotspots a:first-child { font-weight: 650; color: var(--text); }
+#market-hotspots a:hover, #market-hotspots a:focus-visible { text-decoration-color: currentColor; }
+#market-hotspots a + a { margin-left: 8px; display: inline-block; }
+
+.is-research #recommendation-layout,
+.is-research #summary-band,
+.is-research #list-model,
+.is-research #date-control,
+.is-research #strategy-description,
+.is-research .header-market-status,
+.is-research #long-scope-tabs,
+.is-research #outcome-analysis { display: none; }
+#research-current header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+#research-current header span { color: var(--muted); font-size: 13px; }
+#research-current .research-reason {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+#research-current .research-reason span { display: block; }
+#research-current .research-reason span + span,
+#research-current [data-status="stale"],
+#research-current [data-status="missing"],
+.research-hint { color: var(--amber); }
+.research-hint { max-width: 100%; font-size: 12px; overflow-wrap: anywhere; }
+.research-detail { padding: 12px 0; line-height: 1.75; overflow-wrap: anywhere; }
+.research-detail a { color: #8cbaff; }
+
 .recommendation-layout {
   width: 100%;
   min-width: 0;

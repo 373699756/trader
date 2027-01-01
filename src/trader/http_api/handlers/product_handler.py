@@ -10,6 +10,7 @@ from flask import Blueprint, Flask, Response, jsonify, render_template, request
 from trader.http_api.freeze_sse import FreezeEventResponse
 from trader.http_api.response.freeze_projection import SerializeError, SerializeFreezeView, SerializeOutcomeSummary
 from trader.http_api.response.model_quality import ProjectModelOverview
+from trader.http_api.response.research import SerializeHotspots, SerializeResearchCurrent, SerializeResearchStatus
 from trader.http_api.response.status_projection import SerializeRuntimeStatus
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebServices
 from trader.recommendation.application.history_quotes import HistoryQuoteMonth
@@ -19,6 +20,7 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
     HistoryPendingError,
     UnifiedFreezeQueries,
 )
+from trader.recommendation.domain.evidence.hotspots import HOTSPOT_SOURCE_DOMAINS
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 
@@ -40,6 +42,8 @@ def _create_product_blueprint(services: WebServices | None) -> Blueprint:
     blueprint.add_url_rule("/api/freezes/history/watches/<viewer>", "history_watch",
                            partial(_history_watch, services), methods=["PUT", "DELETE"])
     blueprint.add_url_rule("/", "root", partial(_root, services))
+    for surface in ("hotspots", "current"):
+        blueprint.add_url_rule(f"/api/research/{surface}", f"research_{surface}", partial(_research, services, surface))
     blueprint.add_url_rule("/api/freezes/current", "freeze_current_batch", partial(_current_batch, services))
     blueprint.add_url_rule(
         "/api/freezes/<strategy_name>/current",
@@ -90,7 +94,30 @@ def _root(services: WebServices | None) -> str:
         scoring_profiles=profiles,
         default_scoring_profile=default_profile,
         long_scoring_profile=long_profile,
+        hotspot_source_domains=HOTSPOT_SOURCE_DOMAINS,
     )
+
+
+def _research(services: WebServices | None, surface: str) -> RouteResponse:
+    if request.args:
+        return _error("invalid_research_query", "market research is shared across profiles and strategies", 400)
+    lane = services.select(None)[1] if isinstance(services, ProfiledWebServices) else services
+    if lane is None:
+        return _not_ready()
+    try:
+        if surface == "hotspots":
+            payload = SerializeHotspots(lane.read_hotspots() if lane.read_hotspots else None)
+        elif lane.read_research is None:
+            return _error("research_unavailable", "current market research is unavailable", 503)
+        else:
+            payload = SerializeResearchCurrent(lane.read_research())
+    except (RuntimeError, ValueError, TypeError):
+        return _error("research_unavailable", "market research is temporarily unavailable", 503)
+    response = jsonify(payload)
+    response.headers["Cache-Control"] = "private, no-cache"
+    response.add_etag()
+    response.make_conditional(request)
+    return response
 
 
 def _history_watch(services: WebServices | None, viewer: str) -> RouteResponse:
@@ -293,6 +320,12 @@ def _status(services: WebServices | None) -> RouteResponse:
     views[Strategy.LONG] = _current_view(services, lane, Strategy.LONG)
     profiles = tuple(services.profiles) if isinstance(services, ProfiledWebServices) else (profile_id,)
     payload = SerializeRuntimeStatus(runtime, profile_id, profiles, views, stream)
+    primary = services.select(None)[1] if isinstance(services, ProfiledWebServices) else lane
+    if primary.research_status is not None:
+        try:
+            payload["research"] = SerializeResearchStatus(primary.research_status())
+        except (RuntimeError, TypeError, ValueError):
+            payload["research"] = {"status": "unavailable"}
     lanes = services.profiles.values() if isinstance(services, ProfiledWebServices) else (lane,)
     payload["model_overview"] = [
         ProjectModelOverview(row) for profile_lane in lanes if profile_lane.model_overview is not None

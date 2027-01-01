@@ -10,10 +10,9 @@ import pytest
 
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_revision import HistoryTrainingPoint
-from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import MaximumCandidateQuoteAgeSeconds
 from trader.recommendation.application.pipeline.local_score.tomorrow_probability import BuildQuoteFeatures
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, MarketQuote
-from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
+from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, MAX_CANDIDATE_QUOTE_AGE_SECONDS
 from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.outcomes.prediction_target import ComparableCloseReturn
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
@@ -44,7 +43,7 @@ _CALENDAR = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(790))
 _EVALUATION = _CALENDAR[-207:-205]
 _CODES = ("600001", "600002", "600003", "600004", "600005", "300001", "300002", "300003")
 _SHORT = StudySplit(_CALENDAR[22:23], _CALENDAR[28:29], _CALENDAR[34:35], _CALENDAR[40:41])
-_POLICY = ReturnQuotePolicy(MaximumCandidateQuoteAgeSeconds(Strategy.TOMORROW), DEFAULT_QUOTE_SESSION_TIMES)
+_POLICY = ReturnQuotePolicy(MAX_CANDIDATE_QUOTE_AGE_SECONDS, DEFAULT_QUOTE_SESSION_TIMES)
 
 
 @pytest.fixture

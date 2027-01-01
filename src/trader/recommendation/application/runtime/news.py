@@ -102,7 +102,7 @@ class NewsRunner:
     schedule: GptDayPolicy
     journal: NewsJournal
     source: NewsSource
-    context: Callable[[], NewsContext]
+    context: Callable[[], NewsContext] | None
     now: Callable[[], datetime]
     monotonic: Callable[[], float]
     is_trading_day: Callable[[date], bool]
@@ -111,7 +111,10 @@ class NewsRunner:
     _projection: _NewsProjection = field(default_factory=_NewsProjection, repr=False)
 
     def read(self) -> HotspotView:
-        return self._projection.read(ShanghaiNow(self.now()).date())
+        view = self._projection.read(ShanghaiNow(self.now()).date())
+        if view == _EMPTY and self.context is None:
+            return HotspotView("unavailable", None, "news_context_unavailable")
+        return view
 
     def restore(self) -> HotspotView:
         """Refresh from the journal on startup or a background tick only."""
@@ -121,7 +124,7 @@ class NewsRunner:
     def tick(self, *, event_id: str = "") -> HotspotView:
         """One invocation dispatches at most one slot. Re-evaluate before every send."""
         now = ShanghaiNow(self.now())
-        if not self.enabled or not self.is_primary() or not self.is_trading_day(now.date()):
+        if self.context is None or not self.enabled or not self.is_primary() or not self.is_trading_day(now.date()):
             return self.read()
         try:
             previous = self._projection.refresh(self.journal, now.date())
@@ -159,7 +162,7 @@ class NewsRunner:
 
     def _obtain(self, slot: GptSlot, topic: str) -> tuple[HotspotSnapshot | None, str]:
         started = ShanghaiNow(self.now())
-        if not self.is_primary() or not slot.scheduled_at <= started < slot.deadline_at:
+        if self.context is None or not self.is_primary() or not slot.scheduled_at <= started < slot.deadline_at:
             return None, "window_closed"
         deadline = self.monotonic() + (slot.deadline_at - started).total_seconds()
         try:

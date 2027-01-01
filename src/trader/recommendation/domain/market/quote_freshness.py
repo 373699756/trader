@@ -30,6 +30,7 @@ class QuoteSessionTimes:
 
 
 DEFAULT_QUOTE_SESSION_TIMES = QuoteSessionTimes(570, 690, 780, 900)
+MAX_CANDIDATE_QUOTE_AGE_SECONDS = 30.0
 
 
 def IsProvisionalClose(quote: MarketQuote, observed_at: datetime) -> bool:
@@ -100,6 +101,7 @@ def _at_minute(observed: datetime, minute: int) -> datetime:
 
 __all__ = [
     "DEFAULT_QUOTE_SESSION_TIMES",
+    "MAX_CANDIDATE_QUOTE_AGE_SECONDS",
     "IsProvisionalClose",
     "QuoteFreshnessAgeSeconds",
     "QuoteSessionTimes",

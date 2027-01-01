@@ -27,6 +27,8 @@
     <script defer src="{{ web_asset('status_view.js') }}"></script>
     <script defer src="{{ web_asset('release_contract.js') }}"></script>
     <script defer src="{{ web_asset('dashboard_stream.js') }}"></script>
+    <script defer src="{{ web_asset('hotspots.js') }}"></script>
+    <script defer src="{{ web_asset('research.js') }}"></script>
     <script defer src="{{ web_asset('freeze_payload.js') }}"></script>
     <script defer src="{{ web_asset('dashboard.js') }}"></script>
   </head>
@@ -86,11 +88,12 @@
         </div>
         {% if scoring_profiles %}
         <div class="profile-control">
-          <span>评分档位</span>
-          <div class="profile-tabs" role="tablist" aria-label="评分档位">
+          <span>选股来源</span>
+          <div class="profile-tabs" role="tablist" aria-label="选股来源">
             {% for profile in scoring_profiles %}
             <button class="profile-tab{% if profile == default_scoring_profile %} is-active{% endif %}" type="button" role="tab" data-profile="{{ profile }}" aria-selected="{% if profile == default_scoring_profile %}true{% else %}false{% endif %}" aria-label="{{ profile|upper }}">{{ profile|upper }}</button>
             {% endfor %}
+            <button class="profile-tab" type="button" role="tab" data-source="gpt" aria-selected="false">GPT</button>
           </div>
         </div>
         {% endif %}
@@ -122,6 +125,27 @@
         </div>
       </section>
 
+      <section id="market-hotspots" aria-labelledby="hotspots-title" hidden
+               data-domains="{{ hotspot_source_domains | join(' ') }}">
+        <header>
+          <h2 id="hotspots-title">GPT 市场热点</h2>
+          <time></time>
+        </header>
+        <div role="status" aria-live="polite" aria-atomic="true">今日暂无可靠热点</div>
+      </section>
+      <section id="research-current" class="table-region" aria-label="GPT 独立选股" hidden>
+        <header>
+          <strong></strong>
+          <span role="status" aria-live="polite"></span>
+        </header>
+        <div class="table-scroll">
+          <table aria-label="GPT 当前原榜">
+            <colgroup></colgroup>
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
       <section id="recommendation-layout" class="recommendation-layout" aria-label="推荐列表">
         <aside id="long-sidebar" class="long-sidebar" aria-label="长期研究分组" hidden>
           <header class="long-panel-heading">

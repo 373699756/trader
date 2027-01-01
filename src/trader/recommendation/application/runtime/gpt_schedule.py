@@ -10,6 +10,19 @@ from enum import Enum
 from trader.recommendation.application.runtime.schedule import FREEZE_TIME, ShanghaiNow
 from trader.recommendation.domain.market.quote_freshness import QuoteSessionTimes
 
+_STOP_BATCHES = frozenset({
+    "authentication", "authorization_required", "account_mismatch", "budget_exhausted", "cancelled",
+    "deadline", "duplicate_task", "invalid_receipt", "late_selection", "ledger_unavailable", "manual_limit",
+    "model_mismatch", "outside_window", "period_unverified", "quota", "rate_limit", "reconciliation_required",
+    "request_limit", "request_rejected", "reservation_exceeded", "reservation_mismatch", "temporary_limit",
+    "usage_exceeded",
+})
+
+
+def StopGptBatches(error: str, attempts: int) -> bool:
+    """A rejected admission or a shared account failure stops later requests in this run."""
+    return bool(error) and (attempts == 0 or error in _STOP_BATCHES)
+
 
 @dataclass(frozen=True, slots=True)
 class GptDayPolicy:
@@ -146,4 +159,4 @@ def PlanGptDay(
     return plan("read_originals" if local >= publish else "intraday")
 
 
-__all__ = ["GptDayPolicy", "GptPlan", "GptProgress", "GptSlot", "GptTask", "PlanGptDay"]
+__all__ = ["GptDayPolicy", "GptPlan", "GptProgress", "GptSlot", "GptTask", "PlanGptDay", "StopGptBatches"]

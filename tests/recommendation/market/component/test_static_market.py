@@ -373,6 +373,8 @@ def test_only_permanent_startup_facts_are_filtered_before_current_quotes() -> No
     batch, codes, stages, filtered = pipeline.observe(NOW)
     assert codes == {"600003"} and tuple(item.code for item in filtered.records) == ("600003",)
     assert batch.eligible_count == 1
+    assert batch.population.reference == reference.reference
+    assert dict(batch.population.exclusions) == {"600001": "historical_st", "600002": "blacklisted"}
     assert stages[1].rejected_count == 2
     assert {item.code: item.count for item in stages[1].reasons} == {
         "historical_st": 1,
@@ -412,6 +414,7 @@ def test_new_quote_st_risk_is_dynamic_and_remains_excluded_after_name_recovers(t
     gateway._quotes = (replace(BuildMarketQuote(), source_time=later, received_time=later),)
     recovered_name = service.fetch_market_feature_batch(later, force=True)
     assert recovered_name.features == ()
+    assert [(code, reason.value) for code, reason in recovered_name.issuer_exclusions] == [("600001", "historical_st")]
     assert recovered_name.dynamic_stage.snapshot.rejected_count == 1
     assert recovered_name.dynamic_stage.snapshot.pending_count == 0
     assert [reason.code for reason in recovered_name.dynamic_stage.snapshot.reasons] == ["historical_st"]

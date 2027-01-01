@@ -16,7 +16,6 @@ from trader.infra.regular_file import ReadRegularFile
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.recommendation.application.pipeline.candidate_pool.candidate_builder import (
     FindModelEligibleCodes,
-    MaximumCandidateQuoteAgeSeconds,
     RequiredCandidateHistorySessions,
     RequiresProfileHistoryWindow,
 )
@@ -45,7 +44,7 @@ from trader.recommendation.application.ports.scoring import ScoredNativeInput
 from trader.recommendation.application.runtime.schedule import FREEZE_TIME, SHANGHAI
 from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
 from trader.recommendation.domain.market.models import FeatureSnapshot
-from trader.recommendation.domain.market.quote_freshness import IsProvisionalClose
+from trader.recommendation.domain.market.quote_freshness import MAX_CANDIDATE_QUOTE_AGE_SECONDS, IsProvisionalClose
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.model_use import ModelUse
@@ -284,7 +283,7 @@ def _require_cut(
         for fact in row.external_risk_facts
     ):
         raise ValueError("company_replay_risk_fact_after_cut")
-    age = MaximumCandidateQuoteAgeSeconds(native.strategy)
+    age = MAX_CANDIDATE_QUOTE_AGE_SECONDS
     latest = max(row.quote.source_time for row in chain(native.market_features, native.candidate_features))
     revision = discovery_version.removeprefix("market:")
     if (
@@ -388,7 +387,7 @@ def _discovery(
     discovery_version: str,
 ) -> ScoredProjectionInputs:
     strategy = native.strategy
-    age = MaximumCandidateQuoteAgeSeconds(strategy)
+    age = MAX_CANDIDATE_QUOTE_AGE_SECONDS
     eligibility = None if native.phase == "close_fallback" else scoring
     history = RequiredCandidateHistorySessions(eligibility, strategy)
     population = FilterFeatureCandidates(

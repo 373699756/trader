@@ -12,7 +12,7 @@ from trader.recommendation.application.pipeline.stage_output import PipelineStag
 from trader.recommendation.application.ports.json_values import JsonObject
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, PipelineStage, PipelineStageSnapshot
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot as _MarketDataPlaneSnapshot
-from trader.recommendation.domain.market.eligibility import IssuerEligibilityBatch
+from trader.recommendation.domain.market.eligibility import IssuerEligibilityBatch, IssuerEligibilityReason
 from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
 from trader.recommendation.domain.market.refresh import IntradayRefreshResult
 from trader.recommendation.domain.publication.preview import PreviewContext
@@ -113,6 +113,7 @@ class FullMarketFeatureBatch:
     dynamic_stage: PipelineStageOutput[FeatureSnapshot]
     raw_quotes: tuple[MarketQuote, ...] = ()
     used_fallback: bool = False
+    issuer_exclusions: tuple[tuple[str, IssuerEligibilityReason], ...] = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
         codes = tuple(item.quote.code for item in self.features)

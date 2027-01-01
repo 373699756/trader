@@ -71,6 +71,39 @@ def _verify_period(db: SQLiteConnection, grant: OpenAIGrant, *, initialize: bool
         raise BudgetError("period_unverified")
 
 
+def _upper_cost(request: OpenAIRequest, input_limit: int) -> int:
+    # No discounts presumed. Include every allowed tool call and its possible input.
+    return OpenAIUsage(input_limit, request.max_output_tokens, 0, input_limit, request.max_search_calls).cost_nusd(request.model)
+
+
+def _require_capacity(
+    db: SQLiteConnection, grant: OpenAIGrant, now: datetime, *, amount: int, requests: int, run: str, protected: bool,
+) -> None:
+    # Unknown fees count in full for the entire verified period.
+    spent, count, recent, manual, blocked = db.run(
+        """SELECT COALESCE(SUM(COALESCE(cost,reserved)),0),
+                  COUNT(*) FILTER(WHERE outcome!='unsent'),
+                  COUNT(*) FILTER(WHERE created>? AND outcome!='unsent'),
+                  COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE manual_run=?),0),
+                  COUNT(*) FILTER(WHERE cost>reserved OR outcome IN (
+                      'quota','account_mismatch','invalid_receipt','model_mismatch','usage_exceeded'
+                  ))
+           FROM attempts""",
+        (now.timestamp() - 60, run),
+    ).require_one()
+    if blocked:
+        raise BudgetError("reconciliation_required")
+    if count + requests > grant.request_limit:
+        raise BudgetError("request_limit")
+    if recent + requests > grant.requests_per_minute:
+        raise BudgetError("rate_limit")
+    floor = 0 if protected else grant.protected_nusd
+    if spent + amount + floor > grant.allowance_nusd:
+        raise BudgetError("budget_exhausted")
+    if run and manual + amount > _MANUAL_LIMIT_NUSD:
+        raise BudgetError("manual_limit")
+
+
 @dataclass(frozen=True, slots=True)
 class OpenAIBudget:
     path: Path
@@ -95,13 +128,33 @@ class OpenAIBudget:
         with self._write(initialize=True) as db:
             _verify_period(db, grant, initialize=True)
 
+    def require_coverage(
+        self, requests: tuple[tuple[OpenAIRequest, int], ...], grant: OpenAIGrant, *, timeout_seconds: float,
+    ) -> None:
+        """Check the first physical attempt of each distinct automatic batch, without booking any credit."""
+        if (
+            not requests or len({_digest(request.task) for request, _ in requests}) != len(requests)
+            or any(request.manual_run or request.use_protected for request, _ in requests)
+        ):
+            raise BudgetError("invalid_coverage_request")
+        with self._write(timeout_seconds=timeout_seconds) as db:
+            now = InShanghaiTime(self.clock())
+            _verify_period(db, grant)
+            for request, _ in requests:
+                if not grant.permits(request, now):
+                    raise BudgetError("authorization_required")
+                if db.run("SELECT COUNT(*) FROM attempts WHERE task=?", (_digest(request.task),)).require_one()[0]:
+                    raise BudgetError("duplicate_task")
+            _require_capacity(
+                db, grant, now, amount=sum(_upper_cost(request, limit) for request, limit in requests),
+                requests=len(requests), run="", protected=False,
+            )
+
     def reserve(
         self, request: OpenAIRequest, grant: OpenAIGrant, *, attempt: int, input_limit: int,
         timeout_seconds: float = 5.0,
     ) -> Reservation:
-        # No discounts presumed. Include every allowed tool call and its possible input.
-        estimated = OpenAIUsage(input_limit, request.max_output_tokens, 0, input_limit, request.max_search_calls)
-        amount = estimated.cost_nusd(request.model)
+        amount = _upper_cost(request, input_limit)
         task = _digest(request.task)
         run = _digest(request.manual_run) if request.manual_run else ""
         with self._write(timeout_seconds=timeout_seconds) as db:
@@ -112,29 +165,7 @@ class OpenAIBudget:
             attempts = db.run("SELECT COUNT(*) FROM attempts WHERE task=?", (task,)).require_one()[0]
             if attempt != attempts + 1 or attempt > request.max_attempts:
                 raise BudgetError("duplicate_task")
-            # Unknown fees count in full for the entire verified period.
-            spent, count, recent, manual, blocked = db.run(
-                """SELECT COALESCE(SUM(COALESCE(cost,reserved)),0),
-                          COUNT(*) FILTER(WHERE outcome!='unsent'),
-                          COUNT(*) FILTER(WHERE created>? AND outcome!='unsent'),
-                          COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE manual_run=?),0),
-                          COUNT(*) FILTER(WHERE cost>reserved OR outcome IN (
-                              'quota','account_mismatch','invalid_receipt','model_mismatch','usage_exceeded'
-                          ))
-                   FROM attempts""",
-                (now.timestamp() - 60, run),
-            ).require_one()
-            if blocked:
-                raise BudgetError("reconciliation_required")
-            if count >= grant.request_limit:
-                raise BudgetError("request_limit")
-            if recent >= grant.requests_per_minute:
-                raise BudgetError("rate_limit")
-            floor = 0 if request.use_protected else grant.protected_nusd
-            if spent + amount + floor > grant.allowance_nusd:
-                raise BudgetError("budget_exhausted")
-            if run and manual + amount > _MANUAL_LIMIT_NUSD:
-                raise BudgetError("manual_limit")
+            _require_capacity(db, grant, now, amount=amount, requests=1, run=run, protected=request.use_protected)
             db.run(
                 """INSERT INTO attempts(starts,created,task,attempt,manual_run,model,reserved,outcome)
                    VALUES(?,?,?,?,?,?,?,'pending')""",

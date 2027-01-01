@@ -13,7 +13,6 @@ from trader.recommendation.application.pipeline.candidate_pool.candidate_builder
     CandidatePlanningContext,
     CandidatePlanSet,
     FindModelEligibleCodes,
-    MaximumCandidateQuoteAgeSeconds,
     RequiredCandidateHistorySessions,
     RequiresProfileHistoryWindow,
 )
@@ -32,6 +31,7 @@ from trader.recommendation.domain.evidence.pipeline import (
 )
 from trader.recommendation.domain.market.history_alignment import HISTORY_INPUT_FAILURES
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.quote_freshness import MAX_CANDIDATE_QUOTE_AGE_SECONDS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.scored_selection import (
     FilteredCandidateInputs,
@@ -73,9 +73,9 @@ def ExecuteCandidatePipeline(
             context.policy,
             ScoredSelectionOptions(
                 evaluated_at=context.evaluated_at,
-                max_age_seconds=MaximumCandidateQuoteAgeSeconds(strategy),
+                max_age_seconds=MAX_CANDIDATE_QUOTE_AGE_SECONDS,
                 population_evaluated_at=context.evaluated_at,
-                population_max_age_seconds=MaximumCandidateQuoteAgeSeconds(strategy),
+                population_max_age_seconds=MAX_CANDIDATE_QUOTE_AGE_SECONDS,
                 population_quote_freshness_basis=QuoteFreshnessBasis.RECEIPT,
                 phase="candidate_discovery",
                 strategy=strategy,

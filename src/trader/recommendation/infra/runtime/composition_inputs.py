@@ -21,6 +21,8 @@ from trader.recommendation.application.ports.freeze_records import FreezeRecordP
 from trader.recommendation.application.runtime.cadence import CadencePolicy
 from trader.recommendation.application.runtime.latency import LatencyWaterfall
 from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
+from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
+from trader.recommendation.application.runtime.supervisor import RuntimeSupervisor
 from trader.recommendation.domain.publication.model_use import LoadedForecastModel
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
@@ -143,7 +145,42 @@ class RuntimePublicationDependencies:
     outcomes: SQLiteOutcomeEvidenceIndex
 
 
+def ProfileApplication(
+    context: RuntimeBuildContext, market: RuntimeMarketInputs, persistence: RuntimePersistenceContext,
+    publication: RuntimePublicationContext, *, create_app: Callable[[], ApplicationT], supervisor: RuntimeSupervisor,
+    scheduler: SchedulerRuntime, preloader: PublishedInputPreloader, web_services: WebServicesT,
+    review_cache: ReviewCache, owns_shared_resources: bool,
+) -> ApplicationSystem[SQLiteFreezeTraceIndex, SQLiteOutcomeEvidenceIndex, WebServicesT, ApplicationT]:
+    """Project already composed resources into the profile lifecycle container."""
+    return ApplicationSystem(
+        settings=context.settings,
+        strategy=context.strategy,
+        watchlist=context.watchlist,
+        create_app=create_app,
+        supervisor=supervisor,
+        scheduler=scheduler,
+        records=persistence.records,
+        long_runtime=publication.long_runtime,
+        freeze_queries=publication.freeze_queries,
+        freeze_events=publication.freeze_events,
+        freeze_index=publication.freeze_index,
+        research_trace=publication.research_trace,
+        outcome_evidence=persistence.outcomes,
+        input_preloader=preloader,
+        web_services=web_services,
+        workers=context.workers,
+        market_data=market.market_data,
+        eligibility=market.eligibility,
+        budget=persistence.budget,
+        review_cache=review_cache,
+        run_scope=market.run_scope,
+        owns_shared_resources=owns_shared_resources,
+        history_runtimes=(publication.history_views,),
+    )
+
+
 __all__ = [
+    "ProfileApplication",
     "RecommendationConfiguration",
     "RuntimeBuildContext",
     "RuntimePersistenceContext",

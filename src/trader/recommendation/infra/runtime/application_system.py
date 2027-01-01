@@ -17,6 +17,7 @@ from trader.recommendation.application.pipeline.freeze_publish.event_stream impo
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.ports.freeze_records import FreezeRecordPort
+from trader.recommendation.application.runtime.market_research import MarketResearch
 from trader.recommendation.application.runtime.resource_orchestration import (
     ApplicationResources,
     AuxiliaryRuntimeResource,
@@ -81,6 +82,7 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
     run_scope: RecommendationRunScope
     owns_shared_resources: bool = True
     history_runtimes: tuple[AuxiliaryRuntimeResource, ...] = ()
+    market_research: MarketResearch | None = None
 
     @cached_property
     def app(self) -> ApplicationT:
@@ -99,7 +101,9 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
             self.workers.market_quote_pool,
             self.workers.minute_pool,
             (*((self.workers.http_executor,) if self.owns_shared_resources else ()),
-             self.long_runtime, *self.history_runtimes, *((self.eligibility, self.input_preloader) if self.owns_shared_resources else ())),
+             self.long_runtime, *self.history_runtimes,
+             *((self.market_research,) if self.market_research else ()),
+             *((self.eligibility, self.input_preloader) if self.owns_shared_resources else ())),
             self.workers.market_cache,
             self.budget,
             self.owns_shared_resources,
@@ -119,6 +123,8 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
         return StopApplicationResources(self._application_resources(), deadline=shared)
 
     def request_stop(self, *, deadline: ShutdownDeadline) -> None:
+        if self.market_research is not None:
+            self.market_research.stop(wait=False, deadline=deadline)
         for runtime in self.history_runtimes:
             runtime.stop(wait=False, deadline=deadline)
         self.market_data.history.cancel_outcome_reads()

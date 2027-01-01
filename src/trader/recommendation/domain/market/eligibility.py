@@ -6,7 +6,7 @@ import re
 import unicodedata
 from bisect import bisect_left
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from types import MappingProxyType
@@ -198,6 +198,16 @@ class IssuerEligibilitySnapshot:
 
 
 @dataclass(frozen=True)
+class IssuerPopulation:
+    """Original denominator and the point-in-time reasons behind the aggregate counts."""
+
+    reference: StaticMarketReference
+    exclusions: tuple[tuple[str, str], ...]
+    pending: frozenset[str]
+    unverified_st: frozenset[str]
+
+
+@dataclass(frozen=True)
 class IssuerEligibilityBatch:
     """Point-in-time level-one result for one full-market population."""
 
@@ -206,6 +216,7 @@ class IssuerEligibilityBatch:
     reason_counts: tuple[IssuerEligibilityReasonCount, ...] = ()
     pending_count: int = 0
     company_reasons: tuple[StageReasonAggregate, ...] = ()
+    population: IssuerPopulation | None = field(default=None, kw_only=True, repr=False)
 
     def __post_init__(self) -> None:
         if (

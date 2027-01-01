@@ -85,6 +85,7 @@ from trader.recommendation.application.ports.scoring_inputs import (
     TopKQuoteBatch,
 )
 from trader.recommendation.application.runtime.cadence import PipelineTask
+from trader.recommendation.application.runtime.market_selection import GptMarketCapture
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputCancelled
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.trading_session import SessionGuard, SessionLease
@@ -135,6 +136,7 @@ class InputRefreshDependencies:
     now: Callable[[], datetime]
     model_scoring: ModelScoringPort | None = None
     candidate_filtering: CandidateFilteringPort | None = None
+    gpt_market: GptMarketCapture | None = field(default=None, kw_only=True)
     monotonic: Callable[[], float] = field(default=time.monotonic, kw_only=True)
 
 
@@ -224,6 +226,7 @@ class MarketInputCoordinator(DataRefreshPort):
         self._now = dependencies.now
         self._monotonic = dependencies.monotonic
         self._model_scoring = dependencies.model_scoring
+        self._gpt_market = dependencies.gpt_market
         self._candidate_filtering = (
             dependencies.candidate_filtering
             if dependencies.candidate_filtering is not None
@@ -355,6 +358,9 @@ class MarketInputCoordinator(DataRefreshPort):
         data_version = self._versions.features("market", features)
         completed_at = max(_refresh_completed_at(request, features), market_batch.dynamic_stage.snapshot.as_of)
         apply_model_eligibility = request.task is not PipelineTask.CLOSE_QUOTES
+        if self._gpt_market is not None and request.preview_context is None and request.task is not PipelineTask.CLOSE_QUOTES:
+            with SessionGuard(request.session):
+                self._gpt_market.capture(market_batch, completed_at, self._policy.hard_filter)
         candidate_pipeline = self._candidate_filtering.plan_observed(
             market_batch.dynamic_stage,
             evaluated_at=completed_at,

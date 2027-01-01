@@ -6,7 +6,7 @@ import queue
 import threading
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coverage import (
@@ -37,7 +37,8 @@ ResyncReason = Literal[
     "schema_mismatch",
     "identity_mismatch",
 ]
-EventType = Literal["batch", "freeze", "overlay", "resync_required"]
+EventType = Literal["batch", "freeze", "overlay", "research", "resync_required"]
+ResearchSurface = Literal["hotspots", "current"]
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,12 @@ class ResyncEventPayload:
 
 
 @dataclass(frozen=True)
+class ResearchEventPayload:
+    surface: ResearchSurface
+    trade_date: date
+
+
+@dataclass(frozen=True)
 class ProfileFreezeBatch:
     profile: str
     freezes: tuple[FreezeEventPayload, ...]
@@ -100,7 +107,7 @@ class FreezeBatchPayload:
     profiles: tuple[ProfileFreezeBatch, ...]
 
 
-UnifiedEventPayload = FreezeBatchPayload | FreezeEventPayload | OverlayEventPayload | ResyncEventPayload
+UnifiedEventPayload = FreezeBatchPayload | FreezeEventPayload | OverlayEventPayload | ResyncEventPayload | ResearchEventPayload
 
 
 @dataclass(frozen=True)
@@ -213,6 +220,10 @@ class UnifiedFreezeEventStream:
         with self._lock:
             return self._publish_locked("overlay", payload)
 
+    def publish_research(self, surface: ResearchSurface, day: date) -> UnifiedPublishedEvent:
+        with self._lock:
+            return self._publish_locked("research", ResearchEventPayload(surface, day))
+
     def publish_resync(self, reason: ResyncReason) -> UnifiedPublishedEvent:
         with self._lock:
             return self._publish_locked("resync_required", ResyncEventPayload(reason))
@@ -322,6 +333,8 @@ __all__ = [
     "FreezeEventPayload",
     "FreezeReplacementPatch",
     "OverlayEventPayload",
+    "ResearchEventPayload",
+    "ResearchSurface",
     "ResyncEventPayload",
     "ResyncReason",
     "UnifiedFreezeEventStream",

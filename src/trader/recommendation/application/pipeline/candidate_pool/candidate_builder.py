@@ -16,6 +16,7 @@ from trader.recommendation.application.pipeline.policy import RecommendationPoli
 from trader.recommendation.application.ports.loaded_profile import ModelScoringPort
 from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.quote_freshness import MAX_CANDIDATE_QUOTE_AGE_SECONDS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.scored_selection import ScoredCandidatePlan
 
@@ -93,9 +94,9 @@ def BuildCandidatePlans(
             context.policy,
             ScoredSelectionOptions(
                 evaluated_at=context.evaluated_at,
-                max_age_seconds=MaximumCandidateQuoteAgeSeconds(strategy),
+                max_age_seconds=MAX_CANDIDATE_QUOTE_AGE_SECONDS,
                 population_evaluated_at=population_at,
-                population_max_age_seconds=MaximumCandidateQuoteAgeSeconds(strategy),
+                population_max_age_seconds=MAX_CANDIDATE_QUOTE_AGE_SECONDS,
                 population_quote_freshness_basis=QuoteFreshnessBasis.RECEIPT,
                 phase="candidate_discovery",
                 candidate_features=candidates,
@@ -120,11 +121,6 @@ def BuildCandidatePlans(
         for strategy in SCORED_STRATEGIES
     }
     return CandidatePlanSet(plans, population_at)
-
-
-def MaximumCandidateQuoteAgeSeconds(strategy: Strategy) -> float:
-    del strategy
-    return 30.0
 
 
 def RequiredCandidateHistorySessions(model_scoring: ModelScoringPort | None, strategy: Strategy) -> int:
@@ -182,7 +178,6 @@ __all__ = [
     "SCORED_STRATEGIES",
     "BuildCandidatePlans",
     "RefreshQualifiedInputs",
-    "MaximumCandidateQuoteAgeSeconds",
     "RequiredCandidateHistorySessions",
     "FindModelEligibleCodes",
 ]

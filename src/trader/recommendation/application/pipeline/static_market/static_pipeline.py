@@ -46,6 +46,7 @@ from trader.recommendation.domain.market.eligibility import (
     IssuerEligibilityReason,
     IssuerEligibilityReasonCount,
     IssuerEligibilityState,
+    IssuerPopulation,
     QuoteStReasons,
     ResolveIssuerEligibility,
 )
@@ -203,6 +204,13 @@ class StaticMarketPipeline:
                 for reason in sorted(reason_counts, key=lambda item: item.value)
             ),
             pending_count=sum(freeze.state is IssuerEligibilityState.QUALIFICATION_PENDING for freeze in freezes),
+            population=IssuerPopulation(
+                accepted,
+                tuple((item.code, item.reason.value) for item in freezes if item.reason is not None)
+                + tuple(sorted(company_exclusions.items())),
+                frozenset(item.code for item in freezes if item.state is IssuerEligibilityState.QUALIFICATION_PENDING),
+                frozenset(historical_st.unknown_codes) if historical_st is not None else population,
+            ) if accepted is not None else None,
         )
         return StaticEligibilitySnapshot(
             inputs, source, filtered, batch, frozenset(item.code for item in filtered.records)
