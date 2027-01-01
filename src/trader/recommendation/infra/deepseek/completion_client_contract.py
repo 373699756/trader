@@ -96,7 +96,18 @@ class DeepSeekCompletionClient(ABC):
         ...
 
 
+class DisabledDeepSeekClient(DeepSeekCompletionClient):
+    """Keep the local review status readable without any network capability."""
+
+    def capabilities(self, model: str) -> ModelCapabilities:
+        return ModelCapabilities("none")
+
+    def complete(self, **options: Unpack[CompletionOptions]) -> DeepSeekHttpResult:
+        return DeepSeekHttpResult(None, None, 0, False, "disabled")
+
+
 __all__ = [
+    "DisabledDeepSeekClient",
     "DeepSeekCompletionClient",
     "DeepSeekHttpAttempt",
     "DeepSeekHttpResult",

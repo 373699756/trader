@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import warnings
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from trader.infra.settings.models import (
     CompanyPreloadSettings,
     DeepSeekAdaptiveSettings,
     DeepSeekSettings,
+    GptSettings,
     HistoryPreloadSettings,
     MarketDataSettings,
     MarketSessionSettings,
@@ -84,7 +86,7 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
         {"runtime_dir", "data_dir", "strategy_config", "long_watchlist", "default_server_profiles", "default_training_profiles"},
         {
             "delivery.json": {"server", "api"},
-            "scheduler.json": {"pipeline"},
+            "scheduler.json": {"pipeline", "gpt"},
             "market_data.json": {"market_data"},
             "performance.json": {"performance_budgets"},
             "sqlite.json": {"sqlite_policy"},
@@ -115,6 +117,7 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
             "performance_budgets",
             "sqlite_policy",
             "deepseek",
+            "gpt",
             "api",
             "disk_medium",
         },
@@ -217,7 +220,8 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
     data_paths = DataPaths(_resolve_project_path(project_root, _text(raw, "data_dir")))
     strategy_config_path = _resolve_config_path(config_dir, _text(raw, "strategy_config"))
     long_watchlist_path = _resolve_config_path(config_dir, _text(raw, "long_watchlist"))
-    deepseek_enabled = _boolean(deepseek_raw, "enabled")
+    if _boolean(deepseek_raw, "enabled"):
+        warnings.warn("DeepSeek is disabled, no outbound requests are supported", RuntimeWarning, stacklevel=2)
 
     cadence_seconds = _nested_positive_number_mapping(
         pipeline_raw,
@@ -289,8 +293,9 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
         ),
         performance_budgets=_parse_performance_budgets(performance_raw),
         sqlite_policy=ParseSQLiteSettings(sqlite_policy_raw),
+        gpt=_parse_gpt_settings(_mapping(raw, "gpt"), project_root, offline=offline),
         deepseek=DeepSeekSettings(
-            enabled=deepseek_enabled,
+            enabled=False,
             base_url=_text(deepseek_raw, "base_url").rstrip("/"),
             model=_text(deepseek_raw, "model"),
             timeout_seconds=_number(deepseek_raw, "timeout_seconds", minimum=0.1),
@@ -300,7 +305,6 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
             strategy_limits=_integer_mapping(deepseek_raw, "strategy_limits", minimum=0),
             stage_targets=_integer_mapping(deepseek_raw, "stage_targets", minimum=0),
             stage_limits=_integer_mapping(deepseek_raw, "stage_limits", minimum=0),
-            api_key=_load_deepseek_api_key(project_root) if deepseek_enabled and not offline else "",
             adaptive=DeepSeekAdaptiveSettings(
                 consecutive_failure_limit=_integer(
                     deepseek_adaptive_raw,
@@ -357,24 +361,25 @@ def _parse_market_sessions(raw: Mapping[str, object]) -> MarketSessionSettings:
     return MarketSessionSettings(morning_open, morning_close, afternoon_open, afternoon_close)
 
 
-def _load_deepseek_api_key(project_root: Path) -> str:
-    environment_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if environment_key:
-        return environment_key
-    configured_path = os.environ.get("DEEPSEEK_API_KEY_FILE", "").strip()
-    key_path = Path(configured_path).expanduser() if configured_path else project_root / CREDENTIAL_FILE_NAME
-    if not key_path.is_absolute():
-        key_path = project_root / key_path
-    key_path = key_path.resolve()
-    if not key_path.exists():
-        if configured_path:
-            raise ConfigurationError("DEEPSEEK_API_KEY_FILE does not exist")
-        return ""
-    values = ReadCredentialFile(key_path, label="DeepSeek API key", raw_key="DEEPSEEK_API_KEY")
-    value = values.get("DEEPSEEK_API_KEY", "")
-    if configured_path and not value:
-        raise ConfigurationError("DEEPSEEK_API_KEY_FILE does not contain DEEPSEEK_API_KEY")
-    return value
+def _parse_gpt_settings(raw: Mapping[str, object], project_root: Path, *, offline: bool) -> GptSettings:
+    _require_exact_keys(raw, {"enabled", "timeout_seconds"}, "gpt")
+    enabled = _boolean(raw, "enabled")
+    timeout = _number(raw, "timeout_seconds", minimum=0.1, maximum=180)
+    if offline or not enabled:
+        return GptSettings(enabled, timeout, "offline" if offline else "disabled", "")
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not key:
+        path = project_root / CREDENTIAL_FILE_NAME
+        try:
+            if path.exists():
+                key = ReadCredentialFile(path, label="OpenAI API key", key="OPENAI_API_KEY")
+        except (ConfigurationError, OSError):
+            return GptSettings(enabled, timeout, "credential_invalid", "")
+    if not key:
+        return GptSettings(enabled, timeout, "credential_missing", "")
+    if len(key) > 4096 or not key.isascii() or not key.isprintable() or " " in key:
+        return GptSettings(enabled, timeout, "credential_invalid", "")
+    return GptSettings(enabled, timeout, "", key)
 
 
 def _load_tushare_token(project_root: Path, configured_file: str) -> tuple[str, Path | None]:
@@ -393,9 +398,14 @@ def _load_tushare_token(project_root: Path, configured_file: str) -> tuple[str, 
         if environment_path:
             raise ConfigurationError("TUSHARE_TOKEN_FILE does not exist")
         return "", token_path
-    values = ReadCredentialFile(token_path, label="Tushare token", raw_key="TUSHARE_TOKEN")
-    value = values.get("TUSHARE_TOKEN", "")
-    if not value:
+    try:
+        value = ReadCredentialFile(token_path, label="Tushare token", key="TUSHARE_TOKEN")
+    except ConfigurationError:
+        if environment_path or token_path.name != CREDENTIAL_FILE_NAME:
+            raise
+        warnings.warn("Tushare unavailable: shared credential file invalid", RuntimeWarning, stacklevel=2)
+        return "", token_path
+    if not value and (environment_path or token_path.name != CREDENTIAL_FILE_NAME):
         raise ConfigurationError("Tushare token file does not contain TUSHARE_TOKEN")
     return value, token_path
 

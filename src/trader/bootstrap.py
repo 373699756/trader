@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import threading
 import time
 from collections.abc import Callable
@@ -82,6 +83,8 @@ from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse, 
 from trader.infra.http_transport import HttpRequestScope, RequestsHttpTransport
 from trader.infra.isolated_call import RunIsolatedCall
 from trader.infra.isolated_http import IsolatedHttpExecutor
+from trader.infra.openai.budget import OpenAIBudget
+from trader.infra.openai.client import OpenAIClient
 from trader.infra.process_lock import ProcessLock
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.infra.settings.models import ExecutorSettings, PriorityExecutorSettings
@@ -130,7 +133,7 @@ from trader.recommendation.domain.scoring import profile_selection
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra import policy_settings
 from trader.recommendation.infra.deepseek.cache import BuildSharedReviewCacheIdentity, ReviewCache
-from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
+from trader.recommendation.infra.deepseek.completion_client_contract import DisabledDeepSeekClient
 from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
 from trader.recommendation.infra.market_data import market_feature_service
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache, QuoteCacheDependencies
@@ -208,6 +211,15 @@ def OpenExternalHttp(
     return RequestsHttpTransport(
         observe=observe, inspect_response=inspect_response, identity_content_encodings=identity_content_encodings,
         execute_request=execute_request, authorize=authorize, deadline_limit=deadline_limit,
+    )
+
+
+def BuildOpenAIClient(settings: RuntimeSettings, cancel_requested: Callable[[], bool]) -> OpenAIClient:
+    """Production remains closed until verified role and credit grants are available."""
+    ledger = OpenAIBudget(settings.data_paths.root / "openai_budget.sqlite3", ShanghaiClock(_utc_now).now)
+    return OpenAIClient(
+        settings.gpt, ledger, OpenExternalHttp, authorize=lambda: None, cancel_requested=cancel_requested,
+        monotonic=time.monotonic, sleep=time.sleep, jitter=random.random,
     )
 
 
@@ -742,19 +754,11 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     WarnMissingLocalData(paths, profile_id, model_failure=model_failure if loaded_profile is None else None)
     market = _build_market_inputs(context, shared_inputs, training_settings, sqlite_policy, file_verification)
     calendar, run_scope, eligibility, market_data = market.calendar, market.run_scope, market.eligibility, market.market_data
-    review_cache = (
-        shared_inputs.review_cache
-        if shared_inputs
-        else ReviewCache(
-            maximum_entries=2000,
-            ttl_seconds=600,
-            shared_cache=workers.market_cache,
-            config_version=BuildSharedReviewCacheIdentity(settings.deepseek),
-            seen_capacity=6000,
-        )
+    review_cache = shared_inputs.review_cache if shared_inputs else ReviewCache(
+        shared_cache=workers.market_cache,
+        config_version=BuildSharedReviewCacheIdentity(settings.deepseek),
     )
-    review_client = DeepSeekHttpClient(post=HttpRequestScope(OpenExternalHttp).post)
-    reviewer = DeepSeekReviewer.from_context(context, persistence.budget, review_client, review_cache)
+    reviewer = DeepSeekReviewer.from_context(context, persistence.budget, DisabledDeepSeekClient(), review_cache)
     loaded_publications, forecast_models = ReportLoadedModels(loaded_profile, tomorrow_predictor)
     model_publications = PublishedTrainingState(
         paths.history, paths.models, loaded_publications,

@@ -4,13 +4,13 @@ import json
 from dataclasses import replace
 from datetime import timedelta
 
+from tests.helpers.recommendation.risk.deepseek import ReviewResponse
 from tests.helpers.recommendation.risk.deepseek_schema import (
     NOW,
     BuildPrimaryReviewPayload,
     BuildSchemaReviewBudget,
     BuildSchemaReviewCandidate,
     BuildSchemaReviewer,
-    ReviewResponse,
 )
 from trader.recommendation.domain.evidence.review import (
     ReviewOutcome,
@@ -39,18 +39,8 @@ def test_finish_reason_length_uses_the_single_schema_repair_attempt(tmp_path) ->
     candidate = BuildSchemaReviewCandidate()
     responses = iter(
         (
-            ReviewResponse(
-                {
-                    "choices": [{"message": {"content": '{"results":['}, "finish_reason": "length"}],
-                    "model": "deepseek-v4-flash-202607",
-                }
-            ),
-            ReviewResponse(
-                {
-                    "choices": [{"message": {"content": json.dumps(BuildPrimaryReviewPayload())}, "finish_reason": "stop"}],
-                    "model": "deepseek-v4-flash-202607",
-                }
-            ),
+            ReviewResponse('{"results":[', finish="length"),
+            ReviewResponse(json.dumps(BuildPrimaryReviewPayload())),
         )
     )
     budget = BuildSchemaReviewBudget(tmp_path / "state.json", hard_limit=2)

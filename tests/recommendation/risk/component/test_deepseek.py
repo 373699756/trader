@@ -17,13 +17,12 @@ from tests.helpers.recommendation.risk.deepseek import (
     BuildReviewerPolicy,
     BuildUnknownReviewPayload,
     BuildValidReviewPayload,
-    FakeHttpResponse,
+    FixedReviewClient,
     MutableClock,
+    ReviewResponse,
     ReviewStateFile,
 )
 from trader.http_api.route_services import UnifiedWebServices
-from trader.infra.failures import AdapterFailureCode
-from trader.infra.http_contracts import HttpTimeout
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
@@ -36,7 +35,6 @@ from trader.recommendation.domain.risk.rules import Rating
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
 from trader.recommendation.infra.deepseek.budget_batch_ledger import BudgetBatchRequest
 from trader.recommendation.infra.deepseek.cache import ReviewCache, ReviewCacheStatus
-from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
 from trader.recommendation.infra.deepseek.evidence_router import RoutePromptEvidence
 from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
 from trader.recommendation.infra.deepseek.schema import (
@@ -56,7 +54,7 @@ def test_reviewer_translates_internal_failure_to_controlled_unavailable(
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         BuildReviewBudget(tmp_path / "state.json"),
-        DeepSeekHttpClient(post=lambda *_args, **_kwargs: None, sleep=lambda _seconds: None),
+        FixedReviewClient(lambda *_args, **_kwargs: None),
         ReviewCache(),
         **BuildReviewerPolicy(),
     )
@@ -206,80 +204,13 @@ def test_prompt_evidence_router_applies_slots_and_point_in_time_validation() -> 
     assert "missing_data_version" in routed.exclusion_reasons
 
 
-def test_http_retry_reserves_each_physical_attempt() -> None:
-    responses = iter(
-        [
-            FakeHttpResponse(429, {}, headers={"Retry-After": "0"}),
-            FakeHttpResponse(
-                200,
-                {"choices": [{"message": {"content": '{"results":[]}'}}], "usage": {"total_tokens": 12}},
-            ),
-        ]
-    )
-    reservations = 0
-
-    def reserve() -> bool:
-        nonlocal reservations
-        reservations += 1
-        return True
-
-    result = DeepSeekHttpClient(post=lambda *_args, **_kwargs: next(responses), sleep=lambda _seconds: None).complete(
-        base_url="https://api.deepseek.example/v1",
-        api_key="secret",
-        model="deepseek-v4-flash",
-        messages=[{"role": "user", "content": "test"}],
-        timeout_seconds=1,
-        max_tokens=64,
-        reserve_attempt=reserve,
-    )
-
-    assert result.content == '{"results":[]}'
-    assert result.attempts == 2
-    assert reservations == 2
-    assert [(item.http_status, item.succeeded) for item in result.attempt_records] == [(429, False), (200, True)]
-
-
-def test_http_result_preserves_provider_identity_cache_usage_and_finish_reason() -> None:
-    response = FakeHttpResponse(
-        200,
-        {
-            "model": "deepseek-v4-flash-202607",
-            "system_fingerprint": "fp-current",
-            "choices": [{"finish_reason": "length", "message": {"content": '{"results":[]}'}}],
-            "usage": {
-                "prompt_tokens": 20,
-                "completion_tokens": 4,
-                "prompt_cache_hit_tokens": 12,
-                "prompt_cache_miss_tokens": 8,
-                "total_tokens": 24,
-            },
-        },
-    )
-
-    result = DeepSeekHttpClient(post=lambda *_args, **_kwargs: response).complete(
-        base_url="https://api.deepseek.com",
-        api_key="secret",
-        model="deepseek-v4-flash",
-        messages=[{"role": "user", "content": "test"}],
-        timeout_seconds=1,
-        max_tokens=64,
-        reserve_attempt=lambda: True,
-    )
-
-    assert result.actual_model == "deepseek-v4-flash-202607"
-    assert result.system_fingerprint == "fp-current"
-    assert result.finish_reason == "length"
-    assert result.prompt_cache_hit_tokens == 12
-    assert result.prompt_cache_miss_tokens == 8
-
-
 def test_http_status_remains_available_without_state_file_io(tmp_path, monkeypatch) -> None:
     database_path = tmp_path / "state.json"
     budget = BuildReviewBudget(database_path)
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         budget,
-        DeepSeekHttpClient(post=lambda *_args, **_kwargs: None, sleep=lambda _seconds: None),
+        FixedReviewClient(lambda *_args, **_kwargs: None),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -339,7 +270,7 @@ def test_status_remains_read_only_when_budget_file_is_unavailable(tmp_path, monk
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         budget,
-        DeepSeekHttpClient(post=lambda *_args, **_kwargs: None, sleep=lambda _seconds: None),
+        FixedReviewClient(lambda *_args, **_kwargs: None),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -369,35 +300,6 @@ def test_status_remains_read_only_when_budget_file_is_unavailable(tmp_path, monk
     budget_status = response.get_json()["deepseek_budget"]
     assert budget_status["available"] is False
     assert budget_status["error"] == "budget_state_unwritable"
-
-
-def test_http_timeout_is_bounded_to_one_retry() -> None:
-    calls = 0
-
-    def timeout(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        raise HttpTimeout("slow")
-
-    result = DeepSeekHttpClient(post=timeout, sleep=lambda _seconds: None).complete(
-        base_url="https://api.deepseek.example/v1",
-        api_key="secret",
-        model="deepseek-v4-flash",
-        messages=[{"role": "user", "content": "test"}],
-        timeout_seconds=1,
-        max_tokens=64,
-        reserve_attempt=lambda: True,
-    )
-
-    assert result.content is None
-    assert result.timed_out is True
-    assert result.failure is not None
-    assert result.failure.code is AdapterFailureCode.TIMEOUT
-    assert all(
-        attempt.failure is not None and attempt.failure.code is AdapterFailureCode.TIMEOUT
-        for attempt in result.attempt_records
-    )
-    assert calls == 2
 
 
 def test_budget_is_atomic_under_concurrency(tmp_path) -> None:
@@ -525,10 +427,7 @@ def test_long_review_is_empty_and_does_not_reuse_deepseek_raw_cache(tmp_path) ->
     def post(*_args, **_kwargs):
         nonlocal physical_calls
         physical_calls += 1
-        return FakeHttpResponse(
-            200,
-            {"choices": [{"message": {"content": content}}], "usage": {"total_tokens": 12}},
-        )
+        return ReviewResponse(content)
 
     database_path = tmp_path / "state.json"
     budget = DeepSeekBudgetLedger(
@@ -547,7 +446,7 @@ def test_long_review_is_empty_and_does_not_reuse_deepseek_raw_cache(tmp_path) ->
     reviewer = DeepSeekReviewer(
         settings,
         budget,
-        DeepSeekHttpClient(post=post, sleep=lambda _seconds: None),
+        FixedReviewClient(post),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -569,12 +468,11 @@ def test_reviewer_injects_audit_metadata_when_disabled(tmp_path, entrypoint) -> 
     database_path = tmp_path / "state.json"
     budget = BuildReviewBudget(database_path)
     post = Mock(side_effect=AssertionError("should not call deepseek when disabled"))
-    sleep = Mock(side_effect=AssertionError("should not retry deepseek when disabled"))
 
     reviewer = DeepSeekReviewer(
         replace(BuildDeepSeekSettings(), enabled=False),
         budget,
-        DeepSeekHttpClient(post=post, sleep=sleep),
+        FixedReviewClient(post),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -603,7 +501,6 @@ def test_reviewer_injects_audit_metadata_when_disabled(tmp_path, entrypoint) -> 
         )
 
     post.assert_not_called()
-    sleep.assert_not_called()
     assert budget.summary(NOW.date().isoformat())["used"] == 0
     status = reviewer.status()
     assert status["enabled"] is False
@@ -636,7 +533,7 @@ def test_reviewer_reports_missing_api_key_without_physical_call(tmp_path) -> Non
     reviewer = DeepSeekReviewer(
         replace(BuildDeepSeekSettings(), api_key=""),
         budget,
-        DeepSeekHttpClient(post=fail, sleep=lambda _seconds: None),
+        FixedReviewClient(fail),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -667,11 +564,8 @@ def test_reviewer_does_not_retry_transport_failures(tmp_path) -> None:
     content = json.dumps(BuildValidReviewPayload(candidate.quote.code), ensure_ascii=False)
     responses = iter(
         [
-            FakeHttpResponse(429, {}, headers={"Retry-After": "0"}),
-            FakeHttpResponse(
-                200,
-                {"choices": [{"message": {"content": content}}], "usage": {"total_tokens": 12}},
-            ),
+            ReviewResponse(None, status=429),
+            ReviewResponse(content),
         ]
     )
     database_path = tmp_path / "state.json"
@@ -679,7 +573,7 @@ def test_reviewer_does_not_retry_transport_failures(tmp_path) -> None:
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         budget,
-        DeepSeekHttpClient(post=lambda *_args, **_kwargs: next(responses), sleep=lambda _seconds: None),
+        FixedReviewClient(lambda *_args, **_kwargs: next(responses)),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -707,12 +601,12 @@ def test_reviewer_does_not_schedule_transport_retry_before_deadline(tmp_path) ->
     budget = BuildReviewBudget(tmp_path / "state.json")
 
     def timeout(*_args, **_kwargs):
-        raise HttpTimeout("slow")
+        return ReviewResponse(None, status=None, timed_out=True)
 
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         budget,
-        DeepSeekHttpClient(post=timeout, sleep=lambda _seconds: clock.set(deadline)),
+        FixedReviewClient(timeout),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=clock.now,
@@ -797,13 +691,13 @@ def test_candidate_without_news_or_announcement_remains_callable_and_abstains(tm
     def post(*_args, **_kwargs):
         nonlocal calls
         calls += 1
-        return FakeHttpResponse(200, {"choices": [{"message": {"content": json.dumps(payload)}}]})
+        return ReviewResponse(json.dumps(payload))
 
     budget = BuildReviewBudget(tmp_path / "state.json")
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         budget,
-        DeepSeekHttpClient(post=post, sleep=lambda _seconds: None),
+        FixedReviewClient(post),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -820,11 +714,8 @@ def test_schema_repair_uses_second_and_final_physical_attempt(tmp_path) -> None:
     candidate = BuildCandidateWithEvidence()
     responses = iter(
         [
-            FakeHttpResponse(200, {"choices": [{"message": {"content": "not-json"}}]}),
-            FakeHttpResponse(
-                200,
-                {"choices": [{"message": {"content": json.dumps(BuildValidReviewPayload(candidate.quote.code))}}]},
-            ),
+            ReviewResponse("not-json"),
+            ReviewResponse(json.dumps(BuildValidReviewPayload(candidate.quote.code))),
         ]
     )
     database_path = tmp_path / "state.json"
@@ -832,7 +723,7 @@ def test_schema_repair_uses_second_and_final_physical_attempt(tmp_path) -> None:
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         budget,
-        DeepSeekHttpClient(post=lambda *_args, **_kwargs: next(responses), sleep=lambda _seconds: None),
+        FixedReviewClient(lambda *_args, **_kwargs: next(responses)),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -855,13 +746,7 @@ def test_partial_batch_keeps_valid_candidate_and_rejects_missing_result(tmp_path
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         budget,
-        DeepSeekHttpClient(
-            post=lambda *_args, **_kwargs: FakeHttpResponse(
-                200,
-                {"choices": [{"message": {"content": json.dumps(BuildValidReviewPayload(first.quote.code))}}]},
-            ),
-            sleep=lambda _seconds: None,
-        ),
+        FixedReviewClient(lambda *_args, **_kwargs: ReviewResponse(json.dumps(BuildValidReviewPayload(first.quote.code)))),
         ReviewCache(),
         **BuildReviewerPolicy(),
         now=lambda: NOW,
@@ -973,29 +858,6 @@ def test_restart_marks_uncertain_attempt_and_batch_abandoned(tmp_path) -> None:
     assert summary["call_status"]["abandoned"] == 1
     assert summary["batch_status"]["abandoned"] == 1
     assert summary["candidate_outcomes"]["rejected"] == 1
-
-
-def test_non_retryable_http_error_is_attempted_once() -> None:
-    calls = 0
-
-    def bad_request(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        return FakeHttpResponse(400, {})
-
-    result = DeepSeekHttpClient(post=bad_request, sleep=lambda _seconds: None).complete(
-        base_url="https://api.deepseek.example/v1",
-        api_key="secret",
-        model="deepseek-v4-flash",
-        messages=[{"role": "user", "content": "test"}],
-        timeout_seconds=1,
-        max_tokens=64,
-        reserve_attempt=lambda: True,
-    )
-
-    assert calls == 1
-    assert result.attempts == 1
-    assert result.content is None
 
 
 def test_cache_invalidates_at_volume_ratio_threshold() -> None:

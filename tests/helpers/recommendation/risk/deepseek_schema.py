@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from tests.helpers.recommendation.risk.deepseek import FixedReviewClient
 from trader.infra.process_lock import ProcessLock
 from trader.infra.settings import DeepSeekSettings
 from trader.recommendation.domain.market.models import (
@@ -14,7 +15,6 @@ from trader.recommendation.domain.risk.fusion import DIMENSION_NAMES
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
 from trader.recommendation.infra.deepseek.budget_file import BudgetStateFile
 from trader.recommendation.infra.deepseek.cache import ReviewCache
-from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
 from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
 
 NOW = datetime(2026, 7, 16, 2, 0, tzinfo=timezone.utc)
@@ -49,7 +49,7 @@ def BuildSchemaReviewer(
     return DeepSeekReviewer(
         settings,
         budget,
-        DeepSeekHttpClient(post=post, sleep=lambda _seconds: None),
+        FixedReviewClient(post),
         cache or ReviewCache(),
         dimension_weights={strategy: weights for strategy in Strategy},
         strategy_version="test-current",
@@ -150,17 +150,3 @@ def BuildPrimaryReviewPayload() -> dict[str, object]:
             }
         ],
     }
-
-
-class ReviewResponse:
-    status_code = 200
-    headers: dict[str, str] = {}
-
-    def __init__(self, payload: object) -> None:
-        self._payload = payload
-
-    def raise_for_status(self) -> None:
-        return None
-
-    def json(self) -> object:
-        return self._payload

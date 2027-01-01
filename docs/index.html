@@ -2588,7 +2588,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 </tr>
 <tr id="b-field-6-scheduler.json">
 <td><code>scheduler.json</code></td>
-<td>deadline、worker、队列、轮次和退出</td>
+<td>deadline、worker、队列、轮次、退出和 GPT 请求开关与超时</td>
 <td>荐股调度</td>
 <td>c 第1、14章</td>
 </tr>
@@ -2691,8 +2691,8 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <tr id="b-field-22-deepseek.json">
 <td><code>deepseek.json</code></td>
 <td>既有请求、预算和复核参数</td>
-<td>可选复核</td>
-<td>c 第11章；改造暂缓</td>
+<td>本地复核状态与预算</td>
+<td>c 第11章，已撤去外呼</td>
 </tr>
 </tbody>
 </table></div>
@@ -2824,6 +2824,8 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <p>解析是输入边界，最终消费者决定参数是否实际起作用。<code>runtime_loader._configuration_identity</code>包含合并runtime配置，但排除<code>sqlite_policy</code>和<code>pipeline.history_preload</code>；<code>factor_validation._strategy_contract_identity</code>包含完整strategy合并配置（包括描述性因子字段和关闭的公司奖励参数）。组合根再合并runtime、strategy和cost身份。改因子文义会形成新的运行配置身份，不重写旧冻结记录，也不改模型工件特征manifest身份。</p>
 <p>公共路径/介质的五个叶子及SQLite两介质各四个叶子已逐项列于7.2。<code>strategy.json.scoring_profile</code>是枚举<code>v1/v2/v3/v5</code>（当前<code>v2</code>），由<code>LoadStrategySettings</code>解析；显式入口可覆盖档位，结果身份保留有效档位。其余评分文件见<a href="#c-16-字段配置与消费者核对">评分设计第16章</a>，下载的实际表列及配置见<a href="#d-8-当前数据库与字段字典">下载设计第8–9章</a>，训练见<a href="#e-61-trainingjson现有逐叶配置">训练设计第3及6章</a>。字典按所属业务定义，本章只维护跨业务消费者；现场未提交实现不据此认定已交付或已验收。</p>
 <h4 id="b-schedulerjson">scheduler.json</h4>
+<p><code>gpt</code> 由 <code>LoadRuntimeSettings</code> 解析为 <code>GptSettings</code>。开关和超时进入运行配置摘要，密钥不进入。离线或关闭时不查找 GPT 凭据。开启时优先读取 <code>OPENAI_API_KEY</code> 环境变量，其次查项目根目录 <code>.token_key</code> 的同名赋值。共享文件按键区分行情与 OpenAI，不能互借或使用无名称的单行密钥。POSIX 文件仅允许属主访问。凭据缺失或无效时保留本地功能，配置诊断只列开关、超时、外呼状态与原因。</p>
+<p>组合根装配 Responses 客户端，生产授权保持关闭。仅开启配置或登录 ChatGPT 不会发起付费请求。隔离验证须明确提供组织、项目、账期、仅赠额、单价、允许模型、检索域名和限额。账本按每次物理尝试先事务预占，失败、重试均计数，费用未知时保留预占。手动 Company 每轮上限 2 美元，不能动用自动任务预留。网络暂错、限流或服务端暂错最多重试两次，结构纠正最多一次且计入这两次。超时、授权或额度不足停止。账本不随数据共享。</p>
 <p>来源：<code>config/scheduler.json</code>。<code>runtime_loader.LoadRuntimeSettings</code> → <code>PipelineSettings</code> → <code>bootstrap</code>、<code>runtime/schedule.py</code>、<code>supervisor.py</code>及各有界队列。事件队列/worker为正整数，执行器排队容量和来源urgent线程数允许0；轮期限0.1–180秒，停止期限≥0.1秒；预载提示0.001–3600秒；cadence为正秒。所有字段启动生效；除<code>history_preload</code>外进入runtime身份。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -2835,6 +2837,18 @@ body:has(.flow dialog[open]) {overflow:hidden}
 </tr>
 </thead>
 <tbody>
+<tr id="b-field-gpt-enabled">
+<td><code>gpt.enabled</code></td>
+<td>请求开关，须另有已核实的授权</td>
+<td><code>false</code></td>
+<td>布尔</td>
+</tr>
+<tr id="b-field-gpt-timeout">
+<td><code>gpt.timeout_seconds</code></td>
+<td>单次请求超时，受任务剩余时间限制</td>
+<td><code>20</code></td>
+<td>0.1–180 秒</td>
+</tr>
 <tr id="b-field-28-pipeline.event_queue_size">
 <td><code>pipeline.event_queue_size</code></td>
 <td>事件队列容量</td>
@@ -3246,7 +3260,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 </tbody>
 </table></div>
 <h4 id="b-deepseekjson">deepseek.json</h4>
-<p>来源：<code>config/deepseek.json</code>。<code>runtime_loader</code> → <code>DeepSeekSettings</code> → <code>DeepSeekBudgetLedger</code>、reviewer及显式HTTP客户端。当前<code>enabled=false</code>；读取配置不代表已发请求。预算为非负整数，批量/token/窗口为正整数，比例在0–1，期限为正秒；总物理请求≤168，重试/失败也计数。进入runtime身份；本阶段只核对现状，不改复核流程。</p>
+<p><code>config/deepseek.json</code> 由 <code>runtime_loader</code> 解析为 <code>DeepSeekSettings</code>。运行时固定禁用，不读取旧密钥，组合根只注入禁用客户端。配置为开启时提示已停用，不发请求。保留本地复核状态、原有历史和 <code>DeepSeekBudgetLedger</code> 的独立预算语义。预算为非负整数，批量、token 和窗口为正整数，比例在 0–1，期限为正秒。旧上限 168 次不用于推算 OpenAI 余额。配置仍进入运行身份。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -3259,7 +3273,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <tbody>
 <tr id="b-field-91-deepseek.enabled">
 <td><code>deepseek.enabled</code></td>
-<td>功能启用</td>
+<td>原复核开关，不能恢复外呼</td>
 <td><code>false</code></td>
 <td>布尔</td>
 </tr>
@@ -6023,7 +6037,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>席位固定后，每股只做一次下行评估。复核上下文、本地动作、复核后动作和冻结证据都沿用这份判断。复核上下文中的 <code>local_rank</code> 保留原席位序号，即使前面的席位不参加复核也不重新编号。下行保护触发时最多关注，执行门和否决仍优先。</p>
 <p>固定后保留代码、排名、分数和推荐/关注/回避等动作，复核不删除席位、不重排或补第七只。准入不足、模型缺失或板限导致无法形成六席时，要核对本组合的实际人口、拒绝原因和输入证据；不能伪造股票/分数，也不能把推荐动作少于6误判为保留席位不足。判断具体实现差距必须有该组合的真实证据，不以本段文字自动创建取消模型门或板限的任务。</p>
 <h2 id="c-11-第10层可选-deepseek-复核">11. 第10层：可选 DeepSeek 复核</h2>
-<p>DeepSeek 复核在固定席位后进行。只有结构化证据通过核验且本地规则明确授权时，才可否决动作。当前<a href="#c-165-riskjson全部规则与一次扣分">16 条规则</a>的 <code>veto</code> 均为 <code>false</code>。复核不改分、不重排、不补位。</p>
+<p>DeepSeek 外呼已停用。保留固定席位后的复核规则。只有结构化证据通过核验且本地规则明确授权时，才可否决动作。当前<a href="#c-165-riskjson全部规则与一次扣分">16 条规则</a>的 <code>veto</code> 均为 <code>false</code>。复核不改分、不重排、不补位。</p>
 <p>每日物理 HTTP 请求全局不超过168次，失败与重试也计数，预热与 emergency 有独立原子桶。复核失败不能阻断合法本地降级及只读页面；父决策、来源版本、预算和降级必须可追踪。</p>
 <h2 id="c-12-第11层动作整批发布和冻结">12. 第11层：动作、整批发布和冻结</h2>
 <p>两策略四档都用已扣风险的两位 <code>local_score</code> 判断动作，分数按 <code>ROUND_HALF_UP</code> 取两位。当前 Tomorrow 推荐/关注门为78/72分，D25 为76/70分。输入、执行门及风险规则还可收紧动作。每个席位同时保留原排序分。</p>
@@ -23919,7 +23933,8 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 <h4 id="g-gpt-execution">阶段 475 · GPT 专项分工与前台复审</h4>
 <p><code>in_progress</code>，起点 <code>0f1c0222</code>。按<a href="gpt.html#batches">原批次及依赖</a>推进。用户明确推迟<a href="gpt.html#p1">七项 P1</a>，不执行其修复或以其为其他独立任务的前置条件。重合部分单列保留，其他任务结束也不自动启动。前台逐项对照任务、实际差异、反例和验证结果，退回未满足的部分。真实付费、活动数据切换、对外共享及发布未启动。</p>
 <ul>
-<li><strong>A1</strong> 由 A 负责公共配置、凭据、受限客户端及预算，使用隔离响应。双机接管不在本批。</li>
+<li><strong>A1</strong> <code>completed</code>（独立范围）。撤去 DeepSeek 外呼。新增 <a href="#b-schedulerjson">GPT 凭据隔离、授权检查与请求预算</a>，组合根的真实授权关闭。Company 候选接口固定 Terra 与手动轮次，最多检索一次，须核实域名和检索输入上限。前台复现四档与 CLI 竞争同一账本时等待过短，已按任务剩余时间限时等待。复验 82 项通过，含锁未释放零发送、错误回执、超时不重发、迟到只记账、重试与单轮限额。文档和组合根 18 项、默认 Ruff、生产文件 mypy 与差异检查通过。模拟响应和隔离账本不证明组织权限、实际余额或联网可用。主机接管、跨机未决费用仍暂停。</li>
+<li><strong>A2、A3</strong> 接续盘中时钟与有出处的市场热点。只回放交易日内的任务时点与限额，不改两机跨日准备、正式冻结和主机权限。</li>
 <li><strong>B1</strong> <code>completed</code>。<code>download company field-coverage</code> 离线核对保留与最新财报，分列整报回执、逐字段证据、评分观测及非财务状态和原因。以 2026-12-29 同步轮次的 4,400 股为分母，两次隔离核对的主要计数一致。最新正式财报与来源同期 3,818 股，缺正式报告 582 股。同期每股净资产同值 5 股、仅供应商有值 3,813 股，营收同比同值 1,565 股、仅供应商有值 2,252 股、双方缺值 1 股。10 股同期多修订，不能直接填入。已有逐字段补证 29 项。已登记风险 177 条涉及 160 股，明确不适用的事件字段 489 项。回读 7 张表、70,400 个财务核对项，定向测试 12 项、Ruff、mypy 和差异检查通过。前台复核整报回执不得替代逐项证明、异源及并发提交拒收。仅追溯正式回执，未重读所有公告原件、未补写数据，未登记的提取失败原因须查原件。</li>
 <li><strong>B4</strong> 接续正式资料的确定性投影，只在隔离副本验证。涉及 P1 的覆盖判定、风险独立确认及跨机等价仍暂停。</li>
 <li><strong>C1</strong> <code>completed</code>。新增 <code>training models baseline</code>，只读隔离副本，在临时目录用正式加载器逐组核验。2027-01-01 训练、来源截止 2026-12-31 的四档双策略共八组加载且训练设置匹配。前台独立核对 16 份原始文件摘要，复跑八组报告一致。错档、错策略、损坏、整组缺失、缺模型、缺元数据的反例分别拒收，另两组可用，命令按预期退出 1。保留 D25 V3 元数据换入 V1 模型也拒收。C 组 9 项定向检查通过，前台复验 3 项模型测试和 15 项文档与工具约束，Ruff、mypy 及差异检查通过。D25 V1 与 V3 为固定负类校准，Brier 分别高于各自基线约 0.001396 和 0.000207。可加载不表示质量准入通过，V5 沿用十轮，未拟合或切换模型。</li>
@@ -24998,7 +25013,7 @@ git log --follow --oneline -- docs/g_施工进度.md
 <li><strong>FinGPT-Forecaster 中文版</strong>使用上证 50 相关数据微调，输入新闻、基本面和股价，输出利好利空摘要与趋势判断。<a href="https://huggingface.co/spaces/FinGPT/FinGPT-Forecaster-Chinese/blob/main/README.md">训练范围</a>有限，应用到其他股票前需要单独验证。</li>
 <li><strong>Qwen 与 DeepSeek</strong> 可从带发布时间的原文提取事件、金额、主体和证据位置。小型通用 Qwen 与<a href="https://huggingface.co/gxinxing/qwen-trader-cn-merged">社区微调的 Qwen-Trader-CN</a>应分开评估。核对原文时应特别检查公告更正、金额单位和否定词。</li>
 </ul>
-<p>项目的 <a href="../config/deepseek.json">DeepSeek 配置</a>默认关闭。<a href="#c-11-第10层可选-deepseek-复核">现行复核</a>发生在固定席位后，不改分、不重排、不补位。每日最多 168 次物理请求，失败与重试也计数，详见<a href="#b">系统设计</a>。列出云端服务不代表已经接入或授权发送数据。</p>
+<p>项目已停用 <a href="../config/deepseek.json">DeepSeek 外呼</a>。<a href="#c-11-第10层可选-deepseek-复核">原复核规则</a>针对固定席位，不改分、不重排、不补位。每日最多 168 次物理请求的原限制独立保留，失败与重试也计数。OpenAI 配置及授权边界见<a href="#b-schedulerjson">系统设计</a>。列出云端服务不代表已授权发送数据。</p>
 <h2 id="models-怎样判断值得采用">怎样判断值得采用</h2>
 <ol>
 <li><strong>核对时间和输入。</strong> 记录权重来源、文件摘要、训练截止日、股票池及信号时刻。只使用当时已发布的行情和公告。训练截止日不明时，可从固定权重后的新交易日开始留样，避免把可能见过的历史当作独立验证。</li>

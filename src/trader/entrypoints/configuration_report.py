@@ -49,6 +49,13 @@ def ProjectValidatedConfiguration(report: ValidatedConfiguration) -> dict[str, o
         "runtime_dir": str(runtime.runtime_dir),
         "data_dir": str(runtime.data_paths.root),
         "shutdown_timeout_seconds": runtime.pipeline.shutdown_timeout_seconds,
+        "gpt": {
+            "enabled": runtime.gpt.enabled,
+            "timeout_seconds": runtime.gpt.timeout_seconds,
+            "outbound": False,
+            "reason": runtime.gpt.credential_error or "authorization_required",
+        },
+        "deepseek": {"outbound": False, "reason": "retired"},
         "history_sessions": download.sessions,
         "history_write_batches": {
             "maximum_codes": download.write_batches.maximum_codes,

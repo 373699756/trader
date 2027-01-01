@@ -5,10 +5,8 @@ CandidateFeatureEvidenceRenderer.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable, Mapping, Sequence
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
-from typing import Any
 
 import pytest
 
@@ -16,10 +14,8 @@ from trader.recommendation.infra.deepseek.candidate_feature_evidence import (
     RenderBatchCandidateFeatureEvidence,
     RenderCandidateFeatureEvidence,
 )
-from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
 from trader.recommendation.infra.deepseek.completion_client_contract import (
-    DeepSeekCompletionClient,
-    DeepSeekHttpResult,
+    DisabledDeepSeekClient,
     ModelCapabilities,
 )
 from trader.recommendation.infra.deepseek.model_capabilities import MODELS, Capabilities
@@ -101,141 +97,23 @@ class TestModelCatalog:
 
 
 # ---------------------------------------------------------------------------
-# DeepSeekCompletionClient ABC
+# Disabled legacy transport
 # ---------------------------------------------------------------------------
 
 
-class _FakeDeepSeekClient(DeepSeekCompletionClient):
-    """Minimal test double implementing DeepSeekCompletionClient."""
-
-    def __init__(self, content: str | None = None, error: str = "") -> None:
-        self._content = content
-        self._error = error
-        self._call_count = 0
-        self._last_messages: Sequence[Mapping[str, Any]] = ()
-        self._last_model = ""
-
-    def complete(
-        self,
-        *,
-        base_url: str,
-        api_key: str,
-        model: str,
-        messages: Sequence[Mapping[str, Any]],
-        timeout_seconds: float,
-        max_tokens: int,
-        reserve_attempt: Callable[[], bool],
-        maximum_attempts: int = 2,
-    ) -> DeepSeekHttpResult:
-        self._call_count += 1
-        self._last_messages = messages
-        self._last_model = model
-        if not reserve_attempt():
-            return DeepSeekHttpResult(None, None, 0, False, "budget_exhausted")
-        if self._error:
-            return DeepSeekHttpResult(None, 429, 1, False, self._error)
-        return DeepSeekHttpResult(self._content, 200, 1, False, "")
-
-    def capabilities(self, model: str) -> ModelCapabilities:
-        return Capabilities(model)
-
-
-class TestDeepSeekCompletionClient:
-    def test_fake_client_implements_abc(self) -> None:
-        client = _FakeDeepSeekClient(content='{"ok":true}')
-        result = client.complete(
-            base_url="https://api.example.com",
-            api_key="sk-test",
-            model="deepseek-v4-flash",
-            messages=[{"role": "user", "content": "hello"}],
-            timeout_seconds=10,
-            max_tokens=100,
-            reserve_attempt=lambda: True,
-        )
-        assert result.content == '{"ok":true}'
-        assert result.status_code == 200
-
-    def test_fake_client_budget_exhausted(self) -> None:
-        client = _FakeDeepSeekClient()
-        result = client.complete(
-            base_url="https://api.example.com",
-            api_key="sk-test",
-            model="deepseek-v4-flash",
-            messages=[{"role": "user", "content": "hello"}],
-            timeout_seconds=10,
-            max_tokens=100,
-            reserve_attempt=lambda: False,
-        )
-        assert result.content is None
-        assert result.error == "budget_exhausted"
-
-    def test_client_has_capabilities(self) -> None:
-        client = _FakeDeepSeekClient()
-        caps = client.capabilities("deepseek-v4-pro")
-        assert caps.requires_reasoning_roundtrip is True
-        assert caps.reasoning_effort == "high"
-
-
-# ---------------------------------------------------------------------------
-# DeepSeekHttpClient (concrete)
-# ---------------------------------------------------------------------------
-
-
-class TestDeepSeekHttpClientConcrete:
-    def test_implements_base(self) -> None:
-        client = DeepSeekHttpClient(post=lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"))
-        assert isinstance(client, DeepSeekCompletionClient)
-
-    def test_capabilities_delegates(self) -> None:
-        client = DeepSeekHttpClient(post=lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"))
-        caps = client.capabilities("deepseek-v4-flash")
-        assert caps.requires_reasoning_roundtrip is False
-        assert caps.preferred_structured_method == "json_object"
-
-    def test_missing_api_key(self) -> None:
-        client = DeepSeekHttpClient(post=lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"))
-        result = client.complete(
-            base_url="https://api.example.com",
-            api_key="",
-            model="deepseek-v4-flash",
-            messages=[{"role": "user", "content": "hello"}],
-            timeout_seconds=10,
-            max_tokens=100,
-            reserve_attempt=lambda: True,
-        )
-        assert result.content is None
-        assert result.error == "api_key_missing"
-
-
-# ---------------------------------------------------------------------------
-# Reasoning content round-trip
-# ---------------------------------------------------------------------------
-
-
-class TestReasoningContentRoundtrip:
-    def test_reasoning_content_preserved_for_reasoner(self) -> None:
-        """Messages with reasoning_content are forwarded for reasoner models."""
-        messages: Sequence[Mapping[str, Any]] = [
-            {"role": "user", "content": "think deeply"},
-            {"role": "assistant", "content": "answer", "reasoning_content": "chain of thought..."},
-        ]
-        assert messages[1]["reasoning_content"] == "chain of thought..."
-        # The payload-building is internal to client.py's _request_payload;
-        # verify through the concrete client that the payload is formed correctly.
-        client = DeepSeekHttpClient(post=lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"))
-        assert isinstance(client, DeepSeekCompletionClient)
-        caps = client.capabilities("deepseek-v4-pro")
-        assert caps.requires_reasoning_roundtrip is True
-
-    def test_reasoning_content_stripped_for_non_reasoner(self) -> None:
-        client = DeepSeekHttpClient(post=lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"))
-        caps = client.capabilities("deepseek-v4-flash")
-        assert caps.requires_reasoning_roundtrip is False
-
-    def test_no_temperature_for_reasoner(self) -> None:
-        client = DeepSeekHttpClient(post=lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"))
-        caps = client.capabilities("deepseek-v4-pro")
-        assert caps.requires_reasoning_roundtrip is True
+def test_retired_client_cannot_reserve_or_send() -> None:
+    client = DisabledDeepSeekClient()
+    result = client.complete(
+        base_url="https://api.example.com",
+        api_key="fixture",
+        model="deepseek-v4-flash",
+        messages=[],
+        timeout_seconds=10,
+        max_tokens=100,
+        reserve_attempt=lambda: pytest.fail("unexpected reservation"),
+    )
+    assert result.error == "disabled" and result.attempts == 0
+    assert client.capabilities("deepseek-v4-flash").preferred_structured_method == "none"
 
 
 # ---------------------------------------------------------------------------

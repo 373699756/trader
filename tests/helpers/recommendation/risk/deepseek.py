@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from trader.infra.http_contracts import HttpStatusError
 from trader.infra.process_lock import ProcessLock
 from trader.infra.settings import DeepSeekSettings
 from trader.recommendation.domain.market.models import (
@@ -14,6 +13,12 @@ from trader.recommendation.domain.market.models import (
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
 from trader.recommendation.infra.deepseek.budget_file import BudgetStateFile
+from trader.recommendation.infra.deepseek.completion_client_contract import (
+    DeepSeekCompletionClient,
+    DeepSeekHttpAttempt,
+    DeepSeekHttpResult,
+)
+from trader.recommendation.infra.deepseek.model_capabilities import Capabilities
 
 NOW = datetime(2026, 7, 16, 6, 30, tzinfo=timezone.utc)
 
@@ -70,7 +75,6 @@ def BuildReviewCandidate(code: str, evidence_id: str) -> FeatureSnapshot:
 
 def BuildValidReviewPayload(code: str) -> dict[str, object]:
     return {
-
         "results": [
             {
                 "code": code,
@@ -121,18 +125,24 @@ def BuildUnknownReviewPayload(code: str) -> dict[str, object]:
     return payload
 
 
-class FakeHttpResponse:
-    def __init__(self, status_code: int, payload: object, *, headers: dict[str, str] | None = None) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        self.headers = headers or {}
+class FixedReviewClient(DeepSeekCompletionClient):
+    def __init__(self, reply):
+        self._reply = reply
 
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise HttpStatusError(self.status_code)
+    def capabilities(self, model):
+        return Capabilities(model)
 
-    def json(self) -> object:
-        return self._payload
+    def complete(self, **options):
+        assert options["maximum_attempts"] == 1
+        if not options["reserve_attempt"]():
+            return DeepSeekHttpResult(None, None, 0, False, "budget_exhausted")
+        return self._reply(messages=options["messages"], timeout=options["timeout_seconds"])
+
+
+def ReviewResponse(content, *, status=200, timed_out=False, finish="stop"):
+    error = "timeout" if timed_out else "" if status == 200 else f"http_{status}"
+    attempt = DeepSeekHttpAttempt(status, not error, timed_out, error, 1.0, 0)
+    return DeepSeekHttpResult(content, status, 1, timed_out, error, attempt_records=(attempt,), finish_reason=finish)
 
 
 class MutableClock:

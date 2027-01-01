@@ -407,10 +407,10 @@ def test_reviewer_sends_http_only_after_durable_reservation(tmp_path, monkeypatc
         BuildDeepSeekSettings,
         BuildReviewerPolicy,
         BuildValidReviewPayload,
-        FakeHttpResponse,
+        FixedReviewClient,
+        ReviewResponse,
     )
     from trader.recommendation.infra.deepseek.cache import ReviewCache
-    from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
     from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
 
     ledger = _ready(tmp_path, limit=2)
@@ -420,10 +420,10 @@ def test_reviewer_sends_http_only_after_durable_reservation(tmp_path, monkeypatc
     def post(*_args, **_kwargs):
         state = json.loads((tmp_path / "runtime/state.json").read_text())
         observed.append(state["requests"][-1]["status"])
-        return FakeHttpResponse(200, {"choices": [{"message": {"content": json.dumps(BuildValidReviewPayload(candidate.quote.code))}}]})
+        return ReviewResponse(json.dumps(BuildValidReviewPayload(candidate.quote.code)))
 
     reviewer = DeepSeekReviewer(
-        BuildDeepSeekSettings(), ledger, DeepSeekHttpClient(post=post), ReviewCache(), now=lambda: NOW, **BuildReviewerPolicy(),
+        BuildDeepSeekSettings(), ledger, FixedReviewClient(post), ReviewCache(), now=lambda: NOW, **BuildReviewerPolicy(),
     )
     reviewer.review(Strategy.TOMORROW, (candidate,), phase="morning_main", deadline=NOW + timedelta(minutes=1))
     assert observed == ["reserved"]
@@ -431,7 +431,7 @@ def test_reviewer_sends_http_only_after_durable_reservation(tmp_path, monkeypatc
 
     fresh = _ready(tmp_path / "failed", limit=2)
     reviewer = DeepSeekReviewer(
-        BuildDeepSeekSettings(), fresh, DeepSeekHttpClient(post=post), ReviewCache(), now=lambda: NOW, **BuildReviewerPolicy(),
+        BuildDeepSeekSettings(), fresh, FixedReviewClient(post), ReviewCache(), now=lambda: NOW, **BuildReviewerPolicy(),
     )
     monkeypatch.setattr(budget_file, "AtomicWriteJson", lambda *_args: (_ for _ in ()).throw(OSError("disk unavailable")))
     reviewer.review(Strategy.TOMORROW, (candidate,), phase="morning_main", deadline=NOW + timedelta(minutes=1))

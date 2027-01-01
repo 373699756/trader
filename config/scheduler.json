@@ -1,4 +1,8 @@
 {
+  "gpt": {
+    "enabled": false,
+    "timeout_seconds": 20
+  },
   "pipeline": {
     "market_sessions": {
       "morning_open": "09:30",

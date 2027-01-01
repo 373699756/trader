@@ -9,12 +9,27 @@ from pathlib import Path
 from trader.infra.settings.parser import ConfigurationError
 
 CREDENTIAL_FILE_NAME = ".token_key"
-_CREDENTIAL_KEYS = frozenset({"DEEPSEEK_API_KEY", "TUSHARE_TOKEN"})
+_CREDENTIAL_KEYS = frozenset({"OPENAI_API_KEY", "TUSHARE_TOKEN"})
 
 
-def ReadCredentialFile(path: Path, *, label: str, raw_key: str) -> dict[str, str]:
-    content = _read_credential_content(path, label)
-    return _parse_credentials(content, label=label, raw_key=raw_key)
+def ReadCredentialFile(path: Path, *, label: str, key: str) -> str:
+    """A shared file never assigns one provider's value to another provider."""
+    if key not in _CREDENTIAL_KEYS:
+        raise ConfigurationError("unknown credential provider")
+    lines = _read_credential_content(path, label).splitlines()
+    assignments = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    if path.name != CREDENTIAL_FILE_NAME and key == "TUSHARE_TOKEN" and len(assignments) == 1:
+        if "=" not in assignments[0]:
+            return _credential_value(assignments[0], label=label)
+    value = ""
+    for line in assignments:
+        name, separator, raw = line.removeprefix("export ").partition("=")
+        if name.strip() != key:
+            continue
+        if value or not separator:
+            raise ConfigurationError(f"{label} file contains a duplicate or invalid assignment")
+        value = _credential_value(raw, label=label)
+    return value
 
 
 def _read_credential_content(path: Path, label: str) -> str:
@@ -33,26 +48,6 @@ def _read_credential_content(path: Path, label: str) -> str:
         raise ConfigurationError(f"{label} file cannot be read") from exc
 
     return content
-
-
-def _parse_credentials(content: str, *, label: str, raw_key: str) -> dict[str, str]:
-    lines = [line.strip() for line in content.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    if len(lines) == 1 and "=" not in lines[0]:
-        return {raw_key: _credential_value(lines[0], label=label)}
-    if not lines:
-        raise ConfigurationError(f"{label} file contains no credentials")
-
-    values: dict[str, str] = {}
-    for line in lines:
-        assignment = line.removeprefix("export ").strip() if line.startswith("export ") else line
-        key, separator, raw_value = assignment.partition("=")
-        key = key.strip()
-        if not separator or key not in _CREDENTIAL_KEYS:
-            raise ConfigurationError(f"{label} file contains an unsupported assignment")
-        if key in values:
-            raise ConfigurationError(f"{label} file contains a duplicate credential")
-        values[key] = _credential_value(raw_value, label=label)
-    return values
 
 
 def _credential_value(raw: str, *, label: str) -> str:

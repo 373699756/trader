@@ -11,19 +11,22 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers.recommendation.publication.tomorrow_projection import _native_input
-from tests.helpers.recommendation.risk.deepseek import BuildDeepSeekSettings, BuildReviewerPolicy
+from tests.helpers.recommendation.risk.deepseek import (
+    BuildDeepSeekSettings,
+    BuildReviewerPolicy,
+    FixedReviewClient,
+    ReviewResponse,
+)
 from tests.helpers.recommendation.risk.deepseek_schema import (
     NOW,
     BuildPrimaryReviewPayload,
     BuildSchemaReviewBudget,
     BuildSchemaReviewCandidate,
-    ReviewResponse,
 )
 from tests.helpers.recommendation.runtime.recommendation_boundaries import (
     BuildRecommendationFeatures,
     BuildRuntimePolicy,
 )
-from trader.infra.http_contracts import HttpTimeout
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredHybrid,
     PrepareScoredReviewDraft,
@@ -34,7 +37,6 @@ from trader.recommendation.application.pipeline.risk_review.deepseek_evidence_ga
 from trader.recommendation.domain.evidence.review import DeepSeekReview, ReviewOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.deepseek.cache import BuildSharedReviewCacheIdentity, ReviewCache
-from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
 from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
 from trader.recommendation.infra.deepseek.schema_prompts import BuildReviewManifestHash, ReviewCacheKey
 
@@ -141,21 +143,20 @@ def test_crossed_profile_claims_execute_owned_work_before_waiting(tmp_path):
     calls = []
     calls_lock = threading.Lock()
 
-    def post(_url, *, headers, json: dict, timeout):
-        del headers
+    def post(*, messages, timeout):
         assert 0.0 < timeout <= 0.5
-        candidates = json_codec.loads(json["messages"][-1]["content"].split("动态候选JSON=")[1])["candidates"]
+        candidates = json_codec.loads(messages[-1]["content"].split("动态候选JSON=")[1])["candidates"]
         payload = BuildPrimaryReviewPayload()
         payload["results"][0]["code"] = candidates[0]["code"]
         with calls_lock:
             calls.append(candidates[0]["code"])
-        return ReviewResponse({"choices": [{"message": {"content": json_codec.dumps(payload)}, "finish_reason": "stop"}]})
+        return ReviewResponse(json_codec.dumps(payload))
 
     def reviewer(version):
         return DeepSeekReviewer(
             settings,
             budget,
-            DeepSeekHttpClient(post=post),
+            FixedReviewClient(post),
             cache,
             **{**BuildReviewerPolicy(), "strategy_version": version, "now": lambda: NOW},
         )
@@ -197,21 +198,18 @@ def test_monotonic_deadline_clamps_http_and_failed_owner_releases_claim(tmp_path
     cache = ReviewCache()
     budget = BuildSchemaReviewBudget(tmp_path / "budget.sqlite3", hard_limit=4)
 
-    def post(_url, *, headers, json, timeout):
-        del headers, json
+    def post(*, messages, timeout):
         calls.append(timeout)
         assert 0.0 < timeout <= 5.0
         if len(calls) == 1:
             clock[0] += 6.0
-            raise HttpTimeout("fixture")
-        return ReviewResponse(
-            {"choices": [{"message": {"content": json_codec.dumps(BuildPrimaryReviewPayload())}, "finish_reason": "stop"}]}
-        )
+            return ReviewResponse(None, status=None, timed_out=True)
+        return ReviewResponse(json_codec.dumps(BuildPrimaryReviewPayload()))
 
     reviewer = DeepSeekReviewer(
         BuildDeepSeekSettings(),
         budget,
-        DeepSeekHttpClient(post=post),
+        FixedReviewClient(post),
         cache,
         **{**BuildReviewerPolicy(), "now": lambda: NOW, "monotonic": lambda: clock[0]},
     )

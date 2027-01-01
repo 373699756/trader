@@ -231,6 +231,14 @@ class DeepSeekSettings:
 
 
 @dataclass(frozen=True)
+class GptSettings:
+    enabled: bool
+    timeout_seconds: float
+    credential_error: str
+    api_key: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class ApiSettings:
     default_top_n: int
     maximum_top_n: int
@@ -256,6 +264,7 @@ class RuntimeSettings:
     market_data: MarketDataSettings
     performance_budgets: PerformanceBudgetSettings
     deepseek: DeepSeekSettings
+    gpt: GptSettings
     api: ApiSettings
     sqlite_policy: SQLiteSettings
     disk_medium: DiskMedium | None = None

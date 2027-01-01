@@ -10,7 +10,7 @@ RUNTIME_CONFIG = PROJECT_ROOT / "config" / "runtime.json"
 
 _RUNTIME_FILES = {
     "delivery.json": ("server", "api"),
-    "scheduler.json": ("pipeline",),
+    "scheduler.json": ("pipeline", "gpt"),
     "market_data.json": ("market_data",),
     "cache.json": ("cache_policy",),
     "performance.json": ("performance_budgets",),

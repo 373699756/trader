@@ -1,0 +1,167 @@
+"""Serialize admission across processes without holding a transaction during HTTP."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from trader.infra.clock.shanghai import InShanghaiTime
+from trader.infra.openai.contracts import OpenAIGrant, OpenAIModel, OpenAIRequest, OpenAIUsage
+from trader.infra.sqlite_connection import (
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
+)
+
+_SCHEMA = SQLiteSchema((
+    """CREATE TABLE periods(
+        starts REAL PRIMARY KEY, expires REAL NOT NULL, authorization TEXT NOT NULL
+    )""",
+    """CREATE TABLE attempts(
+        id INTEGER PRIMARY KEY, starts REAL NOT NULL REFERENCES periods(starts),
+        created REAL NOT NULL, task TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 3),
+        manual_run TEXT NOT NULL, model TEXT NOT NULL, reserved INTEGER NOT NULL CHECK(reserved > 0),
+        outcome TEXT NOT NULL, cost INTEGER CHECK(cost >= 0), input_tokens INTEGER, output_tokens INTEGER,
+        cached_tokens INTEGER, cache_write_tokens INTEGER, search_calls INTEGER, UNIQUE(task,attempt)
+    )""",
+))
+_MANUAL_LIMIT_NUSD = 2_000_000_000
+
+
+class BudgetError(Exception):
+    """Errors carry fixed, non-sensitive failure codes."""
+
+
+@dataclass(frozen=True, slots=True)
+class Reservation:
+    identity: int
+    task_digest: str
+    attempt: int
+    model: OpenAIModel
+    amount_nusd: int
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _authorization(grant: OpenAIGrant) -> str:
+    return _digest(json.dumps((
+        grant.organization, grant.project, grant.allowance_nusd, grant.protected_nusd,
+        grant.request_limit, grant.requests_per_minute, sorted(item.value for item in grant.models),
+        sorted(grant.search_domains), grant.verified_search_input_limit, grant.verified_search_call_limit,
+    )))
+
+
+def _verify_period(db: SQLiteConnection, grant: OpenAIGrant, *, initialize: bool = False) -> None:
+    expected = (grant.starts_at.timestamp(), grant.expires_at.timestamp(), _authorization(grant))
+    current = db.run("SELECT starts,expires,authorization FROM periods LIMIT 2").fetchall()
+    if initialize and not current:
+        db.run("INSERT INTO periods VALUES(?,?,?)", expected)
+    elif len(current) != 1 or tuple(current[0]) != expected:
+        raise BudgetError("period_unverified")
+
+
+@dataclass(frozen=True, slots=True)
+class OpenAIBudget:
+    path: Path
+    clock: Callable[[], datetime]
+
+    @contextmanager
+    def _write(self, *, initialize: bool = False, timeout_seconds: float = 5.0) -> Iterator[SQLiteConnection]:
+        try:
+            if not initialize and not self.path.is_file():
+                raise BudgetError("ledger_unavailable")
+            options = SQLiteConnectionOptions(timeout_seconds=min(timeout_seconds, 5.0), foreign_keys=True)
+            with SQLiteSession(self.path, options) as db, SQLiteTransaction(db, immediate=True):
+                EnsureSQLiteSchema(db, _SCHEMA, allow_create=initialize, exact=True)
+                yield db
+        except (sqlite3.Error, OSError) as exc:
+            raise BudgetError("ledger_unavailable") from exc
+
+    def initialize(self, grant: OpenAIGrant) -> None:
+        """Explicit provisioning only. The request path never creates a new allowance."""
+        if grant.price_verified is not True or grant.credit_only_verified is not True:
+            raise BudgetError("authorization_required")
+        with self._write(initialize=True) as db:
+            _verify_period(db, grant, initialize=True)
+
+    def reserve(
+        self, request: OpenAIRequest, grant: OpenAIGrant, *, attempt: int, input_limit: int,
+        timeout_seconds: float = 5.0,
+    ) -> Reservation:
+        # No discounts presumed. Include every allowed tool call and its possible input.
+        estimated = OpenAIUsage(input_limit, request.max_output_tokens, 0, input_limit, request.max_search_calls)
+        amount = estimated.cost_nusd(request.model)
+        task = _digest(request.task)
+        run = _digest(request.manual_run) if request.manual_run else ""
+        with self._write(timeout_seconds=timeout_seconds) as db:
+            now = InShanghaiTime(self.clock())
+            if not grant.permits(request, now):
+                raise BudgetError("authorization_required")
+            _verify_period(db, grant)
+            attempts = db.run("SELECT COUNT(*) FROM attempts WHERE task=?", (task,)).require_one()[0]
+            if attempt != attempts + 1 or attempt > 3:
+                raise BudgetError("duplicate_task")
+            # Unknown fees count in full for the entire verified period.
+            spent, count, recent, manual, blocked = db.run(
+                """SELECT COALESCE(SUM(COALESCE(cost,reserved)),0),
+                          COUNT(*) FILTER(WHERE outcome!='unsent'),
+                          COUNT(*) FILTER(WHERE created>? AND outcome!='unsent'),
+                          COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE manual_run=?),0),
+                          COUNT(*) FILTER(WHERE cost>reserved OR outcome IN (
+                              'quota','account_mismatch','invalid_receipt','model_mismatch','usage_exceeded'
+                          ))
+                   FROM attempts""",
+                (now.timestamp() - 60, run),
+            ).require_one()
+            if blocked:
+                raise BudgetError("reconciliation_required")
+            if count >= grant.request_limit:
+                raise BudgetError("request_limit")
+            if recent >= grant.requests_per_minute:
+                raise BudgetError("rate_limit")
+            floor = 0 if request.use_protected else grant.protected_nusd
+            if spent + amount + floor > grant.allowance_nusd:
+                raise BudgetError("budget_exhausted")
+            if run and manual + amount > _MANUAL_LIMIT_NUSD:
+                raise BudgetError("manual_limit")
+            db.run(
+                """INSERT INTO attempts(starts,created,task,attempt,manual_run,model,reserved,outcome)
+                   VALUES(?,?,?,?,?,?,?,'pending')""",
+                (grant.starts_at.timestamp(), now.timestamp(), task, attempt, run, request.model.value, amount),
+            )
+            identity = db.run("SELECT last_insert_rowid()").require_one()[0]
+            return Reservation(identity, task, attempt, request.model, amount)
+
+    def settle(
+        self, reservation: Reservation, outcome: str, usage: OpenAIUsage | None, *, timeout_seconds: float = 5.0
+    ) -> None:
+        # NULL cost preserves the reservation when the provider gave no reliable receipt.
+        cost = usage.cost_nusd(reservation.model) if usage is not None else None
+        with self._write(timeout_seconds=timeout_seconds) as db:
+            updated = db.run(
+                """UPDATE attempts SET outcome=?,cost=?,input_tokens=?,output_tokens=?,
+                   cached_tokens=?,cache_write_tokens=?,search_calls=?
+                   WHERE id=? AND task=? AND attempt=? AND model=? AND reserved=? AND outcome='pending'""",
+                (outcome, cost, usage.input_tokens if usage else None, usage.output_tokens if usage else None,
+                 usage.cached_tokens if usage else None, usage.cache_write_tokens if usage else None,
+                 usage.search_calls if usage else None, reservation.identity, reservation.task_digest,
+                 reservation.attempt, reservation.model.value, reservation.amount_nusd),
+            )
+            if updated.rowcount != 1:
+                raise BudgetError("reservation_mismatch")
+        if cost is not None and cost > reservation.amount_nusd:
+            raise BudgetError("reservation_exceeded")
+
+
+__all__ = ["BudgetError", "OpenAIBudget", "Reservation"]

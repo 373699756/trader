@@ -18,8 +18,10 @@ from tests.helpers.shared.bootstrap import (
     LoadD25Fixture,
     TomorrowPredictor,
 )
-from trader.bootstrap import BuildSystem
+from trader.bootstrap import BuildOpenAIClient, BuildSystem
 from trader.infra.initialization import InitializeIfAvailable
+from trader.infra.openai.contracts import OpenAIModel, OpenAIRequest
+from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.application.pipeline.data_source.source_router import MarketInputCoordinator
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import FreezeObserverStatus
 from trader.recommendation.application.ports.loaded_profile import ScoringHeadRuntimeStatus, ScoringProfileRuntimeStatus
@@ -214,7 +216,27 @@ def test_build_system_is_lazy_and_current_only(tmp_path, monkeypatch) -> None:
     assert 'content="35000"' in page
 
 
-def test_deepseek_toggle_rebuilds_with_new_configuration_identity_and_readable_status(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(("enabled", "token", "failure"), [
+    (False, "fixture", "disabled"), (True, "", "credential_missing"), (True, "fixture", "authorization_required"),
+])
+def test_openai_bootstrap_requires_independent_authorization(tmp_path, monkeypatch, enabled, token, failure):
+    path = BuildBootstrapConfig(tmp_path)
+    schedule = path.parent / "scheduler.json"
+    document = json.loads(schedule.read_text(encoding="utf-8"))
+    document["gpt"]["enabled"] = enabled
+    schedule.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setenv("OPENAI_API_KEY", token)
+    monkeypatch.setenv("TUSHARE_TOKEN", "fixture-market")
+    monkeypatch.setattr("trader.bootstrap.OpenExternalHttp", lambda: pytest.fail("Unexpected outbound request"))
+    settings = LoadRuntimeSettings(path)
+    client = BuildOpenAIClient(settings, lambda: False)
+    request = OpenAIRequest("test", OpenAIModel.TERRA, "instructions", "input", "test", "{}", 128)
+    result = client.respond(request, deadline=client.monotonic() + 1, parse=lambda value: value)
+    assert result.attempts == 0 and result.error == failure
+    assert not client.budget.path.exists()
+
+
+def test_retired_review_switch_never_enables_outbound_calls(tmp_path, monkeypatch) -> None:
     config_path = BuildBootstrapConfig(tmp_path)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture-deepseek-key")
     default = BuildSystem(config_path)
@@ -229,12 +251,14 @@ def test_deepseek_toggle_rebuilds_with_new_configuration_identity_and_readable_s
     document = json.loads(deepseek_path.read_text(encoding="utf-8"))
     document["deepseek"]["enabled"] = True
     deepseek_path.write_text(json.dumps(document), encoding="utf-8")
-    enabled = BuildSystem(config_path)
-    assert enabled.settings.deepseek.enabled is True
+    with pytest.warns(RuntimeWarning, match="DeepSeek is disabled"):
+        enabled = BuildSystem(config_path)
+    assert enabled.settings.deepseek.enabled is False
+    assert enabled.settings.deepseek.api_key == ""
     assert enabled.settings.config_version != default.settings.config_version
     enabled_response = enabled.app.test_client().get("/api/status")
     assert enabled_response.status_code == 200
-    assert enabled_response.get_json()["deepseek"]["enabled"] is True
+    assert enabled_response.get_json()["deepseek"]["enabled"] is False
 
     deepseek_path = config_path.parent / "deepseek.json"
     document = json.loads(deepseek_path.read_text(encoding="utf-8"))
