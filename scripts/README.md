@@ -145,11 +145,14 @@ Python 3.14 使用解释器级性能探针。并行或嵌套阶段若具有相�
 .venv/bin/python3 scripts/tools.py engineering packaging install -- --dist-dir /external/dist
 .venv/bin/python3 scripts/tools.py engineering skills evaluate -- compare --before /external/before --after /external/after
 .venv/bin/python3 scripts/tools.py training resources memory -- --help
+.venv/bin/python3 scripts/tools.py training models baseline -- --model-root /external/model-copy
 ```
 
 quality/transform 保留明确的 `--format check|preview|write` 与 `--rename check|preview|write`，仍须用户单独授权，普通继续、验证和本次回归不会自动执行这些分支及触发用例。仅命名审计不写文件；改名要求绑定完整路径、内容摘要、基准提交的 manifest，拒绝猜测动态消费者。quality/debt 只运行 Ruff 规则检查及清点，不运行格式检查。
 
 packaging/install 在隔离 venv 安装指定 wheel，验证资源、公开命令和依赖。需要明确选择，不在帮助、清单或默认回归中安装。skills/evaluate 的 compare 只读报告，run 会调用付费 Codex 推理、创建新外部合成仓库，不能由普通测试或质量门禁间接触发。停用的 trader-delivery 不纳入自动 skill 输入，也不会被复制或执行。
+
+`training models baseline` 只读仓库外的八组模型副本，目录结构为 `<档位>/<策略>/{model,metadata}.json`。逐组在临时目录按当前配置调用正式加载器，核对目标、日期、有序特征摘要和成对文件摘要。缺件或错配逐组记录原因，任一拒收会返回非零。全部加载只说明工件可用，质量准入单独标记为未评估。此命令不读 History、不训练、不发布。
 
 `training resources memory` 在隔离目录实际训练 D25 V3，核对重复拟合的模型值和峰值内存。历史输入及同级的 `metadata`、`.history.lock` 与训练、样本、输出路径必须分离。原生 `--output` 必须是新文件，和公共 `--report` 分开。发布结果使用同目录硬链接，文件系统不支持时明确失败，已有文件不覆盖。
 
@@ -435,6 +438,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/models/tomorrow_selection_metrics.py` | 按日配对 V1/V2 的选股决策 | 内存统计 | `tomorrow_selection_study.py` |
 | `training/models/tomorrow_selection_study.py` | 按独立拟合窗口比较选股方案 | 只读历史和公司资料，隔离拟合 | `core/catalog.py` 的 tomorrow-selection-study |
 | `training/models/study_implementation.py` | 计算研究入口、指标脚本与训练源码的联合摘要。 | 按各研究声明的顺序核对脚本，复核时重新读取 | `d25_market_recency.py`、`tomorrow_rank_study.py`、`tomorrow_rank_resolution.py`、`tomorrow_selection_study.py` |
+| `training/models/model_baseline.py` | 逐组核对八组成对工件与当前加载条件。 | 只读外部副本，临时加载，不训练或发布 | `core/catalog.py`、`training/models/unit/test_model_baseline.py` |
 | `training/models/model_fingerprints.py` | Reload both strategy heads and compare model values independently of fit-only metadata. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/execution/unit/test_training_performance.py`、`training/jobs/workload_measurement.py`、`training/models/unit/test_training_model_fingerprints.py` |
 | `training/models/v5_kernels.py` | Synthetic TRA-LR updates, deterministic inference and tensor reload checks. | 显式有界纯计算，不读取生产模型 | `training/models/v5_training.py` |
 | `training/models/v5_lite.py` | Bounded paired V5 lightweight compute and real-sample acceptance diagnostic. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py`、`training/execution/unit/test_resource_settings.py`、`training/models/unit/test_v5_lite.py`、`training/profiles/unit/v5/test_v5_lifecycle.py` |
