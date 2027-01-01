@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from openpyxl import Workbook, load_workbook
 
-from scripts.download.company import company_source_qualification
+from scripts.download.company import company_field_coverage, company_source_qualification
 from scripts.download.company.company_field_audit import AuditCompanyFields
 from scripts.download.company.company_field_coverage import ReadCompanyFieldReport
 from scripts.download.company.company_field_workbook import WriteCompanyFieldWorkbook
@@ -47,7 +47,11 @@ from trader.download.domain.company_sync import (
 )
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
-from trader.download.infra.company_facts_protocol import EncodeCompanyDate
+from trader.download.infra.company_facts_protocol import EncodeCompanyDate, EncodeCompanyTime
+from trader.download.infra.company_financial_publication import (
+    CompanyFinancialIssuerEvidence,
+    CompanyFinancialSourceProof,
+)
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
@@ -197,9 +201,108 @@ def test_field_workbook_uses_frozen_population_and_keeps_formal_and_source_separ
             contract = next(row for row in book["事件字段适用范围"].values if row[0] == "合同金额")
             assert contract[1] == 0 and contract[7] is None
             assert book["正式库全部物理列"].max_row == len(report.columns) + 1
+            assert book["事件与待核原因"].max_row == len(report.field_reasons) + 1
+            comparisons = list(book["财务逐期核对"].values)[1:]
+            assert sum(row[11] for row in comparisons) == 2 * 8 * report.population
+            assert {row[6] for row in comparisons} == {"正式报告缺失"}
         finally:
             book.close()
     assert before == [path.read_bytes() for path in databases]
+
+
+def test_field_report_separates_report_receipt_from_each_completion_and_other_periods(tmp_path, monkeypatch):
+    observation = FinancialObservation(eps=None)
+    paths, _, _ = _inputs(tmp_path, observation=observation)
+    source = observation.financial
+    stamp = EncodeCompanyTime(source.published_at)
+    with SQLiteSession(paths.company, sqlite_policy=SQLitePolicyFixture()) as formal:
+        formal.run("UPDATE company_facts SET report_date=?,disclosed_at=?,finance_state=1,eps=1 WHERE code=?",
+                   (EncodeCompanyDate(source.report_date - timedelta(days=92)), stamp, source.code))
+        formal.run("""INSERT INTO company_latest_financial(code,report_date,disclosed_at,eps,revenue_growth_pct,roe_pct)
+                      VALUES(?,?,?,0,2,5)""", (source.code, EncodeCompanyDate(source.report_date), stamp))
+        for i, (state, applicable) in enumerate((
+            ("present_unverified", 1), ("verification_required", 1), ("verification_required", 1), ("not_applicable", 0),
+        )):
+            formal.run("INSERT INTO company_field_result VALUES(?,?,'planned_pct',?,?,?)",
+                       (source.code, str(i), state, applicable, "test_reason"))
+
+    def receipt(raw, formal, report, observed_at, extraction_hash):
+        assert raw.run("PRAGMA query_only").require_one()[0] == 1
+        assert formal.run("PRAGMA query_only").require_one()[0] == 1
+        assert raw.run("SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl='disclosure_codes'").require_one()[0] > 0
+        if report.report_date != source.report_date:
+            return None
+        proof = CompanyFinancialSourceProof("basic_eps", 0.0, "numeric", ("original",))
+        return CompanyFinancialIssuerEvidence(source, "sse", (proof,))
+
+    monkeypatch.setattr(company_field_coverage, "ReadCompanyFinancialIssuerEvidence", receipt)
+    report = ReadCompanyFieldReport(paths, FINANCIAL_CUTOFF)
+    groups = [g.category for g in report.financial_coverage if source.code in g.sample_codes]
+    retained = [g for g in groups if g.purpose == "保留财报"]
+    assert len(retained) == 8 and {g.comparison for g in retained} == {"正式报告较旧"}
+    latest = {g.field: g for g in groups if g.purpose == "最新财报"}
+    assert {g.issuer_receipt for g in latest.values()} == {"回执来源报与本轮相同"}
+    assert latest["每股收益（EPS）"].field_evidence == "原件已补证"
+    assert latest["每股收益（EPS）"].comparison == "仅正式有值"
+    assert latest["每股净资产（BPS）"].field_evidence == "正式缺值"
+    assert latest["每股净资产（BPS）"].comparison == "仅供应商有值"
+    assert latest["营业收入同比"].field_evidence == "原件未证实该值"
+    assert latest["营业收入同比"].comparison == "数值冲突"
+    assert latest["净资产收益率（ROE）"].field_evidence == "与回执来源同值"
+    event = next(item for item in report.events if item.field == "计划减持比例")
+    assert (event.applicable, event.present, event.verified, event.with_missing_event) == (1, 1, 0, 1)
+    assert {r.state: (r.records, r.stocks) for r in report.field_reasons if r.field == event.field} == {
+        "present_unverified": (1, 1), "verification_required": (2, 1), "not_applicable": (1, 1),
+    }
+
+
+def test_field_report_rejects_a_live_commit_during_the_snapshot_audit(tmp_path, monkeypatch):
+    paths, _, _ = _inputs(tmp_path)
+    compare = company_field_coverage.ReadCompanyFinancialObservations
+
+    def advance_source(snapshot, codes):
+        with SQLiteSession(paths.company_sources, sqlite_policy=SQLitePolicyFixture()) as writer:
+            writer.run("UPDATE company_ratio_observation SET ratio=25 WHERE component='pledge'")
+        assert snapshot.run("SELECT ratio FROM company_ratio_observation WHERE component='pledge'").require_one()[0] == 15
+        return compare(snapshot, codes)
+
+    monkeypatch.setattr(company_field_coverage, "ReadCompanyFinancialObservations", advance_source)
+    with pytest.raises(ValueError, match="读取期间公司库发生提交"):
+        ReadCompanyFieldReport(paths, FINANCIAL_CUTOFF)
+
+
+def test_field_report_requires_a_verified_source_proof_before_marking_financial_not_applicable(tmp_path, monkeypatch):
+    paths, _, _ = _inputs(tmp_path)
+    source = FinancialObservation(eps=None).financial
+    stamp = EncodeCompanyTime(source.published_at)
+    period = EncodeCompanyDate(source.report_date)
+    with SQLiteSession(paths.company, sqlite_policy=SQLitePolicyFixture()) as formal:
+        formal.run("UPDATE company_facts SET report_date=?,disclosed_at=?,finance_state=1 WHERE code=?",
+                   (period, stamp, source.code))
+        formal.run("INSERT INTO company_latest_financial(code,report_date,disclosed_at) VALUES(?,?,?)",
+                   (source.code, period, stamp))
+        formal.run("""INSERT INTO company_input_receipt VALUES('sse','other',?,'other',?,NULL,?,
+                      'field_attempted','financial_source:stale:basic_eps:not_applicable')""",
+                   (source.code, bytes(32), stamp))
+
+    def eps_status():
+        report = ReadCompanyFieldReport(paths, FINANCIAL_CUTOFF)
+        return {g.category.field_evidence for g in report.financial_coverage
+                if source.code in g.sample_codes and g.category.field == "每股收益（EPS）"}
+
+    assert eps_status() == {"正式缺值"}
+
+    def proof(raw, formal, supplier, report, observed_at):
+        assert supplier == source and report.code == source.code and report.report_date == source.report_date
+        return (CompanyFinancialSourceProof("basic_eps", None, "not_applicable", ("original",)),)
+
+    monkeypatch.setattr(company_field_coverage, "ReadCompanyFinancialSourceProofs", proof)
+    assert eps_status() == {"原件字段回执 not_applicable"}
+    issuer = CompanyFinancialIssuerEvidence(source, "sse", ())
+    monkeypatch.setattr(company_field_coverage, "ReadCompanyFinancialIssuerEvidence", lambda *args: issuer)
+    assert eps_status() == {"原件字段回执 not_applicable"}
+    issuer = replace(issuer, supplier_report=replace(source, basic_eps=1.0))
+    assert eps_status() == {"正式缺值"}
 
 
 @pytest.mark.parametrize(("change", "expected"), (
@@ -312,6 +415,8 @@ def test_field_report_counts_a_conflicting_issuer_once_only_after_its_new_receip
         report = ReadCompanyFieldReport(paths, FINANCIAL_CUTOFF + timedelta(days=day))
         assert next(m.present for m in report.metrics if m.category == "D25正式读取") == 2 - day
         assert next(m.present for m in report.metrics if m.category == "D25财报冲突") == day
+        assert sum(g.stocks for g in report.financial_coverage if g.category.purpose == "最新财报"
+                   and g.category.field == "每股净资产（BPS）" and g.category.source_status == "同期多修订") == day
 
 
 @pytest.mark.parametrize(("amount", "published", "profit_conflicts"), (

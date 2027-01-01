@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import time
 from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from shutil import disk_usage
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
@@ -20,15 +24,37 @@ from scripts.download.company.company_pledge_register_audit import (
     PledgeRegisterFiles,
 )
 from scripts.download.company.company_source_qualification import ReadCompanyFinancialPages
+from scripts.download.company.output_paths import RequireIsolatedReplay
 from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
 from trader.download.domain.company_events import CompanyDataState, CompanyRiskType
-from trader.download.domain.company_source_records import CompanyFinancialSourceValues
+from trader.download.domain.company_evidence import CompanyFinancial
+from trader.download.domain.company_source_records import (
+    CompanyFinancialField,
+    CompanyFinancialSourceObservation,
+    CompanyFinancialSourceValues,
+)
 from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhasePlan, CompanySyncRoundScope
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_protocol import DATA_STATES, RISK_TYPES
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity
+from trader.download.infra.company_facts_protocol import (
+    DATA_STATES,
+    REVIEW_REASONS,
+    REVIEW_SCOPES,
+    RISK_TYPES,
+    DecodeCompanyLabel,
+    EncodeCompanyTime,
+)
 from trader.download.infra.company_financial_observations import (
+    CompanyFinancialScoringSelection,
+    ReadCompanyFinancialObservations,
     ReadCompanyFinancialScoringSelection,
     ReadRoundLatestCompanyFinancialObservations,
+)
+from trader.download.infra.company_financial_publication import (
+    CompanyFinancialIssuerEvidence,
+    CompanyFinancialSourceProof,
+    ReadCompanyFinancialIssuerEvidence,
+    ReadCompanyFinancialSourceProofs,
 )
 from trader.infra.serialization.sealing import PublishImmutableFile
 from trader.infra.settings import LoadRuntimeSettings
@@ -42,6 +68,7 @@ class CoverageMetric:
     field: str
     present: int
     note: str
+    records: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +78,39 @@ class EventFieldCoverage:
     present: int
     verified: int
     with_missing_event: int
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class FinancialComparison:
+    """One mutually exclusive field category per stock and formal report purpose."""
+
+    purpose: str
+    field: str
+    source_period: str
+    formal_period: str
+    source_present: bool
+    formal_present: bool
+    comparison: str
+    source_status: str
+    issuer_receipt: str
+    field_evidence: str
+    d25_receipt: str
+
+
+@dataclass(frozen=True, slots=True)
+class FinancialCoverage:
+    category: FinancialComparison
+    stocks: int
+    sample_codes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FieldReasonCoverage:
+    field: str
+    state: str
+    reason: str
+    records: int
+    stocks: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,9 +125,12 @@ class CompanyFieldReport:
     missing_financial: tuple[tuple[str, tuple[str, ...]], ...]
     columns: tuple[CompanyColumnCoverage, ...]
     pledge_register: PledgeRegisterAudit | None
+    financial_coverage: tuple[FinancialCoverage, ...]
+    field_reasons: tuple[FieldReasonCoverage, ...]
+    source_snapshot_bytes: int
 
 
-_FINANCIAL = {
+_FINANCIAL: dict[CompanyFinancialField, str] = {
     "basic_eps": "每股收益（EPS）", "book_value_per_share": "每股净资产（BPS）",
     "revenue_growth_pct": "营业收入同比", "net_profit_growth_pct": "归母净利润同比",
     "core_profit_growth_pct": "扣非净利润同比", "roe_pct": "净资产收益率（ROE）",
@@ -86,21 +149,188 @@ _EVENTS = {
     "revenue_disclosed_at": "对照收入披露时间", "contract_revenue_pct": "合同金额占营收比例", "amount_basis": "合同金额口径",
 }
 _READ_ONLY = SQLiteConnectionOptions(read_only=True, query_only=True)
+_SOURCE_LIMIT = 1024**3
+_AUDIT_SECONDS = 600
 
 
-def _events(connection: SQLiteConnection, codes: set[str]) -> tuple[EventFieldCoverage, ...]:
+@contextmanager
+def _receipt_snapshot(
+    source: SQLiteConnection, data_directory: Path, deadline: float,
+) -> Iterator[tuple[SQLiteConnection, int]]:
+    """Give SQLite issuer cardinality statistics without writing to the collection database."""
+    with TemporaryDirectory(prefix="company-field-audit-") as directory:
+        root = Path(directory)
+        RequireIsolatedReplay(root, (PROJECT_ROOT, data_directory))
+        size = source.run("PRAGMA page_count").require_one()[0] * source.run("PRAGMA page_size").require_one()[0]
+        if size > _SOURCE_LIMIT or disk_usage(root).free < 2 * size:
+            raise ValueError("公司来源库超过 1 GiB 或临时可用空间不足来源库的两倍")
+        with SQLiteSession(root / "source.sqlite3", cancel_requested=lambda: time.monotonic() >= deadline) as replica:
+            source.backup_to(replica, deadline=deadline, monotonic=time.monotonic)
+            replica.run("ANALYZE disclosures")
+            replica.run("ANALYZE disclosure_codes")
+            replica.run("PRAGMA query_only=ON")
+            with SQLiteTransaction(replica):
+                yield replica, size
+
+
+def _events(
+    connection: SQLiteConnection, codes: set[str],
+) -> tuple[tuple[EventFieldCoverage, ...], tuple[FieldReasonCoverage, ...]]:
     # One stock can have several applicable events, some with a value and others still missing.
     by_field: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-    for field, code, state in connection.run("SELECT field,code,state FROM company_field_result WHERE applicable=1"):
-        if code in codes:
+    reasons: dict[tuple[str, str, str], Counter[str]] = defaultdict(Counter)
+    for field, code, state, reason, applicable in connection.run(
+        "SELECT field,code,state,reason,applicable FROM company_field_result"
+    ):
+        if code not in codes:
+            continue
+        reasons[_EVENTS[field], state, reason][code] += 1
+        if applicable:
             by_field[field][code].add(state)
+    for code, scope, reason in connection.run("SELECT code,scope,reason FROM company_review"):
+        if code in codes:
+            reasons[DecodeCompanyLabel(REVIEW_SCOPES, scope), "review", DecodeCompanyLabel(REVIEW_REASONS, reason)][code] += 1
     output = []
     with_value = {"verified", "present_unverified"}
     for field, label in _EVENTS.items():
         stocks = by_field[field]
         output.append(EventFieldCoverage(label, len(stocks), sum(bool(s & with_value) for s in stocks.values()),
             sum("verified" in s for s in stocks.values()), sum(bool(s - with_value) for s in stocks.values())))
-    return tuple(output)
+    return tuple(output), tuple(
+        FieldReasonCoverage(*key, sum(records.values()), len(records)) for key, records in sorted(reasons.items())
+    )
+
+
+def _comparison(
+    source_period: date | None, formal_period: date | None, source_value: float | None, formal_value: float | None,
+) -> str:
+    if source_period is None:
+        return "本轮无来源报告"
+    if formal_period is None:
+        return "正式报告缺失"
+    if source_period != formal_period:
+        return "正式报告较旧" if formal_period < source_period else "正式报告较新"
+    if source_value is None:
+        return "双方缺值" if formal_value is None else "仅正式有值"
+    if formal_value is None:
+        return "仅供应商有值"
+    return "同值" if source_value == formal_value else "数值冲突"
+
+
+def _source_status(observation: CompanyFinancialSourceObservation | None, revisions: Counter[tuple[str, date]]) -> str:
+    if observation is None:
+        return "无来源"
+    if revisions[observation.business_key] > 1:
+        return "同期多修订"
+    if observation.source_updated_at is None:
+        return "更新日缺失"
+    zone = ZoneInfo("Asia/Shanghai")
+    if observation.source_updated_at.astimezone(zone).date() != observation.source_notice_at.astimezone(zone).date():
+        return "更新日与通知日不同"
+    return "单条且同日"
+
+
+def _issuer_status(
+    issuer: CompanyFinancialIssuerEvidence | None, item: CompanyFinancialSourceObservation | None,
+) -> str:
+    if issuer is None:
+        return "未追溯到整报原件"
+    if item is None:
+        return "有原件回执，本轮无来源"
+    return "回执来源报与本轮相同" if issuer.supplier_report == item.financial else "回执来源报与本轮不同"
+
+
+def _field_evidence(
+    issuer: CompanyFinancialIssuerEvidence | None, direct: tuple[CompanyFinancialSourceProof, ...],
+    field: CompanyFinancialField, value: float | None,
+) -> str:
+    """A report receipt only attests a supplier-null completion where the exact proof agrees."""
+    for proof in direct:
+        if proof.field == field and proof.value == value:
+            return "原件已补证" if proof.state == "numeric" else f"原件字段回执 {proof.state}"
+    if value is None:
+        return "正式缺值"
+    if issuer is None:
+        return "正式有值，原件证据不足"
+    supplied = dict(CompanyFinancialSourceValues(issuer.supplier_report))[field]
+    if supplied is None and any(
+        proof.field == field and proof.state == "numeric" and proof.value == value for proof in issuer.completed_fields
+    ):
+        return "原件已补证"
+    if supplied == value:
+        return "与回执来源同值"
+    return "原件未证实该值"
+
+
+def _financial_coverage(
+    source: SQLiteConnection,
+    formal: SQLiteConnection,
+    codes: tuple[str, ...],
+    observations: tuple[CompanyFinancialSourceObservation, ...],
+    selection: CompanyFinancialScoringSelection,
+    identity: CompanyPublicationIdentity,
+    observed_at: datetime,
+) -> tuple[FinancialCoverage, ...]:
+    """Join only by stock, compare values only in the same period, and keep D25 separate."""
+    by_code = {item.financial.code: item for item in observations}
+    revisions = Counter(
+        item.business_key for item in ReadCompanyFinancialObservations(source, codes) if item.observed_at <= observed_at
+    )
+    readable = {item.observation.financial.code: item.observation.record_hash for item in selection.readable}
+    conflicts = {code for code, _ in selection.conflicting_records}
+    # A candidate receipt is not proof. Only the formal reader may verify the exact report and state.
+    attempted = {code for (code,) in formal.run(
+        """SELECT DISTINCT code FROM company_input_receipt WHERE outcome='field_attempted'
+           AND policy_id GLOB 'financial_source:*' AND published_at<=?""", (EncodeCompanyTime(observed_at),),
+    )}
+    groups: dict[FinancialComparison, list[str]] = defaultdict(list)
+    for offset in range(0, len(codes), 512):
+        batch = codes[offset:offset + 512]
+        facts = {fact.code: fact for fact in ReadCompanyFactRows(formal, batch)}
+        for code in batch:
+            item = by_code.get(code)
+            source_period = item.financial.report_date if item else None
+            values = dict(CompanyFinancialSourceValues(item.financial)) if item else {}
+            source_status = _source_status(item, revisions)
+            if code in conflicts:
+                d25 = "同期冲突"
+            elif code not in readable:
+                d25 = "无可读观测"
+            elif item is not None and item.record_hash == readable[code]:
+                d25 = "本轮来源可读"
+            else:
+                d25 = "其他来源记录可读"
+            fact = facts.get(code)
+            receipts: dict[CompanyFinancial, CompanyFinancialIssuerEvidence | None] = {}
+            direct: dict[CompanyFinancial, tuple[CompanyFinancialSourceProof, ...]] = {}
+            for purpose, report in (("保留财报", fact.financial if fact else None),
+                                    ("最新财报", fact.latest_financial if fact else None)):
+                formal_period = report.report_date if report else None
+                formal_values = dict(CompanyFinancialSourceValues(report)) if report else {}
+                if report is not None and report not in receipts:
+                    receipts[report] = ReadCompanyFinancialIssuerEvidence(
+                        source, formal, report, observed_at, identity.extraction_hash,
+                    ) if identity.published_at <= observed_at else None
+                    bound = receipts[report]
+                    if (code in attempted and item is not None
+                        and (bound is None or bound.supplier_report == item.financial)
+                        and item.observed_at <= observed_at and identity.published_at <= observed_at
+                        and revisions[item.business_key] == 1 and report.report_date == source_period
+                        and report.published_at == item.financial.published_at):
+                        direct[report] = ReadCompanyFinancialSourceProofs(source, formal, item.financial, report, observed_at)
+                issuer = receipts[report] if report else None
+                proofs = direct.get(report, ()) if report else ()
+                receipt = _issuer_status(issuer, item) if report else "无正式报告"
+                for field, label in _FINANCIAL.items():
+                    supplied, published = values.get(field), formal_values.get(field)
+                    category = FinancialComparison(
+                        purpose, label, source_period.isoformat() if source_period else "",
+                        formal_period.isoformat() if formal_period else "", supplied is not None, published is not None,
+                        _comparison(source_period, formal_period, supplied, published), source_status,
+                        receipt, _field_evidence(issuer, proofs, field, published), d25,
+                    )
+                    groups[category].append(code)
+    return tuple(FinancialCoverage(key, len(members), tuple(members[:5])) for key, members in sorted(groups.items()))
 
 
 def _formal_metrics(connection: SQLiteConnection, population: set[str]) -> list[CoverageMetric]:
@@ -113,15 +343,18 @@ def _formal_metrics(connection: SQLiteConnection, population: set[str]) -> list[
         metrics.append(CoverageMetric("正式完整核验", label, complete, "完成全部核验的股票。"))
         metrics.append(CoverageMetric("正式至少部分覆盖", label, complete + counts[DATA_STATES[CompanyDataState.PARTIAL]],
             "包含已取得部分证据和已完整核验的股票。"))
-    for label, table in (("已登记公告风险", "company_risk_event"), ("已登记回购、增持或合同", "company_positive_event"),
+    for label, table in (("已登记公告风险", "company_risk_event"), ("已登记四级硬风险", "company_risk_event WHERE level=4"),
+                         ("已登记永久排除", "company_exclusion"), ("已登记回购、增持或合同", "company_positive_event"),
                          ("至少一笔已核解禁", "company_unlock"), ("有正式公告链接", "company_document_link")):
-        present = sum(r[0] in population for r in connection.run(f"SELECT DISTINCT code FROM {table}"))
-        metrics.append(CoverageMetric("正式记录覆盖", label, present, "有此类正式记录。无记录的股票保留未知。"))
+        rows = Counter(code for (code,) in connection.run(f"SELECT code FROM {table}") if code in population)
+        metrics.append(CoverageMetric("正式记录覆盖", label, len(rows),
+            "有此类正式记录。未判断事件当前是否仍生效。无记录的股票保留未知。", sum(rows.values())))
     for label, kind in (("已登记发行人警示", CompanyRiskType.REGULATORY_WARNING),
                         ("已登记立案调查", CompanyRiskType.OFFICIAL_INVESTIGATION),
                         ("已登记减持风险", CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION)):
-        stocks = connection.run("SELECT DISTINCT code FROM company_risk_event WHERE risk_type=?", (RISK_TYPES[kind],))
-        metrics.append(CoverageMetric("正式记录覆盖", label, sum(r[0] in population for r in stocks), "按已登记事件的证券去重。"))
+        stocks = connection.run("SELECT code FROM company_risk_event WHERE risk_type=?", (RISK_TYPES[kind],))
+        rows = Counter(code for (code,) in stocks if code in population)
+        metrics.append(CoverageMetric("正式记录覆盖", label, len(rows), "按已登记事件的证券去重。", sum(rows.values())))
     return metrics
 
 
@@ -132,8 +365,14 @@ def ReadCompanyFieldReport(
     for path in (paths.company_sync, paths.company_sources, paths.company):
         if not path.is_file():
             raise FileNotFoundError(f"缺少公司同步数据库 {path.name}")
-    with (SQLiteSession(paths.company_sync, _READ_ONLY) as journal, SQLiteSession(paths.company_sources, _READ_ONLY) as source,
-          SQLiteSession(paths.company, _READ_ONLY) as formal):
+    deadline = time.monotonic() + _AUDIT_SECONDS
+
+    def expired() -> bool:
+        return time.monotonic() >= deadline
+
+    with (SQLiteSession(paths.company_sync, _READ_ONLY, cancel_requested=expired) as journal,
+          SQLiteSession(paths.company_sources, _READ_ONLY, cancel_requested=expired) as source,
+          SQLiteSession(paths.company, _READ_ONLY, cancel_requested=expired) as formal):
         connections = (journal, source, formal)
         versions = tuple(c.run("PRAGMA data_version").require_one()[0] for c in connections)
         with SQLiteTransaction(journal):
@@ -185,13 +424,15 @@ def ReadCompanyFieldReport(
                     counts[key] += 1
             if absent:
                 missing.append((code, tuple(absent)))
-        with SQLiteTransaction(formal):
+        with SQLiteTransaction(source), SQLiteTransaction(formal):
             identity = ReadCompanyPublicationIdentity(formal)
             if identity is None:
                 raise ValueError("公司库尚无正式发布")
             selection = ReadCompanyFinancialScoringSelection(formal, codes, observed_at, identity.extraction_hash)
             formal_metrics = _formal_metrics(formal, stocks)
-            events = _events(formal, stocks)
+            events, reasons = _events(formal, stocks)
+            with _receipt_snapshot(source, paths.company_sources.parent, deadline) as (replica, size):
+                comparison = _financial_coverage(replica, formal, codes, reports, selection, identity, observed_at)
             columns = ReadCompanyColumnCoverage(formal, codes)
         latest = {c.field: c.present for c in columns if c.table == "company_latest_financial" and c.present is not None}
         metrics = []
@@ -219,13 +460,16 @@ def ReadCompanyFieldReport(
         if versions != tuple(c.run("PRAGMA data_version").require_one()[0] for c in connections):
             raise ValueError("读取期间公司库发生提交，请重新运行以生成同一快照的统计")
     return CompanyFieldReport(round_id, scope.cutoff, observed_at, identity.content_hash.hex(), len(codes),
-                              tuple(metrics), events, tuple(missing), columns, pledge_register)
+                              tuple(metrics), events, tuple(missing), columns, pledge_register, comparison, reasons, size)
 
 
 def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
     if action_identity != "company-field-coverage":
         raise ValueError("unknown_company_field_coverage_action")
-    parser = argparse.ArgumentParser(description="只读统计本轮公司字段和适用股票的缺值情况，导出 Excel。", allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description="只读统计公司字段缺值并导出 Excel。临时复制来源库（上限 1 GiB，需两倍可用空间），数据库核对限时 600 秒。",
+        allow_abbrev=False,
+    )
     parser.add_argument("--runtime-config", type=Path, default=PROJECT_ROOT / "config/runtime.json")
     parser.add_argument("--output", type=Path, help="新的 .xlsx 文件，默认写入配置的运行目录 reports/ 下。")
     parser.add_argument("--pledge-register", type=Path, help="中登对应冻结质押日的单一股票质押比例周报原始工作簿。")
@@ -234,7 +478,7 @@ def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
     if (args.pledge_register is None) != (args.pledge_capital is None):
         raise ValueError("质押核对应同时提供中登周报和股本原件")
     pledge_files = PledgeRegisterFiles(args.pledge_register, args.pledge_capital) if args.pledge_register is not None else None
-    settings = LoadRuntimeSettings(args.runtime_config.expanduser().resolve())
+    settings = LoadRuntimeSettings(args.runtime_config.expanduser().resolve(), offline=True)
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
     path = args.output or settings.runtime_dir / "reports" / f"公司字段缺值统计-{now:%Y%m%d-%H%M%S-%f}.xlsx"
     path = path.expanduser().absolute()

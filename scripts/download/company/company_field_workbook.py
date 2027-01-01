@@ -63,11 +63,19 @@ def WriteCompanyFieldWorkbook(stream: BinaryIO, report: CompanyFieldReport) -> N
         ("来源轮次", report.round_id),
         ("观察时间", report.observed_at.isoformat()),
         ("正式发布", report.publication),
-        ("最新来源", "每股使用本轮最新可用报告。0 为有效数值。来源与正式覆盖页分别列出来源观测与正式核验结果。"),
-        ("每股净资产（BPS）", "单位为元／股。来源行统计供应商给了数值的股票，正式行统计最新正式财报里有该项数值的股票。正式行 0 股表示该项暂无核验结果。"),
+        ("临时空间", f"仅在临时副本统计原件索引。来源库复制 {report.source_snapshot_bytes:,} 字节，限 1 GiB，需两倍可用空间。数据库核对限时 600 秒，副本用后清理。"),
+        ("最新来源", "每股使用本轮最新可用报告。0 为有效数值。来源与正式覆盖页分别列出来源观测和正式已发布的值。"),
+        ("财务逐期核对", "按正式用途、字段分别覆盖全池，每股只计一次。来源与正式报告期相同才比较数值。缺报告、跨期和有报告但字段为空分开统计。"),
+        ("每股净资产（BPS）", "核对原件中唯一的期末列、每股净资产行、元／股单位与披露精度。BPS 与 EPS 用于估值。"),
+        ("营业收入同比", "核对累计同比列和百分数单位，区分营业收入与营业总收入。三项同比用于成长和正式恶化判断，ROE 和两项净利润用于质量。"),
+        ("来源修订", "截至观察时点，按同股同报告期的不同供应商记录计多修订。D25 另核评分回执，仅可补充质量、估值和成长评分。"),
+        ("整报原件回执", "比较回执绑定的供应商报告与本轮报告的证券、报告期、披露时刻和八项值。报告相同不保证来源修订相同，也不代表该字段已补证。"),
+        ("字段证据", "正式有值表示已发布。仅回执绑定的来源字段为空且原件补证字段及数值完全匹配才记已补证。同值只表示数值相同。独立原件字段回执保留已核状态。"),
+        ("核对范围", "本表核对已登记的回执，未重新提取原件。缺值不推断为不适用，未登记具体原因时仍需回看原件。"),
         ("财报与风险过滤", "八项齐全才计入完整财报。已核实的最新归母净利润或扣非净利润为负时，亏损规则可独立生效。"),
         ("全池无值率", "全池无值股数除以本轮股票总数。同一字段在多条适用事件中有任一有效值，该股即计为有值。"),
         ("适用股票", "已有正式事件且字段适用的股票。有值股和已核股各自去重。有一条适用事件缺值也会计入最右列。"),
+        ("事件与待核原因", "事件字段列出正式状态和原因。review 为另行登记的待核记录。各组按证券去重，同股可跨组，股数不得跨组相加。仅明确 not_applicable 计不适用。"),
         ("覆盖与缺值", "来源有值、正式事实有值、完成核验分别统计。缺少某类事件记录仍需核对窗口覆盖。"),
         ("财务缺值", f"{len(report.missing_financial):,} 只股票，合计 {sum(len(fields) for _, fields in report.missing_financial):,} 个缺值项。未取得本轮报告的股票计入八个缺项，可与报告日期覆盖数对照。"),
         ("物理列", "SQL 非 NULL 值包括零、未知状态、空字符串及旧观测。同一股票有多行只计一次。工程表的逐股统计留空。"),
@@ -96,13 +104,26 @@ def WriteCompanyFieldWorkbook(stream: BinaryIO, report: CompanyFieldReport) -> N
 
     main = _sheet(book, "来源与正式覆盖", (
         ("类别", 23), ("字段或指标", 32), ("有值或满足条件股数", 23), ("无值或未满足股数", 23),
-        ("股票总数", 16), ("有值或满足比例", 22), ("无值或未满足比例", 24), ("说明", 86),
+        ("股票总数", 16), ("有值或满足比例", 22), ("无值或未满足比例", 24), ("正式记录条数", 19), ("说明", 86),
     ))
     for metric in report.metrics:
         missing = total - metric.present
         main.append((metric.category, metric.field, metric.present, missing, total,
-                     _fraction(metric.present, total), _fraction(missing, total), metric.note))
+                     _fraction(metric.present, total), _fraction(missing, total), metric.records, metric.note))
     _style(main, percent=(6, 7))
+
+    financial = _sheet(book, "财务逐期核对", (
+        ("正式用途", 16), ("字段", 28), ("来源报告期", 18), ("正式报告期", 18), ("来源有值", 16),
+        ("正式有值", 16), ("比较结果", 22), ("来源修订", 27), ("整报原件回执", 32),
+        ("字段证据", 34), ("D25 评分观测", 26), ("股数", 14), ("示例代码（最多五只）", 47),
+    ))
+    for group in report.financial_coverage:
+        item = group.category
+        financial.append((item.purpose, item.field, item.source_period, item.formal_period,
+                          "是" if item.source_present else "否", "是" if item.formal_present else "否",
+                          item.comparison, item.source_status, item.issuer_receipt, item.field_evidence,
+                          item.d25_receipt, group.stocks, "、".join(group.sample_codes)))
+    _style(financial)
 
     events = _sheet(book, "事件字段适用范围", (
         ("事件字段", 31), ("适用股数", 17), ("至少一项有值股数", 22), ("至少一项已核股数", 22),
@@ -116,6 +137,13 @@ def WriteCompanyFieldWorkbook(stream: BinaryIO, report: CompanyFieldReport) -> N
                        missing, _fraction(missing, total), missing_applicable, _fraction(missing_applicable, event.applicable),
                        event.with_missing_event))
     _style(events, percent=(6, 8))
+
+    reasons = _sheet(book, "事件与待核原因", (
+        ("字段或待核范围", 31), ("状态", 32), ("记录数", 16), ("组内去重股数", 22), ("登记原因", 80),
+    ))
+    for reason in report.field_reasons:
+        reasons.append((reason.field, reason.state, reason.records, reason.stocks, reason.reason))
+    _style(reasons, height=32)
 
     detail = _sheet(book, "财务缺值股票", (("股票代码", 20), ("本股缺值项数", 23), ("最新来源缺值字段", 65)))
     for code, fields in sorted(report.missing_financial):
