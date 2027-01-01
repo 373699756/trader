@@ -188,7 +188,7 @@ make package
 
 make test是快速集，不代替全量。发布另需仓库外wheel安装及真实专项验收，不能只凭HTTP200或构建成功。
 
-双击 [docs/index.html](docs/index.html) 离线阅读五篇设计，切换章节、播放流程或搜索正文。需求、审查、进度和模型选型各有独立 Markdown。实际验收以施工进度为准。可按[问题导航](docs/index.html#guide)查阅。
+双击 [docs/index.html](docs/index.html) 离线阅读五篇设计，切换章节、播放流程或搜索正文。需求、工程审查、人工审核和施工进度各有独立 Markdown。实际验收以施工进度为准。可按[问题导航](docs/index.html#guide)查阅。
 
 | 需要了解 | 入口 |
 | --- | --- |
@@ -200,7 +200,6 @@ make test是快速集，不代替全量。发布另需仓库外wheel安装及真
 | 训练输入、样本和模型工件 | [训练设计](docs/index.html#e) |
 | 人工审查问题和判断方法 | [人工审核](docs/f_人工审核.md) |
 | 七轮审查流程与验收标准 | [工程审查](docs/review.md) |
-| 预训练模型与本机资源要求 | [模型选型](docs/预训练模型选型.md) |
 | 协作和Git规则 | [AGENTS.md](AGENTS.md) |
 
 源码只在src/trader；config保存配置，tests保存测试，scripts保存既有诊断和维护工具。

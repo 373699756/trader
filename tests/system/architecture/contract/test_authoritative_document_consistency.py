@@ -22,7 +22,6 @@ MARKDOWN = {
     "review": DOCS / "review.md",
     "f": DOCS / "f_人工审核.md",
     "g": DOCS / "g_施工进度.md",
-    "models": DOCS / "预训练模型选型.md",
 }
 
 
@@ -216,7 +215,7 @@ def test_current_document_links_resolve() -> None:
         pages[path] = page
     handbook = pages[HANDBOOK]
     assert "guide" in handbook.anchors
-    assert handbook.anchors.isdisjoint(MARKDOWN)
+    assert handbook.anchors.isdisjoint({*MARKDOWN, "models"})
     assert len(handbook.tabs) == len(handbook.panels) == len(ARTICLES)
     for doc in ARTICLES:
         assert (f"tab-{doc}", doc, f"#{doc}") in handbook.tabs
