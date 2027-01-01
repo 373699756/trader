@@ -165,7 +165,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <a href="#openai"><span>08</span>API 调用与预算</a>
     <a href="#selection"><span>09</span>全市场独立选股</a>
     <a href="#schedule"><span>10</span>交易日调度</a>
-    <a href="#hotspots"><span>11</span>市场热点与代表股</a>
+    <a href="#hotspots"><span>11</span>热点与 1～2 只相关股票</a>
     <a href="#review"><span>12</span>八榜风险复核</a>
     <a href="#web"><span>13</span>Web 和只读接口</a>
     <a href="#freeze"><span>14</span>十榜冻结与结算</a>
@@ -182,7 +182,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
 <main>
   <div class="kicker">A 股研究看板　/　方案基线 2027-01-01</div>
   <h1>GPT 选股与双机共享</h1>
-  <p class="lead">保留本地八榜，让 GPT 从全市场独立选出 Tomorrow 和 D25 两榜。两台电脑共享影响选股的最终资料、正式冻结和结算。</p>
+  <p class="lead">保留本地八榜，GPT 从全市场独立选出 Tomorrow 和 D25 两榜。<strong>市场热点旁直接列出 1～2 只相关股票的名称和代码。</strong>两台电脑共享选股资料、正式冻结和结算。</p>
   <div class="metrics">
     <div><strong>8 + 2</strong>本地八榜与 GPT 双榜</div>
     <div><strong>14:45</strong>GPT 当日只出榜一次</div>
@@ -190,7 +190,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <div><strong>3 组</strong>21 项可并行任务</div>
   </div>
   <div class="quick">
-    <a href="#hotspots">看热点示例</a><a href="#schedule">看交易时间表</a>
+    <a href="#hotspots">看热点和相关股票示例</a><a href="#schedule">看交易时间表</a>
     <a href="#openai">估算额度</a><a href="#tasks">按负责人查看任务</a>
   </div>
   <section id="overview">
@@ -421,7 +421,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
           <tr><td>09:35、13:15、14:20</td><td>开盘、午后、尾盘新闻和热点</td><td>Terra 各 1 次</td><td>每次同时返回市场判断、风险与代表股。</td></tr>
           <tr><td>14:25</td><td>独立全市场初筛</td><td>Luna 每百股 1 次</td><td>预留终选时间，14:42 前核对覆盖。</td></tr>
           <tr><td>14:35</td><td>八榜首轮全席位风险复核</td><td>Terra 0–12 次</td><td>最多 48 席，按证券去重，每批最多 4 股。</td></tr>
-          <tr><td>14:40</td><td>最新突发新闻和风险检索</td><td>Terra 1 次</td><td>更新热点和证据，复用给终选及复核。</td></tr>
+          <tr><td>14:40</td><td>最新突发新闻和风险检索</td><td>Terra 1 次</td><td>同时更新热点和 1～2 只相关股票，证据供终选及复核复用。</td></tr>
           <tr><td>14:42</td><td>Tomorrow 与 D25 终选</td><td>Astra 各 1 次</td><td>并发执行，迟到不得替换当日结果。</td></tr>
           <tr class="accent"><td>14:45</td><td>锁定并发布 GPT 双榜</td><td>0</td><td>每榜只发布一次，此后仅更新外围行情和风险提示。</td></tr>
           <tr><td>14:50</td><td>第二轮，只复核新增股、重大变化及新风险</td><td>Terra 0–12 次</td><td>无变化时零次。可顺带更新热点，不重选。</td></tr>
@@ -463,16 +463,16 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     </ul>
   </section>
   <section id="hotspots">
-    <h2><span class="num">11</span>GPT 市场热点</h2>
-    <p>放在当前榜单的策略与日期选择区下方、列表上方。标题带更新时间，正文只保留三行。整个区域合计给出一两只代表股。</p>
+    <h2><span class="num">11</span>GPT 市场热点，附 1～2 只相关股票</h2>
+    <p>在当前列表上方，第一行直接展示<strong>热点名称和相关股票（简称、六位代码）</strong>，无需点开详情。整个热点区合计 1～2 只，多主题时将股票紧跟对应主题列出。下面各用一句话说明市场判断和风险。</p>
     <figure>
-      <figcaption>界面示意 · 以下为模拟内容，股票名和代码均为占位符。</figcaption>
+      <figcaption>界面示例 · 证券名称、代码和业务关联取自上交所披露资料。时间与行情为模拟情景，仅演示排版，不代表今日热点或买入建议。</figcaption>
       <div class="example">
         <div class="example-title"><strong>GPT 市场热点</strong><small>14:40 更新</small></div>
         <dl>
-          <dt>今日热点</dt><dd>算力、半导体　代表股　股票甲（XXXXXX）、股票乙（YYYYYY）</dd>
-          <dt>市场判断</dt><dd>午后成交集中在算力设备，半导体板块跟涨。</dd>
-          <dt>风险提醒</dt><dd>部分个股冲高回落，留意尾盘成交能否持续。</dd>
+          <dt>今日热点</dt><dd><strong>晶圆代工</strong>　<a href="https://star.sse.com.cn/disclosure/listedinfo/announcement/c/new/2026-02-11/688981_20260211_RNPV.pdf#page=3">中芯国际（688981）</a>、<a href="https://static.sse.com.cn/stock/disclosure/announcement/c/202603/688347_20260330_O5PF.pdf#page=43">华虹公司（688347）</a></dd>
+          <dt>市场判断</dt><dd>午后晶圆代工板块成交放大，涨势集中在少数个股。</dd>
+          <dt>风险提醒</dt><dd>若尾盘成交回落，板块涨势可能难以持续。</dd>
         </dl>
       </div>
     </figure>
@@ -596,8 +596,8 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <p><strong>验收</strong>　回放早启、午休、14:36、14:46、15:01、跨日与重启。错过的任务按规则合并或跳过，同日不重复出榜。</p>
     </article>
     <article data-task="A">
-      <h3><b>A3</b>市场新闻与三行热点 <small>依赖 A1，调度接 A2</small></h3>
-      <p>统一事件去重、时间和引用核验。每轮同时产出主题、最多两只代表股、一句市场判断和一句风险，发布当日只读快照。</p>
+      <h3><b>A3</b>市场热点与 1～2 只相关股票 <small>依赖 A1，调度接 A2</small></h3>
+      <p>同一次新闻请求返回主题、相关股票、一句市场判断和一句风险。逐股保留所属主题、名称、代码及直接关联的来源，按代码去重后整区最多展示两只。</p>
       <p><strong>验收</strong>　零、一、两只有效标的均可展示。坏代码、同名异股和重复转载被识别，失败保留原时间，代表股零追加外呼。</p>
     </article>
     <article data-task="A">
@@ -623,7 +623,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <article data-task="A">
       <h3><b>A8</b>只读接口与 Web <small>可按样本先做，联调依赖 A3、A4、A6、A7</small></h3>
       <p>增加 GPT 来源选择、热点区、冻结历史和事件通知。补全 GPT 独有代码的行情，隔离迟到请求，保留原表头与风险抽屉。</p>
-      <p><strong>验收</strong>　逐一切换四档和 GPT、双策略与历史月。验证当前和冻结一致，Long 无热点，断线刷新不发起额外付费请求。</p>
+      <p><strong>验收</strong>　逐一切换四档和 GPT、双策略与历史月。当前热点首行能直接看到 1～2 只相关股票的名称与代码，无可靠关联时不凑数。验证当前和冻结一致，Long 无热点，断线刷新不发起额外付费请求。</p>
     </article>
     <article data-task="A">
       <h3><b>A9</b>双机导入、发布与接管 <small>依赖 A7、A8、B6、C2</small></h3>
