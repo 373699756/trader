@@ -70,6 +70,7 @@ tbody tr:nth-child(even) {background:#fafcfd}
 td:first-child {font-weight:600;color:#174860}
 .wide {min-width:690px}
 .compact {min-width:540px}
+#p1-checks td:nth-child(-n+2) {white-space:nowrap}
 .time td:first-child,.money td:not(:first-child) {white-space:nowrap}
 .money td:nth-last-child(-n+2),.money th:nth-last-child(-n+2),.fields td:nth-child(3),.fields td:nth-child(4) {text-align:right}
 .accent td,.accent td:first-child {background:var(--tint);color:#006458;font-weight:700}
@@ -190,11 +191,28 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <div><strong>3 组</strong>21 项可并行任务</div>
   </div>
   <div class="quick">
+    <a href="#p1">先解决 7 项 P1</a>
     <a href="#hotspots">看热点和相关股票示例</a><a href="#schedule">看交易时间表</a>
     <a href="#openai">估算额度</a><a href="#tasks">按负责人查看任务</a>
   </div>
   <section id="overview">
     <h2><span class="num">01</span>总体目标</h2>
+    <h3 id="p1">优先解决 7 项 P1，再启用整套流程</h3>
+    <p>三组先并行处理下表中的问题，在隔离环境逐项复验。任一项未通过或证据不足，保留现有运行方式。下表列出实施要求，实际结果见<a href="index.html#g-gpt-plan-order">施工进度</a>，原始反例见<a href="index.html#f-gpt-plan-review">专项审核</a>。</p>
+    <div class="scroll">
+      <table class="compact" id="p1-checks">
+        <thead><tr><th>审核项</th><th>对应任务</th><th>验收条件</th></tr></thead>
+        <tbody>
+          <tr><td><a href="#daily-input">1　跨日更新</a></td><td>A2、B5、C4</td><td>两机各自更新 History，核对行业有效期和实际加载日期。周末跨日、迟启、同步超时均不拖住开盘。</td></tr>
+          <tr><td><a href="#gpt-record">2　独立冻结</a></td><td>A7、A8、C5</td><td>GPT 双榜无本地档位和模型概率也能独立冻结、恢复和结算，四档原有校验不放宽。</td></tr>
+          <tr><td><a href="#quote-check">3　缺价与空榜</a></td><td>A5、A6、C5</td><td>一股或全部报价过期时先重取，截止仍缺证的榜标未完成。只有明确的业务淘汰才能减少席位。</td></tr>
+          <tr><td><a href="#review-binding">4　风险复核</a></td><td>A4、A8</td><td>同股换快照时保留有效证据，换股不串用。无事实变化时不重复付费，历史保留当时结论。</td></tr>
+          <tr><td><a href="#evidence-coverage">5　共享证据</a></td><td>B4、B5、B6</td><td>区分已核无解禁和未核，保留风险确认时间及行业缺口原因。同输入下两机分数、席位和动作一致。</td></tr>
+          <tr><td><a href="#primary-role">6　主机接管</a></td><td>A1、A2、A9</td><td>旧主机离线重启仍不能付费或写正式记录。副机可保留本地排除证据，未决费用跨日不清零。</td></tr>
+          <tr><td><a href="#history-guard">7　历史保护</a></td><td>A7、A9、C5</td><td>拒收旧包、缺月、分叉或同键异值。原冻结及结算往返后身份、精度、内容和摘要不变。</td></tr>
+        </tbody>
+      </table>
+    </div>
     <p>本页是实施方案。当前运行合同见<a href="index.html#b">系统设计</a>、<a href="index.html#c">评分设计</a>、<a href="index.html#d">下载设计</a>和<a href="index.html#e">训练设计</a>。实现状态、阶段号与交付证据只在<a href="index.html#g">施工进度</a>登记。</p>
     <div class="grid">
       <div><strong>每天怎样运行</strong>Python 更新资料。GPT 负责独立选股、市场热点和风险复核。缺字段时才手动请 GPT 找原件。</div>
@@ -242,7 +260,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="company">
     <h2><span class="num">03</span>Company 日常更新</h2>
-    <p>日常只用第一条命令。保留年度补采的用途和恢复方式，另设独立的手动 GPT 入口。Linux 与 PowerShell 的参数、帮助和错误提示同步。</p>
+    <p>单独更新 Company 时只用第一条命令。主机<a href="#daily-input">盘前日更</a>还需推进本机 History 和到期参考资料。保留年度补采的用途和恢复方式，另设独立的手动 GPT 入口。Linux 与 PowerShell 的参数、帮助和错误提示同步。</p>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th>入口</th><th>谁在何时运行</th><th>范围</th><th>GPT</th></tr></thead>
@@ -312,20 +330,21 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         <thead><tr><th><code>shared/company/</code></th><th>共享内容</th><th>何时产生差异</th></tr></thead>
         <tbody>
           <tr><td><code>financial.jsonl</code></td><td>八项财务及其适用报告、最新正式报、D25 合法观测。相同事实只存一次，保留用途、日期、修订和采用依据。</td><td>新报、更正或新核实字段</td></tr>
-          <tr><td><code>risks.jsonl</code></td><td>永久排除、有效风险、减持计划、解除依据及时间。实际参与评分的已核利好按事件类型区分。</td><td>事件新增或状态变化</td></tr>
+          <tr><td><code>risks.jsonl</code></td><td>永久排除、风险和减持计划。单列独立确认时刻、有效区间、解除依据及时间。实际参与评分的已核利好按事件类型区分。</td><td>事件新增或状态变化</td></tr>
           <tr><td><code>pledge.jsonl</code></td><td>已核比例、基准日、分母口径、覆盖状态和凭据摘要。</td><td>有效批次或证明变化</td></tr>
           <tr><td><code>unlock.jsonl</code></td><td>解禁事件的日期、比例、身份及其核实范围，供本地滚动计算。</td><td>新增、修订、撤销或窗口变化</td></tr>
-          <tr><td><code>coverage.jsonl</code></td><td>公告核验范围、截止、有效性、待核及缺证原因。公共市场窗口只写一次，个股存例外。</td><td>覆盖边界与例外发生变化</td></tr>
+          <tr><td><code>coverage.jsonl</code></td><td>逐股保留公告和解禁的核验状态、核验时刻、窗口起止及缺证原因。即使没有事件也保留覆盖记录，相同窗口可共用。</td><td>覆盖边界、状态或原因变化</td></tr>
         </tbody>
       </table>
     </div>
-    <p>每项只保留消费所需的证券身份、事实、时间、来源引用与摘要。正式证据链留在生产机。若缺少会改变资格或评分的证明，先补足投影并验证等价，不能在接收机伪造“已核”。</p>
+    <p id="evidence-coverage"><strong>零事件也要有核验结果。</strong>截至决策时点，只有已核完整覆盖未来 180 个自然日且没有解禁的股票，才可记为 0%。部分覆盖、未知或过期分别保留原因，比例留空。滚动到下一天后重新检查窗口终点。</p>
+    <p>按当时可见的证据重建风险。若硬风险在 14:40 已独立核实，15:10 才发布整份公司快照，补冻时只采纳截至 15:00 符合原规则的风险。15:05 才解除的风险仍保留在当时记录中，15:10 的财务更新不提前采用。原件留在主机，结果保留必要来源引用与摘要。缺少会影响资格或评分的证据就拒绝切换。</p>
     <h3>其余资料只共享最终输出</h3>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th>共享路径</th><th>内容与最小改动范围</th></tr></thead>
         <tbody>
-          <tr><td><code>shared/reference/industry.jsonl</code></td><td>代码、最终行业标识与名称、有效期和必要来源标记。只改分类变化的行。</td></tr>
+          <tr><td><code>shared/reference/industry.jsonl</code></td><td>每股只存一个最终结果，已有行业时写标识、名称及有效期，缺行业时写具体原因。按分类标准、映射与缺口原因共同核对摘要。</td></tr>
           <tr><td><code>shared/reference/st.jsonl</code></td><td>最终 ST、曾 ST、退市结论及有效时间。未知保留未核实身份，不把未知序列化为已排除或已清白。</td></tr>
           <tr><td><code>shared/reference/securities.jsonl</code><br><code>shared/reference/calendar.json</code></td><td>参与准入的市场、板块、证券身份与上市状态，以及选股和结算使用的交易日。只在有效结果变化时输出。</td></tr>
           <tr><td><code>shared/models/{v1,v2,v3,v5}/{tomorrow,d25}/</code></td><td>每组 <code>model.json</code> 与 <code>metadata.json</code> 成对核验，保持工件原始字节和摘要。只更新真正发布的组合。</td></tr>
@@ -336,7 +355,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       </table>
     </div>
     <p><strong>不上传</strong> History、训练样本、过程模型、研究快照、原始行情、新闻缓存、公告及 OCR、下载断点、原始 GPT 回复、日志、密钥、账户与请求预算。热点只是当前页面信息。成为正式依据的必要事实和引用随冻结保存。</p>
-    <p>JSONL 使用 UTF-8、固定键序、固定单位和精度。当前事实按证券与事件键排序，正式记录按实际发布追加且批内稳定排序。只写变更键对应的行，不向每行写运行时间。Git 存储文本差异，修改一个字段通常对应一行替换。日更不重新打包、整体压缩或提交 SQLite。</p>
+    <p>JSONL 使用 UTF-8。可变事实使用固定键序、单位和精度，按证券与事件键排序，只改必要行。正式冻结与结算按发布追加，保留可还原的原始记录字节、摘要与原身份，禁止按显示精度重新舍入。不向每行写运行时间，不整体压缩或提交 SQLite。</p>
   </section>
   <section id="sharing">
     <h2><span class="num">07</span>两台电脑如何协同</h2>
@@ -347,11 +366,13 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     </div>
     <ol>
       <li><strong>导出。</strong>固定已发布输入，读取上次清单，按业务键比较变更。写临时目录后校验所有关联文件，先确认远端父提交未变。空差异不提交。仅在另行授权的数据发布流程内推送。</li>
-      <li><strong>导入。</strong>在隔离目录取得完整提交，校验证券、交易日、摘要、行数、必需字段、模型配对、冻结与结算引用。以新增、变更、删除和撤销更新本地索引，按行业映射及缺口原因复核覆盖率，不按导入时间延长有效期。先验证后一次切换读快照。失败继续用上一份并显示资料年龄。</li>
+      <li id="history-guard"><strong>导入。</strong>首次从已确认的完整提交建立基线。之后只接收上次已接纳提交的后继，同一提交重复导入无变化。在隔离目录校验完整清单、行数、摘要、模型配对及记录引用。逐条核对旧冻结和结算仍在、原始内容一致。即使清单自洽，旧包、缺月、分叉、删改正式行都要整批拒收，保留上一份并显示原因。</li>
+      <li><strong>切换。</strong>仅可变资料允许删除和撤销。复核行业映射与缺口原因，不按导入时间延长有效期。验证通过后一次切换磁盘批次，正在运行的服务保持已加载输入。按启动规则核对新进程实际采用的批次。</li>
       <li><strong>读取。</strong>盘中只读本地索引与预载快照，不在每轮解析 Git 文件。每台机器自行维护原设计的 History 和实时报价。展示正式历史无需重算，复现当前结果还需核对行情时点、History、配置和实际采用的模型。</li>
       <li><strong>并发与冲突。</strong>两机可以同时分析。副机试算只留本地。主机发现远端已前进先停止发布并核对差异。相同身份同摘要幂等跳过，不同摘要隔离报告，禁止按电脑时间覆盖或强推。Git 本身不承担跨机锁。</li>
-      <li><strong>交接。</strong>先停原主机的发布、外呼和定时任务，核对已提交记录、当日原件、未完成请求和实际剩余额度。接管机须另行核实本地来源证据、未决风险和费用账本，五个结果文件不足以恢复下载断点。盘中状态不能确认就等下一交易日，不能重选或重复消费。新模型记录真正加载及生效时刻。</li>
+      <li id="primary-role"><strong>交接。</strong>先将旧机的本地角色持久改为预览，停止并等待在途任务，核验旧机重启后仍无付费和正式发布权限。核对最新提交、未导出的冻结与结算、当日原件、未决风险、本账期费用预占和实际余额，再单独授权新主机。接管机还须核实本机来源证据，不能凭五个结果文件恢复下载断点。旧机失联、未能确认停写或交接不全时不得接管，跨日也不能自动解锁。</li>
     </ol>
+    <p>默认仅预览，主机授权不随 Git 同步。每次启动、预占费用、付费请求与正式发布前均核验本机权限，涵盖手动补缺、启动追补及盘后结算。副机可以更新本机 History 和实时报价。新确认的永久排除保留在本机预览记录中，与导入结果合并判断。下一轮名称变化不能使排除消失，也不能回写主机正式资料。</p>
     <p>接收端只接受当前结构。结构不符时停止导入并指出具体下载资料范围。确需重下时单独安排，不能自动迁移、静默清库或连带处理模型、冻结、预算。回退使用匹配的完整发布与数据副本。</p>
   </section>
   <section id="openai">
@@ -405,19 +426,20 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <li><strong>执行公共资格门。</strong>检查可交易性、有效行情、流动性、明确的 ST、曾 ST、退市、永久排除和已核硬风险。静态 ST 为 <code>unknown</code> 一律放行并保留未核标记，不归入阻断待补，不改写为 <code>clear</code>。其它资格独立生效。</li>
       <li><strong>按 100 股一批覆盖。</strong>只传代码、名称、行业、时点、量价、换手、流通特征、简要财务风险和有出处的事件。禁止传八榜排名、分数、概率、候选名单或入榜标记。无需上传 800 日明细，也不要求通过某个 V 档模型的历史门。</li>
       <li><strong>Luna 分批提名。</strong>每批同时为两目标各提名至多 2 股，给出理由、风险和依据。4,404 只是公司样本规模，如合格集恰为 4,404 股则需 45 批。按代码核覆盖，重复、越界和失败批单独处理。新闻可补充合格集内有直接证据的标的，不限制初筛范围。</li>
-      <li><strong>Astra 各终选一次。</strong>分别输入两个目标的提名、最新新闻、有效报价和可核实证据。校验代码、重复、资格、风险与排名，沿用每板最多 4 席。14:45 发布前单独刷新拟选股行情，核报价年龄不超过 30 秒。过期、停牌或新触发硬门的股票在封存前剔除，允许少选，不临时换股，不给 GPT 编造达标概率。</li>
+      <li><strong>Astra 各终选一次。</strong>分别输入两个目标的提名、最新新闻、有效报价和可核实证据。校验代码、重复、资格、风险与排名，沿用每板最多 4 席。不临时换股，不给 GPT 编造达标概率。</li>
+      <li id="quote-check"><strong>发布前逐股核价。</strong>在 14:45 前刷新拟选股行情。报价时间不得晚于实际接收时间，接收不得晚于锁榜时刻。以锁榜时刻计算，报价年龄须在 0 到 30 秒之间。缺价、过期或未来报价先限时重取。截止仍有一股待核，该策略整榜标未完成，不写原件、不冻结、统计为缺榜。只有已确认停牌或触发硬门等有据可查的业务淘汰才允许减少席位。全部淘汰时须逐股留证，不能把空响应当成合法空榜。</li>
       <li><strong>14:45 一次性发布。</strong>按策略保存当日原件、覆盖、依据、参考价、模型身份和当时有效输入摘要。先持久化后通知。已齐备的榜各自发布，覆盖不全或终选无效的榜显示未完成原因。之后不改名单、名次、理由，不补发迟到选股。</li>
     </ol>
     <p class="callout">八榜只向风险复核提供席位。GPT 选股与热点展示可使用同一批公开新闻。两条选股路径可自然选中同一股票，不相互排斥或加分。</p>
   </section>
   <section id="schedule">
     <h2><span class="num">10</span>交易日调度与任意时刻启动</h2>
-    <p><code>./run.sh</code> 当前负责启动服务。它不会让关机的 PC 在 08:00 自动开机，也不等同于已安排每日下载。拟在主机常驻调度中增加以下任务。需要无人值守时由操作系统负责开机和启动服务，程序负责迟启、去重和恢复。</p>
+    <p><code>./run.sh</code> 当前负责启动服务。它不会让关机的 PC 在 08:00 自动开机，也不等同于已安排每日下载。拟将盘前准备放在交易日和预览分支之外，每天重新核验角色与交易日历。无人值守时由操作系统负责开机和启动服务。以下付费及正式发布任务仅主机执行。</p>
     <div class="scroll">
       <table class="compact time">
         <thead><tr><th>上海时间</th><th>任务</th><th>GPT 请求</th><th>输出和截止</th></tr></thead>
         <tbody>
-          <tr><td>08:00</td><td>检查交易日、角色、正式数据与余额，Python 日更 Company</td><td>0</td><td>复用普通同步入口，失败保留最近合法快照和年龄。</td></tr>
+          <tr><td>08:00</td><td>两机各自更新 History，主机更新参考、到期行业和 Company</td><td>0</td><td>盘前核对上一交易日、资料有效期、实际采用批次与主机预算。</td></tr>
           <tr><td>09:35、13:15、14:20</td><td>开盘、午后、尾盘新闻和热点</td><td>Terra 各 1 次</td><td>每次同时返回市场判断、风险与代表股。</td></tr>
           <tr><td>14:25</td><td>独立全市场初筛</td><td>Luna 每百股 1 次</td><td>预留终选时间，14:42 前核对覆盖。</td></tr>
           <tr><td>14:35</td><td>八榜首轮全席位风险复核</td><td>Terra 0–12 次</td><td>最多 48 席，按证券去重，每批最多 4 股。</td></tr>
@@ -427,7 +449,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
           <tr><td>14:50</td><td>第二轮，只复核新增股、重大变化及新风险</td><td>Terra 0–12 次</td><td>无变化时零次。可顺带更新热点，不重选。</td></tr>
           <tr><td>14:57</td><td>停止新盘中外呼和重试</td><td>0</td><td>隔离迟到结果，给收盘核验留出资源。</td></tr>
           <tr class="accent"><td>15:00</td><td>八榜和 GPT 双榜分别正式冻结</td><td>0</td><td>逐榜核收盘证据，首次有效记录不可覆盖。</td></tr>
-          <tr><td>15:30 起</td><td>核对正式历史、成熟结算及共享差异</td><td>0</td><td>依赖未就绪即等待，不以盘中估值代结算。</td></tr>
+          <tr><td>15:30 起</td><td>核对已成熟结算与共享差异</td><td>0</td><td>只核对已有结果。目标日正式 History 尚未发布时留待后续追补。</td></tr>
         </tbody>
       </table>
     </div>
@@ -452,11 +474,17 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     "top_k": 6
   }
 }</pre>
-    <p class="note">以上是待实施的配置示例。准备时刻由主机日常调度读取，独立于 GPT 开关。冻结复用现有市场收盘时刻 15:00。校验顺序、交易时段、批次容量及上限，不能通过改复核时间隐式改变正式出榜和收盘规则。</p>
-    <p><strong>下载完成与服务采用分别核对。</strong>现行服务启动时采用已发布资料。拟由主机在盘前先运行普通 Company 同步，再按既有启动规则加载并核对实际采用身份。常驻服务若已在运行，盘前安排受控重启，盘中迟启优先保行情，不强制下载或重启。盘后由独立结算任务读取本机新发布的正式 History，目标日未发布则等待。</p>
+    <p class="note">以上是待实施的配置示例。两机日常调度均读取准备时刻，独立于 GPT 开关。冻结复用现有市场收盘时刻 15:00。校验顺序、交易时段、批次容量及上限，不能通过改复核时间隐式改变正式出榜和收盘规则。</p>
+    <h3 id="daily-input">盘前先更新，再核对实际加载的资料</h3>
+    <ol>
+      <li><strong>主机。</strong>复用 <code>./run.sh sync</code> 推进参考资料、到期行业、本机 History 和普通 Company。History 的截止为上海日期之前最近一个交易日，当天收盘后重跑仍不含当天。周二盘前应核实已加载周一的正式历史，不能只看下载退出码。</li>
+      <li><strong>副机。</strong>先核验主机发布的参考快照，再将它作为唯一参考输入，复用现有 History 下载流程写本机历史。当前 <code>sync history</code> 会重新准备参考资料，副机接入时须从已验收的参考快照开始，不覆盖导入的行业、ST 和日历。缺少合格输入时暂停相关预览，仍可读正式历史。</li>
+      <li><strong>开盘前截止。</strong>以已配置的上午开盘时刻倒推，预留停止、启动及预载时间。到期停止派发、保存断点，未完成的同步不得阻塞开盘。盘前仅在剩余时间足够时受控启动或重启一次，按实际采用的批次、行业有效期和历史日期判定可用性。过期输入标明原因，禁用受影响的榜，盘中不强制重启。</li>
+      <li><strong>结算。</strong>主机启动追补和盘后结算共用 <code>close_control.py</code> 的现有入口，按正式 History 发布身份去重。目标日证据齐备后再结算，15:30 不另起写入任务。副机不注册结算写任务，只读已导入的正式结果。</li>
+    </ol>
     <h3>错过计划时刻怎么办</h3>
     <ul>
-      <li><strong>提前启动。</strong>等到当日准备时点再做一次。交易日判断和任务键均使用可注入的 <code>Asia/Shanghai</code> 时钟，耗时与重试截止用单调时钟。</li>
+      <li><strong>提前或错过 08:00。</strong>提前启动等到准备时点，盘前迟启且时间足够时补做一次。周日预览跨到周一也要重新判定交易日。交易日判断和任务键均使用可注入的 <code>Asia/Shanghai</code> 时钟，耗时与重试截止用单调时钟。</li>
       <li><strong>盘中启动。</strong>按已完成任务恢复。合并错过的新闻为最近一轮，午休不连续补打。已错过首轮时用最近有效席位做一次基线复核。只有预计能在截止前完成全流程才启动当日选股。</li>
       <li><strong>14:45 起启动。</strong>读取原件。缺原件就显示今日未出榜，不能按当前价格回填。八榜仍可执行剩余复核。15:00 后只恢复已存记录、执行合法补冻和成熟结算。</li>
       <li><strong>重启与并发。</strong>以交易日、任务、时点、策略及必要的批次身份持久去重。恢复处理中请求先核对结果和预占。行情更新不能触发同一时点重跑全套。下载、GPT 和冻结分开限流。</li>
@@ -493,7 +521,8 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         </tbody>
       </table>
     </div>
-    <p>相同证券只查一次公共事实，再分别匹配交易日、来源、策略、档位、证券、快照及证据摘要。席位替换后旧回包不能贴给新股。固定席位不因 GPT 文本改分、重排、换股或补位。GPT 双榜可显示同期已核风险，原始选择依据另存。</p>
+    <p id="review-binding"><strong>事实可以复用，席位逐次核对。</strong>按证券、事件和证据摘要保留已核事实、来源、复核时点与有效期。每次换快照，按交易日、来源、策略、档位、快照、席位和证券重新核验关联。14:35 复核后，14:36 同股进入新快照可在本机重新匹配。14:50 若事实未变且仍有效，不再调用 GPT。换股、过期或更正后不得套用旧结论。</p>
+    <p>冻结时保留该榜当时的关联和缺证状态，后到的更正只更新当前提示。固定席位不因 GPT 文本改分、重排、换股或补位。GPT 双榜可显示同期已核风险，原始选择依据另存。</p>
   </section>
   <section id="web">
     <h2><span class="num">13</span>Web 界面与只读接口</h2>
@@ -508,7 +537,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <table class="compact">
         <thead><tr><th>接口</th><th>只读输出</th></tr></thead>
         <tbody>
-          <tr><td><code>GET /api/freezes/current</code></td><td>保留现有本地四档双策略的整批身份与检查，不把 GPT 塞进本地档位。</td></tr>
+          <tr><td><code>GET /api/freezes/current</code></td><td>保留本地四档双策略的整批身份与检查。原席位复核字段补充证据引用、来源、核验时点、有效状态及所属快照。即使行情未变，复核更新、更正或失效时也要更新现有 <code>projection_version</code>，同步整批 GET、单策略 GET 的 ETag、状态与 SSE，断线后按最新展示身份重读。</td></tr>
           <tr><td><code>GET /api/research/current</code></td><td>两个 GPT 原榜、原始时点、有效状态、覆盖、当前报价及独立风险提示。</td></tr>
           <tr><td><code>GET /api/research/hotspots</code></td><td>当日主题、最多两只代表股、一句判断、一句提醒、来源、更新时间与新鲜度。</td></tr>
           <tr><td><code>GET /api/research/&lt;strategy&gt;/dates</code><br><code>GET /api/research/&lt;strategy&gt;/history</code><br><code>GET /api/research/&lt;strategy&gt;/outcomes</code></td><td>分策略返回 GPT 正式日期、指定日期冻结及原身份结算。未冻结的原件不得出现在正式日期中。</td></tr>
@@ -520,6 +549,8 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="freeze">
     <h2><span class="num">14</span>十榜正式冻结与结算</h2>
+    <p id="gpt-record"><strong>GPT 单独保存正式记录。</strong>用交易日、GPT 来源和策略唯一定位，关联 14:45 原件摘要、冻结目标、收盘证据与正式记录摘要。写入、重启恢复、日期索引、历史读取、结算和 31 日摘要均沿用该身份。复用收盘核验与首次写入规则，保留本地四档的归属及三项概率校验。</p>
+    <p>GPT 不填 V 档身份、分值或概率。动作列显示“独立入选”，不计入本地可执行席位统计。十榜指四档和 GPT 全部启用时的范围。只启动 V2 时，其他本地档标未运行，不补造记录。</p>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th>时点</th><th>本地八榜</th><th>GPT 双榜</th></tr></thead>
@@ -591,9 +622,9 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <p><strong>验收</strong>　缺密钥仍能本地启动。四档与 CLI 并发不会超额，重试受统一预算限制，日志不泄密，禁用时两家外呼均为零。</p>
     </article>
     <article data-task="A">
-      <h3><b>A2</b>交易日调度与恢复 <small>依赖 A1</small></h3>
-      <p>增加时点和角色配置、交易日任务记录、跨档去重、启动补做、超时取消和停止等待。08:00 复用普通日更，不新增下载实现。</p>
-      <p><strong>验收</strong>　回放早启、午休、14:36、14:46、15:01、跨日与重启。错过的任务按规则合并或跳过，同日不重复出榜。</p>
+      <h3><b>A2</b>交易日调度与恢复 <small>时钟先行，接线依赖 A1、B5</small></h3>
+      <p>在预览分支外安排两机盘前准备。接入 B5 的参考快照、原 History 流程和主机普通日更，记录截止、采用批次、超时断点和重启次数。</p>
+      <p><strong>验收</strong>　回放周日跨周一、错过 08:00、同步跨开盘、午休、14:36、14:46、15:01 与重启。旧历史不得冒充前一交易日，主机不重复出榜，副机不追补结算。</p>
     </article>
     <article data-task="A">
       <h3><b>A3</b>市场热点与 1～2 只相关股票 <small>依赖 A1，调度接 A2</small></h3>
@@ -603,7 +634,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <article data-task="A">
       <h3><b>A4</b>八榜两轮风险复核 <small>依赖 A2、A3</small></h3>
       <p>接入固定席位与已核事件，按证券合并请求，按原榜身份分别回填风险提示。14:50 比较席位和证据差异，避免整批重查。</p>
-      <p><strong>验收</strong>　48 个不同代码最多 12 批。重复股复用公共判断，无变化第二轮零请求。覆盖席位变动、延迟和未核传言，原榜次序与分值不变。</p>
+      <p><strong>验收</strong>　48 个不同代码最多 12 批。同股换快照、换档后重新核验关联，换股不沿用原结论。无变化第二轮零请求。断线重读不丢来源，后到更正不改冻结时的复核。</p>
     </article>
     <article data-task="A">
       <h3><b>A5</b>全市场初筛与双目标终选 <small>依赖 A1、A2，消费 A3 的可用快照</small></h3>
@@ -613,12 +644,12 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <article data-task="A">
       <h3><b>A6</b>14:45 一次性原件 <small>依赖 A5</small></h3>
       <p>实现策略独立的持久化、唯一约束、发布与恢复。分开保存原件、外围行情和后续风险，写入成功后再给前端发布身份。</p>
-      <p><strong>验收</strong>　断电恢复、迟到终选、14:50 风险和多次刷新均不改变原件摘要。未按时出榜不会补发。</p>
+      <p><strong>验收</strong>　分别回放 14:44:59 一股超时、六股报价均为 31 秒及六股确证停牌。前两例若截止仍缺价则无原件，末例按淘汰依据验空席。断电、迟到终选和 14:50 风险均不改变原件摘要。</p>
     </article>
     <article data-task="A">
       <h3><b>A7</b>15:00 冻结、结算和月文件 <small>样本可先做，接线依赖 A6</small></h3>
-      <p>在既有冻结和结算边界增加 GPT 来源，区分原件与正式记录。接入收盘核验、同日恢复、日期索引、月度导出与成熟结算。</p>
-      <p><strong>验收</strong>　十榜分别首次写入获胜。某榜少一条收盘价不减席、不影响其他榜。重复导入、跨月结算与历史查询身份一致。</p>
+      <p>先定义独立 GPT 正式记录与原件的关联，接入收盘核验、同日恢复、日期索引、月度导出与唯一结算入口。</p>
+      <p><strong>验收</strong>　GPT 无 V 档和概率可正常冻结，本地缺必需概率仍拒收。各榜首次有效写入获胜，缺收盘价不减席。单档运行不补造其余档，跨月结算与历史查询身份一致。</p>
     </article>
     <article data-task="A">
       <h3><b>A8</b>只读接口与 Web <small>可按样本先做，联调依赖 A3、A4、A6、A7</small></h3>
@@ -626,9 +657,9 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <p><strong>验收</strong>　逐一切换四档和 GPT、双策略与历史月。当前热点首行能直接看到 1～2 只相关股票的名称与代码，无可靠关联时不凑数。验证当前和冻结一致，Long 无热点，断线刷新不发起额外付费请求。</p>
     </article>
     <article data-task="A">
-      <h3><b>A9</b>双机导入、发布与接管 <small>依赖 A7、A8、B6、C2</small></h3>
-      <p>整合清单、导入索引、角色控制、原子切换、差异预览与冲突处理。统一 Linux 和 Windows 入口，提供发布前仅检查模式。</p>
-      <p><strong>验收</strong>　两台电脑分别预览，只有主机可发布。断网、半批、摘要异常、远端前进和角色切换都不会覆盖旧结果或重复花费。</p>
+      <h3><b>A9</b>双机导入、发布与接管 <small>读取器先行，最终接线依赖 A7、A8、B6、C2</small></h3>
+      <p>先交付同一个隔离导入读取器、权限检查与差异预览，供 B6、C2 和 C3 使用。最后接入批次切换、角色交接及正式发布，统一 Linux 与 Windows 入口。</p>
+      <p><strong>验收</strong>　旧机离线重启、未决费用跨日、接管中断均不重复付费或写入。副机首次发现退市证据后，第二轮即使名称变化仍排除。旧包、缺月、分叉和同键异值均拒收。</p>
     </article>
     <article data-task="B">
       <h3><b>B1</b>字段清单与缺口基线 <small>可先行</small></h3>
@@ -652,13 +683,13 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     </article>
     <article data-task="B">
       <h3><b>B5</b>行业、ST 与参考资料 <small>可先行</small></h3>
-      <p>按生效时点投影最终行业、ST 结论、证券身份及交易日。对照交易所证券名、当前报价、历史 ST 和退市证据的优先级。</p>
+      <p>按生效时点投影最终行业或缺口原因、ST 结论、证券身份及交易日。向 A2 提供已核参考快照，供副机本地 History 更新使用，不重新发布参考资料。</p>
       <p><strong>验收</strong>　未核实保留且不阻断，已知 ST、曾 ST、退市按原规则排除。抽查分类变更边界及复牌、节假日，导出不带过程库。</p>
     </article>
     <article data-task="B">
       <h3><b>B6</b>导入前后业务等价 <small>依赖 B2、B3、B4、B5</small></h3>
       <p>固定同一行情、历史、模型、配置和截止，比较源端事实与隔离导入后的资格、风险、财务值、评分输入和拒绝原因。差异逐项归因。</p>
-      <p><strong>验收</strong>　同一批次下有效输入无未解释差异。必要证据丢失时拒绝切换，不能静默使用默认值。</p>
+      <p><strong>验收</strong>　用 A9 读取器回放解禁空窗与未核、次日过期、行业仅变更缺口原因、收盘后解除风险和财报迟到。同输入下逐股核对分值、排名、席位与动作。必要证据丢失时拒绝切换。</p>
     </article>
     <article data-task="C">
       <h3><b>C1</b>八组模型有效性基线 <small>可先行</small></h3>
@@ -683,7 +714,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <article data-task="C">
       <h3><b>C5</b>十榜冻结和跨机结算核对 <small>依赖 A7、A9</small></h3>
       <p>比对原件、正式收盘、阈值、动作、目标日和结算。覆盖部分缺价、补冻、停牌、复权冲突和跨月成熟。</p>
-      <p><strong>验收</strong>　两机同一正式记录逐席一致，14:45 参考价不进入收益分母。四档既有记录与 GPT 不混算。</p>
+      <p><strong>验收</strong>　两机同一正式记录逐席一致，往返后原始字节与摘要相同。14:45 参考价不进入收益分母，GPT 入选不计入本地可执行统计。</p>
     </article>
     <article data-task="C">
       <h3><b>C6</b>实盘研究效果跟踪 <small>依赖 C5 和已成熟样本</small></h3>
@@ -693,16 +724,16 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="batches">
     <h2><span class="num">18</span>并行施工批次与依赖</h2>
-    <p>先交付可验证的输入输出，再接入真实资源。表中顺序表示依赖，同一批内可分头开发。组内需要串行的步骤以第 17 节为准。</p>
+    <p>先落实<a href="#p1">7 项 P1</a>。各组按下表并行开发，在隔离环境联调。七项均通过复验后再评估正式启用。分工与证据归属见<a href="index.html#g-gpt-plan-order">施工进度的交接顺序</a>。</p>
     <div class="scroll">
       <table class="wide">
         <thead><tr><th>批次</th><th>A · 荐股</th><th>B · 下载</th><th>C · 训练与验证</th><th>进入下一步的条件</th></tr></thead>
         <tbody>
-          <tr><td>接口准备</td><td>定来源、时间、预算与发布键</td><td>定字段、精度和缺口类别</td><td>定基准输入和对照指标</td><td>四份样本和失败预期均可重用，公共文件责任明确。</td></tr>
-          <tr><td>首批并行</td><td>A1 客户端与预算</td><td>B1 缺口，B5 分类</td><td>C1 工件，C4 原流程基线</td><td>断网样本能走通，字段有消费者，基线固定。</td></tr>
+          <tr><td>接口准备</td><td>A7 定独立冻结身份，A9 先交隔离读取器</td><td>定参考快照、字段、精度和缺证类别</td><td>定基准输入和对照指标</td><td>四份样本和失败预期均可重用，公共文件责任明确。</td></tr>
+          <tr><td>首批并行</td><td>A1 主机权限、客户端与预算，A2 盘前时钟</td><td>B1 缺口，B5 分类与两机参考输入</td><td>C1 工件，C4 日更与超时基线</td><td>断网、预览和跨日样本可复验，基线固定。</td></tr>
           <tr><td>独立开发</td><td>A2、A3，先做 A7 和 A8 的样本</td><td>B2 候选、B4 五文件</td><td>C2 模型交接</td><td>时点回放、数据导出、模型加载各自可核验。</td></tr>
           <tr><td>组内联调</td><td>A4 与 A5 并行，A5 后接 A6</td><td>B3 补证，再做 B6</td><td>C3 样本、C4 候选对照</td><td>原件不可变，证据可复核，数据差异可解释。</td></tr>
-          <tr><td>整链联调</td><td>A7 → A8 → A9</td><td>复核导入后的真实输入边界</td><td>C3 整链、C5 结算</td><td>隔离双机演练、失败恢复、浏览器与费用阻断通过。</td></tr>
+          <tr><td>隔离整链联调</td><td>A7 → A8 → A9 最终接线</td><td>复核导入后两机的选股结果</td><td>C3 整链、C5 结算</td><td>逐项复验 7 项 P1，覆盖双机接管、历史保护、失败恢复和费用阻断。</td></tr>
           <tr><td>持续观察</td><td>授权范围内采集诊断</td><td>监测资料缺口和发布时间</td><td>C6 按成熟日评价</td><td>工程通过与收益证据分别记录，后续启用单独决策。</td></tr>
         </tbody>
       </table>
@@ -716,10 +747,10 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <table class="compact">
         <thead><tr><th>专项</th><th>最小反例</th><th>通过依据</th></tr></thead>
         <tbody>
-          <tr><td>凭据与费用</td><td>无密钥、组织错误、429 限流与余额耗尽、5xx、断连、重复提交、并发接近余额、跨账期</td><td>预算不透支，重试可追踪，未知费用有预占。无密钥泄漏，禁用或副机无外呼。</td></tr>
+          <tr><td>凭据与费用</td><td>无密钥、组织错误、429 限流与余额耗尽、5xx、断连、重复提交、并发接近余额、跨账期</td><td>预算不透支，重试可追踪，未知费用有预占。无密钥泄漏，禁用 GPT 或处于副机角色时无付费请求。</td></tr>
           <tr><td>资料与时效</td><td>更正次日到达、日期无时分、同一期双来源、较新报告缺值、混合旧报、质押分母不明</td><td>不提前采用、不跨期填值，旧风险保留，正式与供应商身份分离。普通同步不消耗年度游标。</td></tr>
           <tr><td>全市场与复核</td><td>八榜为空、同股跨榜、缺批、ST 未核及确证、14:44 停牌、消息转载、新风险替换旧证据</td><td>覆盖可解释，规则各自生效。复核不更改原分和席位。热点最多两只，失效标的不会混入原榜。</td></tr>
-          <tr><td>时点与恢复</td><td>14:44:59、14:45、14:50、14:57、15:00、盘后、跨日；写后报错与重启</td><td>原件与正式记录分别唯一。只有合法同日补冻，缺价榜独立等待。迟到请求不覆盖任何正式结果。</td></tr>
+          <tr><td>时点与恢复</td><td>14:44:59、14:45、14:50、14:57、15:00、盘后、跨日、写后报错与重启</td><td>14:45 仍缺有效报价则该榜未完成。已有原件但 15:00 缺收盘价时该榜待冻，只允许合法同日补冻。迟到请求不覆盖正式结果。</td></tr>
           <tr><td>结算</td><td>恰好达标、略低于阈值、停牌、除权、非交易日、缺一期、策略同股与跨月</td><td>核对基准、目标日、原精度、四期均值和待证状态。冻结与结算逐席关联，重复结算无新增差异。</td></tr>
           <tr><td>双机共享</td><td>空差异、改一个字段、撤销事件、模型错配、损坏清单、并行分析、远端前进、半批中止</td><td>确认实际改动行和文件，失败时旧快照可用。主副机正式记录相同，未上传过程库或凭据。</td></tr>
           <tr><td>桌面页面</td><td>切换来源、双策略、历史月、重连、过期热点、GPT 失效、本地失效和 Long</td><td>当前 11 列、历史收益列、风险抽屉和独立摘要可读。页面、只读 API 与发布身份一致，访问不计费。</td></tr>
@@ -765,7 +796,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <table class="compact">
         <thead><tr><th>场景</th><th>操作</th><th>检查结果</th></tr></thead>
         <tbody>
-          <tr><td>首次准备</td><td>各机按现有流程准备本地资料。主机用 <code>./run.sh sync</code>，需要训练时用 <code>./run.sh train</code>。</td><td>核交易日、各机 History、模型和公司资料采用身份。副机只接收有效结果。</td></tr>
+          <tr><td>首次及每日盘前</td><td>主机用 <code>./run.sh sync</code>，副机用已核参考更新本机 History。需要训练时主机用 <code>./run.sh train</code>。</td><td>两机核对上一交易日、行业有效期、实际加载的 History、模型与公司资料。超时按<a href="#daily-input">盘前截止规则</a>处理。</td></tr>
           <tr><td>日常看盘</td><td><code>./run.sh</code> 启动服务。原有 <code>./run.sh v2</code> 等选择保留。</td><td>检查运行角色、采用时间、行情时点和预算。四档进程共享当日 GPT 任务。</td></tr>
           <tr><td>资料不全</td><td>先 <code>./run.sh sync company</code>。只有需要年度目录时才追加 <code>fill</code>。需要定位最新缺口时才使用拟新增的 <code>gpt</code>。</td><td>按缺口类别核查新增值及证据，不能用下载成功代替正式采用。</td></tr>
           <tr><td>尾盘与收盘</td><td>查看热点、风险、14:45 原榜和 15:00 十榜冻结状态。</td><td>核对缺榜、待冻、已冻和补冻。分别检查下一交易日及第五个交易日的结算。</td></tr>
