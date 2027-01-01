@@ -275,6 +275,53 @@ def _issuer_policy_fields(part: str, report: CompanyFinancial) -> tuple[CompanyF
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyPublishedFinancialReference:
+    report: CompanyFinancial
+    fields: tuple[CompanyFinancialField, ...]
+    supplier_digest: str
+    revision_digest: str
+    original_digest: str
+    adopted_at: datetime
+
+
+def ReadPublishedFinancialReferences(
+    formal: SQLiteConnection, reports: Sequence[CompanyFinancial], cutoff: datetime, extraction_hash: bytes,
+) -> tuple[CompanyPublishedFinancialReference, ...]:
+    """Project only references matching the sealed value, without exporting receipts or reopening collection."""
+    requested: dict[tuple[str, str], set[CompanyFinancial]] = defaultdict(set)
+    for report in reports:
+        requested[report.code, report.report_date.isoformat()].add(report)
+    if not requested:
+        return ()
+    rows = formal.run("""
+        SELECT r.code,r.source,r.source_key,r.record_hash,r.body_hash,r.policy_id,r.extraction_hash
+        FROM company_input_receipt r JOIN company_input_receipt v
+        ON v.code=r.code AND v.source=r.source AND v.source_key=r.source_key AND v.record_hash=r.record_hash
+          AND v.body_hash=r.body_hash AND v.published_at<=r.published_at
+        WHERE r.outcome='field_attempted' AND r.policy_id GLOB ? AND r.published_at<=?
+          AND v.outcome='valid' AND v.extraction_hash=?
+        ORDER BY r.code,r.policy_id,r.source,r.source_key,r.record_hash
+        """, (_ISSUER_PROOF + ":*", EncodeCompanyTime(cutoff), extraction_hash))
+    references: list[CompanyPublishedFinancialReference] = []
+    for code, source, key, record, body, policy, signature in rows:
+        parts = policy.split(":")
+        if (len(parts) != 6 or signature != hashlib.sha256(policy.encode()).digest()
+            or not all(_DIGEST.fullmatch(value) for value in parts[2:5]) or not isinstance(body, bytes) or len(body) != 32):
+            continue
+        for report in requested.get((code, parts[1]), ()):
+            fields = _issuer_policy_fields(parts[5], report)
+            if not fields or parts[3] != _issuer_report_digest(report, fields):
+                continue
+            evidence = CompanyFinancialEvidenceAdoption(code, source, key, record, body, policy)
+            adopted = ReadCompanyEvidenceAdoptionTime(formal, evidence)
+            if adopted is not None and report.published_at <= adopted <= cutoff:
+                references.append(CompanyPublishedFinancialReference(
+                    report, fields, parts[2], parts[4], body.hex(), adopted,
+                ))
+    return tuple(references)
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyFinancialSourceProof:
     field: CompanyFinancialField
     value: float | None
@@ -617,6 +664,7 @@ def ReadCompanyFinancialSourceProofs(
     return tuple(proofs)
 
 __all__ = [
+    "CompanyPublishedFinancialReference", "ReadPublishedFinancialReferences",
     "CompanyAdmittedFinancialMaterials", "CompanyFinancialAdmissionMatches", "CompanyFinancialAdmissionNeedsReceipts",
     "CompanyFinancialAdmissionReceipts", "CompanyFinancialConfirmationCodes", "CompanyFinancialIssuerEvidence",
     "CompanyFinancialMaterial", "CompanyFinancialReportValue", "CompanyFinancialRevisionConflict",

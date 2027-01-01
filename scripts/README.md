@@ -10,12 +10,17 @@
 .venv/bin/python3 scripts/tools.py recommendation web health --scoring-profile v3
 .venv/bin/python3 scripts/tools.py download company coverage --company-database-audit
 .venv/bin/python3 scripts/tools.py download company field-coverage
+.venv/bin/python3 scripts/tools.py download company project -- --company-database /external/company_published.sqlite3 --shared-root /external/shared
 .venv/bin/python3 scripts/tools.py recommendation assets consistency
 ```
 
 `download/company/field-coverage` 离线只读当前公司同步轮次的股票名单、来源库和正式库，以该轮股票数为分母，同时列出有值和缺值的股数与比例。Excel 按股票和报告期对照八项财务来源、保留财报与最新财报，分别列出多修订、整报原件回执、逐字段补证、D25 可读观测与同期冲突。只在同股同期比较数值。事件按适用证券和逐项状态统计，登记原因同时列出记录数与组内去重股数。另列财务缺值名单及正式库各物理列。财报、质押、解禁和年度公告风险均列出完整核验与至少部分覆盖，后者包含前者。公告来源按轮次截止前的年度窗口分别统计至少有一条目录记录和至少有一份留存正文的股票。默认写到配置的运行目录下的 `reports/`，终端打印文件路径。可追加 `-- --output /path/company-fields.xlsx` 指定新文件，或用 `--runtime-config` 选择配置。
 
 工作簿核对原件回执时向本机系统临时目录复制来源库，大小上限为 1 GiB，需预留来源库两倍的可用空间。仅对副本执行 SQLite `ANALYZE`，结束后清理。数据库核对限时 600 秒，读取中发现任一库有新提交则拒绝出表。
+
+`download/company/project` 用仓库外只读正式库副本、配套 `.sha256` 和封存时的非空 WAL 生成五文件样本。在已有的独立 `--shared-root` 下仅写 `company/`，重复运行按字节比较，未变化的文件不重写。输入与输出使用互不包含的绝对路径，拒绝软链接。输出含文件行数、字节、摘要和发布截止。不写清单、不上传、不启用。
+
+财务、质押和覆盖按证券代码，风险按代码和事件键摘要，解禁按代码和日期排序。UTF-8 JSONL 使用固定键序和 LF，保留原始数值可往返精度。日期使用 ISO 格式，业务时刻带北京时间偏移。金额单位为人民币元、每股指标为元／股、比例使用百分点。保留财报、最新财报和可读 D25 观测只合并完全相同的报告。只保留已发布的证据摘要，不导出原文、回执或运行时间。质押分母没有独立正式字段，留空。覆盖状态按正式库保留，不推算无解禁、风险独立确认时刻或两机等价。
 
 公司资料重下后的旧风险对照沿同一`download/company/coverage`动作，显式组合`--company-database-audit --company-risk-baseline /external/baseline-risks.json`，并用`--company-collection-database`、`--company-evidence-database`选定采集库和正式库。基线只读，上限4MiB、10000条风险、50000条证据及50000条匹配凭证；保存固定发布的摘要／提取身份／时点、全风险业务字段，以及每个来源依据对应的全部valid输入修订／正文hash／原提交时间／策略。当前结构必须包含publication、risks、evidence及每条依据的receipts，旧基线须重新显式导出，不提供兼容或迁移。比较忽略自增ID，分别报告精确保留、缺失及变化待审；同公告编号但原凭证丢失不能签保全，缺valid或正文hash则保留evidence_identity_confirmed=false。比较与原数据库审计共用总期限，公开报告只含发布身份、变更字段名和证据保全状态，不含凭证明细、案件正文或原字段值。缺失不等于解除，快照变化或无正式发布不能签稳定完成；匹配凭证保留不证明具体事件与修订的语义绑定、供应商原值、其它附表或全市场资料正确。此参数不能与隔离回放目录组合，也不会启动同步或初始化数据库。
 
@@ -278,6 +283,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `download/company/company_pagination_audit.py` | Compare complete CNInfo record sets at different page sizes without database writes. | 显式受限来源请求/外部副本或只读审计 | `download/company/company_resume.py` |
 | `download/company/company_pipeline_audit.py` | Same-document serial/parallel probe with real PDFs and disposable company indexes. | 显式真实sync计量或外部PDF对照；不自动启动 | `download/company/company_resume.py`、`download/company/live_sync.py`、`download/company/unit/test_company_live_sync_tool.py`、`download/company/unit/test_company_resume_diagnostic.py`、`download/company/unit/test_company_sync_measurement.py` |
 | `download/company/company_pledge_register_audit.py` | Cross-check a frozen pledge snapshot against supplied ChinaClear and Eastmoney source files. | 按所选动作核实本地凭据、隔离回放或受限查询 | `download/company/company_field_coverage.py`、`download/company/component/test_company_source_qualification.py` |
+| `download/company/company_projection.py` | Stage five deterministic JSONL files from a sealed Company publication. | 只读仓库外正式库副本，仅写隔离暂存目录 | `core/catalog.py`、`download/company/component/test_company_shared_projection.py` |
 | `download/company/company_publication_audit.py` | Aggregate local company output and receipt evidence without reading document bodies. | 显式受限来源请求/外部副本或只读审计 | `download/company/company_query_audit.py`、`download/company/company_resume.py`、`download/company/unit/test_company_consumer_audit.py`、`download/company/unit/test_company_database_budget.py`、`download/company/unit/test_company_publication_audit.py` |
 | `download/company/company_query_audit.py` | Bounded real CNInfo count/filter audit; local databases are strictly read-only. | 显式受限来源请求/外部副本或只读审计 | `download/company/company_resume.py`、`download/company/unit/test_company_database_budget.py`、`download/company/unit/test_company_database_structure.py`、`download/company/unit/test_company_publication_audit.py`、`download/company/unit/test_company_resume_diagnostic.py`、`download/company/unit/test_company_risk_comparison.py` |
 | `download/company/company_repurchase_quality.py` | Compare frozen independent statement annotations with current pure field extraction. | 按所选动作核实本地凭据、隔离回放或受限查询 | `download/company/unit/test_company_repurchase_quality.py` |

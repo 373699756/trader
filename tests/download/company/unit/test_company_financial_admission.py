@@ -47,6 +47,7 @@ from trader.download.infra.company_financial_publication import (
     IsCompanyFinancialDirectoryEvidence,
     PrepareCompanyFinancialAdmissions,
     ReadCompanyFinancialIssuerEvidence,
+    ReadPublishedFinancialReferences,
     ReadCompanyFinancialRevisionNotices,
 )
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
@@ -385,6 +386,16 @@ def test_published_issuer_receipt_traces_filled_value_at_official_time(tmp_path)
             original.digest, payload_hash, original.published_at.isoformat(),
         ))
         assert ReadCompanyFinancialIssuerEvidence(raw, formal, financial, ADMISSION_CUTOFF, writer.extraction_hash) is None
+        changed = replace(admitted.latest_financial, core_profit_growth_pct=35.0)
+        reference, = ReadPublishedFinancialReferences(
+            formal, (admitted.latest_financial, changed), ADMISSION_CUTOFF, writer.extraction_hash,
+        )
+        assert reference.report == admitted.latest_financial and reference.adopted_at == ADMISSION_CUTOFF
+        assert reference.supplier_digest == supplier.record_hash and reference.original_digest == body_hash.hex()
+        assert "core_profit_growth_pct" in reference.fields and "book_value_per_share" not in reference.fields
+        assert not ReadPublishedFinancialReferences(
+            formal, (admitted.latest_financial,), ADMISSION_CUTOFF - timedelta(seconds=1), writer.extraction_hash,
+        )
         WriteCompanyFinancialObservations(raw, (supplier,))
         assert ReadCompanyFinancialIssuerEvidence(raw, formal, financial, AT + timedelta(hours=20), writer.extraction_hash) is None
         assert ReadCompanyFinancialIssuerEvidence(raw, formal, replace(financial, core_profit_growth_pct=35.0),

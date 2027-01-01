@@ -1,0 +1,214 @@
+"""Reject unknown fields and invalid scalar shapes before admitting a staged Company row."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import date, datetime, timedelta
+from typing import cast
+
+from trader.download.domain.company_events import (
+    CompanyDataState,
+    CompanyEventStatus,
+    CompanyPositiveStatus,
+    CompanyPositiveType,
+    CompanyRiskType,
+    CompanySubject,
+    RepurchasePurpose,
+)
+from trader.download.domain.company_exclusions import CompanyExclusionReason, CompanyExclusionSource
+from trader.download.infra.company_facts_protocol import REVIEW_REASONS
+from trader.infra.serialization.fields import IsFiniteNumber, IsInteger, IsSha256Text
+
+_FIELDS = (
+    "basic_eps", "book_value_per_share", "revenue_growth_pct", "net_profit_growth_pct",
+    "core_profit_growth_pct", "roe_pct", "parent_net_profit", "core_net_profit",
+)
+_USES = ("financial", "latest_financial", "d25")
+
+
+def _require(ok: bool) -> None:
+    if not ok:
+        raise ValueError("invalid_company_projection_row")
+
+
+def _object(value: object, keys: str) -> Mapping[str, object]:
+    if not isinstance(value, Mapping) or set(value) != set(keys.split()):
+        raise ValueError("invalid_company_projection_fields")
+    return cast(Mapping[str, object], value)
+
+
+def _items(value: object) -> list[object]:
+    if not isinstance(value, list):
+        raise ValueError("invalid_company_projection_list")
+    return cast(list[object], value)
+
+
+def _day(value: object) -> str:
+    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("invalid_company_projection_date")
+    return value
+
+
+def _time(value: object, cutoff: datetime | None = None) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("invalid_company_projection_time")
+    moment = datetime.fromisoformat(value)
+    _require(moment.utcoffset() == timedelta(hours=8) and moment.isoformat() == value)
+    if cutoff is not None and moment > cutoff:
+        raise ValueError("company_observation_after_cutoff")
+    return moment
+
+
+def _optional_time(value: object, cutoff: datetime | None = None) -> None:
+    if value is not None:
+        _time(value, cutoff)
+
+
+def _optional_day(value: object) -> None:
+    if value is not None:
+        _day(value)
+
+
+def _ratio(value: object) -> None:
+    _require(value is None or IsFiniteNumber(value) and 0 <= value <= 100)
+
+
+def _status(row: Mapping[str, object]) -> None:
+    _require(row["state"] in tuple(state.value for state in CompanyDataState))
+    reasons = _items(row["reasons"])
+    _require(all(isinstance(reason, str) and reason in REVIEW_REASONS for reason in reasons))
+
+
+def _financial(value: Mapping[str, object], cutoff: datetime | None) -> None:
+    row = _object(value, "code state reasons formal_published_at d25_state reports")
+    _status(row)
+    _optional_time(row["formal_published_at"], cutoff)
+    _require(row["d25_state"] in ("conflict", "available", "unavailable"))
+    used: set[str] = set()
+    for item in _items(row["reports"]):
+        report = _object(item, "uses report_date disclosed_at values formal_references scoring_observation")
+        _day(report["report_date"])
+        _time(report["disclosed_at"], cutoff)
+        uses = _items(report["uses"])
+        _require(bool(uses) and uses == [use for use in _USES if use in uses and use not in used])
+        used.update(role for role in _USES if role in uses)
+        numbers = _object(report["values"], " ".join(_FIELDS))
+        _require(all(number is None or IsFiniteNumber(number) for number in numbers.values()))
+        for proof in _items(report["formal_references"]):
+            reference = _object(proof, "fields adopted_at supplier_sha256 revision_sha256 original_sha256")
+            fields = _items(reference["fields"])
+            _require(bool(fields) and fields == [f for f in _FIELDS if f in fields and numbers[f] is not None])
+            _require(all(IsSha256Text(reference[k]) for k in ("supplier_sha256", "revision_sha256", "original_sha256")))
+            _time(reference["adopted_at"], cutoff)
+            _require("financial" in uses or "latest_financial" in uses)
+        _require(("d25" in uses) == (report["scoring_observation"] is not None))
+        if "d25" in uses:
+            observation = _object(report["scoring_observation"], "record_sha256 notice_at updated_at observed_at available_at")
+            _require(IsSha256Text(observation["record_sha256"]))
+            _optional_time(observation["updated_at"], cutoff)
+            _require(_time(observation["notice_at"]) <= _time(observation["observed_at"]) <= _time(observation["available_at"], cutoff))
+    _require(("d25" in used) == (row["d25_state"] == "available"))
+    _require(("financial" in used) == ("latest_financial" in used) == (row["formal_published_at"] is not None))
+
+
+def _positive(row: Mapping[str, object], cutoff: datetime | None) -> None:
+    _require(row["type"] in tuple(kind.value for kind in CompanyPositiveType))
+    _require(row["status"] in tuple(status.value for status in CompanyPositiveStatus))
+    _optional_time(row["cancelled_at"], cutoff)
+    for step in _items(row["milestones"]):
+        milestone = _object(step, "level qualified_at measured_pct evidence_key")
+        _require(IsInteger(milestone["level"]) and 1 <= milestone["level"] <= 3)
+        _time(milestone["qualified_at"], cutoff)
+        _require(IsFiniteNumber(milestone["measured_pct"]) and IsSha256Text(milestone["evidence_key"]))
+    if row["type"] == CompanyPositiveType.OPERATING_CONTRACT.value:
+        contract = _object(row["measurements"], "amount_cny annual_revenue_cny revenue_report_date revenue_disclosed_at "
+                           "amount_to_revenue_pct binding_confirmed amount_basis")
+        _optional_time(contract["revenue_disclosed_at"], cutoff)
+        _optional_day(contract["revenue_report_date"])
+        _require(type(contract["binding_confirmed"]) is bool and contract["amount_basis"] in ("comparable", "unknown"))
+        for key in ("amount_cny", "annual_revenue_cny", "amount_to_revenue_pct"):
+            number = contract[key]
+            _require(number is None or IsFiniteNumber(number) and number >= 0)
+    else:
+        buyback = row["type"] == CompanyPositiveType.SHARE_REPURCHASE.value
+        metrics = _object(row["measurements"], "actual_pct purpose" if buyback else "actual_pct")
+        _ratio(metrics["actual_pct"])
+        if buyback:
+            _require(metrics["purpose"] in tuple(reason.value for reason in RepurchasePurpose))
+
+
+def _event(value: Mapping[str, object], cutoff: datetime | None) -> str:
+    common = "code event_key kind "
+    key = value.get("event_key")
+    if not IsSha256Text(key):
+        raise ValueError("invalid_company_event_key")
+    if value.get("kind") == "exclusion":
+        row = _object(value, common + "reason source effective_at evidence_sha256")
+        _require(row["reason"] in tuple(reason.name.lower() for reason in CompanyExclusionReason))
+        _require(row["source"] in tuple(source.name.lower() for source in CompanyExclusionSource))
+        _time(row["effective_at"])
+        _require(IsSha256Text(row["evidence_sha256"]))
+        return key
+    common += "type level subject first_disclosed_at last_disclosed_at status evidence_keys "
+    if value.get("kind") == "positive":
+        row = _object(value, common + "cancelled_at measurements milestones")
+        _positive(row, cutoff)
+    else:
+        row = _object(value, common + "effective_at expires_at resolved_at reduction")
+        _require(row["kind"] == "risk" and row["type"] in tuple(kind.value for kind in CompanyRiskType))
+        _require(row["status"] in tuple(status.value for status in CompanyEventStatus))
+        _time(row["effective_at"])
+        _optional_time(row["expires_at"])
+        _optional_time(row["resolved_at"], cutoff)
+        if row["reduction"] is not None:
+            plan = _object(row["reduction"], "start_date end_date planned_pct completed_at")
+            _optional_day(plan["start_date"])
+            _optional_day(plan["end_date"])
+            _optional_time(plan["completed_at"], cutoff)
+            _ratio(plan["planned_pct"])
+    _require(IsInteger(row["level"]) and 1 <= row["level"] <= (4 if row["kind"] == "risk" else 3))
+    _require(row["subject"] in tuple(subject.value for subject in CompanySubject))
+    _require(_time(row["first_disclosed_at"]) <= _time(row["last_disclosed_at"], cutoff))
+    _require(all(IsSha256Text(digest) for digest in _items(row["evidence_keys"])))
+    return key
+
+
+def ValidateCompanyProjectionRow(
+    name: str, value: Mapping[str, object], *, cutoff: datetime | None = None,
+) -> tuple[str, ...]:
+    """Validate the whitelisted JSON shape and return the deterministic per-file ordering key."""
+    if cutoff is not None and cutoff.utcoffset() is None:
+        raise ValueError("company_projection_cutoff_requires_timezone")
+    code = value.get("code")
+    if not isinstance(code, str) or len(code) != 6 or not code.isascii() or not code.isdigit():
+        raise ValueError("invalid_company_projection_code")
+    if name == "risks.jsonl":
+        return code, _event(value, cutoff)
+    if name == "financial.jsonl":
+        _financial(value, cutoff)
+    elif name == "coverage.jsonl":
+        _object(value, "code announcement unlock")
+        for scope in ("announcement", "unlock"):
+            window = _object(value[scope], "state checked_at end reasons" + (" start" if scope == "announcement" else ""))
+            _status(window)
+            _optional_time(window["checked_at"], cutoff)
+            _optional_day(window["end"])
+            if scope == "announcement":
+                _optional_day(window["start"])
+    elif name in ("pledge.jsonl", "unlock.jsonl"):
+        columns = "code day ratio_pct proof_sha256"
+        row = _object(value, columns if name == "unlock.jsonl" else columns + " state reasons denominator")
+        _require(all(IsSha256Text(digest) for digest in _items(row["proof_sha256"])))
+        _ratio(row["ratio_pct"])
+        if name == "unlock.jsonl":
+            _require(row["ratio_pct"] is not None)
+            return code, _day(row["day"])
+        _require(row["denominator"] is None and (row["day"] is None) == (row["ratio_pct"] is None))
+        _optional_day(row["day"])
+        _status(row)
+    else:
+        raise ValueError("unknown_company_projection_file")
+    return (code,)
+
+
+__all__ = ["ValidateCompanyProjectionRow"]

@@ -1,0 +1,275 @@
+"""Project one sealed Company publication into five deterministic, allowlisted JSONL streams."""
+
+from __future__ import annotations
+
+import hashlib
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+
+from trader.download.domain.company_events import (
+    CompanyEventPolicy,
+    CompanyPositiveEvent,
+    CompanyRiskEvent,
+    ContractMeasurements,
+    RepurchaseMeasurements,
+)
+from trader.download.domain.company_evidence import CompanyFinancial
+from trader.download.domain.company_exclusions import CompanyExclusion, CompanyExclusionReason, CompanyExclusionSource
+from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.company_source_records import CompanyFinancialScoringObservation, CompanyFinancialSourceValues
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
+from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity
+from trader.download.infra.company_facts_protocol import CompanyExtractionHash, EncodeCompanyTime, RequireCompanyTime
+from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
+from trader.download.infra.company_financial_observations import ReadCompanyFinancialScoringSelection
+from trader.download.infra.company_financial_publication import (
+    CompanyPublishedFinancialReference,
+    ReadPublishedFinancialReferences,
+)
+from trader.infra.serialization.canonical import CanonicalJsonBytes, ContentHash
+from trader.infra.sqlite_connection import (
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
+)
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import VerifySQLiteFile
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyProjectionFile:
+    name: str
+    contents: bytes
+    rows: int
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.contents).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyProjection:
+    publication: str
+    cutoff: datetime
+    files: tuple[CompanyProjectionFile, ...]
+
+
+def _jsonl(name: str, rows: Iterable[Mapping[str, object]], check: Callable[[], None]) -> CompanyProjectionFile:
+    # Keep SQLite's finite binary64 values at round-trip precision. Display rounding belongs to the UI.
+    payload = bytearray()
+    count = 0
+    for row in rows:
+        check()
+        payload.extend(CanonicalJsonBytes(row, ascii_only=False))
+        payload.append(10)
+        count += 1
+    return CompanyProjectionFile(name, bytes(payload), count)
+
+
+def _reasons(facts: CompanyFacts, scope: str) -> list[str]:
+    return sorted({item.reason_code for item in facts.review_reasons if item.scope == scope})
+
+
+def _financial(
+    facts: CompanyFacts, scoring: CompanyFinancialScoringObservation | None, conflict: bool,
+    references: Mapping[CompanyFinancial, list[CompanyPublishedFinancialReference]],
+) -> dict[str, object]:
+    # The three consumers can share an identical report. Matching periods alone do not identify a revision.
+    roles: dict[CompanyFinancial, list[str]] = defaultdict(list)
+    for role, candidate in (
+        ("financial", facts.financial), ("latest_financial", facts.latest_financial),
+        ("d25", scoring.observation.financial if scoring else None),
+    ):
+        if candidate is not None:
+            roles[candidate].append(role)
+    reports: list[dict[str, object]] = []
+    for report, uses in roles.items():
+        observed = scoring.observation if scoring is not None and "d25" in uses else None
+        reports.append({
+            "uses": uses, "report_date": report.report_date, "disclosed_at": report.published_at,
+            "values": dict(CompanyFinancialSourceValues(report)),
+            "formal_references": [{
+                "fields": ref.fields, "adopted_at": ref.adopted_at, "supplier_sha256": ref.supplier_digest,
+                "revision_sha256": ref.revision_digest, "original_sha256": ref.original_digest,
+            } for ref in references.get(report, ())],
+            "scoring_observation": {
+                "record_sha256": observed.record_hash, "notice_at": observed.source_notice_at,
+                "updated_at": observed.source_updated_at, "observed_at": observed.observed_at,
+                "available_at": scoring.available_at,
+            } if observed is not None and scoring is not None else None,
+        })
+    return {
+        "code": facts.code, "state": facts.financial_state.value, "reasons": _reasons(facts, "financial"),
+        "formal_published_at": facts.published_at if facts.financial else None,
+        "d25_state": "conflict" if conflict else "available" if scoring else "unavailable", "reports": reports,
+    }
+
+
+def _risk(event: CompanyRiskEvent) -> dict[str, object]:
+    plan = event.reduction_plan
+    return {
+        "type": event.risk_type.value, "level": event.risk_level, "subject": event.subject_type.value,
+        "first_disclosed_at": event.first_disclosed_at, "last_disclosed_at": event.last_disclosed_at,
+        "status": event.status.value, "effective_at": event.effective_at, "expires_at": event.expires_at,
+        "resolved_at": event.resolved_at, "evidence_keys": sorted(ContentHash(key) for key in event.evidence_ids),
+        "reduction": {
+            "start_date": plan.planned_start_date, "end_date": plan.planned_end_date,
+            "planned_pct": plan.planned_ratio_pct, "completed_at": plan.completion_disclosed_at,
+        } if plan else None,
+    }
+
+
+def _positive(event: CompanyPositiveEvent) -> dict[str, object]:
+    data = event.measurements
+    measures: dict[str, object]
+    if isinstance(data, ContractMeasurements):
+        measures = {
+            "amount_cny": data.contract_amount_cny, "annual_revenue_cny": data.reference_annual_revenue_cny,
+            "revenue_report_date": data.reference_report_date, "revenue_disclosed_at": data.reference_disclosed_at,
+            "amount_to_revenue_pct": data.amount_to_revenue_pct, "binding_confirmed": data.binding_confirmed,
+            "amount_basis": data.amount_basis,
+        }
+    else:
+        measures = {"actual_pct": data.actual_ratio_pct}
+        if isinstance(data, RepurchaseMeasurements):
+            measures["purpose"] = data.purpose.value
+    return {
+        "type": event.event_type.value, "level": event.positive_level, "subject": event.subject_type.value,
+        "first_disclosed_at": event.first_disclosed_at, "last_disclosed_at": event.last_disclosed_at,
+        "cancelled_at": event.cancelled_at, "status": event.status.value, "measurements": measures,
+        "evidence_keys": sorted(ContentHash(key) for key in event.evidence_ids),
+        "milestones": [{"level": item.level, "qualified_at": item.qualified_at, "measured_pct": item.measurement_value_pct,
+                        "evidence_key": ContentHash(item.evidence_id)}
+                       for item in sorted(event.level_milestones, key=lambda item: item.level)],
+    }
+
+
+def _events(
+    connection: SQLiteConnection, facts: tuple[CompanyFacts, ...], include_positives: bool,
+) -> Iterable[dict[str, object]]:
+    entries: list[tuple[str, str, dict[str, object]]] = []
+    for issuer in facts:
+        for risk in issuer.risk_events:
+            entries.append((issuer.code, ContentHash(("risk", risk.event_id)), {"kind": "risk", **_risk(risk)}))
+        if include_positives:
+            for positive in issuer.positive_events:
+                if positive.positive_level and positive.not_eligible_reason is None:
+                    entries.append((issuer.code, ContentHash(("positive", positive.event_id)),
+                                    {"kind": "positive", **_positive(positive)}))
+    for code, reason, stamp, source, key, digest in connection.run(
+        "SELECT code,reason,effective_at,source,source_key,evidence_hash FROM company_exclusion"
+    ):
+        item = CompanyExclusion(code, CompanyExclusionReason(reason), RequireCompanyTime(stamp),
+                                CompanyExclusionSource(source), key, digest)
+        entries.append((item.code, ContentHash(("exclusion", reason, source, key)), {
+            "kind": "exclusion", "reason": item.reason.name.lower(), "source": item.source.name.lower(),
+            "effective_at": item.effective_at, "evidence_sha256": item.evidence_hash.hex(),
+        }))
+    for code, event_key, fields in sorted(entries, key=lambda item: (item[0], item[1])):
+        yield {"code": code, "event_key": event_key, **fields}
+
+
+def _ratio_references(
+    connection: SQLiteConnection, identity: CompanyPublicationIdentity,
+) -> dict[tuple[str, str, date], list[str]]:
+    """Keep only already paired formal digests. The formal database stores no separate pledge denominator."""
+    references: dict[tuple[str, str, date], list[str]] = defaultdict(list)
+    for code, policy, signature in connection.run("""
+        SELECT r.code,r.policy_id,r.extraction_hash
+        FROM company_input_receipt r JOIN company_input_receipt v
+        ON v.code=r.code AND v.source=r.source AND v.source_key=r.source_key AND v.record_hash=r.record_hash
+          AND v.body_hash=r.body_hash AND v.published_at<=r.published_at
+        WHERE r.outcome='field_attempted' AND (r.policy_id GLOB 'pledge_snapshot:*' OR r.policy_id GLOB 'unlock_window:*')
+          AND r.published_at<=? AND v.outcome='valid' AND v.extraction_hash=?
+        ORDER BY r.code,r.policy_id
+        """, (EncodeCompanyTime(identity.published_at), identity.extraction_hash)):
+        tag, day, digest = policy.split(":")
+        if len(signature) != 32 or digest != signature.hex():
+            raise ValueError("company_ratio_reference_invalid")
+        references[code, tag, date.fromisoformat(day)].append(digest)
+    return references
+
+
+def _coverage(facts: CompanyFacts) -> dict[str, object]:
+    return {
+        "code": facts.code,
+        "announcement": {
+            "state": facts.announcement_state.value, "checked_at": facts.checked_at,
+            "start": facts.announcement_coverage_start, "end": facts.announcement_coverage_end,
+            "reasons": _reasons(facts, "risk"),
+        },
+        "unlock": {
+            "state": facts.unlock_state.value, "checked_at": facts.unlock_checked_at, "end": facts.unlock_coverage_end,
+            "reasons": _reasons(facts, "unlock"),
+        },
+    }
+
+
+def _project(
+    connection: SQLiteConnection, identity: CompanyPublicationIdentity, include_positives: bool, check: Callable[[], None],
+) -> CompanyProjection:
+    codes = tuple(code for (code,) in connection.run("SELECT code FROM company_facts ORDER BY code"))
+    population: list[CompanyFacts] = []
+    for offset in range(0, len(codes), 512):
+        check()
+        population.extend(ReadCompanyFactRows(connection, codes[offset:offset + 512]))
+    facts = tuple(population)
+    selection = ReadCompanyFinancialScoringSelection(connection, codes, identity.published_at, identity.extraction_hash)
+    scoring = {row.observation.financial.code: row for row in selection.readable}
+    conflicts = {code for code, _ in selection.conflicting_records}
+    reports = tuple(report for item in facts for report in (item.financial, item.latest_financial) if report is not None)
+    references: dict[CompanyFinancial, list[CompanyPublishedFinancialReference]] = defaultdict(list)
+    for ref in ReadPublishedFinancialReferences(connection, reports, identity.published_at, identity.extraction_hash):
+        references[ref.report].append(ref)
+    ratios = _ratio_references(connection, identity)
+    files = (
+        _jsonl("financial.jsonl", (_financial(item, scoring.get(item.code), item.code in conflicts, references)
+                                   for item in facts), check),
+        _jsonl("risks.jsonl", _events(connection, facts, include_positives), check),
+        _jsonl("pledge.jsonl", ({
+            "code": item.code, "state": item.pledge_state.value, "reasons": _reasons(item, "pledge"),
+            "day": item.pledge.day if item.pledge else None, "ratio_pct": item.pledge.ratio_pct if item.pledge else None,
+            "denominator": None,
+            "proof_sha256": ratios.get((item.code, "pledge_snapshot", item.pledge.day), []) if item.pledge else [],
+        } for item in facts), check),
+        _jsonl("unlock.jsonl", ({
+            "code": item.code, "day": row.day, "ratio_pct": row.ratio_pct,
+            "proof_sha256": ratios.get((item.code, "unlock_window", item.unlock_coverage_end), [])
+                            if item.unlock_coverage_end else [],
+        } for item in facts for row in item.unlock_schedule), check),
+        _jsonl("coverage.jsonl", (_coverage(item) for item in facts), check),
+    )
+    return CompanyProjection(identity.content_hash.hex(), identity.published_at, files)
+
+
+def ReadCompanyProjection(
+    database: Path, *, event_policy: CompanyEventPolicy, sqlite_policy: SQLiteIoPolicy,
+    include_positives: bool, cancel_requested: Callable[[], bool],
+) -> CompanyProjection:
+    """Use the published database and its seal as the sole input. Reject an intervening publication."""
+    def check() -> None:
+        if cancel_requested():
+            raise InterruptedError("company_projection_cancelled")
+
+    initial = VerifySQLiteFile(database, sqlite_policy=sqlite_policy, file_only=True, check=check)
+    # A checkpointed, isolated copy needs no SQLite side files. A sealed non-empty WAL must still be read.
+    options = SQLiteConnectionOptions(read_only=True, query_only=True, immutable=initial.fingerprint.wal_size == 0)
+    with SQLiteSession(database, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
+        with SQLiteTransaction(connection):
+            EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
+            identity = ReadCompanyPublicationIdentity(connection)
+            if identity is None or identity.extraction_hash != CompanyExtractionHash(event_policy):
+                raise ValueError("company_projection_unsealed_or_incompatible")
+            projection = _project(connection, identity, include_positives, check)
+            final = VerifySQLiteFile(database, sqlite_policy=sqlite_policy, file_only=True, check=check, previous=initial)
+            if initial != final:
+                raise ValueError("company_projection_publication_changed")
+        return projection
+
+
+__all__ = ["CompanyProjection", "CompanyProjectionFile", "ReadCompanyProjection"]
