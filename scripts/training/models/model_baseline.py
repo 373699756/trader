@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from datetime import date
 from itertools import islice
@@ -13,10 +14,15 @@ from tempfile import TemporaryDirectory
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.core.reporting import EmitReport
+from trader.infra.clock.shanghai import ShanghaiClock
+from trader.infra.clock.utc import UtcNow
 from trader.infra.disk_probe import DiskProbe
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings import LoadRuntimeSettings
+from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPredictorPort
+from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
+from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
@@ -27,12 +33,47 @@ from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
 
 @dataclass(frozen=True, slots=True)
+class _Prediction:
+    input_hash: str
+    probabilities: ReturnProbabilities
+    rank_raw: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class _LoadedHead:
     publication: ModelPublicationIdentity
     predictor_hash: str
     features: tuple[str, ...]
     fitting_dates: tuple[date, ...]
     contract_hash: str
+    prediction: _Prediction | None = None
+
+
+def _probe_values(width: int) -> tuple[float, ...]:
+    return tuple(((i % 23) - 11) / 128 for i in range(width))
+
+
+def _probe_d25(predictor: ModelPredictorPort, width: int, calendar: tuple[date, ...]) -> _Prediction:
+    values = _probe_values(width)
+    code = "000001"
+    alpha = values[:len(predictor.feature_ids)]
+    sequence = None
+    if predictor.profile_id == "v5":
+        sequence = ModelPriceVolumeSequence(code, calendar[-61:], values[len(alpha):], "synthetic")
+    industry = "synthetic" if predictor.profile_id in ("v1", "v3") else min(predictor.industry_ids)
+    item = ModelInput(code, alpha, industry, sequence)
+    prediction, = predictor.predict((item,))
+    if (
+        prediction.code != code or prediction.downside_probability is None
+        or prediction.neutral_probability is None or prediction.target_probability is None
+        or predictor.profile_id == "v3" and not prediction.has_valid_rank
+    ):
+        raise ValueError("invalid_d25_probe")
+    return _Prediction(
+        ContentHash(item), ReturnProbabilities(
+            prediction.downside_probability, prediction.neutral_probability, prediction.target_probability,
+        ), prediction.rank_raw,
+    )
 
 
 def _d25_contract(profile: ScoringProfileId, threads: TrainingProfileThreads) -> str:
@@ -58,16 +99,24 @@ def _d25_contract(profile: ScoringProfileId, threads: TrainingProfileThreads) ->
     return BuildTrainingContractHash(lane, lane.head_for_strategy(Strategy.D25), settings, compute_threads=count)
 
 
-def _load_head(root: Path, profile: ScoringProfileId, target: PredictionTarget) -> _LoadedHead:
+def _load_head(root: Path, profile: ScoringProfileId, target: PredictionTarget, probe: bool) -> _LoadedHead:
     if target.strategy is Strategy.TOMORROW:
         from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel, TomorrowFeatureNames
 
         tomorrow = LoadTomorrowProbabilityModel(root, profile, target, project_root=PROJECT_ROOT)
         if tomorrow is None:
             raise ValueError("tomorrow_model_unavailable")
+        features = TomorrowFeatureNames(profile)
+        prediction = None
+        if probe:
+            values = _probe_values(len(features))
+            result, = tomorrow.predict_probabilities((values,))
+            if result is None:
+                raise ValueError("invalid_tomorrow_probe")
+            prediction = _Prediction(ContentHash(values), result)
         return _LoadedHead(
-            tomorrow.publication, tomorrow.identity, TomorrowFeatureNames(profile),
-            tomorrow.model.fitting_dates, tomorrow.model.training_contract_hash,
+            tomorrow.publication, tomorrow.identity, features, tomorrow.model.fitting_dates,
+            tomorrow.model.training_contract_hash, prediction,
         )
 
     from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, ReadD25ProbabilityModel
@@ -75,9 +124,10 @@ def _load_head(root: Path, profile: ScoringProfileId, target: PredictionTarget) 
     loaded = LoadD25ScoringProfile(root, profile, target)
     publication, = loaded.publications
     model = ReadD25ProbabilityModel(loaded)
+    predictor = loaded.heads[Strategy.D25].predictor
     return _LoadedHead(
-        publication, loaded.heads[Strategy.D25].predictor.model_hash, model.features,
-        model.fitting_dates, model.binding.training_contract_hash,
+        publication, predictor.model_hash, model.features, model.fitting_dates, model.binding.training_contract_hash,
+        _probe_d25(predictor, len(model.features), model.binding.training_calendar) if probe else None,
     )
 
 
@@ -124,6 +174,7 @@ def _project_evidence(head: _LoadedHead, profile: ScoringProfileId, target: Pred
 
 def InspectModelPair(
     root: Path, profile: ScoringProfileId, target: PredictionTarget, threads: TrainingProfileThreads,
+    *, probe: bool = False,
 ) -> dict[str, object]:
     """Read only the expected files. Publication recovery and lock writes stay in scratch."""
     if profile not in SCORING_PROFILE_IDS:
@@ -159,12 +210,21 @@ def InspectModelPair(
             directory.mkdir(parents=True)
             (directory / "metadata.json").write_bytes(metadata)
             (directory / "model.json").write_bytes(model)
-            head = _load_head(Path(temporary), profile, target)
+            head = _load_head(Path(temporary), profile, target, probe)
         row.update(_project_evidence(head, profile, target))
         if target.strategy is Strategy.D25:
             expected = _d25_contract(profile, threads)
             if expected != head.contract_hash:
                 return {**row, "reason": "training_contract_mismatch", "expected_training_contract_hash": expected}
+        if head.prediction is not None:
+            probabilities = head.prediction.probabilities
+            row["quality_hash"] = ContentHash(head.publication.quality)
+            row["probe"] = {
+                "synthetic_input_hash": head.prediction.input_hash, "threshold_bps": target.threshold_bps,
+                "downside_probability": probabilities.downside_probability,
+                "neutral_probability": probabilities.neutral_probability,
+                "target_probability": probabilities.target_probability, "rank_raw": head.prediction.rank_raw,
+            }
         return {**row, "status": "loaded"}
     except ImportError:
         return {**row, "reason": "missing_runtime_dependency"}
@@ -177,6 +237,7 @@ def InspectModelPair(
 def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--model-root", type=Path, required=True, help="Absolute isolated copy containing v1/v2/v3/v5")
+    parser.add_argument("--probe", action="store_true", help="Run a deterministic synthetic input through each predictor")
     args = parser.parse_args()
     runtime = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
     try:
@@ -189,15 +250,15 @@ def Main() -> int:
     medium = runtime.disk_medium or DiskProbe().inspect(runtime.data_paths.root).kind
     resources = LoadTrainingResourceSettings(runtime.project_root, medium)
     rows = [
-        InspectModelPair(root, profile, targets.for_profile(profile, strategy), resources.cpu.profile_threads)
+        InspectModelPair(root, profile, targets.for_profile(profile, strategy), resources.cpu.profile_threads, probe=args.probe)
         for profile in SCORING_PROFILE_IDS for strategy in (Strategy.TOMORROW, Strategy.D25)
     ]
     loaded = sum(row["status"] == "loaded" for row in rows)
     passed = loaded == len(rows)
-    EmitReport({
-        "status": "passed" if passed else "failed",
-        "summary": {
-            "expected": len(rows), "loaded": loaded, "quality_acceptance": "not_evaluated", "heads": rows,
-        },
-    })
+    summary: dict[str, object] = {
+        "expected": len(rows), "loaded": loaded, "quality_acceptance": "not_evaluated", "heads": rows,
+    }
+    if args.probe:
+        summary.update(worker_pid=os.getpid(), probe_finished_at=ShanghaiClock(UtcNow).now().isoformat())
+    EmitReport({"status": "passed" if passed else "failed", "summary": summary})
     return 0 if passed else 1
