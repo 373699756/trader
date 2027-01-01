@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -19,6 +20,10 @@ from scripts.infra.shared_preview import (
     SharedChange,
     SharedPreviewError,
 )
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.download.infra.reference_shared_projection import ReadReferenceProjection
 from trader.infra.serialization.canonical import CanonicalJsonBytes
 
 _CUTOFF = datetime(2027, 1, 4, 9, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -47,6 +52,37 @@ def _company(root: Path, *, ratio: float = 2.5) -> Path:
         "code": base["code"], "day": "2027-04-09", "ratio_pct": ratio, "proof_sha256": [],
     }))
     return root
+
+
+def test_preview_binds_reference_metadata_and_revalidates_the_completed_group(tmp_path: Path) -> None:
+    root = _company(tmp_path / "shared")
+    source = tmp_path / "reference.sqlite3"
+    policy = SQLitePolicyFixture()
+    reference = PreparedFixture(_CUTOFF - timedelta(minutes=10))
+    security = replace(reference.official_universe[0], source_version="exchange_security_master")
+    reference = replace(reference, official_universe=(security,))
+    SQLiteReferenceIndex(source, sqlite_policy=policy).publish(
+        reference, reference.st_evidence, completion_clock=lambda: _CUTOFF,
+    )
+    projection = ReadReferenceProjection(source, cutoff=_CUTOFF, sqlite_policy=policy, cancel_requested=lambda: False)
+    folder = root / "reference"
+    folder.mkdir()
+    for item in projection.files:
+        (folder / item.name).write_bytes(item.contents)
+    built = BuildSharedManifest(root, cutoff=_CUTOFF)
+    assert len(built.files) == 8 and PreviewSharedChanges(ReadSharedSnapshot(root), built) == ()
+    manifest = root / "manifest.json"
+    document = json.loads(manifest.read_bytes())
+    assert document["reference"]["publication"] == reference.identity
+    assert not document["reference"]["industry_included"]
+    document["reference"]["securities"] += 1
+    manifest.write_bytes(CanonicalJsonBytes(document, ascii_only=False))
+    with pytest.raises(SharedPreviewError, match="shared_manifest_mismatch"):
+        ReadSharedSnapshot(root)
+    status = folder / "st.jsonl"
+    status.write_bytes(status.read_bytes().replace(b'"clear"', b'"unknown"'))
+    with pytest.raises(SharedPreviewError, match="invalid_shared_reference"):
+        BuildSharedManifest(root, cutoff=_CUTOFF)
 
 
 def test_preview_counts_by_business_key_and_never_rewrites_identical_manifest(tmp_path: Path) -> None:

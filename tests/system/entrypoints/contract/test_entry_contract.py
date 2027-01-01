@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -220,6 +221,7 @@ def test_run_script_help_lists_retained_download_and_training_commands(tmp_path:
         "./run.sh sync history",
         "./run.sh sync company",
         "./run.sh sync company fill",
+        "./run.sh sync company gpt",
         "./run.sh train", "./run.sh train v1,v2", "./run.sh train v5",
         "./run.sh train tomorrow", "./run.sh train d25",
         "./run.sh train v3 tomorrow", "./run.sh train v2 d25",
@@ -277,6 +279,10 @@ def test_run_script_unknown_command_fails_before_environment_setup_with_concise_
         ("train", "v9", "d25", "--root", "output"),
         ("sync", "fill"),
         ("sync", "history", "fill"),
+        ("sync", "gpt"),
+        ("sync", "history", "gpt"),
+        ("sync", "company", "gpt", "fill"),
+        ("sync", "company", "gpt", "--publish"),
         ("sync", "market", "fill"),
         ("sync", "all"),
         ("sync", "history", "--json"),
@@ -537,7 +543,7 @@ def test_train_cli_rejects_invalid_strategy_selection(arguments: tuple[str, str]
 
 @pytest.mark.parametrize("arguments", (
     (), ("history",),
-    ("company",), ("company", "fill"),
+    ("company",), ("company", "fill"), ("company", "gpt"),
 ))
 def test_run_script_forwards_sync_commands(tmp_path: Path, arguments: tuple[str, ...]) -> None:
     venv_bin = tmp_path / "venv" / "bin"
@@ -560,6 +566,107 @@ def test_run_script_forwards_sync_commands(tmp_path: Path, arguments: tuple[str,
         parsed = BuildParser().parse_args(["sync"])
         assert parsed.target == "all"
     assert not config.exists()
+
+
+@pytest.mark.parametrize("args", [
+    ["sync", "all", "gpt"], ["sync", "history", "gpt"], ["sync", "company", "gpt", "--publish"],
+    ["sync", "company", "gpt", "--api-key", "fixture"], ["sync", "company", "gpt", "fill"],
+])
+def test_company_gpt_has_no_unscoped_or_paid_cli_argument(args):
+    with pytest.raises(SystemExit) as error:
+        Main(args)
+    assert error.value.code == 2
+
+
+def test_company_gpt_uses_only_local_published_data_without_credentials_or_writes(tmp_path, monkeypatch, capsys):
+    from tests.helpers.download.company.financial_admission import RegisterFinancialJournal
+    from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, CompanyResearchFixture
+    from tests.helpers.shared.configuration import SQLitePolicyFixture
+    from trader.download.domain.company_evidence import CompanyListing
+    from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
+
+    monkeypatch.setenv("TUSHARE_TOKEN", "fixture-only")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
+    path = BuildColdStartConfig(tmp_path)
+    schedule = path.with_name("scheduler.json")
+    raw = json.loads(schedule.read_text(encoding="utf-8"))
+    raw["gpt"]["enabled"] = True
+    schedule.write_text(json.dumps(raw), encoding="utf-8")
+    paths = LoadRuntimeSettings(path, offline=True).data_paths
+    assert paths.root.is_relative_to(tmp_path)
+    now = datetime.fromisoformat("2027-01-04T10:00:00+08:00")
+    fixture = CompanyResearchFixture(
+        paths.company_sources, facts_path=paths.company, documents=CompanyDocumentFilesFixture(paths.company_documents),
+        listings=(CompanyListing("600001", now.date()),),
+    )
+    fixture.initialize()
+    fixture.publish(("600001",), now)
+    journal = SQLiteCompanySyncRoundJournal(paths.company_sync, sqlite_policy=SQLitePolicyFixture(),
+                                            publication_identity=lambda: "")
+    RegisterFinancialJournal(journal, ("600001",), now)
+    monkeypatch.setattr("trader.bootstrap._utc_now", lambda: now)
+
+    def denied(*_args, **_kwargs):
+        pytest.fail("read-only company checks must not access credentials, sync, GPT or disk configuration")
+
+    for name in ("ExecuteSync", "BuildOpenAIClient", "OpenExternalHttp", "PrepareRuntimeDisk"):
+        monkeypatch.setattr(f"trader.bootstrap.{name}", denied)
+    monkeypatch.setattr("trader.infra.settings.runtime_loader.ReadCredentialFile", denied)
+    monkeypatch.setattr("trader.infra.settings.runtime_loader._load_tushare_token", denied)
+    before = {file: file.read_bytes() for file in paths.root.rglob("*") if file.is_file()}
+    assert Main(["--config", str(path), "sync", "company", "gpt"]) == 1
+    output = capsys.readouterr().out
+    payload = json.loads(output)
+    assert payload["status"] == "pending" and payload["mode"] == "read_only"
+    assert payload["scanned_stocks"] == 1
+    assert payload["gpt"]["outbound"] is False
+    assert payload["requests"] == payload["cost_nusd"] == payload["published"] == 0
+    assert payload["pending"] == sum(payload["gaps"].values()) == 8
+    assert payload["reasons"] == {"source_missing": 8}
+    assert "fixture-only" not in output and "600001" not in output
+    after = {file: file.read_bytes() for file in paths.root.rglob("*") if file.is_file()}
+    for file, contents in before.items():
+        assert after[file] == contents
+    # SQLite mode=ro may create the shared WAL index for coordination with a
+    # concurrent writer. Neither a new business file nor a WAL frame is allowed.
+    sidecars = {
+        database.with_name(database.name + suffix)
+        for database in (paths.company, paths.company_sources, paths.company_sync) for suffix in ("-wal", "-shm")
+    }
+    assert after.keys() - before.keys() <= sidecars
+    assert all(not data for file, data in after.items() if file.name.endswith("-wal"))
+    assert not (tmp_path / ".runtime").exists()
+
+
+def test_company_gpt_missing_publication_never_starts_a_download(tmp_path, capsys):
+    path = BuildColdStartConfig(tmp_path)
+    assert Main(["--config", str(path), "sync", "company", "gpt"]) == 2
+    output = capsys.readouterr().out
+    assert json.loads(output)["status"] == "failed" and str(tmp_path) not in output
+    assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize("requested", (True, False))
+def test_company_gpt_cancellation_and_timeout_are_distinct(tmp_path, capsys, monkeypatch, requested):
+    from contextlib import nullcontext
+    from threading import Event
+
+    path = BuildColdStartConfig(tmp_path)
+    signal = Event()
+
+    def interrupted(_runtime, *, cancel_requested):
+        if requested:
+            signal.set()
+        assert cancel_requested() is requested
+        raise InterruptedError("fixture-private")
+
+    monkeypatch.setattr("trader.entrypoints.cli.ManualCancellation", lambda **_kwargs: nullcontext(signal))
+    monkeypatch.setattr("trader.bootstrap.ExecuteCompanySupplement", interrupted)
+    code = Main(["--config", str(path), "sync", "company", "gpt"])
+    assert code == (130 if requested else 2)
+    assert json.loads(capsys.readouterr().out) == {
+        "mode": "read_only", "status": "cancelled" if requested else "timeout",
+    }
 
 
 @pytest.mark.parametrize("error", (OSError, RuntimeError, ValueError))
@@ -697,6 +804,7 @@ def test_powershell_help_uses_the_same_command_groups() -> None:
     powershell_help = powershell.split('    @"\n', 1)[1].split('\n"@ | Write-Host', 1)[0]
 
     assert powershell_help.replace(".\\run.ps1", "./run.sh") == shell_help
+    assert '$ForwardArgs[1] -cnotin @("fill", "gpt")' in powershell
     assert "日常使用（不做离线研究）:" in powershell
     assert "下载与训练:" in powershell
     assert ".\\run.ps1                         默认启动 V1、V2、V3、V5\n" in powershell

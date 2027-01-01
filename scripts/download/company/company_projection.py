@@ -7,17 +7,15 @@ import json
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from itertools import islice
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from scripts.core.contracts import ToolOutcome
-from scripts.core.paths import PROJECT_ROOT, ExternalPath
-from scripts.download.company.output_paths import RequireIsolatedReplay
+from scripts.core.paths import PROJECT_ROOT
+from scripts.download.projection import ExternalProjectionPath, StageProjectionGroup
 from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.company_projection_validation import ValidateCompanyProjectionRow
-from trader.download.infra.company_shared_projection import CompanyProjection, CompanyProjectionFile, ReadCompanyProjection
-from trader.infra.regular_file import ReadRegularFile
+from trader.download.infra.company_shared_projection import CompanyProjection, ReadCompanyProjection
+from trader.download.infra.shared_projection_file import SharedProjectionFile
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
@@ -28,18 +26,7 @@ class StagedCompanyProjection:
     changed: tuple[str, ...]
 
 
-def _external(path: Path, option: str, protected: tuple[Path, ...]) -> Path:
-    supplied = path.expanduser()
-    if any(item.is_symlink() for item in (supplied, *supplied.parents)):
-        raise ValueError("company_projection_symlink_forbidden")
-    resolved = ExternalPath(supplied, option)
-    if resolved is None:
-        raise ValueError("company_projection_path_required")
-    RequireIsolatedReplay(resolved, protected)
-    return resolved
-
-
-def _verify_file(item: CompanyProjectionFile, cutoff: datetime, deadline: float) -> None:
+def _verify_file(item: SharedProjectionFile, cutoff: datetime, deadline: float) -> None:
     previous: tuple[str, ...] = ()
     for raw in item.contents.splitlines():
         if time.monotonic() >= deadline:
@@ -50,57 +37,11 @@ def _verify_file(item: CompanyProjectionFile, cutoff: datetime, deadline: float)
         previous = key
 
 
-def _changes(destination: Path, files: tuple[CompanyProjectionFile, ...]) -> tuple[CompanyProjectionFile, ...]:
-    if destination.is_symlink():
-        raise ValueError("company_projection_symlink_forbidden")
-    if not destination.exists():
-        return files
-    if not destination.is_dir() or (
-        {item.name for item in islice(destination.iterdir(), len(files) + 1)} != {item.name for item in files}
-    ):
-        raise ValueError("company_projection_incomplete_destination")
-    return tuple(item for item in files if ReadRegularFile(
-        destination / item.name, maximum_bytes=64 * 1024**2,
-    ) != item.contents)
-
-
-def _stage(destination: Path, changed: tuple[CompanyProjectionFile, ...], deadline: float) -> None:
-    """Install in a private work tree only. Leave the batch marker and activation to the batch owner."""
-    if not changed:
-        return
-    with TemporaryDirectory(prefix=".company-", dir=destination.parent) as directory:
-        candidate = Path(directory) / "candidate"
-        previous = Path(directory) / "previous"
-        candidate.mkdir()
-        for item in changed:
-            with (candidate / item.name).open("xb") as stream:
-                stream.write(item.contents)
-            if ReadRegularFile(candidate / item.name, maximum_bytes=64 * 1024**2) != item.contents:
-                raise ValueError("company_projection_write_mismatch")
-        if time.monotonic() >= deadline:
-            raise TimeoutError("company_projection_timeout")
-        if not destination.exists():
-            candidate.rename(destination)
-            return
-        previous.mkdir()
-        installed: list[str] = []
-        try:
-            for item in changed:
-                target = destination / item.name
-                (previous / item.name).hardlink_to(target)
-                (candidate / item.name).replace(target)
-                installed.append(item.name)
-        except (OSError, KeyboardInterrupt):
-            for name in reversed(installed):
-                (previous / name).replace(destination / name)
-            raise
-
-
 def StageCompanyProjection(database: Path, shared_root: Path) -> StagedCompanyProjection:
     runtime = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
     protected = (PROJECT_ROOT, runtime.data_paths.root, runtime.runtime_dir)
-    source = _external(database, "--company-database", protected)
-    shared = _external(shared_root, "--shared-root", (*protected, source))
+    source = ExternalProjectionPath(database, "--company-database", protected)
+    shared = ExternalProjectionPath(shared_root, "--shared-root", (*protected, source))
     if not shared.is_dir():
         raise ValueError("company_projection_existing_shared_root_required")
     strategy = LoadStrategySettings(runtime.strategy_config_path)
@@ -111,10 +52,8 @@ def StageCompanyProjection(database: Path, shared_root: Path) -> StagedCompanyPr
     )
     for item in projection.files:
         _verify_file(item, projection.cutoff, deadline)
-    destination = shared / "company"
-    changed = _changes(destination, projection.files)
-    _stage(destination, changed, deadline)
-    return StagedCompanyProjection(projection, tuple(item.name for item in changed))
+    changed = StageProjectionGroup(shared / "company", projection.files, deadline)
+    return StagedCompanyProjection(projection, changed)
 
 
 def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:

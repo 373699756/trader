@@ -76,7 +76,10 @@ def BuildParser() -> argparse.ArgumentParser:
     training.add_argument("--diagnostics", type=Path, help="Write full diagnostics to a new file; never overwrite.")
     sync = subparsers.add_parser("sync", help="Prepare references, then synchronize history and company.")
     sync.add_argument("target", nargs="?", default="all", choices=("all", "company", "history"))
-    sync.add_argument("action", nargs="?", choices=("fill",), help="Use sync company fill to resume annual announcement collection.")
+    sync.add_argument(
+        "action", nargs="?", choices=("fill", "gpt"),
+        help="Use sync company fill for annual announcements or sync company gpt for a read-only local gap check.",
+    )
     subparsers.add_parser(
         "training-reminder-status",
         help="查看已保存的训练到期与提醒状态。",
@@ -108,6 +111,10 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
             parser.error("sync does not accept --profile")
         if args.action == "fill" and args.target != "company":
             parser.error("annual announcement collection requires sync company fill")
+        if args.action == "gpt":
+            if args.target != "company":
+                parser.error("local field checks require sync company gpt")
+            return _run_company_supplement(args)
         from trader.bootstrap import CreateSyncProgress
 
         inherited = os.environ.pop("TRADER_COMMAND_STARTED_MONOTONIC", None)
@@ -176,6 +183,41 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
 
         return _run_training_command(args, config_path, runtime, parser, sqlite_policy=BuildSQLitePolicy(runtime))
     parser.error("unsupported command")
+
+
+def _run_company_supplement(args: argparse.Namespace) -> int:
+    from trader.bootstrap import ExecuteCompanySupplement
+
+    try:
+        runtime = LoadRuntimeSettings(_absolute_config_path(args.config), offline=True)
+        with ManualCancellation(timeout_seconds=runtime.pipeline.shutdown_timeout_seconds) as cancelled:
+            try:
+                result = ExecuteCompanySupplement(runtime, cancel_requested=cancelled.is_set)
+            except InterruptedError:
+                status = "cancelled" if cancelled.is_set() else "timeout"
+                print(json.dumps({"status": status, "mode": "read_only"}))
+                return 130 if status == "cancelled" else 2
+    except KeyboardInterrupt:
+        print(json.dumps({"status": "cancelled", "mode": "read_only"}))
+        return 130
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+        print(json.dumps({"status": "failed", "mode": "read_only", "category": type(exc).__name__}))
+        return 2
+    status = "cancelled" if cancelled.is_set() else "pending" if result.pending else "completed"
+    print(json.dumps({
+        "status": status,
+        "mode": "read_only",
+        "gpt": {"outbound": False, "reason": "authorization_required"},
+        "scanned_stocks": result.scanned_stocks,
+        "gaps": dict(result.gaps),
+        "python_resolved": result.python_resolved,
+        "requests": result.requests,
+        "cost_nusd": result.cost_nusd,
+        "published": result.published,
+        "pending": result.pending,
+        "reasons": dict(result.reasons),
+    }, ensure_ascii=False, sort_keys=True))
+    return 130 if status == "cancelled" else 1 if status == "pending" else 0
 
 
 def _run_sync(args: argparse.Namespace, progress: SyncProgress) -> int:

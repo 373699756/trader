@@ -71,6 +71,16 @@ class CompanyFinancialRevisionProof:
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyQualifiedFinancialOriginal:
+    """A retained issuer document which passed the ordinary identity and revision window checks."""
+
+    supplier: CompanyFinancialSourceObservation
+    document: CompanyDocument
+    body_hash: bytes
+    revision: CompanyFinancialRevisionProof
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyFinancialAdmission:
     """Visible values backed by exact supplier, issuer and revision evidence."""
 
@@ -467,4 +477,7 @@ def _read_profit_row(
     return Decimal(values[2].replace(",", "")), values[3]
 
 
-__all__ = ["CompanyFinancialAdmission", "CompanyFinancialRevisionProof", "ConfirmsCompanyFinancialOriginal", "MatchCompanyFinancialOriginal", "ReadCompanyOriginalFinancialValues"]
+__all__ = [
+    "CompanyFinancialAdmission", "CompanyFinancialRevisionProof", "CompanyQualifiedFinancialOriginal",
+    "ConfirmsCompanyFinancialOriginal", "MatchCompanyFinancialOriginal", "ReadCompanyOriginalFinancialValues",
+]

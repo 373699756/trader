@@ -14,18 +14,21 @@
 .venv/bin/python3 scripts/tools.py download company coverage --company-database-audit
 .venv/bin/python3 scripts/tools.py download company field-coverage
 .venv/bin/python3 scripts/tools.py download company project -- --company-database /external/company_published.sqlite3 --shared-root /external/shared
+.venv/bin/python3 scripts/tools.py download reference project -- --reference-database /external/company_st.sqlite3 --shared-root /external/shared --cutoff 2027-01-01T12:00:00+08:00
 .venv/bin/python3 scripts/tools.py recommendation assets consistency
 ```
 
-`infra shared preview` 在仓库外独立目录处理完整的 Company 五文件、八组模型或两者组合。先用对应投影或模型交接命令准备业务文件，再以实际业务截止替换示例时间。仅显式加 `--build-manifest` 才会原子写入 `shared/manifest.json`，相同内容不重写。清单记录相对路径、SHA-256、字节数、记录数、文件依赖及上海业务截止。模型按每件一个 JSON 对象计数。
+`infra shared preview` 在仓库外独立目录处理完整的 Company 五文件、八组模型、证券与 ST 及日历三文件，可按组组合。先用对应投影或模型交接命令准备业务文件，再以实际业务截止替换示例时间。仅显式加 `--build-manifest` 才会原子写入 `shared/manifest.json`，相同内容不重写。清单记录相对路径、SHA-256、字节数、记录数、文件依赖、上海业务截止及参考观测身份。模型和日历按每件一个 JSON 对象计数。
 
-默认只读，校验清单、目录、字段、时刻及模型。加 `--previous-root` 后分别核验两份隔离副本，按文件报告新增、修改和删除的记录数。预览不输出业务原文，不导入或切换运行数据。参考资料和正式历史尚未接入此入口，会被拒收。
+默认只读，校验清单、目录、字段、时刻及模型。加 `--previous-root` 后分别核验两份隔离副本，按文件报告新增、修改和删除的记录数。预览不输出业务原文，不导入或切换运行数据。行业映射和正式历史尚未接入此入口，会被拒收。
 
 `download/company/field-coverage` 离线只读当前公司同步轮次的股票名单、来源库和正式库，以该轮股票数为分母，同时列出有值和缺值的股数与比例。Excel 按股票和报告期对照八项财务来源、保留财报与最新财报，分别列出多修订、整报原件回执、逐字段补证、D25 可读观测与同期冲突。只在同股同期比较数值。事件按适用证券和逐项状态统计，登记原因同时列出记录数与组内去重股数。另列财务缺值名单及正式库各物理列。财报、质押、解禁和年度公告风险均列出完整核验与至少部分覆盖，后者包含前者。公告来源按轮次截止前的年度窗口分别统计至少有一条目录记录和至少有一份留存正文的股票。默认写到配置的运行目录下的 `reports/`，终端打印文件路径。可追加 `-- --output /path/company-fields.xlsx` 指定新文件，或用 `--runtime-config` 选择配置。
 
 工作簿核对原件回执时向本机系统临时目录复制来源库，大小上限为 1 GiB，需预留来源库两倍的可用空间。仅对副本执行 SQLite `ANALYZE`，结束后清理。数据库核对限时 600 秒，读取中发现任一库有新提交则拒绝出表。
 
 `download/company/project` 用仓库外只读正式库副本、配套 `.sha256` 和封存时的非空 WAL 生成五文件样本。在已有的独立 `--shared-root` 下仅写 `company/`，重复运行按字节比较，未变化的文件不重写。输入与输出使用互不包含的绝对路径，拒绝软链接。输出含文件行数、字节、摘要和发布截止。不写清单、不上传、不启用。
+
+`download/reference/project` 以仓库外当前结构的只读参考库副本为输入，按上海时间读取当日截止前最后完成的正式观测，在已有的独立 `--shared-root` 下暂存 `reference/securities.jsonl`、`st.jsonl` 和 `calendar.json`。证券与 ST 按代码排序，曾 ST 留存原核对日，未知仍为未知。共同观测时间与原发布摘要在日历对象中，行业查询标识只用于核对原发布身份，未输出行业映射。原库没有下次核验时间时该项留空。重复运行不改写未变文件，仅供隔离核验。
 
 财务、质押和覆盖按证券代码，风险按代码和事件键摘要，解禁按代码和日期排序。UTF-8 JSONL 使用固定键序和 LF，保留原始数值可往返精度。日期使用 ISO 格式，业务时刻带北京时间偏移。金额单位为人民币元、每股指标为元／股、比例使用百分点。保留财报、最新财报和可读 D25 观测只合并完全相同的报告。只保留已发布的证据摘要，不导出原文、回执或运行时间。质押分母没有独立正式字段，留空。覆盖状态按正式库保留，不推算无解禁、风险独立确认时刻或两机等价。
 
@@ -291,6 +294,8 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `download/company/company_pipeline_audit.py` | Same-document serial/parallel probe with real PDFs and disposable company indexes. | 显式真实sync计量或外部PDF对照；不自动启动 | `download/company/company_resume.py`、`download/company/live_sync.py`、`download/company/unit/test_company_live_sync_tool.py`、`download/company/unit/test_company_resume_diagnostic.py`、`download/company/unit/test_company_sync_measurement.py` |
 | `download/company/company_pledge_register_audit.py` | Cross-check a frozen pledge snapshot against supplied ChinaClear and Eastmoney source files. | 按所选动作核实本地凭据、隔离回放或受限查询 | `download/company/company_field_coverage.py`、`download/company/component/test_company_source_qualification.py` |
 | `download/company/company_projection.py` | Stage five deterministic JSONL files from a sealed Company publication. | 只读仓库外正式库副本，仅写隔离暂存目录 | `core/catalog.py`、`download/company/component/test_company_shared_projection.py` |
+| `download/projection.py` | Stage an isolated group and preserve unchanged files. | 下载投影输出路径核验及文件暂存 | `download/company/company_projection.py`、`download/market/reference_projection.py` |
+| `download/market/reference_projection.py` | Stage a completed reference observation. | 只读仓库外参考库副本，仅写隔离暂存目录 | `core/catalog.py`、`download/market/unit/test_reference_shared_projection.py` |
 | `download/company/company_publication_audit.py` | Aggregate local company output and receipt evidence without reading document bodies. | 显式受限来源请求/外部副本或只读审计 | `download/company/company_query_audit.py`、`download/company/company_resume.py`、`download/company/unit/test_company_consumer_audit.py`、`download/company/unit/test_company_database_budget.py`、`download/company/unit/test_company_publication_audit.py` |
 | `download/company/company_query_audit.py` | Bounded real CNInfo count/filter audit; local databases are strictly read-only. | 显式受限来源请求/外部副本或只读审计 | `download/company/company_resume.py`、`download/company/unit/test_company_database_budget.py`、`download/company/unit/test_company_database_structure.py`、`download/company/unit/test_company_publication_audit.py`、`download/company/unit/test_company_resume_diagnostic.py`、`download/company/unit/test_company_risk_comparison.py` |
 | `download/company/company_repurchase_quality.py` | Compare frozen independent statement annotations with current pure field extraction. | 按所选动作核实本地凭据、隔离回放或受限查询 | `download/company/unit/test_company_repurchase_quality.py` |
@@ -382,7 +387,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `engineering/skills/trace.py` | Decode Codex exec JSONL conservatively; unknown events never prove a pass. | compare只读；run为显式付费推理与外部合成目录 | `engineering/skills/cli.py`、`tooling/quality/unit/test_skill_evaluation.py` |
 | `engineering/skills/workspace.py` | Disposable repositories, with no production files or original remote copied. | compare只读；run为显式付费推理与外部合成目录 | `engineering/skills/cli.py`、`engineering/skills/scoring.py`、`tooling/quality/unit/test_skill_evaluation.py` |
 | `infra/__init__.py` | Internal checks selected by scripts/tools.py. | 包初始化；导入不执行动作 | 所属包导入 |
-| `infra/shared_preview.py` | 仓库外核验 Company 五文件及八组模型，预览文件和记录差异。 | 默认只读，显式生成隔离清单 | `core/catalog.py`、`infra/filesystem/unit/test_shared_preview.py` |
+| `infra/shared_preview.py` | 仓库外核验 Company、证券参考和八组模型，预览文件和记录差异。 | 默认只读，显式生成隔离清单 | `core/catalog.py`、`infra/filesystem/unit/test_shared_preview.py` |
 | `infra/database/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
 | `infra/database/cli.py` | Parse only the selected infra/database action and validate its inputs. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py` |
 | `infra/database/commands.py` | Build only the selected infra/database invocation. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py` |

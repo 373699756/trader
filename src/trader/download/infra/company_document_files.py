@@ -11,11 +11,19 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from threading import Lock
 
+from trader.download.domain.company_evidence import CompanySyncConfiguration
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.serialization.sealing import PublishImmutable
 
 
 class CompanyDocumentFiles:
+    @classmethod
+    def from_configuration(cls, root: Path, configuration: CompanySyncConfiguration) -> CompanyDocumentFiles:
+        return cls(
+            root, max_text_characters=configuration.extended_document_limits.max_text_characters,
+            max_bytes=configuration.temporary_text_capacity_bytes, reserve_bytes=configuration.temporary_disk_reserve_bytes,
+        )
+
     def __init__(
         self,
         root: Path,

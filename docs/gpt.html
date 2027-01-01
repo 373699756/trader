@@ -72,7 +72,7 @@ td:first-child {font-weight:600;color:#174860}
 .compact {min-width:540px}
 #p1-checks td:nth-child(-n+2) {white-space:nowrap}
 .time td:first-child,.money td:not(:first-child) {white-space:nowrap}
-.money td:nth-last-child(-n+2),.money th:nth-last-child(-n+2),.fields td:nth-child(3),.fields td:nth-child(4) {text-align:right}
+.money td:nth-last-child(-n+2),.money th:nth-last-child(-n+2),.fields td:nth-child(n+3):nth-child(-n+5) {text-align:right}
 .accent td,.accent td:first-child {background:var(--tint);color:#006458;font-weight:700}
 .example,.calculator {border:1px solid #add5cb;border-radius:10px;background:white}
 .example-title {justify-content:space-between;margin-bottom:9px;border-bottom:1px solid var(--line);padding-bottom:9px}
@@ -223,40 +223,48 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="baseline">
     <h2><span class="num">02</span>现状与缺口</h2>
-    <p>本机抽查以 <code>36ecd87b</code> 对应代码及当时可见的已发布资料为基线。覆盖率会随下载和正式采用变化。以下数字只说明排查优先级。</p>
-    <h3>4,404 股的八项财务数据</h3>
-    <p>正式列按主表非空证券数统计。供应商列仅取恰有一条观测的 4,388 股，另 16 股有多条记录待核修订。两列的报告期和证据标准可能不同，不能相减当作可写入数。</p>
+    <p>本机以 2026-12-29 的 Company 发布截止和 12 月 31 日的 History 发布分别核数。下载轮次、正式库留存、当日行情名单各有用途，均按证券代码去重。下列统计只代表这一批资料。</p>
+    <h3>Company 当轮 4,400 股，正式库保留 4,405 股</h3>
+    <ul>
+      <li><strong>Company 同步。</strong>当轮 4,400 股。正式库还保留 5 股早先同步过的资料，这 5 股当前均有曾 ST 证据。留存记录不会扩大当日入选范围。</li>
+      <li><strong>静态 ST 筛选。</strong>12 月 31 日新增 1 股上市。2027 年 1 月 1 日本机最新参考共 5,226 股，排除有曾 ST 证据的 825 股，剩余 <strong>4,401 股</strong>。其中已核实无 ST 记录 1,101 股，未核实 3,300 股。未核实者保留标记并放行。</li>
+      <li><strong>History 发布。</strong>按要求继续扣除因历史行情补缺手动列入黑名单的 34 股，<strong>4,401 − 34 = 4,367 股</strong>，与 12 月 31 日实际发布名单一致。这 34 股中有 18 股已核实无 ST 记录，16 股未核实。它们不计入曾 ST，Company 同步也不扣除这 34 股。</li>
+      <li><strong>最新正式财报。</strong>3,818 股有正式报告，均为 2026 年三季报。正式库缺报 587 股，其中本轮 582 股，另外 5 股属于早先留存。八项都已正式核实的股票为 0 股。</li>
+    </ul>
+    <h3>八项财务数据如何核对</h3>
+    <p>前两列数值以当轮 4,400 股为范围，按各自最新报告统计。供应商最新一期有 4,399 股三季报和 1 股半年报，10 股存在同期多修订。最后一列按发布截止时正式库留存的 4,405 股单独重算 D25 可用观测。各列不能相减当作允许补写的数量。</p>
     <div class="scroll">
       <table class="wide fields">
-        <thead><tr><th>字段</th><th>业务含义</th><th>正式有值</th><th>单条观测有值</th><th>主要用途</th></tr></thead>
+        <thead><tr><th>字段</th><th>业务含义</th><th>正式财报有值</th><th>供应商最新有值</th><th>D25 可用</th><th>主要用途</th></tr></thead>
         <tbody>
-          <tr><td><code>eps</code></td><td>每股收益</td><td>3,756</td><td>4,381</td><td>结合当前价核算估值</td></tr>
-          <tr><td><code>bps</code></td><td>每股净资产</td><td>5</td><td>4,388</td><td>结合当前价核算市净率</td></tr>
-          <tr><td><code>revenue_growth_pct</code></td><td>营收同比</td><td>1,562</td><td>4,387</td><td>成长、业绩恶化判断</td></tr>
-          <tr><td><code>profit_growth_pct</code></td><td>归母净利润同比</td><td>3,394</td><td>4,388</td><td>成长、业绩恶化判断</td></tr>
-          <tr><td><code>core_profit_growth_pct</code></td><td>扣非净利润同比</td><td>3,373</td><td>4,370</td><td>成长、业绩恶化判断</td></tr>
-          <tr><td><code>roe_pct</code></td><td>净资产收益率</td><td>2,494</td><td>4,376</td><td>盈利质量</td></tr>
-          <tr><td><code>parent_profit</code></td><td>归母净利润</td><td>3,395</td><td>4,388</td><td>质量、最新正式报亏损判断</td></tr>
-          <tr><td><code>core_profit</code></td><td>扣非净利润</td><td>3,324</td><td>4,388</td><td>质量、最新正式报亏损判断</td></tr>
+          <tr><td><code>eps</code></td><td>每股收益</td><td>3,765</td><td>4,393</td><td>4,389</td><td>结合当前价核算估值</td></tr>
+          <tr><td><code>bps</code></td><td>每股净资产</td><td>5</td><td>4,400</td><td>4,396</td><td>结合当前价核算市净率</td></tr>
+          <tr><td><code>revenue_growth_pct</code></td><td>营收同比</td><td>1,565</td><td>4,399</td><td>4,395</td><td>成长、业绩恶化判断</td></tr>
+          <tr><td><code>profit_growth_pct</code></td><td>归母净利润同比</td><td>3,401</td><td>4,400</td><td>4,396</td><td>成长、业绩恶化判断</td></tr>
+          <tr><td><code>core_profit_growth_pct</code></td><td>扣非净利润同比</td><td>3,380</td><td>4,382</td><td>4,378</td><td>成长、业绩恶化判断</td></tr>
+          <tr><td><code>roe_pct</code></td><td>净资产收益率</td><td>2,499</td><td>4,388</td><td>4,384</td><td>盈利质量</td></tr>
+          <tr><td><code>parent_profit</code></td><td>归母净利润</td><td>3,402</td><td>4,400</td><td>4,396</td><td>质量、最新正式报亏损判断</td></tr>
+          <tr><td><code>core_profit</code></td><td>扣非净利润</td><td>3,332</td><td>4,400</td><td>4,396</td><td>质量、最新正式报亏损判断</td></tr>
         </tbody>
       </table>
     </div>
-    <p>本次正式八项齐全为 0 股。4,388 股单条观测中，582 股未匹配到正式报告，3,806 股可与同一期正式报告对照。其中 3,778 股的供应商记录覆盖了已有正式值，另 28 股至少有一项正式有值而供应商缺失。双方均有值的字段未见数值冲突。先复核每股净资产的表头、单位和期间，再处理营收同比，不能用供应商空值覆盖正式值。</p>
-    <p>另有 178 条风险事件，其中硬风险 172 条（减持 151、立案 21），永久排除 34 条，利好事件 468 条，解禁明细 16 条。主表已核质押比例为 0 股。缺少比例、没有事件和已核实无风险要分别统计。</p>
+    <p>3,818 股可按同股同报告期核对。每股净资产只有 5 股双方同值，3,813 股仅供应商有值。营收同比有 1,565 股双方同值，2,252 股仅供应商有值，1 股双方缺值。双方均有值的字段未发现数值冲突。优先用原件核对这两项的表头、报告期和单位，保留已核值。</p>
+    <p>按发布截止核算，D25 有 4,396 股可读，其中 4,359 股八项齐全，另有 9 股冲突。可用于 D25 的观测不能直接填成正式财报。</p>
+    <p>正式库有 179 条风险事件，涉及 162 股。其中四级风险 173 条，含减持 152 条、立案 21 条。另有 34 条来自策略配置的手动排除凭据，与继续扣除的 34 股完全一致，不重复扣减。利好 477 条涉及 355 股，公司加分关闭时不导出。解禁 20 条涉及 19 股，已核质押比例为 0 股，未核实的比例留空。</p>
     <h3>为什么体积大，实际要带走多少</h3>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th>本地资料</th><th>本机占用或样本</th><th>占用来源与取舍</th></tr></thead>
         <tbody>
-          <tr><td>Company</td><td>原件约 5.1 GiB，来源库 222 MiB，同步库 26 MiB，发布库 19.49 MiB</td><td>公告、核验、修订、续传和回执需要空间。仅输入回执就约 14.07 MiB。主表 24 列压缩约 175 KiB，未计独立财报、风险、证明等表。</td></tr>
+          <tr><td>Company</td><td>原件约 5.55 GiB，来源库 221.27 MiB，同步库 27.15 MiB，正式库 20.76 MiB</td><td>原件、核验、修订和续传记录保留在本机。按正式库提炼的五份 JSONL 共 8,436,259 字节，约 8.05 MiB。</td></tr>
           <tr><td>Research</td><td>约 763 MiB</td><td>按日和档位留存的特征、候选、研究快照及回放材料。只另取正式结算，研究库留本机。</td></tr>
           <tr><td>行业与 ST</td><td>约 110 + 48 MiB</td><td>来自来源记录、历史核验、索引与过程数据。行业和 ST 最终分类投影分别约 19、15 KiB，按压缩样本估算。</td></tr>
-          <tr><td>History</td><td>旧长窗口遗留约 4.7 GiB</td><td>按当前 800 日设计在各机使用，不改结构、不共享、不为本计划清理旧数据。旧占用不能作为新窗口目标。</td></tr>
+          <tr><td>History</td><td>本机 800 个交易日约 2.15 GiB</td><td>各机独立下载，不随 Company 传输。旧长窗的冲突和容量不能套用到当前窗口。</td></tr>
           <tr><td>模型与冻结</td><td>八组模型文件约 26.95 MiB，冻结目录约 4.9 MiB</td><td>模型压缩样本约 6.34 MiB。15 个日期共 119 个既有榜单记录，保留原有缺榜，不能补造第 120 个。</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">压缩样本仅供量级比较。Company 的局部合并投影约 650 KiB，未覆盖最终全部证据。实际提交按未压缩文本、变更行、Git 增量传输和读取耗时分别实测。</p>
+    <p class="note">Company 和 History 按本机文件字节统计。其余项目保留前次估算。未压缩文本大小、Git 增量传输和读取耗时须分别核算。</p>
   </section>
   <section id="company">
     <h2><span class="num">03</span>Company 日常更新</h2>
@@ -267,7 +275,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         <tbody>
           <tr><td><code>./run.sh sync company</code></td><td>主机每日或手动</td><td>Python 更新最新字段、增量公告和未完任务。复用已有原件和分页。</td><td>0 次</td></tr>
           <tr><td><code>./run.sh sync company fill</code></td><td>人工需要年度覆盖时</td><td>原功能保持。按该轮固定截止 T 核对 T−365 至 T 的公告目录、原件、正文和回执，原页续传。</td><td>0 次</td></tr>
-          <tr><td><code>./run.sh sync company gpt</code></td><td>拟新增，人工按需</td><td>查最新缺口，优先本地提取。按实际字段和来源补证，输出采用和未解决原因。</td><td>按需，允许 0 次</td></tr>
+          <tr><td><code>./run.sh sync company gpt</code></td><td>人工按需</td><td>按当前同步轮次只读核验八项财务缺口，输出 JSON。按字段统计尚缺及原因，当前命令不发布。</td><td>当前 0 次</td></tr>
         </tbody>
       </table>
     </div>
@@ -283,7 +291,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="freshness">
     <h2><span class="num">04</span>资料日期与旧报筛选</h2>
-    <p><strong>现有下载已经带有多种日期。</strong>抽查 4,420 条财务观测，32 条供应商更新时间晚于通知时间。公告也有发布时间。不能把“刚下载”解释为“刚披露”，也不能只取列表第一条。</p>
+    <p><strong>现有下载已经带有多种日期。</strong>来源库 4,642 条财务观测中，28 条供应商更新时间晚于通知时间。正式库 4,415 条观测中有 26 条。公告也有发布时间。不能把“刚下载”解释为“刚披露”，也不能只取列表第一条。</p>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th>时间</th><th>说明</th><th>处理决定</th></tr></thead>
@@ -324,7 +332,9 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <h2><span class="num">06</span>数据库与共享文件设计</h2>
     <p><strong>本地用 SQLite 做查询和事务，Git 只交换稳定的最终结果。</strong>逐股或逐事件数据用 JSONL，一行一条记录。小型整体对象和模型用 JSON。只按功能和变化频率分文件，四千多股无需再按代码拆成 00、01 等目录。</p>
     <h3>Company 固定五个文件</h3>
-    <p class="note">以下路径均相对拟议的私有数据仓库。当前代码仓库只保存程序、配置模板和文档。</p>
+    <p class="note">路径相对拟议的私有数据仓库。以下表格描述目标字段。本机样本只提炼已存在的正式证据，尚无独立确认时刻或完整覆盖的项目不能补造。实际范围见<a href="index.html#g-gpt-execution">施工进度</a>。</p>
+    <p>用 <code>download company project</code> 读取仓库外带封签的正式库副本。按证券或事件排序，每行写一个 JSON 对象，保留代码、业务日期、用途、缺证原因和证据摘要。公告原件、整库及访问凭据留在本机。用 <code>infra shared preview</code> 生成并核验 <code>shared/manifest.json</code> 的文件摘要、行数及业务截止。</p>
+    <p>本机样本的财务、质押和覆盖各 4,405 行。风险 213 行由 179 条风险事件和 34 条手动排除凭据组成，解禁 20 行。读入时按记录类型和来源区分风险事件、配置黑名单和独立的 ST 证据。</p>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th><code>shared/company/</code></th><th>共享内容</th><th>何时产生差异</th></tr></thead>
@@ -408,7 +418,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <output id="estimate" for="credit days reserve universe" aria-live="polite"></output>
     </div>
     <h3>如何接入已有密钥</h3>
-    <p>当前 <code>infra/settings/credentials.py</code> 的凭据白名单只有行情和旧供应商字段，不支持的键会使整份文件解析失败。拟统一使用 <code>OPENAI_API_KEY</code>，优先读取显式环境变量，其次读取本机 <code>.token_key</code> 同名项。复用本地已有值，禁止打印、写进配置、浏览器或 Git。独立校验行情和 GPT 凭据，GPT 项缺失或无效只停用 GPT。</p>
+    <p>GPT 使用 <code>OPENAI_API_KEY</code>，优先读取显式环境变量，其次读取本机 <code>.token_key</code> 同名项。离线或关闭时不查找 GPT 凭据。禁止打印、写进配置、浏览器或 Git。行情和 GPT 独立校验，GPT 项缺失或无效只停用 GPT。还要核实组织权限、计费与余额，生产外呼保持关闭。</p>
     <p>由组合根注入 OpenAI Responses API 客户端。采用<a href="https://developers.openai.com/api/docs/guides/structured-outputs">结构化输出</a>校验字段和范围，按需启用<a href="https://developers.openai.com/api/docs/guides/tools-web-search">联网检索和来源引用</a>。启用前核对组织实际可用的模型、工具、限速与当期单价。缺权限或价格未知则暂停对应任务，禁止转用 DeepSeek。</p>
     <h3>扣费与重试如何控制</h3>
     <ul>
@@ -425,7 +435,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <li><strong>固定当时可见的全市场输入。</strong>从 <code>source_router.py</code> 的 <code>_refresh_full_market</code> 获取全市场批次，在 <code>plan_observed</code> 应用本地模型筛选前分出只读快照。以当日完整证券清单核对市场总数、排除数、合格集、时点及摘要。现有行情特征仍依赖本机 History 预载，缺少必要投影时标不可用，不能缩小分母。</li>
       <li><strong>执行公共资格门。</strong>检查可交易性、有效行情、流动性、明确的 ST、曾 ST、退市、永久排除和已核硬风险。静态 ST 为 <code>unknown</code> 一律放行并保留未核标记，不归入阻断待补，不改写为 <code>clear</code>。其它资格独立生效。</li>
       <li><strong>按 100 股一批覆盖。</strong>只传代码、名称、行业、时点、量价、换手、流通特征、简要财务风险和有出处的事件。禁止传八榜排名、分数、概率、候选名单或入榜标记。无需上传 800 日明细，也不要求通过某个 V 档模型的历史门。</li>
-      <li><strong>Luna 分批提名。</strong>每批同时为两目标各提名至多 2 股，给出理由、风险和依据。4,404 只是公司样本规模，如合格集恰为 4,404 股则需 45 批。按代码核覆盖，重复、越界和失败批单独处理。新闻可补充合格集内有直接证据的标的，不限制初筛范围。</li>
+      <li><strong>Luna 分批提名。</strong>每批同时为两目标各提名至多 2 股，给出理由、风险和依据。以 4,367 股为例，每批 100 股需 44 批。实际按当日全部资格门通过后的代码数重算，重复、越界和失败批单独处理。新闻可补充合格集内有直接证据的标的，不限制初筛范围。</li>
       <li><strong>Astra 各终选一次。</strong>分别输入两个目标的提名、最新新闻、有效报价和可核实证据。校验代码、重复、资格、风险与排名，沿用每板最多 4 席。不临时换股，不给 GPT 编造达标概率。</li>
       <li id="quote-check"><strong>发布前逐股核价。</strong>在 14:45 前刷新拟选股行情。报价时间不得晚于实际接收时间，接收不得晚于锁榜时刻。以锁榜时刻计算，报价年龄须在 0 到 30 秒之间。缺价、过期或未来报价先限时重取。截止仍有一股待核，该策略整榜标未完成，不写原件、不冻结、统计为缺榜。只有已确认停牌或触发硬门等有据可查的业务淘汰才允许减少席位。全部淘汰时须逐股留证，不能把空响应当成合法空榜。</li>
       <li><strong>14:45 一次性发布。</strong>按策略保存当日原件、覆盖、依据、参考价、模型身份和当时有效输入摘要。先持久化后通知。已齐备的榜各自发布，覆盖不全或终选无效的榜显示未完成原因。之后不改名单、名次、理由，不补发迟到选股。</li>
@@ -454,10 +464,11 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       </table>
     </div>
     <p>另给经去重的重大事件预留每日 0–8 次 Terra 检索。四档共用一次任务，网页访问、行情轮询、评分心跳和 SSE 重连均不产生付费请求。非交易日和预览机不自动调用。</p>
-    <h3>拟在 <code>config/scheduler.json</code> 集中配置</h3>
+    <h3><code>config/scheduler.json</code> 日内调度参数</h3>
     <pre aria-label="建议的调度配置片段">{
   "gpt": {
     "enabled": false,
+    "timeout_seconds": 20,
     "prepare_time": "08:00",
     "news_times": ["09:35", "13:15", "14:20", "14:40"],
     "market_scan_time": "14:25",

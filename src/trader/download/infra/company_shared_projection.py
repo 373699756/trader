@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -29,7 +28,8 @@ from trader.download.infra.company_financial_publication import (
     CompanyPublishedFinancialReference,
     ReadPublishedFinancialReferences,
 )
-from trader.infra.serialization.canonical import CanonicalJsonBytes, ContentHash
+from trader.download.infra.shared_projection_file import BuildProjectionFile, SharedProjectionFile
+from trader.infra.serialization.canonical import ContentHash
 from trader.infra.sqlite_connection import (
     EnsureSQLiteSchema,
     SQLiteConnection,
@@ -42,33 +42,10 @@ from trader.infra.sqlite_publication import VerifySQLiteFile
 
 
 @dataclass(frozen=True, slots=True)
-class CompanyProjectionFile:
-    name: str
-    contents: bytes
-    rows: int
-
-    @property
-    def sha256(self) -> str:
-        return hashlib.sha256(self.contents).hexdigest()
-
-
-@dataclass(frozen=True, slots=True)
 class CompanyProjection:
     publication: str
     cutoff: datetime
-    files: tuple[CompanyProjectionFile, ...]
-
-
-def _jsonl(name: str, rows: Iterable[Mapping[str, object]], check: Callable[[], None]) -> CompanyProjectionFile:
-    # Keep SQLite's finite binary64 values at round-trip precision. Display rounding belongs to the UI.
-    payload = bytearray()
-    count = 0
-    for row in rows:
-        check()
-        payload.extend(CanonicalJsonBytes(row, ascii_only=False))
-        payload.append(10)
-        count += 1
-    return CompanyProjectionFile(name, bytes(payload), count)
+    files: tuple[SharedProjectionFile, ...]
 
 
 def _reasons(facts: CompanyFacts, scope: str) -> list[str]:
@@ -228,21 +205,21 @@ def _project(
         references[ref.report].append(ref)
     ratios = _ratio_references(connection, identity)
     files = (
-        _jsonl("financial.jsonl", (_financial(item, scoring.get(item.code), item.code in conflicts, references)
+        BuildProjectionFile("financial.jsonl", (_financial(item, scoring.get(item.code), item.code in conflicts, references)
                                    for item in facts), check),
-        _jsonl("risks.jsonl", _events(connection, facts, include_positives), check),
-        _jsonl("pledge.jsonl", ({
+        BuildProjectionFile("risks.jsonl", _events(connection, facts, include_positives), check),
+        BuildProjectionFile("pledge.jsonl", ({
             "code": item.code, "state": item.pledge_state.value, "reasons": _reasons(item, "pledge"),
             "day": item.pledge.day if item.pledge else None, "ratio_pct": item.pledge.ratio_pct if item.pledge else None,
             "denominator": None,
             "proof_sha256": ratios.get((item.code, "pledge_snapshot", item.pledge.day), []) if item.pledge else [],
         } for item in facts), check),
-        _jsonl("unlock.jsonl", ({
+        BuildProjectionFile("unlock.jsonl", ({
             "code": item.code, "day": row.day, "ratio_pct": row.ratio_pct,
             "proof_sha256": ratios.get((item.code, "unlock_window", item.unlock_coverage_end), [])
                             if item.unlock_coverage_end else [],
         } for item in facts for row in item.unlock_schedule), check),
-        _jsonl("coverage.jsonl", (_coverage(item) for item in facts), check),
+        BuildProjectionFile("coverage.jsonl", (_coverage(item) for item in facts), check),
     )
     return CompanyProjection(identity.content_hash.hex(), identity.published_at, files)
 
@@ -272,4 +249,4 @@ def ReadCompanyProjection(
         return projection
 
 
-__all__ = ["CompanyProjection", "CompanyProjectionFile", "ReadCompanyProjection"]
+__all__ = ["CompanyProjection", "ReadCompanyProjection"]

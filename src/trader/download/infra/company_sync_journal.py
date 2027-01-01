@@ -109,6 +109,21 @@ COMPANY_SYNC_JOURNAL_SCHEMA = SQLiteSchema((
 ))
 
 
+def ReadCompanySyncActivePlan(
+    connection: SQLiteConnection,
+) -> tuple[str, CompanySyncRoundScope, tuple[CompanySyncPhasePlan, ...], int | None] | None:
+    """Decode the active frozen population and plans in the caller's existing read transaction."""
+    row = connection.run("SELECT round_id,cutoff,max_source_calls FROM company_sync_round WHERE active=1").fetchone()
+    if row is None:
+        return None
+    codes = tuple(item[0] for item in connection.run("SELECT code FROM company_sync_code WHERE round_id=? ORDER BY code", (row[0],)))
+    plans = tuple(CompanySyncPhasePlan(_phase_family(item[0]), item[1], JournalStrings(item[2]), bool(item[3])) for item in connection.run(
+        "SELECT family,request_hash,gaps,refresh_on_input_change FROM company_sync_plan WHERE round_id=? ORDER BY position", (row[0],),
+    ))
+    limit = None if row[2] == _UNLIMITED_REQUESTS else row[2]
+    return row[0], CompanySyncRoundScope(codes, datetime.fromisoformat(row[1]), tuple(plan.family for plan in plans)), plans, limit
+
+
 class SQLiteCompanySyncRoundJournal:
     """One scope survives process restart; observer output never refunds requests.
 
@@ -212,15 +227,10 @@ class SQLiteCompanySyncRoundJournal:
 
     def unfinished_round(self) -> CompanySyncResume | None:
         with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
-            row = connection.run("SELECT round_id,cutoff,max_source_calls FROM company_sync_round WHERE active=1").fetchone()
-            if row is None:
+            plan = ReadCompanySyncActivePlan(connection)
+            if plan is None:
                 return None
-            codes = tuple(item[0] for item in connection.run("SELECT code FROM company_sync_code WHERE round_id=? ORDER BY code", (row[0],)))
-            plans = tuple(CompanySyncPhasePlan(_phase_family(item[0]), item[1], JournalStrings(item[2]), bool(item[3])) for item in connection.run(
-                "SELECT family,request_hash,gaps,refresh_on_input_change FROM company_sync_plan WHERE round_id=? ORDER BY position", (row[0],),
-            ))
-            limit = None if row[2] == _UNLIMITED_REQUESTS else row[2]
-            return CompanySyncResume(row[0], CompanySyncRoundScope(codes, datetime.fromisoformat(row[1]), tuple(plan.family for plan in plans)), plans, limit, self._request_counts(connection, row[0])[0])
+            return CompanySyncResume(*plan, self._request_counts(connection, plan[0])[0])
 
     def begin(self, scope: CompanySyncRoundScope, plans: tuple[CompanySyncPhasePlan, ...], *, max_source_calls: int | None,
         after_backfill: str | None = None, latest_only: bool = False,
@@ -935,5 +945,6 @@ def _directory_recovery_step(
 
 __all__ = [
     "COMPANY_SYNC_JOURNAL_SCHEMA",
+    "ReadCompanySyncActivePlan",
     "SQLiteCompanySyncRoundJournal",
 ]

@@ -14,6 +14,7 @@ from trader.download.domain.company_evidence import CompanyFinancial, Disclosure
 from trader.download.domain.company_financial_admission import (
     CompanyFinancialAdmission,
     CompanyFinancialRevisionProof,
+    CompanyQualifiedFinancialOriginal,
     ConfirmsCompanyFinancialOriginal,
     MatchCompanyFinancialOriginal,
 )
@@ -137,6 +138,8 @@ def PrepareCompanyFinancialAdmissions(
     read_document: Callable[[bytes], str],
     check: Callable[[], None],
     revision_proofs: tuple[CompanyFinancialRevisionProof, ...] = (),
+    observe_original: Callable[[CompanyQualifiedFinancialOriginal], None] | None = None,
+    confirmation_codes: frozenset[str] | None = None,
 ) -> tuple[CompanyFinancialAdmission, ...]:
     """Reconcile a retained original with both the supplier and the issuer's revision history."""
     if cutoff.utcoffset() is None:
@@ -146,7 +149,7 @@ def PrepareCompanyFinancialAdmissions(
     for supplied in revision_proofs:
         if supplied.checked_through == cutoff:
             proofs.setdefault((supplied.original.codes[0], supplied.report_date, supplied.source_record_hash), []).append(supplied)
-    candidates = CompanyFinancialConfirmationCodes(collected, cutoff)
+    candidates = CompanyFinancialConfirmationCodes(collected, cutoff) if confirmation_codes is None else confirmation_codes
     versions: dict[tuple[str, date], set[str]] = defaultdict(set)
     for item in observations:
         if item.observed_at <= cutoff:
@@ -223,6 +226,8 @@ def PrepareCompanyFinancialAdmissions(
                     item.record_hash, bytes.fromhex(receipt))
             if proof is None or proof.original != document.disclosure:
                 continue
+            if observe_original is not None:
+                observe_original(CompanyQualifiedFinancialOriginal(item, document, digest, proof))
             admitted = MatchCompanyFinancialOriginal(item, document, cutoff)
             if admitted is not None:
                 results.append(CompanyFinancialAdmission(admitted, item, digest, proof))

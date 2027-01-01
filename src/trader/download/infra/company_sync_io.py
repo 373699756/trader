@@ -7,9 +7,18 @@ from dataclasses import replace
 from math import isfinite
 from pathlib import Path
 
-from trader.download.domain.company_sync import CompanySyncInterrupted
+from trader.download.domain.company_evidence import CompanySyncConfiguration
+from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncInterrupted
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+
+
+def BuildCompanyRoundBudget(configuration: CompanySyncConfiguration, deadline: float | None) -> CompanySyncBudget:
+    steps = configuration.round_step_limit
+    return CompanySyncBudget(
+        steps, configuration.round_request_limit, None if steps is None else min(256, steps),
+        float("inf") if deadline is None else deadline,
+    )
 
 
 class CompanySyncIoBudget:
@@ -53,4 +62,4 @@ class CompanySyncIoBudget:
             yield connection
 
 
-__all__ = ["CompanySyncIoBudget"]
+__all__ = ["BuildCompanyRoundBudget", "CompanySyncIoBudget"]

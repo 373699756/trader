@@ -135,6 +135,11 @@ class SQLiteCompanyNormalizedIndex:
         )
         self._io_budget = io_budget
 
+    @property
+    def formal_path(self) -> Path:
+        """Allow an explicitly bound caller to verify both targets before staging a publication."""
+        return self._facts.path
+
     @contextmanager
     def _session(self, path: Path, options: SQLiteConnectionOptions | None = None, *,
         sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SQLiteConnection]:
@@ -281,7 +286,8 @@ class SQLiteCompanyNormalizedIndex:
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             connection.run("UPDATE company_normalization_seed SET complete=1 WHERE singleton=1")
 
-    def _scope(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> str:
+    @staticmethod
+    def _scope(query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> str:
         if query.component != "financial" or not codes or codes != tuple(sorted(set(codes))) or cutoff.utcoffset() is None:
             raise ValueError("company_round_scope_invalid")
         today = cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
@@ -322,14 +328,11 @@ class SQLiteCompanyNormalizedIndex:
         self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime,
     ) -> tuple[CompanyFinancialSourceObservation, ...]:
         """Read the per-issuer latest values only after the frozen page ledger closes."""
-        scope = self._scope(query, codes, cutoff)
         self._check_cancelled()
         with self._session(
             self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
         ) as connection, SQLiteTransaction(connection):
-            if _financial_watermark(connection, query, scope, codes, cutoff) is None:
-                return ()
-            return ReadRoundLatestCompanyFinancialObservations(connection, scope)
+            return ReadClosedCompanyFinancialObservations(connection, query, codes, cutoff)
 
     def financial_observation_watermark(
         self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime,
@@ -798,6 +801,16 @@ def _intent_parent(row: tuple[object, ...]) -> CompanyPublicationIdentity | None
     return CompanyPublicationIdentity(row[1], row[2], RequireCompanyTime(row[3]))
 
 
+def ReadClosedCompanyFinancialObservations(
+    connection: SQLiteConnection, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime,
+) -> tuple[CompanyFinancialSourceObservation, ...]:
+    """Require a completed page ledger and use only the issuer revisions in that exact fixed round."""
+    scope = SQLiteCompanyNormalizedIndex._scope(query, codes, cutoff)
+    if _financial_watermark(connection, query, scope, codes, cutoff) is None:
+        return ()
+    return ReadRoundLatestCompanyFinancialObservations(connection, scope)
+
+
 def _financial_watermark(
     connection: SQLiteConnection, query: StructuredCompanyQuery, scope: str, codes: tuple[str, ...], cutoff: datetime,
 ) -> str | None:
@@ -905,6 +918,7 @@ def ReadCompanyNormalizationBaseline(connection: SQLiteConnection) -> CompanyNor
 
 
 __all__ = [
+    "ReadClosedCompanyFinancialObservations",
     "CompanyNormalizationBaseline",
     "CompanyNormalizationBaselineDigest",
     "CompanyPreparedRulesChanged",

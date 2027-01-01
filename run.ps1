@@ -20,6 +20,7 @@ function Show-Usage {
   .\run.ps1 sync history            更新历史，自动续传
   .\run.ps1 sync company            更新每股最新公司字段，自动续传
   .\run.ps1 sync company fill       手动补采年度公告
+  .\run.ps1 sync company gpt        只读核验公司字段缺口，当前不调用 GPT、不发布
   .\run.ps1 train                   使用本地历史训练 V1、V2、V3、V5
   .\run.ps1 train v1,v2             使用本地历史训练 V1、V2
   .\run.ps1 train v5                单独训练 V5
@@ -55,9 +56,9 @@ if ($Mode -eq "train" -and $ForwardArgs.Count -gt 0 -and $ForwardArgs[-1] -cin @
 }
 if ($Mode -eq "sync") {
     if ($ForwardArgs.Count -gt 2 -or
-        ($ForwardArgs.Count -eq 2 -and ($ForwardArgs[0] -cne "company" -or $ForwardArgs[1] -cne "fill")) -or
+        ($ForwardArgs.Count -eq 2 -and ($ForwardArgs[0] -cne "company" -or $ForwardArgs[1] -cnotin @("fill", "gpt"))) -or
         ($ForwardArgs.Count -eq 1 -and $ForwardArgs[0] -cnotin @("history", "company"))) {
-        [Console]::Error.WriteLine("用法：.\run.ps1 sync [history|company|company fill]。")
+        [Console]::Error.WriteLine("用法：.\run.ps1 sync [history|company|company fill|company gpt]。")
         exit 2
     }
 } elseif ($ForwardArgs.Count -gt 0) {

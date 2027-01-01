@@ -197,14 +197,24 @@ class SQLiteReferenceIndex:
             return _read(connection, publication_id)
 
     def read_as_of(self, cutoff: datetime) -> PreparedReferenceObservation | None:
-        """Use a completed observation from the exact local day of the cutoff."""
+        """Historical studies require a completed observation on an open trading day."""
+        captured = self.read_completed(cutoff)
+        if captured is None:
+            return None
+        result, _ = captured
+        return result if result.completed_at.date() in result.reference.open_dates else None
+
+    def read_completed(
+        self, cutoff: datetime, *, cancel_requested: Callable[[], bool] | None = None,
+    ) -> tuple[PreparedReferenceObservation, tuple[HistoryStEvidence, ...]] | None:
+        """Read the completed same-day publication and its own ST sources, including on holidays."""
         if cutoff.utcoffset() is None:
             raise ValueError("reference_observation_time_invalid")
         local = cutoff.astimezone(_SHANGHAI)
         start = local.replace(hour=0, minute=0, second=0, microsecond=0)
         if not self.path.is_file():
             return None
-        with self._connection() as connection:
+        with self._connection(cancel_requested=cancel_requested) as connection:
             observed = connection.run(
                 "SELECT publication_id,completed_at FROM reference_observation "
                 "WHERE completed_at BETWEEN ? AND ? ORDER BY completed_at DESC LIMIT 1",
@@ -212,11 +222,11 @@ class SQLiteReferenceIndex:
             ).fetchone()
             if observed is None:
                 return None
-            reference = _read(connection, cast(str, observed[0]))
-            if reference is None:
+            publication = _read_publication(connection, cast(str, observed[0]))
+            if publication is None:
                 raise ValueError("reference_publication_missing")
-            result = PreparedReferenceObservation(reference, DecodeTime(observed[1]))
-            return result if local.date() in reference.open_dates else None
+            reference, sources = publication
+            return PreparedReferenceObservation(reference, DecodeTime(observed[1])), sources
 
     def identity(self, *, cancel_requested: Callable[[], bool] | None = None) -> str | None:
         if cancel_requested is not None and cancel_requested():
@@ -373,6 +383,13 @@ def _incoming_wins(
 
 
 def _read(connection: SQLiteConnection, publication_id: str | None) -> PreparedReference | None:
+    publication = _read_publication(connection, publication_id)
+    return publication[0] if publication is not None else None
+
+
+def _read_publication(
+    connection: SQLiteConnection, publication_id: str | None,
+) -> tuple[PreparedReference, tuple[HistoryStEvidence, ...]] | None:
     if publication_id is None:
         current = connection.run("SELECT publication_id FROM reference_current WHERE singleton=1").fetchone()
         if current is None:
@@ -432,7 +449,7 @@ def _read(connection: SQLiteConnection, publication_id: str | None) -> PreparedR
     reference = PreparedReference(securities, evidence, checked_at, dates, row[3])
     if reference.identity != publication_id or reference.identity != DecodeHash(row[0]):
         raise ValueError("reference_publication_hash_conflict")
-    return reference
+    return reference, source_evidence
 
 
 def _read_calendar(connection: SQLiteConnection, calendar_id: bytes) -> tuple[date, ...]:

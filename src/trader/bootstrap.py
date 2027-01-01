@@ -49,6 +49,7 @@ from trader.download.infra.akshare_calendar import FetchAkshareCalendar
 from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier, BaoStockRequestPolicy
 from trader.download.infra.cninfo_headers import CninfoIndustryHeaders
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
+from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.download_settings import LoadDownloadFailureConfiguration, LoadHistorySyncConfiguration
@@ -196,6 +197,7 @@ from trader.training.infra import training_settings as training_config
 from trader.web import CreateApp
 
 if TYPE_CHECKING:
+    from trader.download.application.company_supplement import CompanySupplementResult
     from trader.training.application.research_commands import ResearchEvidenceCommand, ResearchEvidenceResult
     from trader.training.entrypoints.report_output import TrainingReportOutput
     from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel
@@ -1395,14 +1397,27 @@ def _build_publication(
     )
 
 
+def ExecuteCompanySupplement(settings: RuntimeSettings, *, cancel_requested: Callable[[], bool]) -> CompanySupplementResult:
+    from trader.download.infra.company_supplement import RunCompanySupplement
+
+    config = download_settings.LoadCompanySyncConfiguration(settings.project_root)
+    duration = min(config.round_timeout_seconds or float("inf"), settings.pipeline.round_timeout_seconds)
+    documents = CompanyDocumentFiles.from_configuration(settings.data_paths.company_documents, config)
+    return RunCompanySupplement(
+        paths=settings.data_paths, event_policy=LoadCompanyScoringPolicy(settings.strategy_config_path).events,
+        sqlite_policy=BuildSQLitePolicy(settings), read_document=documents.read, now=ShanghaiClock(_utc_now).now,
+        monotonic=time.monotonic, deadline=time.monotonic() + duration, cancel_requested=cancel_requested,
+    )
+
+
 def ExecuteCompanySync(
     settings: RuntimeSettings, scope: CompanySyncRoundScope, *,
     cancel_requested: Callable[[], bool], report: SyncProgress, latest_only: bool = True,
 ) -> CompanySyncRoundResult:
     from trader.download.application.company_sync import InterruptedCompanySyncRound
-    from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanySyncBudget, CompanySyncInterrupted
+    from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanySyncInterrupted
+    from trader.download.infra import company_sync_runtime
     from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
-    from trader.download.infra.company_document_files import CompanyDocumentFiles
     from trader.download.infra.company_document_ocr import CompanyOcrEngine, DetectCompanyOcr
     from trader.download.infra.company_document_parser import DetectCompanyText
     from trader.download.infra.company_http import CompanyRequestPacer
@@ -1411,15 +1426,8 @@ def ExecuteCompanySync(
     from trader.download.infra.company_raw_files import CompanyRawFiles
     from trader.download.infra.company_structured_source import EastmoneyCompanySource
     from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
-    from trader.download.infra.company_sync_io import CompanySyncIoBudget
+    from trader.download.infra.company_sync_io import BuildCompanyRoundBudget, CompanySyncIoBudget
     from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
-    from trader.download.infra.company_sync_runtime import (
-        CompanySyncDatabases,
-        CompanySyncObservers,
-        CompanySyncPolicies,
-        CompanySyncRuntime,
-        CompanySyncSources,
-    )
 
     if scope.families != COMPANY_SYNC_FAMILIES:
         raise ValueError("company_sync_full_scope_required")
@@ -1433,9 +1441,7 @@ def ExecuteCompanySync(
     # Leave bounded time for the already authorized response and journal confirmation.
     source_deadline = None if deadline is None else deadline - 2.0
     io_budget = CompanySyncIoBudget(deadline=deadline, monotonic=time.monotonic, cancel_requested=cancel_requested)
-    budget = CompanySyncBudget(configuration.round_step_limit, configuration.round_request_limit,
-        None if configuration.round_step_limit is None else min(256, configuration.round_step_limit),
-        float("inf") if deadline is None else deadline)
+    budget = BuildCompanyRoundBudget(configuration, deadline)
     progress = company_evidence_progress.CompanyRoundProgress(report, time.monotonic)
     progress.start(len(codes))
 
@@ -1456,9 +1462,7 @@ def ExecuteCompanySync(
         journal = SQLiteCompanySyncRoundJournal(paths.company_sync, sqlite_policy=sqlite_policy, io_budget=io_budget,
             publication_identity=reader.publication_identity, observe_requests=progress.observe_requests,
             observe_request_failure=progress.observe_request_failure)
-        documents = CompanyDocumentFiles(paths.company_documents,
-            max_text_characters=configuration.extended_document_limits.max_text_characters,
-            max_bytes=configuration.temporary_text_capacity_bytes, reserve_bytes=configuration.temporary_disk_reserve_bytes)
+        documents = CompanyDocumentFiles.from_configuration(paths.company_documents, configuration)
         raw_files = CompanyRawFiles(paths.company_raw, capacity=configuration.raw_capacity_bytes,
             analysis_reserve=configuration.raw_analysis_reserve_bytes, free_reserve=configuration.temporary_disk_reserve_bytes,
             maximum_document_bytes=configuration.extended_document_limits.max_bytes)
@@ -1517,17 +1521,17 @@ def ExecuteCompanySync(
             )
             progress.begin_scope(selected)
 
-        runtime = CompanySyncRuntime(
-            CompanySyncDatabases(normalized, facts, material, journal, inputs),
-            sources=CompanySyncSources(
+        runtime = company_sync_runtime.CompanySyncRuntime(
+            company_sync_runtime.CompanySyncDatabases(normalized, facts, material, journal, inputs),
+            sources=company_sync_runtime.CompanySyncSources(
                 financial=structured, ratio=structured, annual=structured, official=official,
                 read_document=partial(documents.read, check=io_budget.check),
             ),
-            policies=CompanySyncPolicies(
+            policies=company_sync_runtime.CompanySyncPolicies(
                 event_policy=event_policy, sqlite_policy=sqlite_policy, document_configuration=configuration,
                 document_policies=policies, defer_research=not company_policy.enabled,
             ),
-            observers=CompanySyncObservers(
+            observers=company_sync_runtime.CompanySyncObservers(
                 scope=begin_scope, family=progress.observe_family, activity=progress.activity,
                 financial_scoring=progress.observe_financial_scoring,
                 download=lambda event: progress.download(event, journal.executing_step),
