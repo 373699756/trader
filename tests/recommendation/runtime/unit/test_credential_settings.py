@@ -73,6 +73,7 @@ def test_shared_file_never_reuses_gpt_key_for_market(tmp_path, monkeypatch, line
 
 def test_disabled_gpt_and_retired_deepseek_do_not_read_credentials(tmp_path, monkeypatch) -> None:
     raw = RuntimeDocument()
+    raw["gpt"]["enabled"] = False
     raw["deepseek"]["enabled"] = True
     path = WriteRuntimeConfig(tmp_path, raw)
     monkeypatch.setenv("TUSHARE_TOKEN", "fixture-token")

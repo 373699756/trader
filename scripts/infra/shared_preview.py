@@ -11,9 +11,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import islice
 from pathlib import Path
+from time import monotonic_ns
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.core.reporting import EmitReport
+from scripts.infra.shared_read import ProbeSharedRead, SharedReadError
 from scripts.training.models.model_handoff import ModelHandoffError, ModelInspection, VerifySharedModels
 from trader.download.infra.reference_shared_projection import REFERENCE_FILES
 from trader.infra.atomic_files.json import AtomicWriteJson
@@ -58,6 +60,7 @@ class SharedSnapshot:
     cutoff: datetime
     files: tuple[SharedFile, ...]
     models: ModelInspection | None = field(repr=False, compare=False)
+    manifest: SharedFile
     manifest_written: bool = field(default=False, compare=False)
 
 
@@ -263,7 +266,8 @@ def _snapshot(root: Path, cutoff: datetime | None, *, build: bool) -> SharedSnap
     expected = _manifest(cutoff, ordered, reference)
     if _inventory(root) != inventory:
         raise SharedPreviewError("shared_input_changed")
-    changed = CanonicalJsonBytes(expected, ascii_only=False) != previous
+    encoded = CanonicalJsonBytes(expected, ascii_only=False)
+    changed = encoded != previous
     if changed:
         if not build:
             raise SharedPreviewError("shared_manifest_mismatch")
@@ -271,7 +275,8 @@ def _snapshot(root: Path, cutoff: datetime | None, *, build: bool) -> SharedSnap
             if not os.access(entry, os.W_OK) or os.name == "posix" and not entry.stat().st_mode & 0o222:
                 raise SharedPreviewError("manifest_write_denied")
         AtomicWriteJson(manifest, expected)
-    return SharedSnapshot(cutoff, ordered, models, changed)
+    receipt = SharedFile(_MANIFEST, hashlib.sha256(encoded).hexdigest(), len(encoded), 1, ())
+    return SharedSnapshot(cutoff, ordered, models, receipt, changed)
 
 
 def BuildSharedManifest(shared_root: Path, *, cutoff: datetime) -> SharedSnapshot:
@@ -311,17 +316,38 @@ def Main() -> int:
     parser.add_argument("--previous-root", type=Path, help="Optional separately verified batch for comparison")
     parser.add_argument("--cutoff", type=datetime.fromisoformat, help="Business cutoff in Asia/Shanghai with +08:00")
     parser.add_argument("--build-manifest", action="store_true", help="Explicitly create or refresh only manifest.json")
+    parser.add_argument("--read-rounds", type=int, help="Measure 1-100 in-memory reads and estimate gzip size")
     args = parser.parse_args()
     if args.build_manifest and args.cutoff is None:
         parser.error("--build-manifest requires --cutoff")
+    if args.build_manifest and args.read_rounds is not None:
+        parser.error("measurement requires a previously verified manifest")
+    if args.read_rounds is not None and not 1 <= args.read_rounds <= 100:
+        parser.error("--read-rounds must be between 1 and 100")
+    measurements: dict[str, object] = {}
     try:
-        previous = ReadSharedSnapshot(args.previous_root) if args.previous_root else None
+        started = monotonic_ns()
+        previous = None
+        if args.previous_root and args.read_rounds is None:
+            previous = ReadSharedSnapshot(args.previous_root)
         current = (
             BuildSharedManifest(args.shared_root, cutoff=args.cutoff)
             if args.build_manifest else ReadSharedSnapshot(args.shared_root, cutoff=args.cutoff)
         )
+        if args.read_rounds is not None:
+            measurements["read_probe"] = ProbeSharedRead(
+                args.shared_root.expanduser(), current, started=started, rounds=args.read_rounds,
+            )
+            if args.previous_root:
+                prior_start = monotonic_ns()
+                previous = ReadSharedSnapshot(args.previous_root)
+                measurements["previous_verification_ms"] = (monotonic_ns() - prior_start) / 1e6
+                measurements["previous_manifest_sha256"] = previous.manifest.sha256
+        diff_start = monotonic_ns()
         changes = PreviewSharedChanges(current, previous)
-    except (SharedPreviewError, ModelHandoffError) as exc:
+        if args.read_rounds is not None:
+            measurements["preview_diff_ms"] = (monotonic_ns() - diff_start) / 1e6
+    except (SharedPreviewError, ModelHandoffError, SharedReadError) as exc:
         EmitReport({"status": "failed", "summary": {"reason": str(exc)}})
         return 1
     except (OSError, ValueError, OverflowError, RecursionError):
@@ -331,6 +357,7 @@ def Main() -> int:
         "cutoff": current.cutoff.isoformat(), "files": len(current.files),
         "bytes": sum(item.size for item in current.files), "manifest_written": current.manifest_written,
         "model_pairs": len(current.models.heads) if current.models else 0, "compared": previous is not None,
+        **measurements,
         "changes": [
             {"path": item.path, "added": item.added, "modified": item.modified, "removed": item.removed}
             for item in changes

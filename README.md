@@ -125,7 +125,9 @@ python3 -m venv .venv
 .venv/bin/trader-server --config "$PWD/config/runtime.json"
 ~~~
 
-DeepSeek开关位于[config/deepseek.json](config/deepseek.json)的deepseek.enabled，当前默认false。正常重启后关闭结构化复核，跳过DeepSeek的凭据加载、不发起请求、不消耗物理预算，合法本地推荐继续。Tushare的独立凭据校验仍生效。需要启用时显式改为true并配置密钥，再正常重启；JSON布尔不加引号。
+DeepSeek 外呼已停用。GPT 入口由 [config/scheduler.json](config/scheduler.json) 的 `gpt.enabled` 控制。普通启动还需本机已验证的授权、同账期预算、匹配的 API 凭据及回环代理。缺少任一条件时不发送请求，本地荐股继续。凭据优先读环境变量 `OPENAI_API_KEY`，其次读项目根目录的 `.token_key` 同名赋值。密钥、授权和账本都不随代码分发。
+
+当前授权仅用于两张当日研究榜和本地八榜的风险提示。GPT 不替代正式冻结，不改分、换席或下单。运行时从 `/api/status` 的 `research` 核对是否有本机授权和耗时样本。详见[盘中调度](docs/index.html#b-gpt-runtime)。
 
 修改配置后先执行上面的validate-config命令。配置hash随有效内容变化是正常行为，无需手工修改或保持旧hash。当前加载器会拒绝未知字段、错误类型，以及与固定合同不一致的调度、缓存、模型或预算值；这类字段不是任意可调参数，具体边界见[配置与身份边界](docs/index.html#b-73-完整配置清点与身份边界)。配置不热加载，校验通过后正常重启生效。
 
@@ -161,7 +163,7 @@ Tushare不承担生产qfq或财务补缺；无密钥时按其职责降级，不�
 | 公司风险覆盖不足 | sync company页/正文待补及来源失败，不能当作无风险 |
 | local诊断model_unavailable | 缺模型，未完成性能测试；不是性能通过 |
 | 旧进程持锁 | 在原终端正常关闭，不删除server.lock |
-| 源或DeepSeek失败 | 保留最近有效结果，查看来源年龄与明确降级原因 |
+| 数据源或 GPT 请求失败 | 保留最近有效结果，查看来源年龄与明确降级原因 |
 
 缺少qfq不触发评分线程现场下载；只读Web请求不抓行情、训练或评分。
 
@@ -169,7 +171,7 @@ Tushare不承担生产qfq或财务补缺；无密钥时按其职责降级，不�
 
 1. Ctrl+C开始共同最长30秒的安全关闭，再次中断可强制退出；关闭浏览器不停止服务。
 2. SIGTERM和Windows SIGBREAK使用同一正常关闭流程。
-3. 页面显示当轮最多六席和推荐、关注、回避状态。Tomorrow 和 D25 的 V1 都按扣风险后的本地分选席。L2 Logistic 只过滤缺失或无效的达标概率，0% 也有效。Tomorrow V2、V3、V5 分别使用 LightGBM 三分类、按日分组的 LambdaRank 和 TRA 三分类模型，按各自未舍入的达标概率选席。D25 各档只训练达标模型，V2、V5 按达标概率百分位，V3 按跨行业的 LambdaRank 原始分百分位。动作另看本地分和风险。DeepSeek 只作结构化风险否决。历史冻结及 Shadow 保持原身份，收益另验。
+3. 页面显示当轮最多六席和推荐、关注、回避状态。Tomorrow 和 D25 的 V1 都按扣风险后的本地分选席。L2 Logistic 只过滤缺失或无效的达标概率，0% 也有效。Tomorrow V2、V3、V5 分别使用 LightGBM 三分类、按日分组的 LambdaRank 和 TRA 三分类模型，按各自未舍入的达标概率选席。D25 各档只训练达标模型，V2、V5 按达标概率百分位，V3 按跨行业的 LambdaRank 原始分百分位。动作另看本地分和风险。GPT 提示只供核对，不改本地席位和动作。历史冻结及 Shadow 保持原身份，收益另验。
 4. Tomorrow/D25在15:00首次正式冻结后不被迟到结果覆盖；后续报价更新不改变名单和分数。
 5. Long为固定研究名单当前行情，不评分、不冻结。
 6. 所选各档短线结果和历史分别隔离；包含V2时由V2单一采集Long，否则由所选列表首档采集，供全部视图只读展示。

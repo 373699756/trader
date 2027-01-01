@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from trader.infra.http_contracts import HttpConnectionError, HttpResponse, HttpTimeout
+from trader.infra.openai.access import ApproveLocalAccess, LoadLocalAccess, LocalAccess
 from trader.infra.openai.budget import BudgetError, OpenAIBudget
 from trader.infra.openai.candidates import ManualCandidateExtractor
 from trader.infra.openai.client import OpenAIClient
@@ -82,6 +83,36 @@ class _Scenario:
     def rows(self):
         with SQLiteSession(self.budget.path, SQLiteConnectionOptions(read_only=True)) as db:
             return db.run("SELECT * FROM attempts ORDER BY id").fetchall()
+
+
+def test_verified_host_access_requires_matching_ledger_credential_period_and_measured_timeout(tmp_path):
+    grant = replace(GRANT, search_domains=(), verified_search_call_limit=0)
+    clock = [NOW]
+    budget = OpenAIBudget(tmp_path / "openai_budget.sqlite3", lambda: clock[0])
+    access = LocalAccess(grant, 7897, 10, 11, 12, 9, 20)
+    assert LoadLocalAccess(budget, "fixture", 20) is None
+    with pytest.raises(ValueError, match="unverified_local_access"):
+        ApproveLocalAccess(access, budget, "fixture")
+    assert not budget.path.exists()
+    budget.initialize(grant)
+    ApproveLocalAccess(access, budget, "fixture")
+    assert LoadLocalAccess(budget, "fixture", 20) == access
+    assert LoadLocalAccess(budget, "changed", 20) is None
+    assert LoadLocalAccess(budget, "fixture", 10) is None
+    with pytest.raises(FileExistsError):
+        ApproveLocalAccess(access, budget, "fixture")
+    with pytest.raises(ValueError, match="invalid_local_access"):
+        replace(access, scan_seconds=float("nan"))
+    clock[0] = grant.expires_at
+    assert LoadLocalAccess(budget, "fixture", 20) is None
+    clock[0] = NOW
+    path = tmp_path / "openai_access.json"
+    data = json.loads(path.read_text())
+    data["allowance_nusd"] += 1
+    path.write_text(json.dumps(data))
+    assert LoadLocalAccess(budget, "fixture", 20) is None
+    path.write_text("[]")
+    assert LoadLocalAccess(budget, "fixture", 20) is None
 
 
 def test_response_uses_fixed_endpoint_strict_schema_and_cache_receipt(tmp_path, caplog):

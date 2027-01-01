@@ -20,6 +20,7 @@ from scripts.infra.shared_preview import (
     SharedChange,
     SharedPreviewError,
 )
+from scripts.infra.shared_read import ProbeSharedRead, SharedReadError
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.infra.reference_index import SQLiteReferenceIndex
@@ -105,6 +106,40 @@ def test_preview_counts_by_business_key_and_never_rewrites_identical_manifest(tm
         ReadSharedSnapshot(current)
     empty = BuildSharedManifest(current, cutoff=_CUTOFF)
     assert PreviewSharedChanges(empty, first) == (SharedChange("company/unlock.jsonl", 0, 0, 1),)
+
+
+def test_read_probe_verifies_rows_in_memory_and_estimates_gzip_without_mutating_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = _company(tmp_path / "first")
+    changed = _company(tmp_path / "changed", ratio=3.5)
+    for root in (first, changed):
+        BuildSharedManifest(root, cutoff=_CUTOFF)
+    for index, (source, difference) in enumerate(((first, 5), (first, 0), (changed, 1))):
+        original = ReadSharedSnapshot(source)
+        command = ["preview", "--shared-root", str(source), "--read-rounds", "2"]
+        if index:
+            command.extend(("--previous-root", str(first)))
+        monkeypatch.setattr(sys, "argv", command)
+        assert Main() == 0
+        output = capsys.readouterr()
+        assert str(tmp_path) not in output.out + output.err
+        summary = json.loads(output.out)["summary"]
+        assert len(summary["changes"]) == difference and not summary["manifest_written"]
+        assert ("previous_verification_ms" in summary) == bool(index)
+        probe = summary["read_probe"]
+        assert probe["business_gzip_bytes"] > 0 and probe["manifest_gzip_bytes"] > 0
+        assert probe["indexed_rows"] == 4 and probe["in_memory_jsonl_hash_rounds"]["sample_count"] == 2
+        assert probe["manifest_sha256"] == original.manifest.sha256 and ReadSharedSnapshot(source) == original
+
+
+def test_read_probe_rejects_source_changes_between_preview_and_gzip(tmp_path: Path) -> None:
+    root = _company(tmp_path / "shared")
+    snapshot = BuildSharedManifest(root, cutoff=_CUTOFF)
+    item = root / "company/unlock.jsonl"
+    item.write_bytes(item.read_bytes().replace(b"2.5", b"2.6"))
+    with pytest.raises(SharedReadError, match="read_content_mismatch"):
+        ProbeSharedRead(root, snapshot, started=0, rounds=1)
 
 
 @pytest.mark.parametrize("field,value", [

@@ -173,14 +173,7 @@ class SQLiteCompanyNormalizedIndex:
                         "SELECT 1 FROM company_normalization_commit WHERE scope=?", (scope,)
                     ).fetchone():
                         return True
-                for scope, generation in source.run("""SELECT g.scope,g.generation FROM company_round_generation g
-                    JOIN company_round_intent i ON i.scope=g.scope AND i.generation=g.generation
-                    WHERE g.normalized_hash=? AND i.confirmed_content_hash=?""", (current.content_hash, head.content_hash)):
-                    if formal.run("""SELECT 1 FROM company_normalization_commit WHERE scope=? AND generation=?
-                        AND content_hash=? AND extraction_hash=? AND published_at=?""",
-                        (scope, generation, head.content_hash, head.extraction_hash, EncodeCompanyTime(head.published_at))).fetchone():
-                        return False
-            return True
+                return not HasCompanyNormalizationReceipt(source, formal, current, head)
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -801,6 +794,20 @@ def _intent_parent(row: tuple[object, ...]) -> CompanyPublicationIdentity | None
     return CompanyPublicationIdentity(row[1], row[2], RequireCompanyTime(row[3]))
 
 
+def HasCompanyNormalizationReceipt(
+    source: SQLiteConnection, formal: SQLiteConnection, current: CompanyPublicationIdentity, head: CompanyPublicationIdentity,
+) -> bool:
+    """Match the two different content hashes through the same confirmed publication generation."""
+    for scope, generation in source.run("""SELECT g.scope,g.generation FROM company_round_generation g
+        JOIN company_round_intent i ON i.scope=g.scope AND i.generation=g.generation
+        WHERE g.normalized_hash=? AND i.confirmed_content_hash=?""", (current.content_hash, head.content_hash)):
+        if formal.run("""SELECT 1 FROM company_normalization_commit WHERE scope=? AND generation=?
+            AND content_hash=? AND extraction_hash=? AND published_at=?""",
+            (scope, generation, head.content_hash, head.extraction_hash, EncodeCompanyTime(head.published_at))).fetchone():
+            return True
+    return False
+
+
 def ReadClosedCompanyFinancialObservations(
     connection: SQLiteConnection, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime,
 ) -> tuple[CompanyFinancialSourceObservation, ...]:
@@ -918,6 +925,7 @@ def ReadCompanyNormalizationBaseline(connection: SQLiteConnection) -> CompanyNor
 
 
 __all__ = [
+    "HasCompanyNormalizationReceipt",
     "ReadClosedCompanyFinancialObservations",
     "CompanyNormalizationBaseline",
     "CompanyNormalizationBaselineDigest",

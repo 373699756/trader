@@ -159,6 +159,11 @@ TOOLS = (
     ToolDefinition('company-live-sync', 'download', 'company', 'live-sync', None, None, 'foreground', 'scripts.download.company.live_sync', protected_file_options=('--measurement-output',), effects=('network', 'writes_current_company_data')),
     ToolDefinition('company-field-coverage', 'download', 'company', 'field-coverage', None, None, 'foreground', 'scripts.download.company.company_field_coverage', protected_file_options=('--output',), effects=('read_company_data', 'write_xlsx_report')),
     ToolDefinition(
+        'company-daily-replay', 'download', 'company', 'daily-replay', execution='foreground',
+        foreground_handler='scripts.download.company.company_daily_replay',
+        protected_directory_options=('--data-root',), effects=('read_isolated_company_data',),
+    ),
+    ToolDefinition(
         'company-projection', 'download', 'company', 'project', execution='foreground',
         foreground_handler='scripts.download.company.company_projection',
         protected_file_options=('--company-database',), protected_directory_options=('--shared-root',),

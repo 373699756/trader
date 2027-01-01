@@ -343,7 +343,7 @@ def test_strategy_document_follows_the_end_to_end_stock_selection_chain() -> Non
         "8. 第7层：本地评分",
         "9. 第8层：本地风险只扣一次",
         "10. 第9层：固定六席",
-        "11. 第10层：可选 DeepSeek 复核",
+        "11. 第10层：席位风险复核与 GPT 独立选股",
         "12. 第11层：动作、整批发布和冻结",
         "13. 哪些共享，哪些必须分开",
         "14. 耗时、过滤分析与优化计划",

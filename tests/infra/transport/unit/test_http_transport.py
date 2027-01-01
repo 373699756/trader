@@ -204,6 +204,18 @@ class _Session:
         self.closed = True
 
 
+def test_opt_in_loopback_proxy_does_not_trust_environment_or_redirects(monkeypatch):
+    session = _Session(_Raw([b"{}"]))
+    monkeypatch.setattr(driver.requests, "Session", lambda: session)
+    monkeypatch.setenv("https_proxy", "http://proxy.invalid:3128")
+    with driver.RequestsHttpTransport(loopback_proxy_port=7897) as transport:
+        transport.get("https://example.invalid/", timeout=1)
+        assert session.proxies == {"https": "http://127.0.0.1:7897"}
+        assert not session.trust_env and not session.calls[0][1]["allow_redirects"]
+    with pytest.raises(ValueError, match="invalid_loopback_proxy_port"):
+        driver.RequestsHttpTransport(loopback_proxy_port=0)
+
+
 def test_lazy_creation_reuse_close_and_no_environment_proxy_or_hidden_retry(monkeypatch):
     raw = _Raw([b"{}"])
     session = _Session(raw)

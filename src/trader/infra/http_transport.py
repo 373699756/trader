@@ -122,6 +122,7 @@ class RequestsHttpTransport:
         execute_request: Callable[[HttpRequest], HttpResponse] | None = None,
         identity_content_encodings: tuple[str, ...] = (),
         prefer_ipv4: bool = False,
+        loopback_proxy_port: int | None = None,
     ) -> None:
         if deadline_limit is not None and (type(deadline_limit) not in {int, float} or not math.isfinite(deadline_limit)):
             raise ValueError("http_deadline_limit_invalid")
@@ -139,6 +140,11 @@ class RequestsHttpTransport:
         self._inspect_response = inspect_response
         self._execute_request = execute_request
         self._prefer_ipv4 = prefer_ipv4
+        if loopback_proxy_port is not None and (
+            type(loopback_proxy_port) is not int or not 1 <= loopback_proxy_port <= 65535
+        ):
+            raise ValueError("invalid_loopback_proxy_port")
+        self._loopback_proxy_port = loopback_proxy_port
         self._identity_content_encodings = frozenset(identity_content_encodings)
         self._lock = threading.Lock()
         self._session: requests.Session | None = None
@@ -258,6 +264,8 @@ class RequestsHttpTransport:
             if self._session is None:
                 self._session = requests.Session()
                 self._session.trust_env = False
+                if self._loopback_proxy_port is not None:
+                    self._session.proxies = {"https": f"http://127.0.0.1:{self._loopback_proxy_port}"}
                 if self._prefer_ipv4:
                     adapter = self._session.get_adapter("https://")
                     if not isinstance(adapter, requests.adapters.HTTPAdapter):

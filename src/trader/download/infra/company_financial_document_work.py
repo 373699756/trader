@@ -110,24 +110,12 @@ class CompanyFinancialDocumentWork:
                 self._changed.update(item.codes)
                 self._settled = False
 
-    def next_material(
-        self,
-        connection: SQLiteConnection,
-        can_process: Callable[[Disclosure], bool],
-        *,
-        has_receipt: Callable[[Disclosure, bytes], bool] | None = None,
-        unused_targets: Callable[[tuple[CompanyFinancialSourceObservation, ...]], frozenset[str]] | None = None,
-        skip_failed_bodies: bool = False,
-    ) -> Disclosure | CompanyFinancialDirectoryLookup | None:
-        if self._settled:
-            return None
-        self._unverified_codes.clear()
-        self._unmatched_originals.clear()
-        self._blocked = False
+    def pending_financial_targets(self, connection: SQLiteConnection) -> tuple[CompanyFinancialSourceObservation, ...]:
+        """Return the pre-dispatch retirement candidates without consuming them or looking up a new directory."""
         if self._targets is None:
             reports = self._read_reports()
             if reports is None:
-                return None
+                return ()
             self._latest = {item.financial.code: item for item in reports if item.financial.code in self._codes
                             and item.financial.report_date < item.source_notice_at.date()}
         if self._refresh_corrections:
@@ -170,14 +158,34 @@ class CompanyFinancialDocumentWork:
             self._refresh_corrections = False
             self._unused.clear()
             self._changed.update(self._targets)
+        if self._targets is None or not self._changed:
+            return ()
+        return tuple(item for code, item in self._targets.items() if code in self._changed
+                     and code not in self._correction_codes and (*item.business_key, item.record_hash) not in self._proved)
+
+    def next_material(
+        self,
+        connection: SQLiteConnection,
+        can_process: Callable[[Disclosure], bool],
+        *,
+        has_receipt: Callable[[Disclosure, bytes], bool] | None = None,
+        unused_targets: Callable[[tuple[CompanyFinancialSourceObservation, ...]], frozenset[str]] | None = None,
+        skip_failed_bodies: bool = False,
+    ) -> Disclosure | CompanyFinancialDirectoryLookup | None:
+        if self._settled:
+            return None
+        self._unverified_codes.clear()
+        self._unmatched_originals.clear()
+        self._blocked = False
+        candidates = self.pending_financial_targets(connection)
+        if self._targets is None:
+            return None
         if not self._targets:
             self._settled = True
             return None
         # The supplier's latest row in this batch can predate a confirmed
         # report. Check before either looking up a directory or reading a body.
         if self._changed:
-            candidates = tuple(item for code, item in self._targets.items() if code in self._changed
-                               and code not in self._correction_codes and (*item.business_key, item.record_hash) not in self._proved)
             self._unused.difference_update(self._changed)
             if candidates and unused_targets is not None:
                 self._unused.update(unused_targets(candidates))

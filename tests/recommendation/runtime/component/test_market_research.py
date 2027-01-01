@@ -16,12 +16,14 @@ from tests.helpers.shared.cold_start import BuildColdStartConfig
 from tests.helpers.shared.web_contract import BuildWebFreeze
 from trader import bootstrap
 from trader.infra.http_contracts import HttpResponse
+from trader.infra.openai.access import ApproveLocalAccess, LocalAccess
+from trader.infra.openai.budget import OpenAIBudget
 from trader.infra.openai.contracts import OpenAIGrant, OpenAIModel
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.models import GptSettings
 from trader.infra.shutdown import ShutdownDeadline
 from trader.recommendation.application.runtime.gpt_schedule import GptTask
-from trader.recommendation.application.runtime.market_research import MarketResearch
+from trader.recommendation.application.runtime.market_research import MarketResearch, SelectionTiming
 from trader.recommendation.domain.candidate.filters import HardFilterPolicy
 from trader.recommendation.domain.evidence.hotspots import HOTSPOT_SOURCE_DOMAINS, NewsContext, NewsEvidence
 from trader.recommendation.domain.market.eligibility import HistoricalStEligibilitySnapshot
@@ -39,6 +41,36 @@ def _system(tmp_path):
     return bootstrap.BuildProfiledSystem(
         config, runtime=replace(settings, gpt=GptSettings(True, 20, "", "fixture-only")), profiles=("v2", "v5"),
     )
+
+
+def test_approved_host_arms_only_validated_tasks_and_expires_without_rollover(tmp_path, monkeypatch):
+    clock = [SCAN]
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: clock[0])
+    config = BuildColdStartConfig(tmp_path)
+    settings = LoadRuntimeSettings(config, offline=True)
+    assert settings.data_paths.root.is_relative_to(tmp_path)
+    settings = replace(settings, gpt=GptSettings(True, 20, "", "verified-test"))
+    settings.data_paths.root.mkdir(parents=True, exist_ok=True)
+    ledger = OpenAIBudget(settings.data_paths.root / "openai_budget.sqlite3", lambda: clock[0])
+    grant = OpenAIGrant(
+        organization="organization", project="project", starts_at=SCAN - timedelta(hours=1),
+        expires_at=SCAN + timedelta(days=2), allowance_nusd=100_000_000_000, protected_nusd=10_000_000_000,
+        request_limit=5208, requests_per_minute=60, models=tuple(OpenAIModel),
+        price_verified=True, credit_only_verified=True,
+    )
+    ledger.initialize(grant)
+    ApproveLocalAccess(LocalAccess(grant, 7897, 10, 11, 12, 9, 20), ledger, "verified-test")
+    system = bootstrap.BuildProfiledSystem(config, runtime=settings, profiles=("v2", "v5"))
+    jobs = system.systems[0].market_research.jobs
+    assert jobs.active() and jobs.news.context is None
+    assert jobs.timing.scan_seconds(4367, 100) == 900
+    assert jobs.timing.final_seconds() == 40
+    assert system.app.test_client().get("/api/status?profile=v5").get_json()["research"]["role"] == "primary"
+    client = bootstrap.BuildOpenAIClient(settings, lambda: False)
+    assert client.authorize() == grant
+    clock[0] = grant.expires_at
+    assert not jobs.active() and client.authorize() is None
+    assert not bootstrap.BuildOpenAIClient(settings, lambda: False).active()
 
 
 def test_production_without_role_or_evidence_never_creates_a_ledger(tmp_path, monkeypatch):
@@ -65,7 +97,7 @@ def test_production_without_role_or_evidence_never_creates_a_ledger(tmp_path, mo
 
 
 class _Session:
-    def __init__(self, tmp_path, monkeypatch):
+    def __init__(self, tmp_path, monkeypatch, *, request_limit=25, rpm=20):
         self.now = SCAN
         self.sent = []
         self.block_tomorrow = False
@@ -81,7 +113,8 @@ class _Session:
         grant = OpenAIGrant(
             organization="fixture", project="fixture", starts_at=SCAN - timedelta(hours=1),
             expires_at=SCAN + timedelta(days=2), allowance_nusd=5_000_000_000, protected_nusd=100_000_000,
-            request_limit=25, requests_per_minute=20, models=tuple(OpenAIModel), search_domains=HOTSPOT_SOURCE_DOMAINS,
+            request_limit=request_limit, requests_per_minute=rpm,
+            models=tuple(OpenAIModel), search_domains=HOTSPOT_SOURCE_DOMAINS,
             verified_search_input_limit=80_000, verified_search_call_limit=1, price_verified=True, credit_only_verified=True,
         )
 
@@ -100,7 +133,7 @@ class _Session:
         self.system = _system(tmp_path)
         self.client = self.system.app.test_client()
         primary, secondary = self.system.systems
-        self.jobs = replace(primary.market_research.jobs, scan_seconds=100, final_seconds=30)
+        self.jobs = replace(primary.market_research.jobs, timing=SelectionTiming(8.0, 14.0, 15.0, 20.0))
         self.capture = self.jobs.originals.selection.capture
         assert primary.scheduler._dependencies.market_refresh._gpt_market is self.capture
         assert secondary.scheduler._dependencies.market_refresh._gpt_market is None
@@ -135,8 +168,10 @@ class _Session:
             output.append({"type": "web_search_call", "status": "completed", "action": {"sources": [{"url": url}]}})
         elif "issuers" in data:
             self.sent.append("review")
-            result = {"findings": [{"code": item["code"], "source": item["news"][0]["source_url"], "summary": "披露待核"}
-                                   for item in data["issuers"]]}
+            result = {"findings": [{
+                "code": item["code"], "summary": "披露待核",
+                "source": item["news"][0]["source_url"] if item["news"] else item["risk_codes"][0],
+            } for item in data["issuers"]]}
         else:
             task = data.get("target", "scan")
             self.sent.append(task)
@@ -156,6 +191,58 @@ class _Session:
         }).encode())
 
 
+def test_timing_is_required_and_review_only_does_not_claim_or_publish(tmp_path, monkeypatch):
+    session = _Session(tmp_path, monkeypatch)
+    jobs = replace(session.jobs, timing=None, news=replace(session.jobs.news, context=None))
+    assert not jobs.read_status().throughput_verified
+    session.advance(25)
+    jobs.select(GptTask.MARKET_SCAN)
+    session.advance(36)
+    board = replace(BuildWebFreeze(), observed_at=session.now, trade_date=session.now.date())
+    board = replace(board, items=(replace(board.items[0], risk_codes=("high_volatility",)),))
+    assert session.system.systems[0].freeze_index.publish(board, expected_version=None).accepted
+    jobs.review()
+    session.advance(42)
+    jobs.select(GptTask.FINAL_TOMORROW)
+    jobs.select(GptTask.FINAL_D25)
+    session.advance(45)
+    jobs.publish()
+    assert session.sent == ["review"]
+    assert not jobs.originals.journal.read(SCAN.date()).attempted
+    assert not jobs.originals.read().originals
+    assert jobs.read_current().reviews[0].source == "high_volatility"
+
+
+def test_timing_guards_4367_stocks_and_initial_schedule_uses_one_cut(tmp_path, monkeypatch):
+    session = _Session(tmp_path, monkeypatch, request_limit=46, rpm=44)
+    jobs = session.jobs
+    batch = SelectionBatch(SelectionFeatures(4367))
+    session.capture.capture(batch, SCAN, _POLICY)
+    assert jobs.timing.scan_seconds(4367, 100) == 900
+    assert jobs.timing.scan_seconds(4401, 100) is None
+    assert jobs.timing.final_seconds() == 42.5
+    replace(jobs, timing=replace(jobs.timing, scan_batch_seconds=16)).select(GptTask.MARKET_SCAN)
+    replace(jobs, timing=replace(jobs.timing, batch_size=99)).select(GptTask.MARKET_SCAN)
+    replace(jobs, timing=replace(jobs.timing, final_size=87)).select(GptTask.MARKET_SCAN)
+    assert not jobs.originals.journal.read(SCAN.date()).attempted and not session.sent
+    real_project = jobs.originals.selection.project
+    project = MagicMock(side_effect=real_project)
+    monkeypatch.setattr(type(jobs.originals.selection), "project", project)
+    jobs.select(GptTask.MARKET_SCAN)
+    jobs.select(GptTask.MARKET_SCAN)
+    assert project.call_count == 1
+    assert session.sent == ["scan"] * 44
+    scan = jobs.originals.journal.read(SCAN.date()).scan
+    assert scan.complete and len(scan.covered_codes) == 4367
+    assert [len(item.codes) for item in scan.batches] == [100] * 43 + [67]
+
+
+@pytest.mark.parametrize("value", (0, -1, True, float("nan"), float("inf")))
+def test_invalid_or_unmeasured_timing_is_not_a_dispatch_grant(value):
+    with pytest.raises(ValueError, match="invalid_selection_timing"):
+        SelectionTiming(value, 2, 3, 20)
+
+
 def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, monkeypatch):
     session = _Session(tmp_path, monkeypatch)
     jobs = session.jobs
@@ -163,7 +250,7 @@ def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, 
     jobs.update_news()
     assert session.client.get(_NEWS).get_json()["themes"][0]["name"] == "原件主题"
     session.advance(25)
-    replace(jobs, scan_seconds=None).select(GptTask.MARKET_SCAN)
+    replace(jobs, timing=None).select(GptTask.MARKET_SCAN)
     assert session.sent == ["news"]
     jobs.select(GptTask.MARKET_SCAN)
     session.advance(36)
@@ -180,6 +267,8 @@ def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, 
     jobs.publish()
     assert not jobs.originals.read().originals
     session.now = SCAN.replace(minute=45)
+    replace(jobs, timing=None).publish()
+    assert not jobs.originals.read().originals
     jobs.publish()
     original = session.client.get(_CURRENT)
     data = original.get_json()["boards"]["tomorrow"]

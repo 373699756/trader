@@ -51,6 +51,15 @@ class _Scenario:
         assert deadline > 0
         stocks = json.loads(request.input_text)["issuers"]
         assert 1 <= len(stocks) <= 4
+        findings = json.loads(request.schema_json)["properties"]["findings"]
+        assert findings["minItems"] == findings["maxItems"] == len(stocks)
+        variants = [item["properties"] for item in findings["items"]["anyOf"]]
+        assert {item["code"]["enum"][0] for item in variants} == {stock["code"] for stock in stocks}
+        for item in variants:
+            if item["source"]["enum"] == [""]:
+                assert item["summary"]["enum"] == [""]
+            else:
+                assert item["summary"]["minLength"] == 1
         return OpenAIResult(parse({"findings": [
             {"code": stock["code"], "source": "risk_a", "summary": "待核"} for stock in stocks
         ]}))

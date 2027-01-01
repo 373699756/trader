@@ -109,6 +109,20 @@ class OpenAIBudget:
     path: Path
     clock: Callable[[], datetime]
 
+    def matches(self, grant: OpenAIGrant) -> bool:
+        """Read the local enrollment without creating a ledger or replacing an old grant."""
+        try:
+            with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True, timeout_seconds=1.0)) as db:
+                _verify_period(db, grant)
+                blocked = db.run(
+                    """SELECT COUNT(*) FROM attempts WHERE cost>reserved OR outcome IN (
+                        'quota','account_mismatch','invalid_receipt','model_mismatch','usage_exceeded'
+                    )"""
+                ).require_one()[0]
+                return isinstance(blocked, int) and blocked == 0
+        except (BudgetError, sqlite3.Error, OSError):
+            return False
+
     @contextmanager
     def _write(self, *, initialize: bool = False, timeout_seconds: float = 5.0) -> Iterator[SQLiteConnection]:
         try:

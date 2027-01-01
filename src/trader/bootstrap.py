@@ -20,23 +20,14 @@ from flask import Flask
 from trader.download.application.company_exclusions import PublishCompanyExclusions
 from trader.download.application.download_history import DownloadHistoryUseCase
 from trader.download.application.history_ports import HistorySyncDependencies
-from trader.download.application.prepare_reference import (
-    IndustryVersionPort,
-    PrepareReference,
-    ReferencePreparationDependencies,
-    ReferencePreparationSources,
-)
+from trader.download.application import prepare_reference
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.sync_data import SyncData, SyncResult, SyncTarget
 from trader.download.domain import company_events, company_evidence
 from trader.download.domain.company_sync import CompanySyncRoundResult, CompanySyncRoundScope
 from trader.download.domain.current_industry import CurrentIndustrySnapshot, IndustryRefreshSchedule
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
-from trader.download.domain.history_sync import (
-    HistorySyncConfiguration,
-    HistorySyncProgressPort,
-    HistoryTwoStageSupplierPort,
-)
+from trader.download.domain import history_sync
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.domain.price_review import PriceReviewBudgetPort
 from trader.download.domain.security_master import ListedSecurity
@@ -84,6 +75,7 @@ from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse, 
 from trader.infra.http_transport import HttpRequestScope, RequestsHttpTransport
 from trader.infra.isolated_call import RunIsolatedCall
 from trader.infra.isolated_http import IsolatedHttpExecutor
+from trader.infra.openai.access import LoadLocalAccess
 from trader.infra.openai.budget import OpenAIBudget
 from trader.infra.openai.client import OpenAIClient
 from trader.infra.process_lock import ProcessLock
@@ -214,10 +206,13 @@ def OpenExternalHttp(
 
 
 def BuildOpenAIClient(settings: RuntimeSettings, cancel_requested: Callable[[], bool]) -> OpenAIClient:
-    """Production remains closed until verified role and credit grants are available."""
     ledger = OpenAIBudget(settings.data_paths.root / "openai_budget.sqlite3", ShanghaiClock(_utc_now).now)
+    gpt = settings.gpt
+    access = LoadLocalAccess(ledger, gpt.api_key, gpt.timeout_seconds) if gpt.enabled and gpt.api_key else None
+    transport = partial(RequestsHttpTransport, loopback_proxy_port=access.proxy_port) if access else OpenExternalHttp
     return OpenAIClient(
-        settings.gpt, ledger, OpenExternalHttp, authorize=lambda: None, cancel_requested=cancel_requested,
+        gpt, ledger, transport, authorize=lambda: access.grant if access and access.active(ledger.clock()) else None,
+        cancel_requested=cancel_requested, local_access=access,
         monotonic=time.monotonic, sleep=time.sleep, jitter=random.random,
     )
 
@@ -234,7 +229,7 @@ def BuildNewsRunner(
         SQLiteHotspotJournal(settings.data_paths.root / "hotspots.sqlite3"),
         TerraNewsSource(client, HOTSPOT_SOURCE_DOMAINS),
         context, ShanghaiClock(now).now, time.monotonic, is_trading_day,
-        is_primary=lambda: False, enabled=settings.gpt.enabled,
+        is_primary=client.active, enabled=settings.gpt.enabled,
     )
 
 
@@ -357,7 +352,7 @@ def _prepare_reference(
         )
         industry_clock = ShanghaiClock(_utc_now).now
         industry_path = reference_root / "industry.sqlite3"
-        industries: Callable[[datetime, tuple[ListedSecurity, ...], tuple[date, ...]], tuple[IndustryVersionPort, ...]]
+        industries: Callable[[datetime, tuple[ListedSecurity, ...], tuple[date, ...]], tuple[prepare_reference.IndustryVersionPort, ...]]
         if refresh_industry:
             industries = CurrentIndustryPublication(
                 industry_path,
@@ -374,16 +369,16 @@ def _prepare_reference(
                 CurrentIndustryCache(industry_path, sqlite_policy=sqlite_policy).valid_rows,
                 schedule=industry_refresh, cancel_requested=cancel_requested, clock=industry_clock,
             )
-        dependencies = ReferencePreparationDependencies(
+        dependencies = prepare_reference.ReferencePreparationDependencies(
             source.fetch,
             partial(publication.calendar, observed_at.date(), fetch=calendar,
                     progress=progress.report_calendar if progress is not None else None, source="新浪/Akshare"),
             industries,
             partial(publication.publish, completion_clock=industry_clock),
             cancel_requested,
-            sources=ReferencePreparationSources("新浪/交易所", "新浪/Akshare", "巨潮" if refresh_industry else "本地行业发布"),
+            sources=prepare_reference.ReferencePreparationSources("新浪/交易所", "新浪/Akshare", "巨潮" if refresh_industry else "本地行业发布"),
         )
-        return PrepareReference(universe, observed_at, dependencies, report=report)
+        return prepare_reference.PrepareReference(universe, observed_at, dependencies, report=report)
 
 
 def ReadIndustrySnapshot(root: Path, observed_at: datetime, sqlite_policy: SQLiteIoPolicy) -> CurrentIndustrySnapshot:
@@ -463,14 +458,14 @@ def ExecuteTrainingReminderStatus(settings: RuntimeSettings) -> TrainingReminder
 
 
 def ExecuteHistorySync(
-    configuration: HistorySyncConfiguration,
-    supplier: HistoryTwoStageSupplierPort,
+    configuration: history_sync.HistorySyncConfiguration,
+    supplier: history_sync.HistoryTwoStageSupplierPort,
     *,
     sqlite_policy: SQLiteIoPolicy,
     resources: HistorySyncResources | None = None,
     clock: Callable[[], datetime] | None = None,
     cancel_requested: Callable[[], bool] | None = None,
-    progress: HistorySyncProgressPort | None = None,
+    progress: history_sync.HistorySyncProgressPort | None = None,
 ) -> HistoryMaintenanceStatus:
     if resources is None:
         resources = HistorySyncResources()
@@ -493,13 +488,13 @@ def ExecuteHistorySync(
 
 
 def ExecuteHistoryDownload(
-    configuration: HistorySyncConfiguration,
+    configuration: history_sync.HistorySyncConfiguration,
     *,
     shutdown_timeout_seconds: float,
     blacklist_codes: frozenset[str] = frozenset(),
     reference: PreparedReference | None = None,
     industry_refresh: IndustryRefreshSchedule = IndustryRefreshSchedule(),
-    progress: HistorySyncProgressPort | None = None,
+    progress: history_sync.HistorySyncProgressPort | None = None,
     clock: Callable[[], datetime] | None = None,
     cancel_requested: Callable[[], bool] = lambda: False,
     disk_medium: DiskMedium | None = None,
@@ -922,7 +917,11 @@ def BuildProfiledSystem(
             market_batch_size=settings.gpt_schedule.market_batch_size, top_k=settings.gpt_schedule.top_k),
         news.now, news.is_trading_day, news.is_primary, news.enabled,
     )
-    jobs = market_research.ResearchJobs(news, originals, review, boards, freeze_events, cancelled)
+    access = client.local_access
+    timing = market_research.SelectionTiming(
+        access.scan_seconds, access.tomorrow_seconds, access.d25_seconds, access.timeout_seconds,
+    ) if access else None
+    jobs = market_research.ResearchJobs(news, originals, review, boards, freeze_events, cancelled, timing)
     primary.input_preloader.register_startup_observer(jobs.restore)
     primary_web = replace(primary.web_services, read_hotspots=news.read, read_research=jobs.read_current, research_status=jobs.read_status)
     systems[0] = replace(

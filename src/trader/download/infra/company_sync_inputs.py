@@ -59,6 +59,21 @@ def RecordRecoveredCompanyInput(
     )
 
 
+def ReadCompanyLatestAnnouncementWindow(
+    connection: SQLiteConnection, scope: str, cutoff: datetime, market: Market,
+) -> date | None:
+    """Verify the original increment without advancing it from later coverage."""
+    rows = connection.run("SELECT task,input_hash FROM company_source_task WHERE scope=? AND family=?",
+                          (scope, f"latest_announcement_window:{market}")).fetchall()
+    if not rows:
+        return None
+    start = date.fromisoformat(rows[0][0])
+    if (len(rows) != 1 or not cutoff.date() - timedelta(days=365) < start <= cutoff.date()
+        or rows[0][1] != CanonicalDigest((market, start, cutoff))):
+        raise ValueError("company_latest_announcement_window_invalid")
+    return start
+
+
 class SQLiteCompanySyncInputs:
     def __init__(self, path: Path, *, sqlite_policy: SQLiteIoPolicy, io_budget: CompanySyncIoBudget | None = None) -> None:
         self.path, self._sqlite_policy = path, sqlite_policy
@@ -190,13 +205,8 @@ class SQLiteCompanySyncInputs:
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             for market in markets:
                 family = f"latest_announcement_window:{market}"
-                rows = connection.run("SELECT task,input_hash FROM company_source_task WHERE scope=? AND family=?",
-                                      (scope, family)).fetchall()
-                if rows:
-                    start = date.fromisoformat(rows[0][0])
-                    if len(rows) != 1 or not today - timedelta(days=365) < start <= today or rows[0][1] != CanonicalDigest((market, start, cutoff)):
-                        raise ValueError("company_latest_announcement_window_invalid")
-                else:
+                start = ReadCompanyLatestAnnouncementWindow(connection, scope, cutoff, market)
+                if start is None:
                     floor = (today - timedelta(days=365)).isoformat()
                     # Historical backfill can certify an old directory long after its publication day.
                     # Only a same-day check or a verified daily increment establishes a daily watermark.
@@ -358,4 +368,7 @@ def _annual_request(task: str) -> CompanyAnnualIncomeRequest:
     return CompanyAnnualIncomeRequest(code, tuple(date.fromisoformat(day) for day in days.split(",")))
 
 
-__all__ = ["CompanyRatioPageDigest", "CompanyRecoveredInput", "RecordRecoveredCompanyInput", "SQLiteCompanySyncInputs"]
+__all__ = [
+    "CompanyRatioPageDigest", "CompanyRecoveredInput", "ReadCompanyLatestAnnouncementWindow",
+    "RecordRecoveredCompanyInput", "SQLiteCompanySyncInputs",
+]

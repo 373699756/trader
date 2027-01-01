@@ -12,13 +12,14 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests.helpers.recommendation.config_documents import RUNTIME_CONFIG
-from tests.helpers.recommendation.gpt_selection import SCAN
+from tests.helpers.recommendation.gpt_selection import SCAN, SelectionProbe
 from tests.helpers.recommendation.gpt_selection import SelectionBatch as _batch
 from tests.helpers.recommendation.gpt_selection import SelectionFeatures as _features
 from trader.infra.http_contracts import HttpResponse
 from trader.infra.openai.budget import OpenAIBudget
 from trader.infra.openai.client import OpenAIClient
 from trader.infra.openai.contracts import OpenAIGrant, OpenAIModel
+from trader.infra.openai.responses import BuildResponsesPayload
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.models import GptSettings
 from trader.recommendation.application.pipeline.data_source.source_router import (
@@ -62,6 +63,33 @@ def _respond(data):
     if "target" in data:
         return {"target": data["target"], "selected": [_pick(stocks[0], rank=1)]}
     return {"tomorrow": [_pick(stock) for stock in stocks[:2]], "d25": [_pick(stocks[-1])]}
+
+
+@pytest.mark.parametrize("target", (None, Strategy.TOMORROW, Strategy.D25))
+def test_synthetic_probe_uses_the_real_strict_contract_without_sending(target):
+    request, parse = SelectionProbe("offline", target)
+    assert request.task == "synthetic.offline." + (target.value if target else "scan")
+    assert request.max_attempts == 1 and not request.use_protected and not request.max_search_calls
+    payload = BuildResponsesPayload(request, correction=False, verified_search_input_limit=None)
+    body = payload.body
+    assert not body["store"] and "tools" not in body
+    data = json.loads(body["input"])
+    assert len(data["stocks"]) == (88 if target else 100)
+    assert all(stock["source"] == "synthetic" and "模拟" in stock["name"] for stock in data["stocks"])
+    assert len(data.get("nominations", [])) == (88 if target else 0)
+    output = _respond(data)
+    spec = body["text"]["format"]
+    assert spec["type"] == "json_schema" and spec["strict"] is True
+    schema = spec["schema"]
+    assert not schema["additionalProperties"] and set(schema["required"]) == set(output)
+    key = "selected" if target else "tomorrow"
+    choices = schema["properties"][key]
+    assert choices["maxItems"] == (6 if target else 2)
+    assert not choices["items"]["additionalProperties"] and set(choices["items"]["required"]) == set(output[key][0])
+    assert parse(output)
+    output[key][0]["source"] = data["stocks"][-1]["quote_id"]
+    with pytest.raises(ValueError, match="unverified_source"):
+        parse(output)
 
 
 class _Scenario:
@@ -132,6 +160,15 @@ def test_whole_market_batches_covered_once_and_final_targets_independent_without
         assert all(stock["source_time"] == FINAL.isoformat() for stock in request["stocks"])
     assert scenario.selection.finalize(TOMORROW, scan, NO_NEWS).reply.error == "duplicate_task"
     assert len(scenario.inputs) == 47
+
+
+def test_larger_final_than_timed_probe_does_not_send_or_truncate(tmp_path):
+    scenario = _Scenario(tmp_path)
+    scan = scenario.scan(_batch(_features(4)))
+    scenario.update(4)
+    result = scenario.selection.finalize(TOMORROW, scan, NO_NEWS, max_candidates=1)
+    assert result.reply.error == "coverage_not_authorized" and not result.stocks
+    assert len(scenario.inputs) == 1
 
 
 def test_configured_batches_and_final_limit_survive_recovery_and_bound_final_payload(tmp_path):

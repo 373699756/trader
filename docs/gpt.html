@@ -183,22 +183,22 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
 <main>
   <div class="kicker">A 股研究看板　/　方案基线 2027-01-01</div>
   <h1>GPT 选股与双机共享</h1>
-  <p class="lead">保留本地八榜，GPT 从全市场独立选出 Tomorrow 和 D25 两榜。<strong>市场热点旁直接列出 1～2 只相关股票的名称和代码。</strong>两台电脑共享选股资料、正式冻结和结算。</p>
+  <p class="lead">方案目标是保留本地八榜，GPT 从全市场独立选出 Tomorrow 和 D25 两榜。<strong>市场热点旁直接列出 1～2 只相关股票的名称和代码。</strong>两台电脑共享选股资料、正式冻结和结算。</p>
   <div class="metrics">
     <div><strong>8 + 2</strong>本地八榜与 GPT 双榜</div>
     <div><strong>14:45</strong>GPT 当日只出榜一次</div>
-    <div><strong>15:00</strong>十榜分别正式冻结</div>
+    <div><strong>15:00</strong>目标为十榜分别正式冻结</div>
     <div><strong>3 组</strong>21 项可并行任务</div>
   </div>
   <div class="quick">
-    <a href="#p1">先解决 7 项 P1</a>
+    <a href="g_施工进度.md#g-gpt-execution">查看已启用与待验项</a><a href="#p1">暂缓的 7 项 P1</a>
     <a href="#hotspots">看热点和相关股票示例</a><a href="#schedule">看交易时间表</a>
     <a href="#openai">估算额度</a><a href="#tasks">按负责人查看任务</a>
   </div>
   <section id="overview">
     <h2><span class="num">01</span>总体目标</h2>
-    <h3 id="p1">优先解决 7 项 P1，再启用整套流程</h3>
-    <p>三组先并行处理下表中的问题，在隔离环境逐项复验。任一项未通过或证据不足，保留现有运行方式。下表列出实施要求，实际结果见<a href="g_施工进度.md#g-gpt-plan-order">施工进度</a>，原始反例见<a href="f_人工审核.md#f-gpt-plan-review">专项审核</a>。</p>
+    <h3 id="p1">7 项 P1 暂缓，等用户单独指定</h3>
+    <p>各组先完成其余独立任务，通过验证的范围可以切换。下表保留原验收条件，其他任务结束后也不自动启动这七项。跨机传输由用户自行验证。实际结果见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>，原始反例见<a href="f_人工审核.md#f-gpt-plan-review">专项审核</a>。</p>
     <div class="scroll">
       <table class="compact" id="p1-checks">
         <thead><tr><th>审核项</th><th>对应任务</th><th>验收条件</th></tr></thead>
@@ -388,8 +388,8 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   <section id="openai">
     <h2><span class="num">08</span>OpenAI API 调用与预算</h2>
     <p><strong>每次费用随模型、输入、输出和工具用量变化。</strong>假设整个账期可用 100 美元，按 22 个交易日平均每天约 4.55 美元。先预留 10 美元后，每天可安排约 4.09 美元。实际按账期余额与剩余交易日滚动计算。</p>
-    <p>按 <a href="https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions">OpenAI 的订阅额度说明</a>，符合条件的 Pro 100 订阅可为关联组织领取整期 100 美元 API 额度。付费订阅需满足领取条件，首次可能按剩余时间折算，未用额度到期失效。需在 ChatGPT 账单设置领取，再到 <a href="https://platform.openai.com/settings/organization/billing/overview">API 组织账单</a>核对组织、余额与到期日。本计划未读取个人账单或验证密钥可用性。</p>
-    <h3>一次交易日的用量示例</h3>
+    <p>按 <a href="https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions">OpenAI 的订阅额度说明</a>，符合条件的 Pro 100 订阅可为关联组织领取整期 100 美元 API 额度。付费订阅需满足领取条件，首次可能按剩余时间折算，未用额度到期失效。需在 ChatGPT 账单设置领取，再到 <a href="https://platform.openai.com/settings/organization/billing/overview">API 组织账单</a>核对组织、余额与到期日。本页不读取个人账单。实际请求抽样与本机授权范围见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>。</p>
+    <h3>目标流程的交易日用量示例</h3>
     <p>按 2027-01-01 查阅的<a href="https://developers.openai.com/api/docs/pricing">官方标准短上下文价格</a>，每百万输入／输出 token 的美元单价分别为 Luna 0.10／0.50、Terra 1／5、Astra 8／40。普通联网检索每千次 10 美元，检索内容另按模型计入输入。示例不假定缓存折扣。</p>
     <div class="scroll">
       <table class="wide money">
@@ -408,17 +408,18 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <p>按表中用量，22 天约 36.96 美元。扣除预留后约余 53.04 美元，可用于重试和手动补缺。建议 <code>company gpt</code> 单轮先限 2 美元，且不挤占剩余交易日的自动任务。88 次仅为计划样例。关闭额外检索且第二轮无变化时，同样规模只需 68 次。</p>
     <div class="calculator" id="calculator" hidden>
       <strong>按自己的账期试算</strong>
-      <p class="note">只在本页计算。按两轮各 12 批、另加 8 次检索估算，输入不保存也不发送。</p>
+      <p class="note">沿用上表示例单价和用量，按两轮各 12 批复核估算，不含重试。目标流程另含 4 次热点与 8 次事件检索。预留额可供终选和复核使用。输入只在本页计算，不保存、不发送。</p>
       <div class="legend">
         <label>可用余额（美元）<input id="credit" type="number" min="0" step="0.01" value="100"></label>
         <label>剩余交易日<input id="days" type="number" min="1" max="366" step="1" value="22"></label>
         <label>预留（美元）<input id="reserve" type="number" min="0" step="0.01" value="10"></label>
-        <label>合格股票数<input id="universe" type="number" min="1" max="100000" step="1" value="5000"></label>
+        <label>合格股票数<input id="universe" type="number" min="1" max="100000" step="1" value="4367"></label>
       </div>
+      <output id="local-estimate" for="credit days reserve universe" aria-live="polite"></output>
       <output id="estimate" for="credit days reserve universe" aria-live="polite"></output>
     </div>
     <h3>如何接入已有密钥</h3>
-    <p>GPT 使用 <code>OPENAI_API_KEY</code>，优先读取显式环境变量，其次读取本机 <code>.token_key</code> 同名项。离线或关闭时不查找 GPT 凭据。禁止打印、写进配置、浏览器或 Git。行情和 GPT 独立校验，GPT 项缺失或无效只停用 GPT。还要核实组织权限、计费与余额，生产外呼保持关闭。</p>
+    <p>GPT 使用 <code>OPENAI_API_KEY</code>，优先读取显式环境变量，其次读取本机 <code>.token_key</code> 同名项。离线或关闭时不查找 GPT 凭据。禁止打印、写进配置、浏览器或 Git。行情和 GPT 独立校验，GPT 项缺失或无效只停用 GPT。外呼还要核验<a href="index.html#b-schedulerjson">本机授权、账期与请求预算</a>。本机仅启用无检索的选股与席位复核。</p>
     <p>由组合根注入 OpenAI Responses API 客户端。采用<a href="https://developers.openai.com/api/docs/guides/structured-outputs">结构化输出</a>校验字段和范围，按需启用<a href="https://developers.openai.com/api/docs/guides/tools-web-search">联网检索和来源引用</a>。启用前核对组织实际可用的模型、工具、限速与当期单价。缺权限或价格未知则暂停对应任务，禁止转用 DeepSeek。</p>
     <h3>扣费与重试如何控制</h3>
     <ul>
@@ -465,9 +466,9 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     </div>
     <p>另给经去重的重大事件预留每日 0–8 次 Terra 检索。四档共用一次任务，网页访问、行情轮询、评分心跳和 SSE 重连均不产生付费请求。非交易日和预览机不自动调用。</p>
     <h3><code>config/scheduler.json</code> 日内调度参数</h3>
-    <pre aria-label="建议的调度配置片段">{
+    <pre aria-label="调度配置片段">{
   "gpt": {
-    "enabled": false,
+    "enabled": true,
     "timeout_seconds": 20,
     "prepare_time": "08:00",
     "news_times": ["09:35", "13:15", "14:20", "14:40"],
@@ -485,7 +486,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     "top_k": 6
   }
 }</pre>
-    <p class="note">以上是待实施的配置示例。两机日常调度均读取准备时刻，独立于 GPT 开关。冻结复用现有市场收盘时刻 15:00。校验顺序、交易时段、批次容量及上限，不能通过改复核时间隐式改变正式出榜和收盘规则。</p>
+    <p class="note">以上参数对应<a href="index.html#b-schedulerjson">现行调度配置</a>。开关开启后还须通过本机授权和账期核验。08:00 自动准备、联网检索和 GPT 正式冻结属于方案目标。当前执行范围见<a href="index.html#b-gpt-runtime">系统设计</a>。</p>
     <h3 id="daily-input">盘前先更新，再核对实际加载的资料</h3>
     <ol>
       <li><strong>主机。</strong>复用 <code>./run.sh sync</code> 推进参考资料、到期行业、本机 History 和普通 Company。History 的截止为上海日期之前最近一个交易日，当天收盘后重跑仍不含当天。周二盘前应核实已加载周一的正式历史，不能只看下载退出码。</li>
@@ -735,7 +736,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="batches">
     <h2><span class="num">18</span>并行施工批次与依赖</h2>
-    <p>先落实<a href="#p1">7 项 P1</a>。各组按下表并行开发，在隔离环境联调。七项均通过复验后再评估正式启用。分工与证据归属见<a href="g_施工进度.md#g-gpt-plan-order">施工进度的交接顺序</a>。</p>
+    <p>下表保留原依赖关系。涉及<a href="#p1">7 项 P1</a>的工作暂停，其余任务按可独立核验的范围并行推进。分工与证据归属见<a href="g_施工进度.md#g-gpt-plan-order">施工进度的交接顺序</a>。</p>
     <div class="scroll">
       <table class="wide">
         <thead><tr><th>批次</th><th>A · 荐股</th><th>B · 下载</th><th>C · 训练与验证</th><th>进入下一步的条件</th></tr></thead>
@@ -809,13 +810,13 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         <tbody>
           <tr><td>首次及每日盘前</td><td>主机用 <code>./run.sh sync</code>，副机用已核参考更新本机 History。需要训练时主机用 <code>./run.sh train</code>。</td><td>两机核对上一交易日、行业有效期、实际加载的 History、模型与公司资料。超时按<a href="#daily-input">盘前截止规则</a>处理。</td></tr>
           <tr><td>日常看盘</td><td><code>./run.sh</code> 启动服务。原有 <code>./run.sh v2</code> 等选择保留。</td><td>检查运行角色、采用时间、行情时点和预算。四档进程共享当日 GPT 任务。</td></tr>
-          <tr><td>资料不全</td><td>先 <code>./run.sh sync company</code>。只有需要年度目录时才追加 <code>fill</code>。需要定位最新缺口时才使用拟新增的 <code>gpt</code>。</td><td>按缺口类别核查新增值及证据，不能用下载成功代替正式采用。</td></tr>
-          <tr><td>尾盘与收盘</td><td>查看热点、风险、14:45 原榜和 15:00 十榜冻结状态。</td><td>核对缺榜、待冻、已冻和补冻。分别检查下一交易日及第五个交易日的结算。</td></tr>
+          <tr><td>资料不全</td><td>先 <code>./run.sh sync company</code>。只有需要年度目录时才追加 <code>fill</code>。用 <code>./run.sh sync company gpt</code> 只读定位最新缺口。</td><td>对照<a href="index.html#d-手动补证">补证条件</a>核查字段和证据。只读入口不外呼、不写回正式库。</td></tr>
+          <tr><td>尾盘与收盘</td><td>查看本地风险提示、14:45 GPT 研究原件和 15:00 本地八榜冻结状态。</td><td>本地榜核对缺榜、待冻、已冻和补冻。GPT 原件不参与正式冻结与结算。</td></tr>
           <tr><td>换机或异常</td><td>先核对发布清单和角色。外呼异常关闭 GPT，导入异常保留完整旧快照。</td><td>本地榜与只读页面可用。原件、正式冻结、结算和请求账本受保护。</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="warn"><strong>本次交付范围为计划文档。</strong>新增命令、自动调度、真实外呼、共享仓库与页面功能均待实施。业务切换时再同步对应权威篇章。真实数据切换、删除重下、对外发布数据和生产启用分别按授权执行。</p>
+    <p class="warn"><strong>本页描述目标流程。</strong>当前运行方式以<a href="index.html#a">总体目标</a>、<a href="index.html#b-gpt-runtime">系统调度</a>、<a href="index.html#c-gpt-selection">独立选股</a>、<a href="index.html#d-日更回放">下载回放</a>与<a href="index.html#e-76-模型交接">训练交接</a>为准。未完成项及限制见<a href="g_施工进度.md#g-gpt-execution">阶段 475</a>。</p>
     <p>实施时按现有施工台账接续，逐批核对影响范围、完整差异和验证证据。单独提交本批文件并核实上游。历史、模型、冻结和预算不随下载资料处理。相关检查见<a href="review.md">工程审查</a>。</p>
   </section>
   <footer>Trader · GPT 专项实施计划　<a href="#top">返回顶部</a>　<a href="g_施工进度.md">查看施工进度</a></footer>
@@ -848,6 +849,8 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   const inputs = Array.from(calculator.querySelectorAll("input"));
   function estimate() {
     const result = byId("estimate");
+    const local = byId("local-estimate");
+    local.textContent = "";
     if (inputs.some(input => input.value === "" || !input.validity.valid)) {
       result.textContent = "请核对余额、预留和数量，交易日与股票数须为正整数。";
       return;
@@ -858,7 +861,12 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     const available = Math.max(0, credit - reserve);
     const balance = available - days * daily;
     const money = value => value.toFixed(2) + " 美元";
-    result.textContent = "日均可安排 " + money(available / days) + "　·　每日约 " + (batches + 38)
+    const localDaily = batches * 0.002 + 2 * 0.40 + 24 * 0.02;
+    local.textContent = Math.min(universe, batches * 2) > 88
+      ? "本机初筛最多覆盖 44 批。当前输入超出已验证范围，不派发初筛。"
+      : "本机无检索，全量复核时每日约 " + (batches + 26) + " 次，" + money(localDaily)
+        + "，本期预计 " + money(days * localDaily) + "。";
+    result.textContent = "目标流程，日均可安排 " + money(available / days) + "　·　每日约 " + (batches + 38)
       + " 次，" + money(daily) + "　·　本期预计 " + money(days * daily)
       + (balance < 0 ? "，还差 " : "，可余 ") + money(Math.abs(balance));
   }

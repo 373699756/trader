@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from typing import TypeVar
 
 from trader.infra.http_contracts import HttpCancelled, HttpConnectionError, HttpError, HttpTimeout, HttpTransport
+from trader.infra.openai.access import LocalAccess
 from trader.infra.openai.budget import BudgetError, OpenAIBudget
 from trader.infra.openai.contracts import OpenAIGrant, OpenAIRequest, OpenAIResult, OpenAIUsage
 from trader.infra.openai.responses import BuildResponsesPayload, ReadReceipt, Receipt, ResponsesPayload
@@ -29,6 +30,10 @@ class OpenAIClient:
     monotonic: Callable[[], float]
     sleep: Callable[[float], None]
     jitter: Callable[[], float]
+    local_access: LocalAccess | None = None
+
+    def active(self) -> bool:
+        return self.local_access is not None and self.local_access.active(self.budget.clock())
 
     def can_cover(self, requests: tuple[OpenAIRequest, ...], *, deadline: float) -> bool:
         """Preflight a complete scan. Every physical send still reserves its own budget."""

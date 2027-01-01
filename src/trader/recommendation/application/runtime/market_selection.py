@@ -226,10 +226,18 @@ class GptMarketSelection:
         now = ShanghaiNow(self.now())
         if slot.task is not GptTask.MARKET_SCAN or not slot.scheduled_at <= now < slot.deadline_at:
             return MarketScan(None, (), "outside_scan_window")
-        deadline = self.monotonic() + (slot.deadline_at - now).total_seconds()
-        market = self.project(now, news)
+        return self.scan_projected(slot, self.project(now, news))
+
+    def scan_projected(self, slot: GptSlot, market: SelectionMarket | None) -> MarketScan:
+        """Use the exact cut admitted by the scheduler, even if new quotes arrive."""
+        now = ShanghaiNow(self.now())
+        if slot.task is not GptTask.MARKET_SCAN or not slot.scheduled_at <= now < slot.deadline_at:
+            return MarketScan(None, (), "outside_scan_window")
         if market is None:
             return MarketScan(None, (), "market_incomplete")
+        if not slot.scheduled_at <= market.as_of <= now:
+            return MarketScan(None, (), "outside_scan_window")
+        deadline = self.monotonic() + (slot.deadline_at - now).total_seconds()
         coverage = MarketCoverage(
             market.as_of, market.reference, market.total, tuple(stock.code for stock in market.eligible),
             market.excluded, market.gaps, market.news_status, market.digest, self.market_batch_size, self.top_k,
@@ -239,7 +247,7 @@ class GptMarketSelection:
         size = self.market_batch_size
         requests = tuple(
             SelectionInput(
-                f"{slot.task_id}.{offset // size + 1:03d}", now, market.eligible[offset:offset + size],
+                f"{slot.task_id}.{offset // size + 1:03d}", market.as_of, market.eligible[offset:offset + size],
                 market.news, self.top_k,
             ) for offset in range(0, len(market.eligible), size)
         )
@@ -258,7 +266,9 @@ class GptMarketSelection:
         error = "scan_incomplete" if any(batch.reply.error for batch in batches) or finished >= slot.deadline_at else ""
         return MarketScan(coverage, tuple(batches), error, finished)
 
-    def finalize(self, slot: GptSlot, scan: MarketScan, news: HotspotView) -> FinalSelection:
+    def finalize(
+        self, slot: GptSlot, scan: MarketScan, news: HotspotView, *, max_candidates: int | None = None,
+    ) -> FinalSelection:
         if slot.task not in (GptTask.FINAL_TOMORROW, GptTask.FINAL_D25):
             raise ValueError("final_selection_slot_required")
         strategy = Strategy.TOMORROW if slot.task is GptTask.FINAL_TOMORROW else Strategy.D25
@@ -287,6 +297,8 @@ class GptMarketSelection:
         )
         if not stocks:
             return failed("no_candidates")
+        if max_candidates is not None and len(stocks) > max_candidates:
+            return failed("coverage_not_authorized")
         candidates = {stock.code: stock for stock in stocks}
         request = SelectionInput(
             slot.task_id, now, stocks, market.news, self.top_k, strategy,

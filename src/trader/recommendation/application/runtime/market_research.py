@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -29,6 +30,43 @@ _FINALS = (GptTask.FINAL_TOMORROW, GptTask.FINAL_D25)
 _REVIEWS = (GptTask.FIRST_REVIEW, GptTask.SECOND_REVIEW)
 
 
+@dataclass(frozen=True, slots=True)
+class SelectionTiming:
+    """Observed upper samples for one full batch and both full finals, supplied by the host."""
+
+    scan_batch_seconds: float
+    tomorrow_seconds: float
+    d25_seconds: float
+    timeout_seconds: float
+    batch_size: int = 100
+    final_size: int = 88
+
+    def __post_init__(self) -> None:
+        durations = (self.scan_batch_seconds, self.tomorrow_seconds, self.d25_seconds, self.timeout_seconds)
+        if (
+            any(type(value) not in (float, int) or not math.isfinite(value) or value <= 0 for value in durations)
+            or type(self.batch_size) is not int or not 1 <= self.batch_size <= 100
+            or type(self.final_size) is not int or self.final_size < 1
+        ):
+            raise ValueError("invalid_selection_timing")
+
+    def _estimate(self, seconds: float, requests: int) -> float:
+        # Allow 50% variation or the full HTTP timeout per sequential call, plus one spare timeout.
+        return requests * max(seconds * 1.5, self.timeout_seconds) + self.timeout_seconds
+
+    def scan_seconds(self, eligible: int, batch_size: int) -> float | None:
+        if eligible <= 0 or not 1 <= batch_size <= self.batch_size:
+            return None
+        batches = (eligible + batch_size - 1) // batch_size
+        # Each batch may nominate two per strategy. Extra news entrants are checked before each final.
+        if min(eligible, batches * 2) > self.final_size:
+            return None
+        return self._estimate(self.scan_batch_seconds, batches)
+
+    def final_seconds(self) -> float:
+        return self._estimate(max(self.tomorrow_seconds, self.d25_seconds), 1)
+
+
 def CurrentReviewBoards(
     profiles: tuple[tuple[ScoringProfileId, UnifiedFreezeIndex], ...], now: Callable[[], datetime],
 ) -> CurrentBoards:
@@ -52,9 +90,7 @@ class ResearchJobs:
     current_boards: Callable[[], CurrentBoards]
     events: UnifiedFreezeEventStream
     cancelled: threading.Event
-    # Unverified throughput cannot authorize a costly late full-market run.
-    scan_seconds: float | None = None
-    final_seconds: float | None = None
+    timing: SelectionTiming | None = None
 
     def active(self) -> bool:
         return not self.cancelled.is_set() and self.news.enabled and self.news.is_primary()
@@ -62,7 +98,7 @@ class ResearchJobs:
     def read_status(self) -> ResearchStatus:
         policy = self.news.schedule
         return ResearchStatus(
-            self.news.enabled, self.news.is_primary(), self.scan_seconds is not None and self.final_seconds is not None,
+            self.news.enabled, self.news.is_primary(), self.timing is not None,
             self.news.read(), self.originals.read(), policy.market_scan_time, policy.final_selection_time,
             policy.publish_time, policy.request_cutoff,
         )
@@ -130,7 +166,7 @@ class ResearchJobs:
 
     def publish(self) -> None:
         local = ShanghaiNow(self.news.now())
-        if not self.active() or local.hour * 60 + local.minute != self.news.schedule.publish_time:
+        if self.timing is None or not self.active() or local.hour * 60 + local.minute != self.news.schedule.publish_time:
             return
         if not self.news.is_trading_day(local.date()):
             return
@@ -149,28 +185,48 @@ class ResearchJobs:
             due = policy.market_scan_time <= minute < policy.final_selection_time
         else:
             due = task in _FINALS and policy.final_selection_time <= minute < policy.publish_time
-        if not due or not self.active() or not self.news.is_trading_day(local.date()):
+        timing = self.timing
+        if timing is None or not due or not self.active() or not self.news.is_trading_day(local.date()):
             return
         journal = self.originals.journal
         day = journal.read(local.date())
         scan = day.scan
+        selection = self.originals.selection
+        # Check the minimum window and durable task ID before projecting the full universe.
+        count = len(scan.market.eligible) if scan is not None and scan.market is not None else 1
+        estimate = timing.scan_seconds(count, selection.market_batch_size)
+        if estimate is None:
+            return
         progress = GptProgress(
             local.date(), day.attempted, scan_complete=scan is not None and scan.complete,
-            scan_seconds=self.scan_seconds, final_seconds=self.final_seconds,
+            scan_seconds=estimate, final_seconds=timing.final_seconds(),
         )
         plan = PlanGptDay(
-            local, self.news.schedule, enabled=True, is_primary=True, is_trading_day=True, progress=progress,
+            local, policy, enabled=True, is_primary=True, is_trading_day=True, progress=progress,
         )
         for slot in plan.slots:
             if slot.task != task or not self.active():
                 continue
-            if not slot.scheduled_at <= ShanghaiNow(self.news.now()) < slot.deadline_at or not journal.claim(slot):
-                continue
-            selection = self.originals.selection
+            view = self.news.read()
+            market = None
+            required = timing.final_seconds()
             if slot.task == GptTask.MARKET_SCAN:
-                journal.finish(slot, selection.scan(slot, self.news.read()))
+                market = selection.project(local, view)
+                if market is None or not market.complete:
+                    return
+                duration = timing.scan_seconds(len(market.eligible), selection.market_batch_size)
+                if duration is None:
+                    return
+                required = duration
+            now = ShanghaiNow(self.news.now())
+            if now < slot.scheduled_at or (slot.deadline_at - now).total_seconds() <= required:
+                return
+            if not self.active() or not journal.claim(slot):
+                return
+            if slot.task == GptTask.MARKET_SCAN:
+                journal.finish(slot, selection.scan_projected(slot, market))
             elif scan is not None:
-                journal.finish(slot, selection.finalize(slot, scan, self.news.read()))
+                journal.finish(slot, selection.finalize(slot, scan, view, max_candidates=timing.final_size))
             self.originals.restore()
 
 
@@ -186,10 +242,13 @@ class MarketResearch:
         with self._lock:
             if self._workers or not self.jobs.active():
                 return False
-            tasks = (
-                ("news", self.jobs.update_news), ("review", self.jobs.review), ("publish", self.jobs.publish),
-                *((task.value, partial(self.jobs.select, task)) for task in (GptTask.MARKET_SCAN, *_FINALS)),
-            )
+            tasks: list[tuple[str, Callable[[], None]]] = [("review", self.jobs.review)]
+            if self.jobs.news.context is not None:
+                tasks.append(("news", self.jobs.update_news))
+            if self.jobs.timing is not None:
+                tasks.append(("publish", self.jobs.publish))
+                for selection_task in (GptTask.MARKET_SCAN, *_FINALS):
+                    tasks.append((selection_task.value, partial(self.jobs.select, selection_task)))
             for name, task in tasks:
                 worker = threading.Thread(
                     target=self._run, args=(task,), name=f"research-{name}", daemon=True,
@@ -223,4 +282,4 @@ class MarketResearch:
         return ShutdownStep("market_research", not alive, wait and alive)
 
 
-__all__ = ["CurrentReviewBoards", "MarketResearch", "ResearchJobs"]
+__all__ = ["CurrentReviewBoards", "MarketResearch", "ResearchJobs", "SelectionTiming"]
