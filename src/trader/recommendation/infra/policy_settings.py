@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from trader.infra.settings.models import PipelineSettings
+from trader.infra.settings.models import GptScheduleSettings, MarketSessionSettings, PipelineSettings
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy, RecommendationSelectionSettings
 from trader.recommendation.application.runtime.cadence import CadencePolicy
+from trader.recommendation.application.runtime.gpt_schedule import GptDayPolicy
 from trader.recommendation.domain.candidate.filters import HardFilterPolicy
 from trader.recommendation.domain.evidence.review import RiskRule
 from trader.recommendation.domain.market.models import Board
@@ -19,13 +20,24 @@ from trader.recommendation.domain.risk.fusion import FusionPolicy
 from trader.recommendation.infra.settings.models import LongWatchlist, StrategySettings
 
 
+def _sessions(settings: MarketSessionSettings) -> QuoteSessionTimes:
+    return QuoteSessionTimes(
+        settings.morning_open, settings.morning_close, settings.afternoon_open, settings.afternoon_close,
+    )
+
+
 def BuildCadencePolicy(settings: PipelineSettings) -> CadencePolicy:
-    sessions = settings.market_sessions
-    return CadencePolicy.from_seconds(
-        settings.cadence_seconds,
-        sessions=QuoteSessionTimes(
-            sessions.morning_open, sessions.morning_close, sessions.afternoon_open, sessions.afternoon_close,
-        ),
+    return CadencePolicy.from_seconds(settings.cadence_seconds, sessions=_sessions(settings.market_sessions))
+
+
+def BuildGptDayPolicy(settings: GptScheduleSettings) -> GptDayPolicy:
+    return GptDayPolicy(
+        sessions=_sessions(settings.sessions),
+        prepare_time=settings.prepare_time, news_times=settings.news_times,
+        market_scan_time=settings.market_scan_time, first_review_time=settings.first_review_time,
+        final_selection_time=settings.final_selection_time, publish_time=settings.publish_time,
+        second_review_time=settings.second_review_time, request_cutoff=settings.request_cutoff,
+        event_search_limit=settings.event_search_limit, hotspot_stock_limit=settings.hotspot_stock_limit,
     )
 
 
@@ -113,6 +125,7 @@ def BuildLongGroupDefinitions(watchlist: LongWatchlist) -> tuple[LongGroupDefini
 
 __all__ = [
     "BuildCadencePolicy",
+    "BuildGptDayPolicy",
     "BuildLongGroupDefinitions",
     "BuildLongItemDefinitions",
     "BuildRecommendationPolicy",

@@ -82,7 +82,7 @@ class OpenAIClient:
                 return OpenAIResult(error=stop, attempts=attempts, usage=receipt.usage)
             if not receipt.error:
                 return OpenAIResult(receipt.value, "", attempts, receipt.usage, receipt.sources)
-            if attempts == 3 or receipt.error not in _RETRYABLE or correction and receipt.error == "schema_error":
+            if attempts == request.max_attempts or receipt.error not in _RETRYABLE or correction and receipt.error == "schema_error":
                 return OpenAIResult(error=receipt.error, attempts=attempts, usage=receipt.usage)
             if receipt.error == "schema_error":
                 correction = True

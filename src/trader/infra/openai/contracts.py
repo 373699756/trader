@@ -31,6 +31,7 @@ class OpenAIRequest:
     _: KW_ONLY
     search_domains: tuple[str, ...] = ()
     max_search_calls: int = 0
+    max_attempts: int = 3
     manual_run: str = ""
     use_protected: bool = False
 
@@ -47,6 +48,8 @@ class OpenAIRequest:
             or not 16 <= self.max_output_tokens <= 16_384
             or type(self.max_search_calls) is not int
             or not 0 <= self.max_search_calls <= 8
+            or type(self.max_attempts) is not int
+            or not 1 <= self.max_attempts <= 3
             or bool(self.search_domains) != bool(self.max_search_calls)
             or not isinstance(self.search_domains, tuple)
             or len(self.search_domains) > 100

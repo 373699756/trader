@@ -100,6 +100,27 @@ class MarketSessionSettings:
     afternoon_close: int
 
 
+@dataclass(frozen=True, slots=True)
+class GptScheduleSettings:
+    """Local business times are minutes after Shanghai midnight."""
+
+    sessions: MarketSessionSettings
+    prepare_time: int
+    news_times: tuple[int, ...]
+    market_scan_time: int
+    first_review_time: int
+    final_selection_time: int
+    publish_time: int
+    second_review_time: int
+    request_cutoff: int
+    market_batch_size: int
+    review_batch_size: int
+    review_batch_limit: int
+    event_search_limit: int
+    hotspot_stock_limit: int
+    top_k: int
+
+
 @dataclass(frozen=True)
 class PipelineSettings:
     market_sessions: MarketSessionSettings
@@ -265,6 +286,7 @@ class RuntimeSettings:
     performance_budgets: PerformanceBudgetSettings
     deepseek: DeepSeekSettings
     gpt: GptSettings
+    gpt_schedule: GptScheduleSettings
     api: ApiSettings
     sqlite_policy: SQLiteSettings
     disk_medium: DiskMedium | None = None

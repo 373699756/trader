@@ -70,7 +70,7 @@ from trader.download.infra.tencent_qfq_supplier import (
 )
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.download.infra.terminal_progress import TerminalDownloadProgress
-from trader.entrypoints.configuration_report import ValidatedConfiguration
+from trader.entrypoints.configuration_report import LoadConfigurationReport, ValidatedConfiguration
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebApiConfig
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CanonicalJsonBytes
@@ -122,12 +122,14 @@ from trader.recommendation.application.quote_population import ReadQuotePopulati
 from trader.recommendation.application.runtime import supervisor as runtime_supervisor
 from trader.recommendation.application.runtime.cadence import CadencePlanner, PipelineTask
 from trader.recommendation.application.runtime.latency import LatencyWaterfall
+from trader.recommendation.application.runtime.news import NewsRunner
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
 from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler
 from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
+from trader.recommendation.domain.evidence.hotspots import NewsContext
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring import profile_selection
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
@@ -139,6 +141,7 @@ from trader.recommendation.infra.market_data import market_feature_service
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache, QuoteCacheDependencies
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
+from trader.recommendation.infra.market_data.hotspot_news import TerraNewsSource
 from trader.recommendation.infra.market_data.intraday_loader import IntradayLoader
 from trader.recommendation.infra.market_data.long_review import LongReviewSource
 from trader.recommendation.infra.market_data.market_data_health import MarketDataHealth, MarketDataHealthDependencies
@@ -155,6 +158,7 @@ from trader.recommendation.infra.market_data.trading_calendar import ChinaTradin
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.persistence.freeze_records import ReportSettlementHistory
 from trader.recommendation.infra.persistence.freeze_trace_index import ResearchTraceLimits, SQLiteFreezeTraceIndex
+from trader.recommendation.infra.persistence.hotspot_journal import SQLiteHotspotJournal
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.runtime import composition_inputs
 from trader.recommendation.infra.runtime.application_system import ApplicationSystem, RuntimeWorkerResources
@@ -220,6 +224,20 @@ def BuildOpenAIClient(settings: RuntimeSettings, cancel_requested: Callable[[], 
     return OpenAIClient(
         settings.gpt, ledger, OpenExternalHttp, authorize=lambda: None, cancel_requested=cancel_requested,
         monotonic=time.monotonic, sleep=time.sleep, jitter=random.random,
+    )
+
+
+def BuildNewsRunner(
+    settings: RuntimeSettings, context: Callable[[], NewsContext], is_trading_day: Callable[[date], bool],
+    cancel_requested: Callable[[], bool], *, now: Callable[[], datetime] = _utc_now,
+) -> NewsRunner:
+    client = BuildOpenAIClient(settings, cancel_requested)
+    return NewsRunner(
+        policy_settings.BuildGptDayPolicy(settings.gpt_schedule),
+        SQLiteHotspotJournal(settings.data_paths.root / "hotspots.sqlite3"),
+        TerraNewsSource(client, ("sse.com.cn", "szse.cn", "cninfo.com.cn", "csrc.gov.cn")),
+        context, ShanghaiClock(now).now, time.monotonic, is_trading_day,
+        is_primary=lambda: False, enabled=settings.gpt.enabled,
     )
 
 
@@ -432,34 +450,14 @@ def ExecuteSelectedTraining(
 
 
 def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | None) -> ValidatedConfiguration:
-    from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
-    from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchSettings
-    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
-    from trader.training.infra.tra.settings import TraFittingParameters
-
-    root, config_dir = runtime.project_root, runtime.config_path.parent
+    root = runtime.project_root
     download_settings.LoadIndustryRefreshSchedule(root)
-    v5 = training_config.LoadD25TrainingSettings(root, "v5")
-    if not isinstance(v5.fitting, TraFittingParameters):
-        raise ValueError("V5 training requires TRA parameters")
-    research = LoadResearchSettings(config_dir)
-    return ValidatedConfiguration(
+    return LoadConfigurationReport(
         runtime=runtime,
         strategy=LoadStrategySettings(runtime.strategy_config_path, scoring_profile=profile),
         watchlist_version=LoadLongWatchlist(runtime.long_watchlist_path).watchlist_version,
         download=LoadHistorySyncConfiguration(root, runtime.data_paths),
         download_failure=LoadDownloadFailureConfiguration(root),
-        fit_dates=(
-            ("v1", LoadV1TrainingSettings(root).fit_dates),
-            ("v2", LoadTomorrowFitSettings(root, "v2").fit_dates),
-            ("v3", training_config.LoadD25TrainingSettings(root, "v3").fit_dates),
-            ("v5", v5.fit_dates),
-        ),
-        d25_v2_fit_dates=training_config.LoadD25TrainingSettings(root, "v2").fit_dates,
-        tra=v5.fitting,
-        research_arm_count=len(research.ablation_arms),
-        terminal_holdout_sessions=research.terminal_holdout_sessions,
-        evaluation_round_trip_bps=tuple(round(item.round_trip_return * 10_000) for item in LoadEvaluationCostScenarios(config_dir)),
     )
 
 

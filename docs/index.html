@@ -2827,6 +2827,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <p><code>gpt</code> 由 <code>LoadRuntimeSettings</code> 解析为 <code>GptSettings</code>。开关和超时进入运行配置摘要，密钥不进入。离线或关闭时不查找 GPT 凭据。开启时优先读取 <code>OPENAI_API_KEY</code> 环境变量，其次查项目根目录 <code>.token_key</code> 的同名赋值。共享文件按键区分行情与 OpenAI，不能互借或使用无名称的单行密钥。POSIX 文件仅允许属主访问。凭据缺失或无效时保留本地功能，配置诊断只列开关、超时、外呼状态与原因。</p>
 <p>组合根装配 Responses 客户端，生产授权保持关闭。仅开启配置或登录 ChatGPT 不会发起付费请求。隔离验证须明确提供组织、项目、账期、仅赠额、单价、允许模型、检索域名和限额。账本按每次物理尝试先事务预占，失败、重试均计数，费用未知时保留预占。手动 Company 每轮上限 2 美元，不能动用自动任务预留。网络暂错、限流或服务端暂错最多重试两次，结构纠正最多一次且计入这两次。超时、授权或额度不足停止。账本不随数据共享。</p>
 <p>来源：<code>config/scheduler.json</code>。<code>runtime_loader.LoadRuntimeSettings</code> → <code>PipelineSettings</code> → <code>bootstrap</code>、<code>runtime/schedule.py</code>、<code>supervisor.py</code>及各有界队列。事件队列/worker为正整数，执行器排队容量和来源urgent线程数允许0；轮期限0.1–180秒，停止期限≥0.1秒；预载提示0.001–3600秒；cadence为正秒。所有字段启动生效；除<code>history_preload</code>外进入runtime身份。</p>
+<p>盘中时点和容量由 <code>ParseGptSchedule</code> 校验，同一交易日只调度当前有效时段，过期的热点不逐条追发。日内任务计划本身不授予主机身份或外呼权限。热点按交易日和任务去重，原始证据、关联代码和时刻核实后才能展示。失败保留同日有效结果，标记降级，跨日不沿用。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -2848,6 +2849,90 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <td>单次请求超时，受任务剩余时间限制</td>
 <td><code>20</code></td>
 <td>0.1–180 秒</td>
+</tr>
+<tr id="b-field-gpt-prepare-time">
+<td><code>gpt.prepare_time</code></td>
+<td>盘前准备</td>
+<td><code>08:00</code></td>
+<td>上海时间</td>
+</tr>
+<tr id="b-field-gpt-news-times">
+<td><code>gpt.news_times</code></td>
+<td>四次热点检索</td>
+<td><code>09:35、13:15、14:20、14:40</code></td>
+<td>四个时点</td>
+</tr>
+<tr id="b-field-gpt-market-scan-time">
+<td><code>gpt.market_scan_time</code></td>
+<td>全市场初筛</td>
+<td><code>14:25</code></td>
+<td>上海时间</td>
+</tr>
+<tr id="b-field-gpt-first-review-time">
+<td><code>gpt.first_review_time</code></td>
+<td>首轮复核</td>
+<td><code>14:35</code></td>
+<td>上海时间</td>
+</tr>
+<tr id="b-field-gpt-final-selection-time">
+<td><code>gpt.final_selection_time</code></td>
+<td>定选</td>
+<td><code>14:42</code></td>
+<td>上海时间</td>
+</tr>
+<tr id="b-field-gpt-publish-time">
+<td><code>gpt.publish_time</code></td>
+<td>展示时点</td>
+<td><code>14:45</code></td>
+<td>固定时点</td>
+</tr>
+<tr id="b-field-gpt-second-review-time">
+<td><code>gpt.second_review_time</code></td>
+<td>第二轮复核</td>
+<td><code>14:50</code></td>
+<td>上海时间</td>
+</tr>
+<tr id="b-field-gpt-request-cutoff">
+<td><code>gpt.request_cutoff</code></td>
+<td>停止新请求</td>
+<td><code>14:57</code></td>
+<td>最晚 14:57</td>
+</tr>
+<tr id="b-field-gpt-market-batch-size">
+<td><code>gpt.market_batch_size</code></td>
+<td>初筛每批股票上限</td>
+<td><code>100</code></td>
+<td>1–100 股</td>
+</tr>
+<tr id="b-field-gpt-review-batch-size">
+<td><code>gpt.review_batch_size</code></td>
+<td>每批复核股票上限</td>
+<td><code>4</code></td>
+<td>1–4 股</td>
+</tr>
+<tr id="b-field-gpt-review-batch-limit">
+<td><code>gpt.review_batch_limit</code></td>
+<td>每轮复核批数上限，与每批容量合计须覆盖 48 个席位</td>
+<td><code>12</code></td>
+<td>1–12 批</td>
+</tr>
+<tr id="b-field-gpt-event-search-limit">
+<td><code>gpt.event_search_limit</code></td>
+<td>每日额外事件检索上限</td>
+<td><code>8</code></td>
+<td>0–8 次</td>
+</tr>
+<tr id="b-field-gpt-hotspot-stock-limit">
+<td><code>gpt.hotspot_stock_limit</code></td>
+<td>每个热点关联股票上限</td>
+<td><code>2</code></td>
+<td>0–2 股</td>
+</tr>
+<tr id="b-field-gpt-top-k">
+<td><code>gpt.top_k</code></td>
+<td>每策略席位上限</td>
+<td><code>6</code></td>
+<td>1–6 股</td>
 </tr>
 <tr id="b-field-28-pipeline.event_queue_size">
 <td><code>pipeline.event_queue_size</code></td>
@@ -23934,7 +24019,7 @@ days=(2026-11-27 2026-12-01 2026-12-07 2026-12-14 2026-12-17 2026-12-18
 <p><code>in_progress</code>，起点 <code>0f1c0222</code>。按<a href="gpt.html#batches">原批次及依赖</a>推进。用户明确推迟<a href="gpt.html#p1">七项 P1</a>，不执行其修复或以其为其他独立任务的前置条件。重合部分单列保留，其他任务结束也不自动启动。前台逐项对照任务、实际差异、反例和验证结果，退回未满足的部分。真实付费、活动数据切换、对外共享及发布未启动。</p>
 <ul>
 <li><strong>A1</strong> <code>completed</code>（独立范围）。撤去 DeepSeek 外呼。新增 <a href="#b-schedulerjson">GPT 凭据隔离、授权检查与请求预算</a>，组合根的真实授权关闭。Company 候选接口固定 Terra 与手动轮次，最多检索一次，须核实域名和检索输入上限。前台复现四档与 CLI 竞争同一账本时等待过短，已按任务剩余时间限时等待。复验 82 项通过，含锁未释放零发送、错误回执、超时不重发、迟到只记账、重试与单轮限额。文档和组合根 18 项、默认 Ruff、生产文件 mypy 与差异检查通过。模拟响应和隔离账本不证明组织权限、实际余额或联网可用。主机接管、跨机未决费用仍暂停。</li>
-<li><strong>A2、A3</strong> 接续盘中时钟与有出处的市场热点。只回放交易日内的任务时点与限额，不改两机跨日准备、正式冻结和主机权限。</li>
+<li><strong>A2、A3</strong> <code>completed</code>（日内计划与热点处理）。新增<a href="#b-field-gpt-prepare-time">调度时点与容量</a>，按时段和任务状态去重。热点检索按日持久化，验证来源、行情和关联证据，失败时保留同日有效结果并标记降级。前台回放 5,760 个分钟和身份组合，定向 92 项、架构 8 项及并发恢复等 16 项复验通过（有重叠），默认 Ruff、mypy 及差异检查通过。仅隔离输入，生产授权关闭。两机跨日、主机接管和正式冻结仍暂停，Web 展示由 A8 接续。</li>
 <li><strong>B1</strong> <code>completed</code>。<code>download company field-coverage</code> 离线核对保留与最新财报，分列整报回执、逐字段证据、评分观测及非财务状态和原因。以 2026-12-29 同步轮次的 4,400 股为分母，两次隔离核对的主要计数一致。最新正式财报与来源同期 3,818 股，缺正式报告 582 股。同期每股净资产同值 5 股、仅供应商有值 3,813 股，营收同比同值 1,565 股、仅供应商有值 2,252 股、双方缺值 1 股。10 股同期多修订，不能直接填入。已有逐字段补证 29 项。已登记风险 177 条涉及 160 股，明确不适用的事件字段 489 项。回读 7 张表、70,400 个财务核对项，定向测试 12 项、Ruff、mypy 和差异检查通过。前台复核整报回执不得替代逐项证明、异源及并发提交拒收。仅追溯正式回执，未重读所有公告原件、未补写数据，未登记的提取失败原因须查原件。</li>
 <li><strong>B4</strong> <code>completed</code>（隔离投影）。<code>download company project</code> 只读封存的 Company 正式库，不使用来源库。正式库有 4,405 股，和 B1 同步轮次分母不同。财务、风险、质押、解禁和覆盖各 4,405、213、4,405、20、4,405 行，共 8,436,259 字节。前台复算五文件，逐行核对排序、字段白名单和未变不写。八项投影与回执反例通过，含单股更改、精度、替换封存文件、异源字段和采用前一秒拒收，Ruff、mypy 及差异检查通过。正式库缺少独立质押分母时保留空值。只导出已有事实，不增加 P1 的覆盖判定、风险独立确认及跨机等价，不作正式切换。</li>
 <li><strong>B3</strong> 依据 B1 和 A1 的手动提取接口，按同股同报告合并缺口，先本地复核。普通日更和年度补采保持零 GPT 请求。</li>

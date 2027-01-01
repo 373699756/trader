@@ -110,7 +110,7 @@ class OpenAIBudget:
                 raise BudgetError("authorization_required")
             _verify_period(db, grant)
             attempts = db.run("SELECT COUNT(*) FROM attempts WHERE task=?", (task,)).require_one()[0]
-            if attempt != attempts + 1 or attempt > 3:
+            if attempt != attempts + 1 or attempt > request.max_attempts:
                 raise BudgetError("duplicate_task")
             # Unknown fees count in full for the entire verified period.
             spent, count, recent, manual, blocked = db.run(

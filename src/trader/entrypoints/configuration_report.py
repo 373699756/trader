@@ -28,6 +28,39 @@ class ValidatedConfiguration:
     evaluation_round_trip_bps: tuple[int, ...]
 
 
+def LoadConfigurationReport(
+    runtime: RuntimeSettings, strategy: StrategySettings, watchlist_version: str,
+    download: HistorySyncConfiguration, download_failure: DownloadFailureConfiguration,
+) -> ValidatedConfiguration:
+    """Validate the remaining model settings without constructing runtime resources."""
+    from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
+    from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchSettings
+    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+    from trader.training.infra.training_settings import LoadD25TrainingSettings
+
+    root, config_dir = runtime.project_root, runtime.config_path.parent
+    v5 = LoadD25TrainingSettings(root, "v5")
+    if not isinstance(v5.fitting, TraFittingParameters):
+        raise ValueError("V5 training requires TRA parameters")
+    research = LoadResearchSettings(config_dir)
+    return ValidatedConfiguration(
+        runtime, strategy, watchlist_version, download, download_failure,
+        fit_dates=(
+            ("v1", LoadV1TrainingSettings(root).fit_dates),
+            ("v2", LoadTomorrowFitSettings(root, "v2").fit_dates),
+            ("v3", LoadD25TrainingSettings(root, "v3").fit_dates),
+            ("v5", v5.fit_dates),
+        ),
+        d25_v2_fit_dates=LoadD25TrainingSettings(root, "v2").fit_dates,
+        tra=v5.fitting,
+        research_arm_count=len(research.ablation_arms),
+        terminal_holdout_sessions=research.terminal_holdout_sessions,
+        evaluation_round_trip_bps=tuple(
+            round(item.round_trip_return * 10_000) for item in LoadEvaluationCostScenarios(config_dir)
+        ),
+    )
+
+
 def ProjectValidatedConfiguration(report: ValidatedConfiguration) -> dict[str, object]:
     runtime, strategy, download = report.runtime, report.strategy, report.download
     fit_dates = dict(report.fit_dates)
