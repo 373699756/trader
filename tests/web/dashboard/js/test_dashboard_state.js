@@ -499,11 +499,12 @@ const threeClassItem = { ...targetItem, scores: { ...targetItem.scores,
   downside_probability: 0, neutral_probability: 0.3568 } };
 const threeClassRow = state.tableRows([threeClassItem], nextCloseSnapshot);
 assert.deepStrictEqual(Array.from(threeClassRow.matchAll(/data-outcome="(\w+)"[^>]*>([\d.]+%)<svg/g),
-  match => match.slice(1)), [["downside", "0.00%"], ["neutral", "35.68%"], ["target", "64.32%"]]);
+  match => match.slice(1)), [["target", "64.32%"], ["neutral", "35.68%"], ["downside", "0.00%"]]);
 assert.match(threeClassRow, /aria-label="下跌 0\.00%（＜0%）"/);
 assert.match(threeClassRow, /aria-label="平盘或小涨 35\.68%（≥0% 且＜5%）"/);
 assert.match(threeClassRow, /aria-label="收盘达标概率 64\.32%（≥5%）"/);
-assert.match(state.drawer(threeClassItem, nextCloseSnapshot), /下跌概率[\s\S]*0.00%[\s\S]*平盘或小涨概率[\s\S]*35.68%/);
+assert.match(state.drawer(threeClassItem, nextCloseSnapshot),
+  /收盘达标概率[\s\S]*64\.32%[\s\S]*平盘或小涨概率[\s\S]*35\.68%[\s\S]*下跌概率[\s\S]*0\.00%/);
 assert.doesNotMatch(nextCloseRow, /平盘或小涨/);
 assert.match(nextCloseHeading, /模型排序分 \/ 收盘达标概率/);
 assert.match(nextCloseScore, /<b title="模型排序分为达标预估值换算成0–100分">模型 64\.32<\/b> <b>本地 81\.00<\/b>/);

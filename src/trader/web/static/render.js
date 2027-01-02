@@ -465,7 +465,7 @@
   const probabilityPaths = {
     downside: "M8 2v12m-5-5 5 5 5-5",
     neutral: "M1.5 10 14 6.5m-5-3 5 3-2.8 5",
-    target: "M8 14V2m-4.5 4.5L8 2l4.5 4.5M1.5 9.5h4M10.5 9.5h4",
+    target: "M3 7l5-5 5 5M3 13l5-5 5 5",
   };
 
   function probabilityIcon(outcome, percent, label, range) {
@@ -477,16 +477,18 @@
   function scoreProbabilities(scores, snapshot, presentation) {
     const threshold = predictionThreshold(snapshot);
     const distribution = [];
-    if (hasValue(scores.downside_probability) && hasValue(scores.neutral_probability)) {
-      distribution.push(probabilityIcon("downside", scores.downside_probability * 100, "下跌", "＜0%"),
-        probabilityIcon("neutral", scores.neutral_probability * 100, "平盘或小涨",
-          threshold === null ? "" : `≥0% 且＜${threshold}%`));
-    }
     if (presentation.probabilityLabel || presentation.d25Probability || hasValue(scores.target_probability)) {
       const target = presentation.tomorrowProbability ? scores.final_score
         : hasValue(scores.target_probability) ? scores.target_probability * 100 : null;
       distribution.push(probabilityIcon("target", target, presentation.probabilityLabel || "达标概率",
         threshold === null ? "" : `≥${threshold}%`));
+    }
+    if (hasValue(scores.downside_probability) && hasValue(scores.neutral_probability)) {
+      distribution.push(
+        probabilityIcon("neutral", scores.neutral_probability * 100, "平盘或小涨",
+          threshold === null ? "" : `≥0% 且＜${threshold}%`),
+        probabilityIcon("downside", scores.downside_probability * 100, "下跌", "＜0%"),
+      );
     }
     return `<span class="score-probabilities">${distribution.join(" ") || "概率暂无"}</span>`;
   }
@@ -879,10 +881,10 @@
       ["评分版本", hasValue(scoreVersion) ? scoreVersion : null],
       ["本地评分", valueNumber(scores.local_score, 2)],
       ["模型相对信号分", valueNumber(scores.model_signal_score, 2)],
-      ["下跌概率", hasValue(scores.downside_probability) ? valuePercent(scores.downside_probability * 100) : null],
-      ["平盘或小涨概率", hasValue(scores.neutral_probability) ? valuePercent(scores.neutral_probability * 100) : null],
       [presentation.probabilityLabel || "达标概率", !presentation.tomorrowProbability && hasValue(scores.target_probability)
         ? valuePercent(scores.target_probability * 100) : null],
+      ["平盘或小涨概率", hasValue(scores.neutral_probability) ? valuePercent(scores.neutral_probability * 100) : null],
+      ["下跌概率", hasValue(scores.downside_probability) ? valuePercent(scores.downside_probability * 100) : null],
       ["预测超额收益", valuePct(scores.predicted_excess_return_pct)],
       ["估算交易成本", valuePct(scores.estimated_cost_pct)],
       ["预测成本后净超额", valuePct(scores.predicted_net_excess_pct)],
