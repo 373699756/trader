@@ -5,16 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import socket
-import stat
-import tempfile
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from trader.infra.openai.budget import BudgetError, OpenAIBudget
 from trader.infra.openai.contracts import OpenAIGrant, OpenAIModel
+
+if TYPE_CHECKING:
+    from trader.infra.openai.budget import OpenAIBudget
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,61 +50,23 @@ def _binding(key: str, path: Path) -> str:
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
-def _path(budget: OpenAIBudget) -> Path:
-    return budget.path.with_name("openai_access.json")
+@dataclass(frozen=True, slots=True)
+class BoundAccess:
+    binding: str = field(repr=False)
+    access: LocalAccess = field(repr=False)
 
-
-def _payload(access: LocalAccess, budget: OpenAIBudget, key: str) -> bytes:
-    grant = access.grant
-    payload = {
-        "binding": _binding(key, budget.path), "organization": grant.organization, "project": grant.project,
-        "starts_at": grant.starts_at.isoformat(), "expires_at": grant.expires_at.isoformat(),
-        "allowance_nusd": grant.allowance_nusd, "protected_nusd": grant.protected_nusd,
-        "request_limit": grant.request_limit, "requests_per_minute": grant.requests_per_minute,
-        "credit_only_verified": grant.credit_only_verified, "price_verified": grant.price_verified,
-        "proxy_port": access.proxy_port, "scan_seconds": access.scan_seconds, "tomorrow_seconds": access.tomorrow_seconds,
-        "d25_seconds": access.d25_seconds, "review_seconds": access.review_seconds,
-        "timeout_seconds": access.timeout_seconds,
-        "trading_days": [day.isoformat() for day in grant.trading_days],
-    }
-    return json.dumps(payload, allow_nan=False).encode()
+    @classmethod
+    def bind(cls, access: LocalAccess, key: str, path: Path) -> BoundAccess:
+        if not key:
+            raise ValueError("unverified_local_access")
+        return cls(_binding(key, path), access)
 
 
 def ApproveLocalAccess(access: LocalAccess, budget: OpenAIBudget, key: str) -> None:
-    """Deliberate one-time provisioning. Never called by startup, discovery or HTTP."""
-    if not key or not access.active(budget.clock()) or not budget.matches(access.grant):
+    """Deliberate one-time provisioning. Startup and HTTP never create credit."""
+    if not access.active(budget.clock()) or not budget.matches(access.grant):
         raise ValueError("unverified_local_access")
-    with open(_path(budget), "xb", opener=_private_file) as stream:
-        stream.write(_payload(access, budget, key))
-        stream.flush()
-        os.fsync(stream.fileno())
-
-
-def _private_file(path: str, flags: int) -> int:
-    return os.open(path, flags, 0o600)
-
-
-def _private_contents(path: Path) -> bytes:
-    info = path.lstat()
-    if (
-        not stat.S_ISREG(info.st_mode) or info.st_size > 4096
-        or os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077)
-    ):
-        raise ValueError("unverified_local_access")
-    return path.read_bytes()
-
-
-def _replace(path: Path, contents: bytes) -> None:
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
-            stream.write(contents)
-            stream.flush()
-            os.fsync(stream.fileno())
-            stream.close()
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
+    budget.approve(BoundAccess.bind(access, key, budget.path))
 
 
 def RenewLocalAccess(
@@ -115,53 +77,22 @@ def RenewLocalAccess(
     previous_authorization: str,
     verified_balance_nusd: int,
 ) -> None:
-    """Explicit balance reconciliation or a confirmed grant renewal, never automatic on the 24th."""
-    path = _path(budget)
-    previous = _private_contents(path)
-    raw = json.loads(previous)
-    grant = access.grant
-    if (
-        not key or not isinstance(raw, dict) or raw.get("binding") != _binding(key, budget.path)
-        or raw.get("organization") != grant.organization or raw.get("project") != grant.project
-        or not access.active(budget.clock())
-    ):
-        raise ValueError("unverified_local_access")
-    current = _payload(access, budget, key)
-    replaced = False
-    try:
-        with budget.authorize_period(
-            grant, previous_authorization=previous_authorization, verified_balance_nusd=verified_balance_nusd,
-        ):
-            if previous != _private_contents(path):
-                raise ValueError("unverified_local_access")
-            _replace(path, current)
-            replaced = True
-    except BudgetError:
-        if replaced and _private_contents(path) == current:
-            _replace(path, previous)
-        raise
+    """Replace the local approval and its period in one compare-and-set."""
+    budget.renew(
+        BoundAccess.bind(access, key, budget.path),
+        previous_authorization=previous_authorization, verified_balance_nusd=verified_balance_nusd,
+    )
 
 
 def LoadLocalAccess(budget: OpenAIBudget, key: str, timeout_seconds: float) -> LocalAccess | None:
-    path = _path(budget)
-    try:
-        if not key:
-            return None
-        raw = json.loads(_private_contents(path))
-        if not isinstance(raw, dict) or raw.pop("binding") != _binding(key, budget.path):
-            return None
-        grant = OpenAIGrant(
-            organization=raw.pop("organization"), project=raw.pop("project"),
-            starts_at=datetime.fromisoformat(raw.pop("starts_at")), expires_at=datetime.fromisoformat(raw.pop("expires_at")),
-            allowance_nusd=raw.pop("allowance_nusd"), protected_nusd=raw.pop("protected_nusd"),
-            request_limit=raw.pop("request_limit"), requests_per_minute=raw.pop("requests_per_minute"),
-            price_verified=raw.pop("price_verified"), credit_only_verified=raw.pop("credit_only_verified"),
-            models=tuple(OpenAIModel),
-            trading_days=tuple(date.fromisoformat(day) for day in raw.pop("trading_days")),
-        )
-        access = LocalAccess(grant=grant, **raw)
-        if access.timeout_seconds == timeout_seconds and access.active(budget.clock()) and budget.matches(grant):
-            return access
-    except (OSError, KeyError, TypeError, ValueError, RecursionError, OverflowError):
+    if not key:
         return None
-    return None
+    approval = budget.approval()
+    if approval is None or not approval.access.active(budget.clock()) or approval.access.timeout_seconds != timeout_seconds:
+        return None
+    if approval.binding != _binding(key, budget.path):
+        return None
+    return approval.access
+
+
+__all__ = ["ApproveLocalAccess", "BoundAccess", "LoadLocalAccess", "LocalAccess", "RenewLocalAccess"]

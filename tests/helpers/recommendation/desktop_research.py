@@ -121,6 +121,11 @@ def CheckDesktopResearch() -> None:
             def click(selector: str) -> None:
                 browser.execute(f'document.querySelector("{selector}").click();')
 
+            def check_empty_table() -> None:
+                check('document.querySelector("#research-current").getClientRects().length > 0'
+                      ' && document.querySelectorAll("#research-current th").length === 11'
+                      ' && !document.querySelector("#research-current tbody tr")')
+
             check('panel.querySelectorAll("a").length === 3 && document.querySelector("#stream-status").textContent === "实时"')
             check('panel.innerText.includes("中芯国际（688981）") && panel.innerText.includes("华虹公司（688347）")')
             check('panel.scrollWidth <= panel.clientWidth && panel.querySelector("a").rel === "noopener noreferrer"')
@@ -183,12 +188,12 @@ def CheckDesktopResearch() -> None:
             unavailable = True
             browser.execute(f"Date.now = () => {int(close_at.timestamp() * 1000)};")
             check('document.querySelector("#input-quality-status").innerText === "刷新失败"')
-            check('document.querySelector("#research-current").hidden && !document.querySelector("#research-current tbody tr")')
+            check_empty_table()
             browser.execute("Date.now = window.actualNow; delete window.actualNow;")
             unavailable = False
             click("#refresh-button")
             check('document.querySelector("#publication-status").innerText === "今日未冻结"')
-            check('document.querySelector("#research-current").hidden && !document.querySelector("#research-current tbody tr")')
+            check_empty_table()
             check('document.querySelector("#detail-drawer").getAttribute("aria-hidden") === "true"')
             check('document.querySelector("#six-seat-status").innerText === "暂无推荐"')
             check('document.querySelector("[data-source=gpt]").getClientRects().length')
@@ -202,7 +207,7 @@ def CheckDesktopResearch() -> None:
             check('!document.querySelector("#drawer-content").innerText.includes("尚无可核实的当日报价")')
             click("#drawer-close")
             click("[data-strategy=d25]")
-            check('document.querySelector("#research-current").hidden && !document.querySelector("#research-current tbody tr")')
+            check_empty_table()
             check('document.querySelector("#publication-status").innerText === "今日未冻结"')
             check('document.querySelector("#six-seat-status").innerText === "暂无推荐"')
             click("[data-strategy=tomorrow]")
@@ -248,7 +253,7 @@ def CheckDesktopResearch() -> None:
             check('location.search === "?startup=close" && document.querySelector("#stream-status").textContent === "实时"')
             click("[data-source=gpt]")
             check('document.querySelector("#publication-status").innerText === "今日未冻结"')
-            check('document.querySelector("#research-current").hidden && !document.querySelector("#research-current tbody tr")')
+            check_empty_table()
             click("[data-strategy=d25]")
             check('document.querySelector("#publication-status").innerText === "收盘价已冻结"')
             check('document.querySelector("#research-current [data-field=price]").innerText.includes("59.20")')

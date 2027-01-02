@@ -143,7 +143,7 @@ class _Day:
             allowance_nusd=77_000_000_000, protected_nusd=1_000_000_000, request_limit=100, requests_per_minute=100,
             models=(OpenAIModel.ASTRA,), price_verified=True, credit_only_verified=True,
         )
-        budget = OpenAIBudget(tmp_path / "budget.sqlite3", lambda: self.clock)
+        budget = OpenAIBudget(tmp_path / "metadata/openai.json", lambda: self.clock)
         budget.initialize(grant)
         transport = MagicMock()
         transport.__enter__.return_value = transport

@@ -1,40 +1,28 @@
-"""Serialize admission across processes without holding a transaction during HTTP."""
+"""Admit each physical request once, sharing the same private grant across processes."""
 
 from __future__ import annotations
 
 import hashlib
-import json
-import sqlite3
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 from trader.infra.clock.shanghai import InShanghaiTime
+from trader.infra.openai.access import BoundAccess
 from trader.infra.openai.contracts import OpenAIGrant, OpenAIModel, OpenAIRequest, OpenAIUsage
-from trader.infra.sqlite_connection import (
-    EnsureSQLiteSchema,
-    SQLiteConnection,
-    SQLiteConnectionOptions,
-    SQLiteSchema,
-    SQLiteSession,
-    SQLiteTransaction,
+from trader.infra.openai.ledger import (
+    LedgerAttempt,
+    LedgerPeriod,
+    LedgerSnapshot,
+    LockedLedger,
+    ReadLedger,
+    WriteLedger,
 )
+from trader.infra.process_lock import ProcessLockError
 
-_SCHEMA = SQLiteSchema((
-    """CREATE TABLE periods(
-        starts REAL PRIMARY KEY, expires REAL NOT NULL, authorization TEXT NOT NULL
-    )""",
-    """CREATE TABLE attempts(
-        id INTEGER PRIMARY KEY, starts REAL NOT NULL REFERENCES periods(starts),
-        created REAL NOT NULL, task TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 3),
-        manual_run TEXT NOT NULL, model TEXT NOT NULL, reserved INTEGER NOT NULL CHECK(reserved > 0),
-        outcome TEXT NOT NULL, cost INTEGER CHECK(cost >= 0), input_tokens INTEGER, output_tokens INTEGER,
-        cached_tokens INTEGER, cache_write_tokens INTEGER, search_calls INTEGER, UNIQUE(task,attempt)
-    )""",
-))
 _MANUAL_LIMIT_NUSD = 2_000_000_000
 _MANUAL_SESSION_NUSD = 100_000_000
 _SCAN_BATCH_NUSD = 72_000_000
@@ -67,21 +55,8 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _authorization(grant: OpenAIGrant) -> str:
-    return _digest(json.dumps((
-        grant.organization, grant.project, grant.allowance_nusd, grant.protected_nusd,
-        grant.request_limit, grant.requests_per_minute, sorted(item.value for item in grant.models),
-        sorted(grant.search_domains), grant.verified_search_input_limit, grant.verified_search_call_limit,
-        tuple(day.isoformat() for day in grant.trading_days),
-    )))
-
-
-def _verify_period(db: SQLiteConnection, grant: OpenAIGrant, *, initialize: bool = False) -> None:
-    expected = (grant.starts_at.timestamp(), grant.expires_at.timestamp(), _authorization(grant))
-    current = db.run("SELECT starts,expires,authorization FROM periods ORDER BY starts DESC LIMIT 1").fetchall()
-    if initialize and not current:
-        db.run("INSERT INTO periods VALUES(?,?,?)", expected)
-    elif len(current) != 1 or tuple(current[0]) != expected:
+def _verify_period(ledger: LedgerSnapshot, grant: OpenAIGrant) -> None:
+    if ledger.periods[-1] != LedgerPeriod.verified(grant):
         raise BudgetError("period_unverified")
 
 
@@ -90,14 +65,12 @@ def _upper_cost(request: OpenAIRequest, input_limit: int) -> int:
     return OpenAIUsage(input_limit, request.max_output_tokens, 0, input_limit, request.max_search_calls).cost_nusd(request.model)
 
 
-def _allowance(db: SQLiteConnection, grant: OpenAIGrant, now: datetime) -> TradingAllowance:
-    spent, today, manual = db.run(
-        """SELECT COALESCE(SUM(COALESCE(cost,reserved)),0),
-                  COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE created>=?),0),
-                  COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE manual_run!=''),0)
-           FROM attempts WHERE starts=?""",
-        (now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp(), grant.starts_at.timestamp()),
-    ).require_one()
+def _allowance(ledger: LedgerSnapshot, grant: OpenAIGrant, now: datetime) -> TradingAllowance:
+    rows = ledger.current
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    spent = sum(row.charge for row in rows)
+    today = sum(row.charge for row in rows if row.created >= midnight)
+    manual = sum(row.charge for row in rows if row.manual_run)
     days = grant.trading_days
     sessions = len(days) - bisect_left(days, now.date())
     available = grant.allowance_nusd - spent - grant.protected_nusd
@@ -107,22 +80,17 @@ def _allowance(db: SQLiteConnection, grant: OpenAIGrant, now: datetime) -> Tradi
 
 
 def _require_capacity(
-    db: SQLiteConnection, grant: OpenAIGrant, now: datetime, *, amount: int, requests: int, run: str, protected: bool,
+    ledger: LedgerSnapshot, grant: OpenAIGrant, now: datetime, *, amount: int, requests: int, run: str, protected: bool,
 ) -> None:
     # Unknown fees count in full for the entire verified period.
-    spent, count, recent, manual, blocked = db.run(
-        """SELECT COALESCE(SUM(COALESCE(cost,reserved)),0),
-                  COUNT(*) FILTER(WHERE outcome!='unsent'),
-                  (SELECT COUNT(*) FROM attempts WHERE created>? AND outcome!='unsent'),
-                  COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE manual_run=?),0),
-                  COUNT(*) FILTER(WHERE cost>reserved OR outcome IN (
-                      'quota','account_mismatch','invalid_receipt','model_mismatch','usage_exceeded'
-                  ))
-           FROM attempts WHERE starts=?""",
-        (now.timestamp() - 60, run, grant.starts_at.timestamp()),
-    ).require_one()
-    if blocked:
+    rows = ledger.current
+    if any(row.blocked for row in rows):
         raise BudgetError("reconciliation_required")
+    count = sum(row.outcome != "unsent" for row in rows)
+    since = now.timestamp() - 60
+    recent = sum(row.created > since and row.outcome != "unsent" for row in ledger.attempts)
+    spent = sum(row.charge for row in rows)
+    manual = sum(row.charge for row in rows if row.manual_run == run)
     if count + requests > grant.request_limit:
         raise BudgetError("request_limit")
     if recent + requests > grant.requests_per_minute:
@@ -131,7 +99,7 @@ def _require_capacity(
     if spent + amount + floor > grant.allowance_nusd:
         raise BudgetError("budget_exhausted")
     if run and (manual + amount > _MANUAL_LIMIT_NUSD or (
-        grant.trading_days and amount > _allowance(db, grant, now).manual_remaining_nusd
+        grant.trading_days and amount > _allowance(ledger, grant, now).manual_remaining_nusd
     )):
         raise BudgetError("manual_limit")
 
@@ -141,87 +109,101 @@ class OpenAIBudget:
     path: Path
     clock: Callable[[], datetime]
 
-    def matches(self, grant: OpenAIGrant) -> bool:
-        """Read the local enrollment without creating a ledger or replacing an old grant."""
+    def _read(self) -> LedgerSnapshot:
         try:
-            with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True, timeout_seconds=1.0)) as db:
-                _verify_period(db, grant)
-                blocked = db.run(
-                    """SELECT COUNT(*) FROM attempts WHERE starts=? AND (cost>reserved OR outcome IN (
-                        'quota','account_mismatch','invalid_receipt','model_mismatch','usage_exceeded'
-                    ))""", (grant.starts_at.timestamp(),),
-                ).require_one()[0]
-                return isinstance(blocked, int) and blocked == 0
-        except (BudgetError, sqlite3.Error, OSError):
+            return ReadLedger(self.path)
+        except (OSError, KeyError, TypeError, ValueError, RecursionError, OverflowError) as exc:
+            raise BudgetError("ledger_unavailable") from exc
+
+    def matches(self, grant: OpenAIGrant) -> bool:
+        try:
+            ledger = self._read()
+            _verify_period(ledger, grant)
+            return not any(row.blocked for row in ledger.current)
+        except BudgetError:
             return False
 
-    @contextmanager
-    def _write(self, *, initialize: bool = False, timeout_seconds: float = 5.0) -> Iterator[SQLiteConnection]:
+    def approval(self) -> BoundAccess | None:
         try:
-            if not initialize and not self.path.is_file():
-                raise BudgetError("ledger_unavailable")
-            options = SQLiteConnectionOptions(timeout_seconds=min(timeout_seconds, 5.0), foreign_keys=True)
-            with SQLiteSession(self.path, options) as db, SQLiteTransaction(db, immediate=True):
-                EnsureSQLiteSchema(db, _SCHEMA, allow_create=initialize, exact=True)
-                yield db
-        except (sqlite3.Error, OSError) as exc:
+            ledger = self._read()
+            return None if any(row.blocked for row in ledger.current) else ledger.approval
+        except BudgetError:
+            return None
+
+    @contextmanager
+    def _locked(self, timeout_seconds: float = 5.0, *, initialize: bool = False) -> Iterator[None]:
+        if not initialize and not self.path.is_file():
+            raise BudgetError("ledger_unavailable")
+        try:
+            with LockedLedger(self.path, timeout_seconds):
+                yield
+        except FileExistsError:
+            raise
+        except (OSError, ValueError, ProcessLockError) as exc:
             raise BudgetError("ledger_unavailable") from exc
 
     def initialize(self, grant: OpenAIGrant) -> None:
-        """Explicit provisioning only. The request path never creates a new allowance."""
+        """Operator-only enrollment. Never repair or replace an unreadable ledger."""
         if grant.price_verified is not True or grant.credit_only_verified is not True:
             raise BudgetError("authorization_required")
-        with self._write(initialize=True) as db:
-            _verify_period(db, grant, initialize=True)
+        with self._locked(initialize=True):
+            if self.path.exists() or self.path.is_symlink():
+                _verify_period(self._read(), grant)
+            else:
+                WriteLedger(self.path, LedgerSnapshot(None, (LedgerPeriod.verified(grant),), ()))
 
-    @contextmanager
-    def authorize_period(
-        self, grant: OpenAIGrant, *, previous_authorization: str, verified_balance_nusd: int,
-    ) -> Iterator[None]:
-        """Operator-only compare-and-set. Preserve every receipt, reservation and attempt ID."""
-        now = InShanghaiTime(self.clock())
+    def approve(self, approval: BoundAccess) -> None:
+        with self._locked():
+            ledger = self._read()
+            _verify_period(ledger, approval.access.grant)
+            if ledger.approval is not None:
+                raise FileExistsError("host_already_approved")
+            if not approval.access.active(self.clock()) or any(row.blocked for row in ledger.current):
+                raise BudgetError("authorization_required")
+            WriteLedger(self.path, replace(ledger, approval=approval))
+
+    def renew(
+        self, approval: BoundAccess, *, previous_authorization: str, verified_balance_nusd: int,
+    ) -> None:
+        """Keep every attempt, including unknown costs, while replacing the verified grant."""
+        grant = approval.access.grant
         if (
-            not grant.price_verified or not grant.credit_only_verified or not grant.trading_days
-            or not grant.starts_at <= now < grant.expires_at
-            or type(verified_balance_nusd) is not int or verified_balance_nusd <= grant.protected_nusd
+            type(verified_balance_nusd) is not int or verified_balance_nusd <= grant.protected_nusd
             or grant.allowance_nusd > 100_000_000_000 or grant.protected_nusd != 1_000_000_000
         ):
             raise BudgetError("authorization_required")
-        with self._write() as db:
-            starts, expires, prior = db.run(
-                "SELECT starts,expires,authorization FROM periods ORDER BY starts DESC LIMIT 1"
-            ).require_one()
-            if prior != previous_authorization:
+        with self._locked():
+            ledger = self._read()
+            prior = ledger.approval
+            if (
+                prior is None or prior.binding != approval.binding or not approval.access.active(self.clock())
+                or prior.access.grant.organization != grant.organization or prior.access.grant.project != grant.project
+            ):
+                raise BudgetError("authorization_required")
+            current = ledger.periods[-1]
+            if current.authorization != previous_authorization:
                 raise BudgetError("period_unverified")
-            settled, blocked = db.run(
-                """SELECT COALESCE(SUM(cost),0), COUNT(*) FILTER(
-                       WHERE cost>reserved OR outcome IN ('pending','quota','account_mismatch',
-                                                         'invalid_receipt','model_mismatch','usage_exceeded'))
-                   FROM attempts WHERE starts=?""", (starts,),
-            ).require_one()
-            if blocked:
+            rows = ledger.current
+            if any(row.outcome == "pending" or row.blocked for row in rows):
                 raise BudgetError("reconciliation_required")
-            if starts == grant.starts_at.timestamp() and expires == grant.expires_at.timestamp():
-                if grant.allowance_nusd != verified_balance_nusd + settled:
+            period = LedgerPeriod.verified(grant)
+            if current.starts == period.starts and current.expires == period.expires:
+                if grant.allowance_nusd != verified_balance_nusd + sum(row.cost or 0 for row in rows):
                     raise BudgetError("period_unverified")
-                db.run("UPDATE periods SET authorization=? WHERE starts=?", (_authorization(grant), starts))
-            elif grant.starts_at.timestamp() >= expires and grant.allowance_nusd == verified_balance_nusd:
-                db.run(
-                    "INSERT INTO periods VALUES(?,?,?)",
-                    (grant.starts_at.timestamp(), grant.expires_at.timestamp(), _authorization(grant)),
-                )
+                periods = (*ledger.periods[:-1], period)
+            elif period.starts >= current.expires and grant.allowance_nusd == verified_balance_nusd:
+                periods = (*ledger.periods, period)
             else:
                 raise BudgetError("period_unverified")
-            yield
+            WriteLedger(self.path, LedgerSnapshot(approval, periods, ledger.attempts))
 
     def allowance(self, grant: OpenAIGrant) -> TradingAllowance:
-        """Read today's rolling target and the independently accrued Company allowance."""
         now = InShanghaiTime(self.clock())
         if not grant.starts_at <= now < grant.expires_at:
             raise BudgetError("period_unverified")
-        with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True, timeout_seconds=1.0)) as db:
-            _verify_period(db, grant)
-            return _allowance(db, grant, now)
+        ledger = self._read()
+        _verify_period(ledger, grant)
+        return _allowance(ledger, grant, now)
 
     def require_coverage(
         self, requests: tuple[tuple[OpenAIRequest, int], ...], grant: OpenAIGrant, *, timeout_seconds: float,
@@ -232,21 +214,22 @@ class OpenAIBudget:
             or any(request.manual_run or request.use_protected for request, _ in requests)
         ):
             raise BudgetError("invalid_coverage_request")
-        with self._write(timeout_seconds=timeout_seconds) as db:
+        with self._locked(timeout_seconds):
+            ledger = self._read()
             now = InShanghaiTime(self.clock())
-            _verify_period(db, grant)
+            _verify_period(ledger, grant)
+            recorded = {row.task for row in ledger.attempts}
             for request, _ in requests:
                 if not grant.permits(request, now):
                     raise BudgetError("authorization_required")
-                if db.run("SELECT COUNT(*) FROM attempts WHERE task=?", (_digest(request.task),)).require_one()[0]:
+                if _digest(request.task) in recorded:
                     raise BudgetError("duplicate_task")
             _require_capacity(
-                db, grant, now, amount=sum(_upper_cost(request, limit) for request, limit in requests),
+                ledger, grant, now, amount=sum(_upper_cost(request, limit) for request, limit in requests),
                 requests=len(requests), run="", protected=False,
             )
             if grant.trading_days:
-                # A day's *expected* scan cost must fit, while upper bounds apply to the entire period.
-                budget = _allowance(db, grant, now)
+                budget = _allowance(ledger, grant, now)
                 plan = len(requests) * _SCAN_BATCH_NUSD + _REVIEW_AND_FINALS_NUSD
                 if now.date() not in grant.trading_days or budget.today_spent_nusd + plan > budget.daily_nusd:
                     raise BudgetError("budget_exhausted")
@@ -258,40 +241,46 @@ class OpenAIBudget:
         amount = _upper_cost(request, input_limit)
         task = _digest(request.task)
         run = _digest(request.manual_run) if request.manual_run else ""
-        with self._write(timeout_seconds=timeout_seconds) as db:
+        with self._locked(timeout_seconds):
+            ledger = self._read()
             now = InShanghaiTime(self.clock())
             if not grant.permits(request, now):
                 raise BudgetError("authorization_required")
-            _verify_period(db, grant)
-            attempts = db.run("SELECT COUNT(*) FROM attempts WHERE task=?", (task,)).require_one()[0]
-            if attempt != attempts + 1 or attempt > request.max_attempts:
+            _verify_period(ledger, grant)
+            if attempt != sum(row.task == task for row in ledger.attempts) + 1 or attempt > request.max_attempts:
                 raise BudgetError("duplicate_task")
-            _require_capacity(db, grant, now, amount=amount, requests=1, run=run, protected=request.use_protected)
-            db.run(
-                """INSERT INTO attempts(starts,created,task,attempt,manual_run,model,reserved,outcome)
-                   VALUES(?,?,?,?,?,?,?,'pending')""",
-                (grant.starts_at.timestamp(), now.timestamp(), task, attempt, run, request.model.value, amount),
+            _require_capacity(ledger, grant, now, amount=amount, requests=1, run=run, protected=request.use_protected)
+            row = LedgerAttempt(
+                len(ledger.attempts) + 1, grant.starts_at.timestamp(), now.timestamp(), task, attempt, run,
+                request.model.value, amount, "pending", None, None, None, None, None, None,
             )
-            identity = db.run("SELECT last_insert_rowid()").require_one()[0]
-            return Reservation(identity, task, attempt, request.model, amount)
+            WriteLedger(self.path, replace(ledger, attempts=(*ledger.attempts, row)))
+            return Reservation(row.id, task, attempt, request.model, amount)
 
     def settle(
-        self, reservation: Reservation, outcome: str, usage: OpenAIUsage | None, *, timeout_seconds: float = 5.0
+        self, reservation: Reservation, outcome: str, usage: OpenAIUsage | None, *, timeout_seconds: float = 5.0,
     ) -> None:
-        # NULL cost preserves the reservation when the provider gave no reliable receipt.
         cost = usage.cost_nusd(reservation.model) if usage is not None else None
-        with self._write(timeout_seconds=timeout_seconds) as db:
-            updated = db.run(
-                """UPDATE attempts SET outcome=?,cost=?,input_tokens=?,output_tokens=?,
-                   cached_tokens=?,cache_write_tokens=?,search_calls=?
-                   WHERE id=? AND task=? AND attempt=? AND model=? AND reserved=? AND outcome='pending'""",
-                (outcome, cost, usage.input_tokens if usage else None, usage.output_tokens if usage else None,
-                 usage.cached_tokens if usage else None, usage.cache_write_tokens if usage else None,
-                 usage.search_calls if usage else None, reservation.identity, reservation.task_digest,
-                 reservation.attempt, reservation.model.value, reservation.amount_nusd),
-            )
-            if updated.rowcount != 1:
+        with self._locked(timeout_seconds):
+            ledger = self._read()
+            pos = reservation.identity - 1
+            if not 0 <= pos < len(ledger.attempts):
                 raise BudgetError("reservation_mismatch")
+            row = ledger.attempts[pos]
+            if (
+                row.outcome != "pending" or outcome == "pending" or row.task != reservation.task_digest
+                or row.attempt != reservation.attempt or row.reserved != reservation.amount_nusd
+                or row.model != reservation.model.value
+            ):
+                raise BudgetError("reservation_mismatch")
+            receipt = replace(
+                row, outcome=outcome, cost=cost,
+                input_tokens=usage.input_tokens if usage else None, output_tokens=usage.output_tokens if usage else None,
+                cached_tokens=usage.cached_tokens if usage else None,
+                cache_write_tokens=usage.cache_write_tokens if usage else None, search_calls=usage.search_calls if usage else None,
+            )
+            attempts = (*ledger.attempts[:pos], receipt, *ledger.attempts[pos + 1:])
+            WriteLedger(self.path, replace(ledger, attempts=attempts))
         if cost is not None and cost > reservation.amount_nusd:
             raise BudgetError("reservation_exceeded")
 

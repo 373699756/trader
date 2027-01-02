@@ -24,6 +24,7 @@ from trader.recommendation.domain.market.quote_freshness import MAX_CANDIDATE_QU
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.selection.company_risk import IsCompanySource
 from trader.recommendation.domain.selection.current import AttachResearchQuotes, ResearchCurrent, ResearchStatus
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,9 +95,28 @@ class ResearchJobs:
     timing: SelectionTiming | None = None
     rankings: ProfileRankings | None = None
     indexes: tuple[tuple[ScoringProfileId, UnifiedFreezeIndex], ...] = ()
+    company_notice: Callable[[tuple[str, ...], datetime], None] | None = None
+    company_refresh: Callable[[], None] | None = None
+
+    def _notify_company(self, codes: set[str]) -> None:
+        """Only enqueue on the review workers. No publication, I/O or model call on the read path."""
+        if not codes or self.company_notice is None or not self.active():
+            return
+        try:
+            self.company_notice(tuple(sorted(codes)), ShanghaiNow(self.news.now()))
+        except (OSError, ValueError, RuntimeError) as exc:
+            _LOGGER.warning("Company recheck notification unavailable: %s", type(exc).__name__)
 
     def active(self) -> bool:
         return not self.cancelled.is_set() and self.news.enabled and self.news.is_primary()
+
+    def refresh_due(self, now: datetime) -> bool:
+        sessions = self.news.schedule.sessions
+        minute = now.hour * 60 + now.minute
+        return (
+            sessions.morning_open <= minute < sessions.morning_close
+            or sessions.afternoon_open <= minute < sessions.afternoon_close
+        ) and self.active() and self.news.is_trading_day(now.date())
 
     def read_status(self) -> ResearchStatus:
         policy = self.news.schedule
@@ -124,7 +144,7 @@ class ResearchJobs:
             reviews = tuple(
                 item for item in reviews
                 if item.status == "pending_verification" and item.seat in seats and item.observed_at <= now
-                and (item.source.startswith("https://") or item.source in seats[item.seat])
+                and (item.source.startswith("https://") or IsCompanySource(item.source) or item.source in seats[item.seat])
             )
         cut = self.originals.selection.capture.read()
         if cut is None or not selection.originals or cut.batch.issuer_eligibility.population is None:
@@ -179,6 +199,9 @@ class ResearchJobs:
         )
         for slot in plan.slots:
             if slot.task is GptTask.FIRST_REVIEW and self.active() and self.reviews.review(slot, view):
+                self._notify_company({
+                    item.seat.code for item in self.reviews.read(local.date()) if item.status == "pending_verification"
+                })
                 self.events.publish_research("current", local.date())
 
     def rerank(self, task: GptTask) -> None:
@@ -198,6 +221,9 @@ class ResearchJobs:
             )
             if locks:
                 self.rankings.publish(locks, dict(self.indexes), self.originals.selection, self.events)
+                self._notify_company({
+                    item.code for lock in locks for item in lock.decision.findings if item.source and item.summary
+                })
                 self.events.publish_research("current", now.date())
 
     def publish(self) -> None:
@@ -288,6 +314,8 @@ class MarketResearch:
             if self.jobs.news.context is not None:
                 tasks.append(("news", self.jobs.update_news))
             tasks.append(("publish", self.jobs.publish))
+            if self.jobs.company_refresh is not None:
+                tasks.append(("company-refresh", self.jobs.company_refresh))
             if self.jobs.rankings is not None:
                 for ranking_task in _RERANK:
                     tasks.append((ranking_task.value, partial(self.jobs.rerank, ranking_task)))
@@ -310,7 +338,10 @@ class MarketResearch:
                 now = ShanghaiNow(self.jobs.news.now())
                 minute = now.replace(second=0, microsecond=0)
                 ranking_due = ranking and now.hour * 60 + now.minute == self.jobs.news.schedule.publish_time
-                if minute != last or ranking_due or (task == self.jobs.publish and (now.hour, now.minute) == (15, 0)):
+                if task is self.jobs.company_refresh:
+                    if self.jobs.refresh_due(now):
+                        task()
+                elif minute != last or ranking_due or (task == self.jobs.publish and (now.hour, now.minute) == (15, 0)):
                     last = minute
                     task()
             except (SelectionUnavailable, OSError, RuntimeError, ValueError) as exc:

@@ -120,7 +120,7 @@ from trader.download.infra.company_ratio_publication import (
     ReadCompanyRatioInputGaps,
 )
 from trader.download.infra.company_sync_annual_income import CompanyAnnualIncomeProducer
-from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
+from trader.download.infra.company_sync_inputs import RecordRecoveredCompanyInput, SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_preparation import PrepareCompanyIssuerInputs
@@ -403,6 +403,11 @@ class CompanySyncRuntime:
             return InterruptedCompanySyncRound(
                 "", requested_scope, budget, cancel_requested=cancel_requested, monotonic=monotonic,
             )
+
+        def check() -> None:
+            if cancel_requested() or monotonic() >= budget.deadline:
+                raise CompanySyncInterrupted("company_sync_step_interrupted")
+
         requested_source_limit = budget.max_source_calls
         unfinished_round = self.journal.unfinished_round() if after_backfill is None else None
         current_codes = frozenset(codes)
@@ -412,7 +417,7 @@ class CompanySyncRuntime:
         if unfinished_round is not None and new_refresh and (codes != unfinished_round.scope.codes or cutoff != unfinished_round.scope.cutoff) and self.journal.can_refresh(unfinished_round.round_id):
             if cutoff < unfinished_round.scope.cutoff:
                 raise ValueError("company_sync_refresh_cutoff_before_active")
-            if not resume_exhausted:
+            if not resume_exhausted and self._handoff_recovered(unfinished_round.scope, requested_scope, check):
                 # A terminal predecessor can contribute its closed batch before
                 # its round is released for a new network scope.
                 self._publish_financial_scoring(
@@ -439,9 +444,6 @@ class CompanySyncRuntime:
             (eligible_codes != scope.codes, "population_members_became_ineligible"),
             (any(code not in scope.codes for code in codes), "new_population_members_wait_for_refresh"),
         ) if changed)
-        def check() -> None:
-            if cancel_requested() or monotonic() >= budget.deadline:
-                raise CompanySyncInterrupted("company_sync_step_interrupted")
         check()
         def annual_facts() -> tuple[CompanyFacts, ...]:
             with self._session(self.facts.path, check=check, read_only=True) as formal, SQLiteTransaction(formal):
@@ -550,8 +552,8 @@ class CompanySyncRuntime:
                     budget = replace(budget, max_steps=budget.max_steps - 1)
             last_field = self.journal.family(unfinished_round.round_id, CompanySyncFamily.FIELDS)
             if (last_field is not None and last_field.result.processed_scope_complete and not last_field.result.failure
-                and not self.normalized.has_pending_publication() and not self.inputs.pending_recovered(scope.identity)
-                and self._annual_inputs_settled(scope, check) and not annual.state(scope).source_required):
+                and not self.normalized.has_pending_publication() and self._annual_inputs_settled(scope, check)
+                and not annual.state(scope).source_required and self._handoff_recovered(scope, requested_scope, check)):
                 if scoring_may_be_deferred:
                     publish_financial_scoring(scope)
                 check()
@@ -754,6 +756,30 @@ class CompanySyncRuntime:
             return False
         return all(p is not None and p.accepted_pages == p.expected_pages and p.accepted_rows == p.expected_rows for p in (
             self.inputs.ratio_download_progress(identity, "pledge"), self.inputs.ratio_download_progress(identity, "unlock")))
+
+    def _handoff_recovered(
+        self, previous: CompanySyncRoundScope, upcoming: CompanySyncRoundScope, check: Callable[[], None],
+    ) -> bool:
+        """Requeue only work that a later publication prevented the old round from processing."""
+        pending = self.inputs.pending_recovered(previous.identity)
+        if not pending:
+            return True
+        codes = {item.code for item in pending}.intersection(upcoming.codes)
+        if not codes:
+            return True
+        with self._session(self.facts.path, check=check, read_only=True) as formal, SQLiteTransaction(formal):
+            facts = ReadCompanyFactRows(formal, sorted(codes))
+            if len(facts) != len(codes) or any(not previous.cutoff < fact.published_at <= upcoming.cutoff for fact in facts):
+                return False
+        # A retry before the journal handoff may see the same input again. Keep
+        # the original receipt pending and let only the new scope acknowledge it.
+        identity = upcoming.identity
+        with self._session(self.material.path, check=check, read_only=False) as raw, SQLiteTransaction(raw, immediate=True):
+            for item in pending:
+                check()
+                if item.code in codes:
+                    RecordRecoveredCompanyInput(raw, identity, item)
+        return True
 
     def _annual_inputs_settled(self, scope: CompanySyncRoundScope, check: Callable[[], None]) -> bool:
         incomes = self.inputs.annuals(scope.identity)
@@ -985,6 +1011,17 @@ class CompanySyncRuntime:
                 if not selected:
                     return _field_result(formal, eligible_codes, 0, (), 0)
                 all_codes = tuple(sorted(selected))
+            facts, published_fields = ReadCompanyFactsWithFieldResults(formal, all_codes, row_cache=row_cache)
+            # A manual supplement may postdate a resumed round. Compare each stored
+            # fact, never the publication head or the later evidence adoption clock.
+            newer = {fact.code for fact in facts if fact.published_at > scope.cutoff}
+            if newer:
+                if revalidate:
+                    # A replacement rule requires a full proof pass at a current cutoff.
+                    raise CompanyPreparedRulesChanged()
+                all_codes = tuple(code for code in all_codes if code not in newer)
+                if not all_codes:
+                    return _field_result(formal, eligible_codes, 0, (), 0)
             selected_eligible = frozenset(all_codes) & eligible
             ratio_proofs: dict[str, list[CompanyRatioProof]] = defaultdict(list)
             for ratio_proof in PrepareCompanyRatioProofs(raw, scope, eligible_codes, selected_eligible,
@@ -997,7 +1034,6 @@ class CompanySyncRuntime:
                     prior_ratios[code].add("pledge" if policy.startswith("pledge_snapshot:") else "unlock")
             if self._financial_revision_proofs or CompanyFinancialConfirmationCodes(raw, scope.cutoff) & selected_eligible:
                 observations = self.normalized.latest_financial_observations(financial_query, scope.codes, scope.cutoff)
-            facts, published_fields = ReadCompanyFactsWithFieldResults(formal, all_codes, row_cache=row_cache)
             old = {fact.code: fact for fact in facts}
             signed_codes = {code for code, _ in CompanyAdmittedFinancialMaterials(formal)}
             fields_by_code: dict[str, list[CompanyFieldConclusion]] = defaultdict(list)

@@ -220,11 +220,11 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <div><strong>换电脑带什么</strong>从 GitHub 取回 <code>data/share/</code> 的公司资料、市场资料、模型和清单。历史行情、冻结库、公告正文和分析过程留在各机本地。</div>
     </div>
     <p><strong>优先保证本地八榜独立可用。</strong>未授权、断网、超额或输出无效时，保留相应档位的本地结果。Astra 只能从该档已合格候选中选席，不能重写模型分数、概率或放宽风险门。GPT 独立双榜不接收八榜的分数和席位。Long 只展示当前快照。禁止调用 DeepSeek。</p>
-    <div class="callout"><strong>15:00 起启动 <code>./run.sh</code> 会看到什么？</strong>按上海时间和当日交易日期逐榜读取。已有正式冻结就直接显示。缺记录的 V1、V2、V3、V5 仍按本地规则用有效收盘价荐股并冻结。GPT 不参与补冻，独立榜没有已核收盘记录时隐藏该策略的荐股列表。<a href="#after-close-start">查看三种启动情形</a>。</div>
+    <div class="callout"><strong>15:00 起启动 <code>./run.sh</code> 会看到什么？</strong>按上海时间和当日交易日期逐榜读取。已有正式冻结就直接显示。缺记录的 V1、V2、V3、V5 仍按本地规则用有效收盘价荐股并冻结。GPT 不参与补冻，独立榜没有已核收盘记录时保留表头，列表为空。<a href="#after-close-start">查看三种启动情形</a>。</div>
   </section>
   <section id="baseline">
     <h2><span class="num">02</span>现状与缺口</h2>
-    <p>本机以 2026-12-29 的 Company 发布截止和 12 月 31 日的 History 发布分别核数。下载轮次、正式库留存、当日行情名单各有用途，均按证券代码去重。下列统计只代表这一批资料。</p>
+    <p>本机按 2027 年 1 月 2 日的正式发布和联网补证核对 Company。全量同步范围沿用 2026 年 12 月 29 日轮次，History 按 12 月 31 日发布核数。下列统计只代表这一批资料。</p>
     <h3>Company 当轮 4,400 股，正式库保留 4,405 股</h3>
     <ul>
       <li><strong>Company 同步。</strong>当轮 4,400 股。正式库还保留 5 股早先同步过的资料，这 5 股当前均有曾 ST 证据。留存记录不会扩大当日入选范围。</li>
@@ -233,31 +233,32 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <li><strong>最新正式财报。</strong>3,818 股有正式报告，均为 2026 年三季报。正式库缺报 587 股，其中本轮 582 股，另外 5 股属于早先留存。八项都已正式核实的股票为 0 股。</li>
     </ul>
     <h3>八项财务数据如何核对</h3>
-    <p>前两列数值以当轮 4,400 股为范围，按各自最新报告统计。供应商最新一期有 4,399 股三季报和 1 股半年报，10 股存在同期多修订。最后一列按发布截止时正式库留存的 4,405 股单独重算 D25 可用观测。各列不能相减当作允许补写的数量。</p>
+    <p>前两列按当轮 4,400 股统计。正式列只记已采用的值，联网列包含单源观测和仍待确认的修订。联网报告有 4,399 份三季报和 1 份半年报。最后一列按正式库留存的 4,405 股单独重算 D25 原有观测。</p>
     <div class="scroll">
       <table class="wide fields">
-        <thead><tr><th>字段</th><th>业务含义</th><th>正式财报有值</th><th>供应商最新有值</th><th>D25 可用</th><th>主要用途</th></tr></thead>
+        <thead><tr><th>字段</th><th>业务含义</th><th>正式财报有值</th><th>联网补证有值</th><th>D25 可用</th><th>主要用途</th></tr></thead>
         <tbody>
-          <tr><td><code>eps</code></td><td>每股收益</td><td>3,765</td><td>4,393</td><td>4,389</td><td>结合当前价核算估值</td></tr>
-          <tr><td><code>bps</code></td><td>每股净资产</td><td>5</td><td>4,400</td><td>4,396</td><td>结合当前价核算市净率</td></tr>
-          <tr><td><code>revenue_growth_pct</code></td><td>营收同比</td><td>1,565</td><td>4,399</td><td>4,395</td><td>成长、业绩恶化判断</td></tr>
-          <tr><td><code>profit_growth_pct</code></td><td>归母净利润同比</td><td>3,401</td><td>4,400</td><td>4,396</td><td>成长、业绩恶化判断</td></tr>
-          <tr><td><code>core_profit_growth_pct</code></td><td>扣非净利润同比</td><td>3,380</td><td>4,382</td><td>4,378</td><td>成长、业绩恶化判断</td></tr>
-          <tr><td><code>roe_pct</code></td><td>净资产收益率</td><td>2,499</td><td>4,388</td><td>4,384</td><td>盈利质量</td></tr>
-          <tr><td><code>parent_profit</code></td><td>归母净利润</td><td>3,402</td><td>4,400</td><td>4,396</td><td>质量、最新正式报亏损判断</td></tr>
-          <tr><td><code>core_profit</code></td><td>扣非净利润</td><td>3,332</td><td>4,400</td><td>4,396</td><td>质量、最新正式报亏损判断</td></tr>
+          <tr><td><code>eps</code></td><td>每股收益</td><td>3,765</td><td>4,399</td><td>4,388</td><td>结合当前价核算估值</td></tr>
+          <tr><td><code>bps</code></td><td>每股净资产</td><td>5</td><td>4,400</td><td>4,395</td><td>结合当前价核算市净率</td></tr>
+          <tr><td><code>revenue_growth_pct</code></td><td>营收同比</td><td>1,589</td><td>4,399</td><td>4,394</td><td>成长、业绩恶化判断</td></tr>
+          <tr><td><code>profit_growth_pct</code></td><td>归母净利润同比</td><td>3,401</td><td>4,400</td><td>4,395</td><td>成长、业绩恶化判断</td></tr>
+          <tr><td><code>core_profit_growth_pct</code></td><td>扣非净利润同比</td><td>3,380</td><td>4,398</td><td>4,377</td><td>成长、业绩恶化判断</td></tr>
+          <tr><td><code>roe_pct</code></td><td>净资产收益率</td><td>2,499</td><td>4,396</td><td>4,383</td><td>盈利质量</td></tr>
+          <tr><td><code>parent_profit</code></td><td>归母净利润</td><td>3,402</td><td>4,400</td><td>4,395</td><td>质量、最新正式报亏损判断</td></tr>
+          <tr><td><code>core_profit</code></td><td>扣非净利润</td><td>3,332</td><td>4,400</td><td>4,395</td><td>质量、最新正式报亏损判断</td></tr>
         </tbody>
       </table>
     </div>
-    <p>3,818 股可按同股同报告期核对。每股净资产只有 5 股双方同值，3,813 股仅供应商有值。营收同比有 1,565 股双方同值，2,252 股仅供应商有值，1 股双方缺值。双方均有值的字段未发现数值冲突。优先用原件核对这两项的表头、报告期和单位，保留已核值。</p>
-    <p>按发布截止核算，D25 有 4,396 股可读，其中 4,359 股八项齐全，另有 9 股冲突。可用于 D25 的观测不能直接填成正式财报。</p>
-    <p>正式库有 179 条风险事件，涉及 162 股。其中四级风险 173 条，含减持 152 条、立案 21 条。另有 34 条来自策略配置的手动排除凭据，与继续扣除的 34 股完全一致，不重复扣减。利好 477 条涉及 355 股，公司加分关闭时不导出。解禁 20 条涉及 19 股，已核质押比例为 0 股，未核实的比例留空。</p>
+    <p><strong>正式新增 24 项营收同比。</strong>逐项核对同一报告期的累计口径、单位、原件及更正目录，并保留原值与新旧采用凭据。当轮 35,200 个正式字段仍缺 13,827 项。联网资料中 4,392 家八项有值，单源数值只供首轮风险提示。</p>
+    <p><strong>联网资料仍空 8 项。</strong>600791、600881 的 ROE，688759 的营收同比，688806、688828 的扣非同比不适用。300157 的 ROE 和 600682 的每股收益未披露。301639 三季报同口径加权 ROE 尚未核实，不能套用中报或按期末净资产估算。</p>
+    <p>按发布截止核算，D25 有 4,395 股可读，其中 4,358 股八项齐全，另有 10 股存在冲突。D25 继续使用原有评分来源，新增单源补证不参与评分。</p>
+    <p>正式库有 186 条风险事件，涉及 169 股。四级风险 180 条，含减持 158 条、立案 22 条。另有监管警示 5 条、行政处罚 1 条。34 条手动排除凭据与继续扣除的 34 股一致，不重复扣减。正式解禁 20 条，已核质押比例为 0 股，未核实的比例留空。</p>
     <h3>为什么体积大，实际要带走多少</h3>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th>本地资料</th><th>本机占用或样本</th><th>占用来源与取舍</th></tr></thead>
         <tbody>
-          <tr><td>Company</td><td>原件约 5.55 GiB，来源库 221.27 MiB，同步库 27.15 MiB，正式库 20.76 MiB</td><td>原件、核验、修订和续传记录保留在本机。按正式库提炼的五份 JSONL 共 8,436,259 字节，约 8.05 MiB。</td></tr>
+          <tr><td>Company</td><td>本机保留原件、来源与补证库、同步断点、正式库</td><td>交付的五份 JSONL 共 18,118,632 字节，约 17.28 MiB。原始响应、人工核对表及待复查队列留在本机。</td></tr>
           <tr><td>Research</td><td>约 763 MiB</td><td>按日和档位留存的特征、候选、研究快照及回放材料。只另取正式结算，研究库留本机。</td></tr>
           <tr><td>行业与证券参考</td><td>行业库 152.74 MiB，证券、ST 及日历库 43.49 MiB</td><td>1 月 2 日本机 <code>meta/</code> 四文件共 2,050,914 字节。行业和 ST 各 5,226 行，原文分别为 763,437 和 432,738 字节，单独按 gzip 6 级压缩后分别为 36,320 和 18,285 字节。</td></tr>
           <tr><td>History</td><td>本机 800 个交易日约 2.15 GiB</td><td>各机独立下载，不随 Company 传输。旧长窗的冲突和容量不能套用到当前窗口。</td></tr>
@@ -269,12 +270,13 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="company">
     <h2><span class="num">03</span>Company 日常更新</h2>
-    <p>单独更新 Company 时只用第一条命令。主机<a href="#daily-input">盘前日更</a>还需推进本机 History 和到期参考资料。保留年度补采的用途和恢复方式，另设独立的手动 GPT 入口。Linux 与 PowerShell 的参数、帮助和错误提示同步。</p>
+    <p><strong>全量日更与重启仍由你手动执行。</strong>建议午间预留时间运行 <code>./run.sh sync company</code>，争取 14:30 前完成。当天要在 14:25 的初筛用上新批次，需在初筛前完成同步并重启看板，建议以 14:20 为目标。服务运行期间固定使用启动时的资料。普通日更和自动补查均不增加 GPT 请求。</p>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th>入口</th><th>谁在何时运行</th><th>范围</th><th>GPT</th></tr></thead>
         <tbody>
-          <tr><td><code>./run.sh sync company</code></td><td>主机每日或手动</td><td>Python 更新最新字段、增量公告和未完任务。复用已有原件和分页。</td><td>0 次</td></tr>
+          <tr><td><a href="index.html#d-company-recheck">问题股补查</a></td><td>主机后台，14:35 或 14:50 复核发现问题时</td><td>只查问题股近七日公告。核实后立即更新正式库、共享文件和清单。失败留待手动同步。</td><td>补查不另发请求</td></tr>
+          <tr><td><code>./run.sh sync company</code></td><td>主机手动</td><td>先重试待核问题股，再更新最新字段、增量公告和未完任务。复用已有原件和分页。</td><td>0 次</td></tr>
           <tr><td><code>./run.sh sync company fill</code></td><td>人工需要年度覆盖时</td><td>原功能保持。按该轮固定截止 T 核对 T−365 至 T 的公告目录、原件、正文和回执，原页续传。</td><td>0 次</td></tr>
           <tr><td><code>./run.sh sync company gpt</code></td><td>人工按需</td><td>核验八项财务缺口，复核合格后写入正式 SQLite，再刷新共享文件和清单。</td><td>先本地提取，必要时请求 Sol，按交易日累积手动额度，每轮最多 2 美元</td></tr>
         </tbody>
@@ -333,17 +335,17 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <h2><span class="num">06</span>数据库与共享文件设计</h2>
     <p><strong>本地用 SQLite 做查询和事务，Git 只交换稳定的最终结果。</strong>逐股或逐事件数据用 JSONL，一行一条记录。小型整体对象和模型用 JSON。只按功能和变化频率分文件，四千多股无需再按代码拆成 00、01 等目录。</p>
     <h3>Company 固定五个文件</h3>
-    <p class="note">下文的 <code>share/</code> 位于项目的 <code>data/</code> 下。以下表格描述目标字段。本机样本只提炼已存在的正式证据，尚无独立确认时刻或完整覆盖的项目不能补造。实际范围见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>。</p>
+    <p class="note">下文的 <code>share/</code> 位于项目的 <code>data/</code> 下。正式发布时间与复核材料截止分别保存在 <code>publication.published_at</code> 和 <code>publication.review_cutoff</code>。不得把补证时间用作正式字段的初次可见时间。</p>
     <p><strong>日常文件在 <code>data/share/</code>。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务收尾时自动核验并导出<code>company/</code> 五份公司资料、<code>meta/</code> 四份参考资料和清单。<code>train</code> 把通过核验的模型对写入 <code>models/</code>。重启服务后从这份清单读取下载资料和模型，历史行情仍在本地。JSONL 按证券或事件排序，每行写一个 JSON 对象。续传期间须分别看公司正式发布时间和参考完成时间。<code>sync company gpt</code> 复核后按正式发布更新共享资料，终端分别报告入库字段和导出文件。具体条件及隔离复查方法见<a href="index.html#d-共享投影">下载设计</a>。</p>
-    <p>本机样本的财务、质押和覆盖各 4,405 行。风险 213 行由 179 条风险事件和 34 条手动排除凭据组成，解禁 20 行。读入时按记录类型和来源区分风险事件、配置黑名单和独立的 ST 证据。</p>
+    <p>本机样本的财务、质押和覆盖各 4,405 行。风险文件 395 行，含 186 条风险、34 条排除和 175 条公告线索。解禁文件 593 行，正式与待核计划按同股同日合并。<code>review_only</code> 和 <code>kind=notice</code> 均单独校验，缺材料时不填零。</p>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th><code>share/company/</code></th><th>共享内容</th><th>何时产生差异</th></tr></thead>
         <tbody>
-          <tr><td><code>financial.jsonl</code></td><td>八项财务及其适用报告、最新正式报、D25 合法观测。相同事实只存一次，保留用途、日期、修订和采用依据。</td><td>新报、更正或新核实字段</td></tr>
-          <tr><td><code>risks.jsonl</code></td><td>永久排除、风险和减持计划。单列独立确认时刻、有效区间、解除依据及时间。实际参与评分的已核利好按事件类型区分。</td><td>事件新增或状态变化</td></tr>
-          <tr><td><code>pledge.jsonl</code></td><td>已核比例、基准日、分母口径、覆盖状态和凭据摘要。</td><td>有效批次或证明变化</td></tr>
-          <tr><td><code>unlock.jsonl</code></td><td>解禁事件的日期、比例、身份及其核实范围，供本地滚动计算。</td><td>新增、修订、撤销或窗口变化</td></tr>
+          <tr><td><code>financial.jsonl</code></td><td>八项财务及其适用报告、最新正式报、D25 合法观测。相同事实只存一次，保留用途、日期、修订和采用依据。补证另列披露编号、来源摘要、逐项状态及数值。</td><td>新报、更正或新核实字段</td></tr>
+          <tr><td><code>risks.jsonl</code></td><td>永久排除、风险和减持计划。另列业绩预告或快报 119 条、近七日风险标题 56 条。单列独立确认时刻、有效区间、解除依据及时间。实际参与评分的已核利好按事件类型区分。</td><td>事件新增或状态变化</td></tr>
+          <tr><td><code>pledge.jsonl</code></td><td>已核比例与凭据。另列 1,786 股质押观测，其中 1,782 股可对比前期，变化按百分点计算。</td><td>有效批次或证明变化</td></tr>
+          <tr><td><code>unlock.jsonl</code></td><td>解禁事件的日期、比例、身份及其核实范围，供本地滚动计算。另列 503 股的 575 条计划、总股本占比、可用股数和类型。</td><td>新增、修订、撤销或窗口变化</td></tr>
           <tr><td><code>coverage.jsonl</code></td><td>逐股保留公告和解禁的核验状态、核验时刻、窗口起止及缺证原因。即使没有事件也保留覆盖记录，相同窗口可共用。</td><td>覆盖边界、状态或原因变化</td></tr>
         </tbody>
       </table>
@@ -424,6 +426,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     </div>
     <h3>如何接入已有密钥</h3>
     <p>GPT 使用 <code>OPENAI_API_KEY</code>，优先读取显式环境变量，其次读取本机 <code>.token_key</code> 同名项。禁止打印或写入配置、浏览器和 Git。服务经授权的代理访问 Responses API，每次按<a href="https://developers.openai.com/api/docs/guides/structured-outputs">结构化输出</a>核对结果。密钥之外还要核验<a href="index.html#b-schedulerjson">本机授权、账期与预算</a>。行情、凭据和模型权限分别检查。</p>
+    <p><strong>授权账本无需同步。</strong>本机仅使用 <code>data/metadata/openai.json</code>，保留主机与凭据绑定、账期、代理、模型、费用预占与结算。密钥另存。账本不进 <code>share</code> 或 Git。缺文件、校验失败或换机时停止付费请求，仍可看已有结果。下期核实到账后再续期，不能通过删除文件重置额度。</p>
     <h3>扣费与重试如何控制</h3>
     <ul>
       <li><strong>先预占后发送。</strong>主机 CLI、后台、四档共用一个本地事务账本。按输入、最大输出、检索上限预占，记录业务任务、物理尝试、模型、用量、金额和账期。失败和重试也计请求，超时未知费用先保留，不盲目重发。旧供应商的每日 168 次限制不能用来推算 OpenAI 余额。</li>
@@ -462,7 +465,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
           <tr class="accent"><td>14:50</td><td>独立双榜本地锁定</td><td>0</td><td>用截止时点前的有效报价复查，按策略锁定。后续只更新行情、暂停状态和收盘证据。</td></tr>
           <tr><td>14:50</td><td>本地八榜逐档十选六</td><td>Astra 每策略至多 1 次</td><td>同策略四档合在一次请求，逐档复核十只并排序选六。14:51 前返回。变化风险在本次一并核对。</td></tr>
           <tr><td>14:57</td><td>停止新盘中外呼</td><td>0</td><td>各任务自身的截止时间仍有效，不能延长至此时。</td></tr>
-          <tr class="accent"><td>15:00 起</td><td>逐榜核对收盘记录</td><td>0</td><td>盘中值守按原名单核价。盘后启动先读当日正式冻结，仅本地缺失档位可按收盘价补冻。独立榜缺冻结时不显示列表。</td></tr>
+          <tr class="accent"><td>15:00 起</td><td>逐榜核对收盘记录</td><td>0</td><td>盘中值守按原名单核价。盘后启动先读当日正式冻结，仅本地缺失档位可按收盘价补冻。独立榜缺冻结时保留表头，列表为空。</td></tr>
         </tbody>
       </table>
     </div>
@@ -523,7 +526,9 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="review">
     <h2><span class="num">12</span>本地八榜复核与逐档十选六</h2>
-    <p><strong>14:35，Sol 复核在榜席位。</strong>四档两策略最多 48 席，按证券去重后每批最多 4 股。模型只能引用该股的结构化风险码或核验过的公告原件。提示以“待核”展示，不能仅凭文字扣分或解除风险。</p>
+    <p><strong>14:35，Sol 复核在榜席位。</strong>四档两策略最多 48 席，按证券去重后每批最多 4 股。除本地风险和热点原件，还可核对同股财务、公告覆盖、有效风险、质押与解禁。新增单源线索必须带证券、日期、来源和可见时间，页面标为待核。接收过单源材料的整批回复均不得用于 14:50 排名。</p>
+    <p><strong>何时刷新 share？</strong>14:35 的待核提示和 14:50 有来源的风险发现只提交证券代码和时间。独立线程通过代理查该股近七个自然日的巨潮目录。核实新风险公告的证券、日期和附件后，正式库登记原件链接及正文待核状态，随即校验并更新 <code>share</code>。不据标题或模型文字认定风险发生、解除或扣分，不改已锁名单。失败留在本机，由下次 <code>sync</code> 或 <code>sync company</code> 重试。运行中的看板不热切换。</p>
+    <p><strong>材料更新速度。</strong>风险公告和业绩预告随披露变化，可先核公告身份。解禁按日滚动，质押随供应商最新批次对照。定期财务、修订关系、风险解除和完整覆盖需要原件与对应窗口，缺证继续标明。14:25 只带压缩后的风险标记和缺口，14:42 与 14:50 只用允许进入决策的资料。</p>
     <p><strong>14:50，Astra 在同一次请求里检查变化风险并终选。</strong>分别给 Tomorrow 和 D25 发至多一次请求，每次容纳该策略的 V1、V2、V3、V5。档位之间不借股、不合并排名。此时没有独立的第二轮复核请求。</p>
     <ol>
       <li><strong>确定十只。</strong>每档保持原本的六席，再按同档模型、资格和风险条件选取四只备选。必须具备有效快照、模型身份、报价和达标概率。该档不足十只或候选无效时保留本地结果。</li>
@@ -538,7 +543,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <p>当前列表保留 <strong>V1　V2　V3　V5　GPT</strong> 的选择顺序，GPT 放在 V5 右侧。数据状态、六席状态和发布信息保持可见。来源 <code>source</code> 与本地档位 <code>state.profile</code> 分开保存。切回本地可恢复原日期和档位。</p>
     <ul>
       <li><strong>当前 List。</strong>原 11 列依次保留排名、状态、股票、板块行业、最新价、今日涨跌、换手率、成交额、总市值、评分／概率、原因／风险复核。GPT 无校准概率时在对应单元格标“独立选股”，风险仍在原列与抽屉。</li>
-      <li><strong>锁定与收盘。</strong>盘中显示锁榜、覆盖、剔除与暂停信息。收盘后按当前策略展示已核的冻结收盘价和时间，无需实时行情。无有效收盘记录时隐藏整个荐股列表并清空旧详情，保留 GPT 切换按钮、双策略和顶部三项状态。明天有记录、D25 无记录时，只能在明天看到股票。</li>
+      <li><strong>锁定与收盘。</strong>盘中显示锁榜、覆盖、剔除与暂停信息。收盘后按当前策略展示已核的冻结收盘价和时间，无需实时行情。无有效收盘记录时保留列表和表头，清空股票行及旧详情，保留 GPT 切换按钮、双策略和顶部三项状态。明天有记录、D25 无记录时，只能在明天看到股票。</li>
       <li><strong>历史。</strong>GPT 页只展示当日，两榜的历史收益、月度查询和结算暂停。已有本地榜的历史功能按原合同保留。Long 不展示 GPT 榜和热点。</li>
     </ul>
     <h3>只读接口</h3>
@@ -565,7 +570,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
           <tr><td>14:50</td><td>逐策略发起四档十选六。通过核验的档位保存顺序和证据。其余档位沿用本地结果。</td><td>按交易日及策略写一次原件，固定股票、名次、理由、风险、参考价和证据摘要。</td></tr>
           <tr><td>盘中运行至 15:00</td><td>已成功锁榜的档位按原顺序核价。其他档位按本地算法收盘冻结。</td><td>仅对本进程在收盘前锁定或恢复的原件逐席核价。同日收盘证据齐备后首次写入有效。缺价期间不显示未冻结席位。</td></tr>
           <tr><td>15:00 起启动，已有当日正式记录</td><td>直接显示该档、该策略已存的股票、名次和冻结价格，不重排、不覆盖。</td><td>核对当日锁榜原件与收盘记录的摘要、名次和价格后直接显示。读取无需 GPT 授权或实时报价。</td></tr>
-          <tr><td>15:00 起启动，缺当日正式记录</td><td>不恢复 14:50 的临时排序。沿用本地四档算法和各自的收盘价，满足现行交易日、发布资格和有效收盘证据条件时执行一次 <code>close_fallback</code>。缺价不伪造。</td><td>不使用盘中旧名单补写收盘记录，不调用 GPT，不借用本地名单，隐藏对应列表。另一策略的有效冻结照常显示。</td></tr>
+          <tr><td>15:00 起启动，缺当日正式记录</td><td>不恢复 14:50 的临时排序。沿用本地四档算法和各自的收盘价，满足现行交易日、发布资格和有效收盘证据条件时执行一次 <code>close_fallback</code>。缺价不伪造。</td><td>不使用盘中旧名单补写收盘记录，不调用 GPT，不借用本地名单，对应表格保留表头且为零行。另一策略的有效冻结照常显示。</td></tr>
           <tr><td>结算</td><td>沿用本地冻结和到期结算合同。新增历史效果分析暂停。</td><td>当前只生成当日收盘原件。正式历史、收益结算、月文件和跨机核对均暂停。</td></tr>
         </tbody>
       </table>
@@ -758,7 +763,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
           <tr><td>凭据与费用</td><td>无密钥、组织错误、429 限流与余额耗尽、5xx、断连、重复提交、并发接近余额、跨账期</td><td>预算不透支，重试可追踪，未知费用有预占。无密钥泄漏，禁用 GPT 或处于副机角色时无付费请求。</td></tr>
           <tr><td>资料与时效</td><td>更正次日到达、日期无时分、同一期双来源、较新报告缺值、混合旧报、质押分母不明</td><td>不提前采用、不跨期填值，旧风险保留，正式与供应商身份分离。普通同步不消耗年度游标。</td></tr>
           <tr><td>全市场与复核</td><td>八榜为空、同股跨榜、缺批、ST 未核、涨停、备选漏审、风险引用越界</td><td>完整覆盖可核实。首轮复核不改分。十选六只采用本档有效候选，单档出错可隔离。热点最多两只。</td></tr>
-          <tr><td>时点与恢复</td><td>14:49:59、14:50、14:51、14:57、14:59:59、15:00、重启及跨日</td><td>区分盘中值守和盘后启动。重启时覆盖双榜均有、均无、单榜冻结及记录损坏。确认本地只补缺失档位，GPT 零请求、零补写，未冻结列表不可见。</td></tr>
+          <tr><td>时点与恢复</td><td>14:49:59、14:50、14:51、14:57、14:59:59、15:00、重启及跨日</td><td>区分盘中值守和盘后启动。重启时覆盖双榜均有、均无、单榜冻结及记录损坏。确认本地只补缺失档位，GPT 零请求、零补写，未冻结表格可见且股票行数为零。</td></tr>
           <tr><td>结算</td><td>恰好达标、略低于阈值、停牌、除权、非交易日、缺一期、策略同股与跨月</td><td>核对基准、目标日、原精度、四期均值和待证状态。冻结与结算逐席关联，重复结算无新增差异。</td></tr>
           <tr><td>双机共享</td><td>空差异、改一个字段、撤销事件、模型错配、损坏清单、并行分析、远端前进、半批中止</td><td>确认实际改动行和文件，失败时旧快照可用。主副机正式记录相同，未上传过程库或凭据。</td></tr>
           <tr><td>桌面页面</td><td>切换来源、双策略、历史月、重连、过期热点、GPT 失效、本地失效和 Long</td><td>当前 11 列、历史收益列、风险抽屉和独立摘要可读。页面、只读 API 与发布身份一致，访问不计费。</td></tr>

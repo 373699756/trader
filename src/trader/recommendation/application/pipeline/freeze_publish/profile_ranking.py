@@ -205,14 +205,19 @@ class ProfileRankings:
 
     def _groups(
         self, strategy: Strategy, boards: CurrentBoards, stocks: Mapping[str, SelectionStock],
-        reviews: tuple[SeatReview, ...], now: datetime,
+        reviews: tuple[SeatReview, ...], now: datetime, market: GptMarketSelection,
     ) -> tuple[RankingGroup, ...]:
         with self._lock:
             pools = self._pools.copy()
         hints = {
             (row.seat.profile, row.seat.code): row for row in reviews
             if row.status == "pending_verification" and row.seat.strategy == strategy
+            and not row.review_only and not row.single_source and row.observed_at.date() == now.date()
         }
+        context = market.company(tuple(
+            item.code for profile, board in boards if board.strategy == strategy
+            for pool in pools.get((profile, strategy), ()) if pool.snapshot == board.version for item in pool.items
+        ), now)
         groups = []
         for profile, board in boards:
             if board.strategy != strategy or not 0 <= (now - board.observed_at).total_seconds() <= 30:
@@ -226,13 +231,13 @@ class ProfileRankings:
                 stock = stocks.get(item.code)
                 if stock is None or item.target_probability is None or item.board != stock.board:
                     break
-                entry = RankingCandidate(item, stock, None)
+                entry = RankingCandidate(item, stock, None, context[item.code])
                 hint = hints.get((profile, item.code))
                 if hint and hint.source in entry.sources and hint.observed_at <= now:
                     entry = replace(entry, earlier=ReviewFinding(item.code, hint.source, hint.summary))
                 candidates.append(entry)
             if len(candidates) == 10:
-                groups.append(RankingGroup(profile, board.version, model, tuple(candidates)))
+                groups.append(RankingGroup(profile, board.version, model, tuple(candidates), now))
         return tuple(groups)
 
     def rank(
@@ -250,7 +255,7 @@ class ProfileRankings:
         observed = market.project(now, news)
         if observed is None or any(not code for code, _ in observed.gaps):
             return ()
-        groups = self._groups(strategy, current(), {row.code: row for row in observed.eligible}, reviews, now)
+        groups = self._groups(strategy, current(), {row.code: row for row in observed.eligible}, reviews, now, market)
         if not groups or not slot.can_start(ShanghaiNow(market.now())) or market.monotonic() >= deadline:
             return ()
         # Wait for a usable market cut, then claim once, including failures and timeouts.

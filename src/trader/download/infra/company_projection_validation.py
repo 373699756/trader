@@ -85,10 +85,10 @@ def _identifier(value: object) -> str:
 def _coverage(value: Mapping[str, object], cutoff: datetime | None) -> None:
     row = _object(value, "code announcement unlock publication published_at pending_document_count reviews links")
     if row["publication"] is not None:
-        publication = _object(row["publication"], "sha256 extraction_sha256 published_at include_positives")
+        publication = _object(row["publication"], "sha256 extraction_sha256 published_at include_positives review_cutoff")
         _require(IsSha256Text(publication["sha256"]) and IsSha256Text(publication["extraction_sha256"]))
         _require(type(publication["include_positives"]) is bool)
-        cutoff = _time(publication["published_at"], cutoff)
+        cutoff = _time(publication["published_at"], _time(publication["review_cutoff"], cutoff))
     _time(row["published_at"], cutoff)
     _require(IsInteger(row["pending_document_count"]) and row["pending_document_count"] >= 0)
     for raw in _items(row["reviews"]):
@@ -127,7 +127,7 @@ def _status(row: Mapping[str, object]) -> None:
 
 
 def _financial(value: Mapping[str, object], cutoff: datetime | None) -> None:
-    row = _object(value, "code state reasons formal_published_at d25_state reports")
+    row = _object(value, "code state reasons formal_published_at d25_state reports review_only")
     _status(row)
     _optional_time(row["formal_published_at"], cutoff)
     _require(row["d25_state"] in ("conflict", "available", "unavailable"))
@@ -236,8 +236,54 @@ def _event(value: Mapping[str, object], cutoff: datetime | None) -> str:
     return key
 
 
+def _review(value: Mapping[str, object], name: str, cutoff: datetime | None) -> None:
+    if value.get("review_only") is None:
+        return
+    base = "day observed_at source_sha256 "
+    financial = name == "financial.jsonl"
+    suffix = ("disclosure_id status field_status values" if financial else
+              "ratio_pct shares share_type prior_day prior_pct change_pct_points denominator")
+    row = _object(value["review_only"], base + suffix)
+    day = date.fromisoformat(_day(row["day"]))
+    observed = _time(row["observed_at"], cutoff)
+    _require(IsSha256Text(row["source_sha256"]))
+    if name != "unlock.jsonl":
+        _require(day <= observed.date())
+    if financial:
+        _require(_identifier(row["disclosure_id"]).isdigit())
+        _require(row["status"] in ("supplier_observation", "review_update", "changed_record", "existing_conflict", "revision_pending"))
+        flags = _object(row["field_status"], " ".join(_FIELDS))
+        numbers = _object(row["values"], " ".join(_FIELDS))
+        for field, number in numbers.items():
+            if flags[field] in ("unverified", "not_applicable", "not_disclosed"):
+                _require(number is None)
+            else:
+                _require(IsFiniteNumber(number) and flags[field] in (
+                    "supplier", "reported", "risk_only", "calculated_from_reports", "reported_correction",
+                ))
+        return
+    ratio = row["ratio_pct"]
+    if not IsFiniteNumber(ratio) or not 0 <= ratio <= 100:
+        raise ValueError("invalid_review_ratio")
+    if name == "unlock.jsonl":
+        _require(value["day"] == row["day"] and row["denominator"] == "total_shares")
+        _require(row["shares"] is None or IsInteger(row["shares"]) and 0 <= row["shares"] < 10**15)
+        kind = row["share_type"]
+        _require(kind is None or isinstance(kind, str) and 0 < len(kind) <= 128 and kind.isprintable())
+        _require(row["prior_day"] is None)
+    else:
+        _require(row["denominator"] is None and row["shares"] is None and row["share_type"] is None)
+    prior = row["prior_pct"]
+    if prior is not None:
+        _require(date.fromisoformat(_day(row["prior_day"])) < day)
+        _require(IsFiniteNumber(prior) and 0 <= prior <= 100 and IsFiniteNumber(row["change_pct_points"])
+                 and round(ratio - prior, 8) == row["change_pct_points"])
+    else:
+        _require(row["prior_day"] is None and row["change_pct_points"] is None)
+
+
 def ValidateCompanyProjectionRow(
-    name: str, value: Mapping[str, object], *, cutoff: datetime | None = None,
+    name: str, value: Mapping[str, object], *, cutoff: datetime | None = None, review_cutoff: datetime | None = None,
 ) -> tuple[str, ...]:
     """Validate the whitelisted JSON shape and return the deterministic per-file ordering key."""
     if cutoff is not None and cutoff.utcoffset() is None:
@@ -246,18 +292,27 @@ def ValidateCompanyProjectionRow(
     if not isinstance(code, str) or len(code) != 6 or not code.isascii() or not code.isdigit():
         raise ValueError("invalid_company_projection_code")
     if name == "risks.jsonl":
+        if value.get("kind") == "notice":
+            row = _object(value, "code event_key kind day observed_at source_sha256 evidence_id title")
+            _require(date.fromisoformat(_day(row["day"])) <= _time(row["observed_at"], review_cutoff or cutoff).date())
+            _require(IsSha256Text(row["source_sha256"]) and _identifier(row["evidence_id"]).isdigit())
+            _require(isinstance(row["title"], str) and 0 < len(row["title"]) <= 200 and row["title"].isprintable())
+            key = ContentHash(("notice", code, row["evidence_id"], row["source_sha256"]))
+            _require(row["event_key"] == key)
+            return code, key
         return code, _event(value, cutoff)
+    _review(value, name, review_cutoff or cutoff)
     if name == "financial.jsonl":
         _financial(value, cutoff)
     elif name == "coverage.jsonl":
         _coverage(value, cutoff)
     elif name in ("pledge.jsonl", "unlock.jsonl"):
-        columns = "code day ratio_pct proof_sha256"
+        columns = "code day ratio_pct proof_sha256 review_only"
         row = _object(value, columns if name == "unlock.jsonl" else columns + " state reasons denominator")
         _require(all(IsSha256Text(digest) for digest in _items(row["proof_sha256"])))
         _ratio(row["ratio_pct"])
         if name == "unlock.jsonl":
-            _require(row["ratio_pct"] is not None)
+            _require(row["ratio_pct"] is not None or row["review_only"] is not None and not row["proof_sha256"])
             return code, _day(row["day"])
         _require(row["denominator"] is None and (row["day"] is None) == (row["ratio_pct"] is None))
         _optional_day(row["day"])

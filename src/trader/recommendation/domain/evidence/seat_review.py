@@ -11,6 +11,7 @@ from trader.recommendation.domain.evidence.hotspots import HotspotView
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.selection.company_risk import IssuerContext, ReviewHint
 
 CurrentBoards = tuple[tuple[ScoringProfileId, ScoredFreeze], ...]
 
@@ -35,6 +36,16 @@ class ReviewSubject:
     code: str
     risks: tuple[str, ...]
     news: tuple[ReviewNews, ...]
+    company: IssuerContext | None = None
+    hints: tuple[ReviewHint, ...] = ()
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        risk = self.company.risk if self.company else None
+        return (
+            *self.risks, *(entry.source_url for entry in self.news),
+            *((risk.source,) if risk else ()), *(item.source for item in self.hints),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +69,8 @@ class SeatReview:
     source: str = ""
     summary: str = ""
     failure: str = ""
+    single_source: bool = False
+    review_only: bool = False
 
 
 def CaptureReviewSeats(boards: CurrentBoards, news: HotspotView, as_of: datetime) -> ReviewCapture:

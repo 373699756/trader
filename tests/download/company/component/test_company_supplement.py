@@ -1,5 +1,6 @@
 """Manual financial review uses the same retained reports, revision checks and publisher as normal sync."""
 
+import hashlib
 import json
 from dataclasses import replace
 from datetime import timedelta
@@ -34,8 +35,15 @@ from trader.download.domain.company_source_records import CompanyFinancialSource
 from trader.download.domain.company_supplement import LOCATABLE_FIELDS
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncRoundScope
 from trader.download.infra.company_document_files import CompanyDocumentFiles
-from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
-from trader.download.infra.company_financial_publication import ReadCompanyFinancialIssuerEvidence
+from trader.download.infra.company_external_financial import PublishExternalCompanyFinancials
+from trader.download.infra.company_financial_observations import (
+    COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA,
+    WriteCompanyFinancialObservations,
+)
+from trader.download.infra.company_financial_publication import (
+    ReadCompanyFinancialIssuerEvidence,
+    ReadPublishedFinancialReferences,
+)
 from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex
 from trader.download.infra.company_supplement import RunCompanySupplement
 from trader.download.infra.company_supplement_candidates import CompanyCandidateReview
@@ -47,7 +55,7 @@ from trader.infra.openai.contracts import OpenAIModel, OpenAIResult, OpenAIUsage
 from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.share_files import ReadShare
-from trader.infra.sqlite_connection import SQLiteSession
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
 
 _CUTOFF = ADMISSION_CUTOFF + timedelta(days=3)
 _ADOPTED = _CUTOFF + timedelta(minutes=1)
@@ -68,12 +76,14 @@ class _Paths(DataPaths):
         return self.root / "company" / "formal.sqlite3"
 
 
-def _setup(tmp_path, monkeypatch, body, *, retained=(), second_local=False):
+def _setup(tmp_path, monkeypatch, body, *, retained=(), second_local=False, external_pdf=None):
     paths = _Paths(tmp_path)
     scope = CompanySyncRoundScope(("600001", "600002") if second_local else ("600001",), _CUTOFF)
     query = StructuredCompanyQuery("financial", _CUTOFF.date() - timedelta(days=365), _CUTOFF.date())
     original = Disclosure("cninfo", "issuer-1", ("600001",), "2026年第三季度报告", AT,
                           "https://static.cninfo.com.cn/report/issuer-1.pdf", "1" * 64)
+    if external_pdf:
+        original = replace(original, identity="123456")
     runtime, reader, transport, calls = BuildCompanyRuntime(paths.company.parent)
     documents = CompanyDocumentFiles(paths.company_documents, max_text_characters=100000, max_bytes=1000000, reserve_bytes=1)
     monkeypatch.setattr(runtime.facts, "_adoption_clock", lambda: _CUTOFF)
@@ -99,12 +109,18 @@ def _setup(tmp_path, monkeypatch, body, *, retained=(), second_local=False):
         disclosures = tuple(item for item, _ in documents_by_issuer)
         runtime.material.commit_page(history, DisclosurePage(disclosures, len(disclosures), False), _CUTOFF)
         for document, text in documents_by_issuer:
-            runtime.material.commit_document(document, DocumentExtraction(text), AT)
+            extraction = DocumentExtraction(text)
+            if external_pdf:
+                extraction = replace(extraction, payload_hash=hashlib.sha256(external_pdf).digest())
+            runtime.material.commit_document(document, extraction, AT)
         runtime.prepare_local(scope, check=lambda: None, cancel_requested=lambda: False,
                               eligible_codes=scope.codes, financial_query=query)
         assert reader.read(scope.codes)[0].latest_financial is None
         runtime.material.register_partition(current, _CUTOFF)
         runtime.material.commit_page(current, DisclosurePage((), 0, False), _CUTOFF)
+        if external_pdf:
+            runtime.prepare_local(scope, check=lambda: None, cancel_requested=lambda: False,
+                                  eligible_codes=scope.codes, financial_query=query)
         RegisterFinancialJournal(runtime.journal, scope.codes, scope.cutoff)
     assert not calls
 
@@ -117,8 +133,8 @@ def _setup(tmp_path, monkeypatch, body, *, retained=(), second_local=False):
             checkpoint=tmp_path / "checkpoint.json", publisher=runtime.normalized if publish else None, export=export,
         )
 
-    def refresh(*, latest_only):
-        later = _ADOPTED + timedelta(minutes=1 if latest_only else 2)
+    def refresh(*, latest_only, after=_ADOPTED):
+        later = after + timedelta(minutes=1 if latest_only else 2)
         restarted, current, mocked, _ = BuildCompanyRuntime(paths.company.parent)
         monkeypatch.setattr(restarted.facts, "_adoption_clock", lambda: later)
         with mocked, restarted.journal.writer_session():
@@ -345,6 +361,92 @@ def test_export_stop_does_not_relabel_adopted_fields_as_pending(tmp_path, monkey
     result = run(publish=True, export=stop)
     assert result.published == 8 and result.pending == result.requests == 0
     assert result.export_failed and result.export is None and dict(result.reasons)[reason] == 1
+
+
+def test_external_review_requires_original_supplier_and_every_market_day_and_survives_sync(tmp_path, monkeypatch):
+    pdf = b"%PDF-fixture"
+    body = _TWO_CELLS.replace(
+        "              本报告期      本报告期比上年同期增减      年初至报告期末      年初至报告期末比上年同期增减",
+        "  本报告期比上年同期  年初至报告期末比上\n 本报告期  年初至报告期末\n  增减  年同期增减",
+    )
+    paths, reader, _, refresh = _setup(tmp_path, monkeypatch, body, external_pdf=pdf)
+    report = reader.read(("600001",))[0].latest_financial
+    assert report and report.revenue_growth_pct is None
+    cutoff = _ADOPTED + timedelta(days=1)
+    adopted = cutoff + timedelta(seconds=30)
+    stamp = cutoff.isoformat()
+    observation = replace(AdmissionObservation(growth=21), observed_at=cutoff)
+    runtime, _, _, _ = BuildCompanyRuntime(paths.company.parent)
+    monkeypatch.setattr(runtime.facts, "_adoption_clock", lambda: adopted)
+    evidence = tmp_path / "external.sqlite3"
+    with SQLiteSession(evidence) as db:
+        EnsureSQLiteSchema(db, COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA, allow_create=True)
+        WriteCompanyFinancialObservations(db, (observation,))
+        db.run("CREATE TABLE official_window(batch,queried_at,record_count,first_day,last_day,scope,digest)")
+        db.run("CREATE TABLE financial_report_link(code,identity,report_date,classification,prior_identity,alert_identity,verified_link_at)")
+        db.run("CREATE TABLE official_disclosure(code,identity,title,published_at,url,record_hash,observed_at)")
+        db.run("CREATE TABLE official_document(identity,url,published_at,downloaded_at,pdf_sha256,pdf)")
+        db.run("CREATE TABLE financial_source_row(code,scope,status,record_hash)")
+        db.run("CREATE TABLE official_financial_revision(code,report_date)")
+        db.run("CREATE TABLE official_financial_field(code,report_date,field)")
+        url = "https://static.cninfo.com.cn/report/issuer-1.pdf"
+        db.run("INSERT INTO financial_report_link VALUES('600001','123456','2026-09-30','quarterly',NULL,NULL,?)", (stamp,))
+        db.run("INSERT INTO official_disclosure VALUES('600001','123456','2026年第三季度报告',?,?,?,?)",
+               (AT.isoformat(), url, "1" * 64, stamp))
+        db.run("INSERT INTO official_document VALUES('123456',?,?,?,?,?)",
+               (url, AT.isoformat(), stamp, hashlib.sha256(pdf).hexdigest(), pdf))
+        db.run("INSERT INTO financial_source_row VALUES('600001','market','supplier_observation',?)", (observation.record_hash,))
+        for day in (_CUTOFF.date().isoformat(), cutoff.date().isoformat()):
+            key = f"latest-sse-{day}"
+            raw = json.dumps({"at": stamp, "disclosures": []}).encode()
+            (tmp_path / f"{key}.json").write_bytes(raw)
+            db.run("INSERT INTO official_window VALUES(?,?,0,?,?,'sse',?)", (key, stamp, day, day, hashlib.sha256(raw).hexdigest()))
+    cells = tmp_path / "revenue.csv"
+    coordinates = "code,identity,report_date,page,line,raw,header_lines\n600001,123456,2026-09-30,1,8,21.00%,3\n"
+    cells.write_text(coordinates)
+    parent = bytes.fromhex(reader.publication_identity())
+    files = CompanyDocumentFiles(paths.company_documents, max_text_characters=100000, max_bytes=1000000, reserve_bytes=1)
+
+    def publish(expected=parent):
+        return PublishExternalCompanyFinancials(
+            paths=paths, event_policy=CompanyEventPolicyFixture(), sqlite_policy=SQLitePolicyFixture(),
+            publisher=runtime.normalized, read_document=files.read, cutoff=cutoff, now=lambda: adopted,
+            check=lambda: None, evidence=evidence, directory=tmp_path, cells=cells, expected_publication=expected,
+        )
+
+    first_day = tmp_path / f"latest-sse-{_CUTOFF.date()}.json"
+    first_day.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="window_digest_invalid"):
+        publish()
+    first_day.write_bytes(raw)
+    with SQLiteSession(evidence) as db:
+        db.run("UPDATE official_document SET pdf=?", (pdf + b"changed",))
+    assert publish().rejected == (("600001", "revision_unverified"),)
+    with SQLiteSession(evidence) as db:
+        db.run("UPDATE official_document SET pdf=?", (pdf,))
+        db.run("INSERT INTO official_financial_revision VALUES('600001','2026-09-30')")
+    assert publish().rejected == (("600001", "revision_unverified"),)
+    with SQLiteSession(evidence) as db:
+        db.run("DELETE FROM official_financial_revision")
+    cells.write_text(coordinates.replace("21.00%", "11.00%"))
+    assert publish().rejected == (("600001", "cell_unverified"),)
+    cells.write_text(coordinates)
+    result = publish()
+    assert result.admitted == ("600001",) and not result.rejected
+    assert result.publication.content_hash != parent and result.publication.published_at == adopted
+    updated = replace(report, revenue_growth_pct=21.0)
+    assert reader.read(("600001",))[0].latest_financial == updated
+    with SQLiteSession(paths.company, SQLiteConnectionOptions(read_only=True, query_only=True)) as formal:
+        before = ReadPublishedFinancialReferences(formal, (updated,), cutoff, result.publication.extraction_hash)
+        after = ReadPublishedFinancialReferences(formal, (updated,), adopted, result.publication.extraction_hash)
+        assert len(before) == 1 and len(after) == 2
+        assert all("revenue_growth_pct" not in item.fields for item in before)
+        assert any(item.fields == ("revenue_growth_pct",) and item.adopted_at == adopted for item in after)
+    with pytest.raises(ValueError, match="parent_changed"):
+        publish()
+    assert not publish(result.publication.content_hash).admitted
+    for latest_only in (True, False):
+        assert refresh(latest_only=latest_only, after=adopted).latest_financial == updated
 
 
 def test_candidate_coordinates_cannot_change_amount_and_original_receipt_remains_visible(tmp_path, monkeypatch):

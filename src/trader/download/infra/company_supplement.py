@@ -22,9 +22,11 @@ from trader.download.application.company_supplement import (
     PlanCompanySupplement,
 )
 from trader.download.application.sync_data import DownloadExport
+from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_evidence import EvidenceMarket
 from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.domain.company_financial_admission import (
     CompanyFinancialAdmission,
     CompanyQualifiedFinancialOriginal,
@@ -212,6 +214,24 @@ def _publish(
                 return None
             prepared.append(replace(accepted[0], published_at=adopted_at))
             proofs.append(proof)
+    return CommitCompanyFinancialSupplements(
+        publisher, paths, sqlite_policy, formal, expected, rules, prepared, proofs, fields, links, adopted_at, check,
+    )
+
+
+def CommitCompanyFinancialSupplements(
+    publisher: SQLiteCompanyNormalizedIndex, paths: DataPaths, sqlite_policy: SQLiteIoPolicy,
+    formal: SQLiteConnection, expected: CompanyPublicationIdentity, rules: bytes,
+    prepared: list[CompanyFacts], proofs: list[CompanyFinancialAdmission],
+    fields: tuple[CompanyFieldConclusion, ...], links: tuple[CompanyPublishedEvidenceLink, ...],
+    adopted_at: datetime, check: Callable[[], None],
+) -> CompanyPublicationIdentity:
+    """Seal verified changes under the caller's Company writer lock and register their material dependencies."""
+    codes = tuple(sorted(item.code for item in prepared))
+    if (not codes or len(set(codes)) != len(codes) or not _ready_to_publish(publisher, formal, expected, rules)
+        or len(proofs) != len(codes) or any(not CompanyFinancialAdmissionMatches(proof, fact.latest_financial)
+                                             for proof, fact in zip(proofs, prepared, strict=True))):
+        raise ValueError("company_supplement_publication_mismatch")
     receipts = tuple(receipt for proof in proofs for receipt in CompanyFinancialAdmissionReceipts(
         proof, extraction_hash=expected.extraction_hash, published_at=adopted_at,
     ))
@@ -462,4 +482,4 @@ def RunCompanySupplement(
     return result
 
 
-__all__ = ["RunCompanySupplement"]
+__all__ = ["CommitCompanyFinancialSupplements", "RunCompanySupplement"]

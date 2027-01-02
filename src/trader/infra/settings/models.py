@@ -57,6 +57,10 @@ class ExecutorSettings:
     workers: int
     queue_capacity: int
 
+    @property
+    def urgent_workers(self) -> int:
+        return 0
+
     def __post_init__(self) -> None:
         if type(self.workers) is not int or self.workers < 1:
             raise ValueError("executor workers must be a positive integer")
@@ -69,6 +73,10 @@ class PriorityExecutorSettings:
     normal_workers: int
     urgent_workers: int
     queue_capacity: int
+
+    @property
+    def workers(self) -> int:
+        return self.normal_workers + self.urgent_workers
 
     def __post_init__(self) -> None:
         ExecutorSettings(self.normal_workers, self.queue_capacity)

@@ -10,6 +10,7 @@ from trader.infra.openai.contracts import OpenAIModel, OpenAIRequest
 from trader.recommendation.application.runtime.market_selection import SelectionChoice, SelectionInput, SelectionReply
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.gpt_market import SelectionStock
+from trader.recommendation.infra.market_data.selection_evidence import COMPANY_FIELDS, EVENT_FIELDS, CompanyRiskValues
 
 _TARGETS = {
     Strategy.TOMORROW: "下一交易日可比收盘涨幅至少5%",
@@ -20,6 +21,8 @@ _COMMON = (
     "结合量价、不同周期趋势、换手和成交额相对20日中位数、行业强度、波动回撤及已披露财报；成交额不能证明资金净流入。"
     "仅用 news_sources 关联热点。新闻、财报或数值缺失时不推测，不编造达标概率，不输出下单指令。"
     "净亏损或每股净资产非正时，正ROE不得视为盈利信号。"
+    "company 按代码列已核资料，初筛为[风险标志,覆盖缺口]，终选按 company_fields 和 event_fields 列序读。"
+    "gaps 为覆盖缺口，缺失不等于安全，事件级别4最严重。"
     "每股 metrics 和 report 分别按 metric_fields 和 report_fields 的列序解读。"
 )
 _METRIC_FIELDS = (
@@ -93,6 +96,15 @@ def _request(batch: SelectionInput) -> OpenAIRequest:
         "metric_fields": _METRIC_FIELDS, "report_fields": _REPORT_FIELDS,
         "news_status": "unavailable" if news is None else "current",
     }
+    if batch.risks:
+        codes = {stock.code for stock in batch.stocks}
+        if target is not None:
+            data["company_fields"] = COMPANY_FIELDS
+            data["event_fields"] = EVENT_FIELDS
+        data["company"] = {
+            row.code: (row.flags, row.gaps) if target is None else CompanyRiskValues(row)
+            for row in batch.risks if row.code in codes and row.published_at <= batch.as_of
+        }
     if news is not None:
         data["news"] = {
             "updated_at": news.updated_at.isoformat(), "judgment": news.judgment, "risk": news.risk,

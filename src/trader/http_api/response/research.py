@@ -8,6 +8,7 @@ import re
 from trader.recommendation.domain.evidence.hotspots import HOTSPOT_SOURCE_DOMAINS, HotspotView
 from trader.recommendation.domain.evidence.seat_review import SeatReview
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.selection.company_risk import IsCompanySource
 from trader.recommendation.domain.selection.current import ResearchCurrent, ResearchQuote, ResearchStatus
 from trader.recommendation.domain.selection.originals import OriginalSeat, SeatQuote
 
@@ -98,13 +99,15 @@ def _review(item: SeatReview) -> dict[str, object] | None:
     if item.status != "pending_verification":
         return None
     article = _trusted_link(item.source)
-    if not article and not re.fullmatch("[a-z][a-z0-9_]{0,79}", item.source):
+    company = IsCompanySource(item.source)
+    if not article and not company and not re.fullmatch("[a-z][a-z0-9_]{0,79}", item.source):
         return None
     return {
         "profile": item.seat.profile, "strategy": item.seat.strategy.value, "snapshot": item.seat.snapshot,
         "rank": item.seat.rank, "code": item.seat.code, "observed_at": item.observed_at.isoformat(),
         "status": item.status, "summary": item.summary,
-        "source_url": item.source if article else None, "risk_code": None if article else item.source,
+        "source_url": item.source if article else None, "risk_code": None if article or company else item.source,
+        "company_source": item.source if company else None, "single_source": item.single_source,
     }
 
 

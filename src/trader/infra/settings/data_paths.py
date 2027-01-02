@@ -33,6 +33,10 @@ class DataPaths:
         return self.reference / "company_st.sqlite3"
 
     @property
+    def openai(self) -> Path:
+        return self.reference / "openai.json"
+
+    @property
     def company(self) -> Path:
         return self.root / "company/company_published.sqlite3"
 

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import logging
 import threading
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import datetime
 from typing import Protocol
@@ -13,16 +12,17 @@ from typing import Protocol
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.application.ports.market_data import FullMarketFeatureBatch
 from trader.recommendation.application.ports.selection_financials import SelectionFinancialsPort
+from trader.recommendation.application.ports.selection_risk import SelectionRiskPort
 from trader.recommendation.application.runtime.gpt_schedule import GptSlot, GptTask, StopGptBatches
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
+from trader.recommendation.application.runtime.selection_context import ReadSelectionContext
 from trader.recommendation.domain.candidate.filters import HardFilterPolicy
 from trader.recommendation.domain.evidence.hotspots import HotspotSnapshot, HotspotView
 from trader.recommendation.domain.evidence.pipeline import SourceHealthState
 from trader.recommendation.domain.market.quote_freshness import MAX_CANDIDATE_QUOTE_AGE_SECONDS
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.selection.company_risk import IssuerContext, SelectionRisk
 from trader.recommendation.domain.selection.gpt_market import ProjectSelectionMarket, SelectionMarket, SelectionStock
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def _check_limits(market_batch_size: int, top_k: int) -> None:
@@ -98,6 +98,7 @@ class SelectionInput:
     top_k: int
     target: Strategy | None = None
     nominations: tuple[SelectionChoice, ...] = ()
+    risks: tuple[SelectionRisk, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,26 +225,13 @@ class GptMarketSelection:
     market_batch_size: int
     top_k: int
     financials: SelectionFinancialsPort | None = None
+    risk: SelectionRiskPort | None = None
 
     def __post_init__(self) -> None:
         _check_limits(self.market_batch_size, self.top_k)
 
-    def _with_financials(self, stocks: tuple[SelectionStock, ...], as_of: datetime) -> tuple[SelectionStock, ...]:
-        if self.financials is None:
-            return stocks
-        try:
-            rows = self.financials.financials(tuple(stock.code for stock in stocks), as_of)
-        except (OSError, ValueError) as exc:
-            # Optional reports never authorize excluding an issuer or bypassing a hard filter.
-            _LOGGER.warning("Independent selection financials unavailable: %s", type(exc).__name__)
-            return stocks
-        counts = Counter(row.code for row in rows)
-        by_code = {
-            row.code: replace(row, available_at=ShanghaiNow(row.available_at)) for row in rows
-            if counts[row.code] == 1 and row.available_at.utcoffset() is not None
-            and row.report_date <= row.available_at.astimezone(as_of.tzinfo).date() and row.available_at <= as_of
-        }
-        return tuple(replace(stock, financials=by_code.get(stock.code)) for stock in stocks)
+    def company(self, codes: tuple[str, ...], as_of: datetime) -> Mapping[str, IssuerContext]:
+        return ReadSelectionContext(self.financials, self.risk, codes, as_of)
 
     def project(self, as_of: datetime, news: HotspotView) -> SelectionMarket | None:
         cut = self.capture.read(as_of=as_of)
@@ -281,11 +269,13 @@ class GptMarketSelection:
         if not coverage.complete:
             return MarketScan(coverage, (), "market_incomplete")
         size = self.market_batch_size
-        stocks = self._with_financials(market.eligible, market.as_of)
+        context = self.company(coverage.eligible, market.as_of)
+        stocks = tuple(replace(stock, financials=context[stock.code].financials) for stock in market.eligible)
         requests = tuple(
             SelectionInput(
                 f"{slot.task_id}.{offset // size + 1:03d}", market.as_of, stocks[offset:offset + size],
                 market.news, self.top_k,
+                risks=tuple(row for stock in stocks[offset:offset + size] if (row := context[stock.code].risk)),
             ) for offset in range(0, len(market.eligible), size)
         )
         if not self.source.can_cover(requests, deadline=deadline):
@@ -336,11 +326,13 @@ class GptMarketSelection:
             return failed("no_candidates")
         if max_candidates is not None and len(stocks) > max_candidates:
             return failed("coverage_not_authorized")
-        stocks = self._with_financials(stocks, now)
+        context = self.company(tuple(stock.code for stock in stocks), now)
+        stocks = tuple(replace(stock, financials=context[stock.code].financials) for stock in stocks)
         candidates = {stock.code: stock for stock in stocks}
         request = SelectionInput(
             slot.task_id, now, stocks, market.news, self.top_k, strategy,
             tuple(pick for pick in nominations if pick.code in candidates),
+            tuple(row.risk for row in context.values() if row.risk),
         )
         reply = self._select(request, slot, deadline)
         return FinalSelection(

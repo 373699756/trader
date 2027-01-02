@@ -86,7 +86,7 @@ class _Scenario:
             request_limit=20, requests_per_minute=10, models=(OpenAIModel.SOL,),
             price_verified=True, credit_only_verified=True,
         )
-        self.budget = OpenAIBudget(tmp_path / "budget.sqlite3", lambda: self.time)
+        self.budget = OpenAIBudget(tmp_path / "metadata/openai.json", lambda: self.time)
         self.budget.initialize(self.grant)
 
     def runner(self, *, primary=True):

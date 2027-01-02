@@ -6,10 +6,11 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink, CompanyRiskReceipt
+from trader.download.domain.company_event_extraction import CompanyDocumentRiskRelevant
 from trader.download.domain.company_events import (
     CompanyEventPolicy,
     CompanyPositiveEvent,
@@ -36,6 +37,13 @@ from trader.download.infra.company_financial_publication import (
     CompanyPublishedFinancialReference,
     ReadPublishedFinancialReferences,
 )
+from trader.download.infra.company_review_projection import (
+    EMPTY_REVIEWS,
+    CompanyReviewInputs,
+    NoticeReview,
+    ProjectFinancialReview,
+    ProjectRatioReview,
+)
 from trader.download.infra.company_share_reader import ReadCompanyShare
 from trader.download.infra.shared_projection_file import BuildProjectionFile, SharedProjectionFile
 from trader.infra.serialization.canonical import ContentHash
@@ -55,6 +63,8 @@ class CompanyProjection:
     publication: str
     cutoff: datetime
     files: tuple[SharedProjectionFile, ...]
+    review_cutoff: datetime
+    checked: tuple[tuple[str, datetime], ...]
 
 
 def _reasons(facts: CompanyFacts, scope: str) -> list[str]:
@@ -64,6 +74,7 @@ def _reasons(facts: CompanyFacts, scope: str) -> list[str]:
 def _financial(
     facts: CompanyFacts, scoring: CompanyFinancialScoringObservation | None, conflict: bool,
     references: Mapping[CompanyFinancial, list[CompanyPublishedFinancialReference]],
+    reviews: CompanyReviewInputs,
 ) -> dict[str, object]:
     # The three consumers can share an identical report. Matching periods alone do not identify a revision.
     roles: dict[CompanyFinancial, list[str]] = defaultdict(list)
@@ -90,8 +101,15 @@ def _financial(
                 "available_at": scoring.available_at,
             } if observed is not None and scoring is not None else None,
         })
+    review = reviews.financial.get(facts.code)
+    if review and any(report.report_date > review.report.report_date for report in roles):
+        review = None
+    if (review and scoring and scoring.observation.financial.report_date == review.report.report_date
+            and scoring.observation.record_hash != review.digest and scoring.observation.observed_at >= review.observed_at):
+        review = None
     return {
         "code": facts.code, "state": facts.financial_state.value, "reasons": _reasons(facts, "financial"),
+        "review_only": ProjectFinancialReview(review),
         "formal_published_at": facts.published_at if facts.financial else None,
         "d25_state": "conflict" if conflict else "available" if scoring else "unavailable", "reports": reports,
     }
@@ -140,10 +158,31 @@ def _positive(event: CompanyPositiveEvent) -> dict[str, object]:
 
 def _events(
     connection: SQLiteConnection, facts: tuple[CompanyFacts, ...], include_positives: bool,
-    receipts: tuple[CompanyRiskReceipt, ...],
+    receipts: tuple[CompanyRiskReceipt, ...], reviews: CompanyReviewInputs, review_cutoff: datetime,
+    links: Mapping[str, list[CompanyPublishedEvidenceLink]],
 ) -> Iterable[dict[str, object]]:
     entries: list[tuple[str, str, dict[str, object]]] = []
     confirmed = {(item.code, item.event_id): item.confirmed_at for item in receipts}
+    codes = {item.code for item in facts}
+    recent = list(reviews.notices)
+    for fact in facts:
+        for evidence in links.get(fact.code, ()):
+            link = evidence.link
+            if (not link.body_checked and evidence.source == "cninfo" and link.evidence_id.isdigit()
+                    and link.published_at <= fact.published_at and CompanyDocumentRiskRelevant(link.title)
+                    and link.title.isprintable() and 0 < len(link.title) <= 200):
+                recent.append(NoticeReview(
+                    fact.code, link.published_at.date(), fact.published_at, evidence.record_hash, link.evidence_id, link.title,
+                ))
+    newest = {(row.code, row.evidence_id): row for row in sorted(recent, key=lambda row: row.observed_at)}
+    for notice in newest.values():
+        days = 120 if "业绩预告" in notice.title or "业绩快报" in notice.title else 7
+        if notice.code in codes and notice.day >= review_cutoff.date() - timedelta(days=days):
+            key = ContentHash(("notice", notice.code, notice.evidence_id, notice.digest))
+            entries.append((notice.code, key, {
+                "kind": "notice", "day": notice.day, "observed_at": notice.observed_at, "title": notice.title,
+                "evidence_id": notice.evidence_id, "source_sha256": notice.digest,
+            }))
     for issuer in facts:
         for risk in issuer.risk_events:
             fields = _risk(risk, confirmed.get((issuer.code, risk.event_id)))
@@ -195,11 +234,13 @@ def _ratio_references(
 def _coverage(
     facts: CompanyFacts, links: Iterable[CompanyPublishedEvidenceLink],
     identity: CompanyPublicationIdentity | None, include_positives: bool,
+    review_cutoff: datetime,
 ) -> dict[str, object]:
     return {
         "code": facts.code,
         "publication": None if identity is None else {
             "sha256": identity.content_hash.hex(), "published_at": identity.published_at,
+            "review_cutoff": review_cutoff,
             "extraction_sha256": identity.extraction_hash.hex(), "include_positives": include_positives,
         },
         "published_at": facts.published_at,
@@ -225,8 +266,26 @@ def _coverage(
     }
 
 
+def _unlocks(
+    facts: tuple[CompanyFacts, ...], reviews: CompanyReviewInputs, proofs: Mapping[tuple[str, str, date], list[str]],
+) -> Iterable[dict[str, object]]:
+    planned: dict[str, set[date]] = defaultdict(set)
+    for code, day in reviews.unlock:
+        planned[code].add(day)
+    for item in facts:
+        formal = {row.day: row.ratio_pct for row in item.unlock_schedule}
+        for day in sorted(formal.keys() | planned[item.code]):
+            yield {
+                "code": item.code, "day": day, "ratio_pct": formal.get(day),
+                "proof_sha256": proofs.get((item.code, "unlock_window", item.unlock_coverage_end), [])
+                                if day in formal and item.unlock_coverage_end else [],
+                "review_only": ProjectRatioReview(reviews.unlock.get((item.code, day)), unlock=True),
+            }
+
+
 def _project(
     connection: SQLiteConnection, identity: CompanyPublicationIdentity, include_positives: bool, check: Callable[[], None],
+    reviews: CompanyReviewInputs,
 ) -> CompanyProjection:
     codes = tuple(code for (code,) in connection.run("SELECT code FROM company_facts ORDER BY code"))
     population: list[CompanyFacts] = []
@@ -247,34 +306,37 @@ def _project(
     for ref in ReadPublishedFinancialReferences(connection, reports, identity.published_at, identity.extraction_hash):
         references[ref.report].append(ref)
     ratios = _ratio_references(connection, identity)
+    review_cutoff = reviews.latest(identity.published_at)
     files = (
-        BuildProjectionFile("financial.jsonl", (_financial(item, scoring.get(item.code), item.code in conflicts, references)
+        BuildProjectionFile("financial.jsonl", (_financial(item, scoring.get(item.code), item.code in conflicts, references, reviews)
                                    for item in facts), check),
-        BuildProjectionFile("risks.jsonl", _events(connection, facts, include_positives, receipts), check),
+        BuildProjectionFile("risks.jsonl",
+                            _events(connection, facts, include_positives, receipts, reviews, review_cutoff, links), check),
         BuildProjectionFile("pledge.jsonl", ({
             "code": item.code, "state": item.pledge_state.value, "reasons": _reasons(item, "pledge"),
             "day": item.pledge.day if item.pledge else None, "ratio_pct": item.pledge.ratio_pct if item.pledge else None,
             "denominator": None,
+            "review_only": ProjectRatioReview(reviews.pledge.get(item.code)),
             "proof_sha256": ratios.get((item.code, "pledge_snapshot", item.pledge.day), []) if item.pledge else [],
         } for item in facts), check),
-        BuildProjectionFile("unlock.jsonl", ({
-            "code": item.code, "day": row.day, "ratio_pct": row.ratio_pct,
-            "proof_sha256": ratios.get((item.code, "unlock_window", item.unlock_coverage_end), [])
-                            if item.unlock_coverage_end else [],
-        } for item in facts for row in item.unlock_schedule), check),
+        BuildProjectionFile("unlock.jsonl", _unlocks(facts, reviews, ratios), check),
         BuildProjectionFile("coverage.jsonl", (
-            _coverage(item, links.get(item.code, ()), identity if position == 0 else None, include_positives)
+            _coverage(item, links.get(item.code, ()), identity if position == 0 else None, include_positives, review_cutoff)
             for position, item in enumerate(facts)
         ), check),
     )
-    return CompanyProjection(identity.content_hash.hex(), identity.published_at, files)
+    checked = tuple((row.code, row.checked_at) for row in facts
+                    if row.announcement_coverage_end and row.announcement_coverage_end >= row.checked_at.date()
+                    and not row.pending_document_count)
+    return CompanyProjection(identity.content_hash.hex(), identity.published_at, files, review_cutoff, checked)
 
 
 def ReadCompanyProjection(
     database: Path, *, event_policy: CompanyEventPolicy, sqlite_policy: SQLiteIoPolicy,
     include_positives: bool, cancel_requested: Callable[[], bool],
+    reviews: CompanyReviewInputs = EMPTY_REVIEWS,
 ) -> CompanyProjection:
-    """Use the published database and its seal as the sole input. Reject an intervening publication."""
+    """Only sealed facts may affect scores. Keep later review material separately dated."""
     def check() -> None:
         if cancel_requested():
             raise InterruptedError("company_projection_cancelled")
@@ -288,13 +350,13 @@ def ReadCompanyProjection(
             identity = ReadCompanyPublicationIdentity(connection)
             if identity is None or identity.extraction_hash != CompanyExtractionHash(event_policy):
                 raise ValueError("company_projection_unsealed_or_incompatible")
-            projection = _project(connection, identity, include_positives, check)
+            projection = _project(connection, identity, include_positives, check, reviews)
             final = VerifySQLiteFile(database, sqlite_policy=sqlite_policy, file_only=True, check=check, previous=initial)
             if initial != final:
                 raise ValueError("company_projection_publication_changed")
     # Run the consumer's cross-file checks before replacing any part of the current batch.
     replay = ReadCompanyShare(
-        {item.name: item.contents for item in projection.files}, cutoff=projection.cutoff, event_policy=event_policy,
+        {item.name: item.contents for item in projection.files}, cutoff=projection.review_cutoff, event_policy=event_policy,
         include_positives=include_positives, cancel_requested=cancel_requested,
     )
     if replay.publication_version() != projection.publication or replay.published_at != projection.cutoff:

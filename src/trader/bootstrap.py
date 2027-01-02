@@ -41,6 +41,7 @@ from trader.download.infra.cninfo_headers import CninfoIndustryHeaders
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
+from trader.download.infra.company_recheck import CompanyRecheck
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.download_settings import LoadDownloadFailureConfiguration, LoadHistorySyncConfiguration
 from trader.download.infra.exchange_security_master import FetchSseListings, FetchSzseListings
@@ -140,6 +141,7 @@ from trader.recommendation.infra.market_data.long_review import LongReviewSource
 from trader.recommendation.infra.market_data.market_data_health import MarketDataHealth, MarketDataHealthDependencies
 from trader.recommendation.infra.market_data.profile_ranking import AstraRanking
 from trader.recommendation.infra.market_data.selection_financials import PublishedSelectionFinancials
+from trader.recommendation.infra.market_data.selection_risk import PublishedSelectionRisk
 from trader.recommendation.infra.market_data.market_task_runner import MarketTaskRunner
 from trader.recommendation.infra.market_data.providers.eastmoney import EastmoneyClient
 from trader.recommendation.infra.market_data.providers.sina import SinaClient
@@ -205,7 +207,7 @@ def OpenExternalHttp(
 
 
 def BuildOpenAIClient(settings: RuntimeSettings, cancel_requested: Callable[[], bool]) -> OpenAIClient:
-    ledger = OpenAIBudget(settings.data_paths.root / "openai_budget.sqlite3", ShanghaiClock(_utc_now).now)
+    ledger = OpenAIBudget(settings.data_paths.openai, ShanghaiClock(_utc_now).now)
     gpt = settings.gpt
     access = LoadLocalAccess(ledger, gpt.api_key, gpt.timeout_seconds) if gpt.enabled and gpt.api_key else None
     transport = partial(RequestsHttpTransport, loopback_proxy_port=access.proxy_port) if access else OpenExternalHttp
@@ -283,6 +285,22 @@ def ExecuteSync(
         ))
 
     policy = LoadCompanyScoringPolicy(settings.strategy_config_path) if target != "history" else None
+    export = SyncProjectionExport(
+        paths, sqlite_policy, policy.events, policy.enabled, clock.now, time.monotonic, cancel_requested,
+    ) if policy else None
+
+    def sync_company(reference: PreparedReference) -> CompanySyncRoundResult:
+        codes = tuple(item.code for item in reference.eligible_universe)
+        if export and not backfill_announcements and export.reviews.path.is_file():
+            approval = OpenAIBudget(paths.openai, clock.now).approval()
+            if approval:
+                transport = partial(RequestsHttpTransport, loopback_proxy_port=approval.access.proxy_port)
+                CompanyRecheck(export, transport, time.sleep).retry_pending(frozenset(codes))
+        return report.run("company", lambda: ExecuteCompanySync(
+            settings, CompanySyncRoundScope(codes, clock.now()),
+            cancel_requested=cancel_requested, report=report, latest_only=not backfill_announcements,
+        ))
+
     return SyncData(
         prepare=AdaptSyncDatabaseFailures(lambda: report.run("参考", lambda: _prepare_reference(
             paths.reference, clock.now(), progress,
@@ -292,15 +310,10 @@ def ExecuteSync(
             shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds, sqlite_policy=sqlite_policy, disk_medium=settings.disk_medium,
         ))),
         history=AdaptSyncDatabaseFailures(sync_history),
-        company=AdaptSyncDatabaseFailures(lambda reference: report.run("company", lambda: ExecuteCompanySync(
-            settings, CompanySyncRoundScope(tuple(item.code for item in reference.eligible_universe), clock.now()),
-            cancel_requested=cancel_requested, report=report, latest_only=not backfill_announcements,
-        ))),
+        company=AdaptSyncDatabaseFailures(sync_company),
         cancelled=cancel_requested,
         failures=report.report_failure,
-        export=AdaptSyncDatabaseFailures(SyncProjectionExport(
-            paths, sqlite_policy, policy.events, policy.enabled, clock.now, time.monotonic, cancel_requested,
-        ).export) if policy else None,
+        export=AdaptSyncDatabaseFailures(export.export) if export else None,
     ).execute(target)
 
 
@@ -886,20 +899,29 @@ def BuildProfiledSystem(
     news = BuildNewsRunner(settings, context, calendar.is_trading_day, cancelled.is_set, now=_utc_now, client=client)
     indexes = tuple((system.profile_id, system.freeze_index) for system in systems)
     boards = partial(market_research.CurrentReviewBoards, indexes, news.now)
-    review = seat_review.BuildSeatReviewRunner(client, boards, settings.gpt_schedule, news.now, time.monotonic)
+    review = seat_review.BuildSeatReviewRunner(client, boards, settings.gpt_schedule, news.now, time.monotonic,
+                                              risk=primary.selection_risk, financials=primary.selection_financials)
     originals = selection_originals.SelectionOriginals(
         news.schedule, SQLiteSelectionJournal(settings.data_paths.root / "selection.sqlite3"),
         market_selection.GptMarketSelection(
             capture, gpt_selection.OpenAISelectionSource(client), news.now, time.monotonic,
             financials=primary.selection_financials, market_batch_size=settings.gpt_schedule.market_batch_size,
-            top_k=settings.gpt_schedule.top_k),
+            risk=primary.selection_risk, top_k=settings.gpt_schedule.top_k),
         news.now, news.is_trading_day, news.is_primary, news.enabled,
     )
     access = client.local_access
     timing = market_research.SelectionTiming(
         access.scan_seconds, access.tomorrow_seconds, access.d25_seconds, access.timeout_seconds,
     ) if access else None
-    jobs = market_research.ResearchJobs(news, originals, review, boards, freeze_events, cancelled, timing, rankings, indexes)
+    policy = default_strategy.company_scoring
+    recheck = CompanyRecheck(SyncProjectionExport(
+        settings.data_paths, BuildSQLitePolicy(settings), policy.events, policy.enabled,
+        news.now, time.monotonic, cancelled.is_set,
+    ), client.open_http, time.sleep) if access else None
+    jobs = market_research.ResearchJobs(
+        news, originals, review, boards, freeze_events, cancelled, timing, rankings, indexes,
+        company_notice=recheck.notice if recheck else None, company_refresh=recheck.refresh if recheck else None,
+    )
     primary_web = replace(primary.web_services, read_hotspots=news.read, read_research=jobs.read_current, research_status=jobs.read_status)
     systems[0] = replace(
         primary, history_runtimes=(*primary.history_runtimes, history_quotes),
@@ -927,29 +949,22 @@ def _build_market_inputs(
     paths = settings.data_paths
     policy = strategy.company_scoring
     source = PublishedShareInputs(paths.share, policy.events, policy.enabled, ShanghaiClock(now).now)
-    references = (
-        shared_inputs.market.references
-        if shared_inputs
-        else PublishedReferences(
+    if shared_inputs:
+        references = shared_inputs.market.references
+        run_scope = shared_inputs.run_scope
+        eligibility = shared_inputs.eligibility
+    else:
+        references = PublishedReferences(
             source.read, source.identity, source.read_industries,
             max_age_seconds=_fixed_cache_ttl(settings, "security_master_calendar"),
-            reserve_bytes=partial(
-                workers.market_cache.reserve_resident, "security_master_calendar", "startup_reference"
-            ),
+            reserve_bytes=partial(workers.market_cache.reserve_resident, "security_master_calendar", "startup_reference"),
         )
-    )
     calendar = ChinaTradingCalendar(references.reference, now=now)
-    run_scope = (
-        shared_inputs.run_scope
-        if shared_inputs
-        else RecommendationRunScope(
+    if not shared_inputs:
+        run_scope = RecommendationRunScope(
             True, references.initialize, calendar.open_dates, ShanghaiClock(now).now, lambda: uuid4().hex
         )
-    )
-    eligibility = (
-        shared_inputs.eligibility
-        if shared_inputs
-        else CompanyEligibility(
+        eligibility = CompanyEligibility(
             PublishCompanyExclusions(ShareExclusions(
                 source,
                 SQLiteCompanyFactsIndex(
@@ -959,7 +974,6 @@ def _build_market_inputs(
             )),
             workers=workers.company_pool,
         )
-    )
     market_data = _build_market_data(
         context,
         calendar,
@@ -970,7 +984,9 @@ def _build_market_inputs(
         shared_market=shared_inputs.market if shared_inputs else None, sqlite_policy=sqlite_policy, verification_cache=file_verification,
     )
     financials = PublishedSelectionFinancials(source, strategy.long_research.financial_max_age_days)
-    return composition_inputs.RuntimeMarketInputs(calendar, run_scope, eligibility, market_data, financials)
+    risk = PublishedSelectionRisk(source, policy.events.unlock_days, strategy.long_research.pledge_thresholds[0],
+                                  strategy.long_research.unlock_thresholds[0], open_dates=calendar.open_dates)
+    return composition_inputs.RuntimeMarketInputs(calendar, run_scope, eligibility, market_data, financials, risk)
 
 
 def _build_scheduler(
@@ -1072,15 +1088,9 @@ def _build_scheduler(
 
 def _runtime_executor(settings: ExecutorSettings | PriorityExecutorSettings, name: str) -> BoundedExecutor:
     """Translate the scheduler limits once, including reserved urgent workers."""
-    if isinstance(settings, PriorityExecutorSettings):
-        urgent = settings.urgent_workers
-        workers = settings.normal_workers + urgent
-    else:
-        urgent = 0
-        workers = settings.workers
     return BoundedExecutor(
-        worker_count=workers,
-        urgent_worker_count=urgent,
+        worker_count=settings.workers,
+        urgent_worker_count=settings.urgent_workers,
         queue_capacity=settings.queue_capacity,
         thread_name_prefix=name,
     )
@@ -1374,7 +1384,6 @@ def _build_publication(
 
 
 def ExecuteCompanySupplement(settings: RuntimeSettings, *, cancel_requested: Callable[[], bool]) -> CompanySupplementResult:
-    from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex
     from trader.download.infra.company_supplement import RunCompanySupplement
     from trader.download.infra.company_sync_io import CompanySyncIoBudget
     from trader.infra.openai.candidates import ManualCandidateExtractor
@@ -1387,17 +1396,10 @@ def ExecuteCompanySupplement(settings: RuntimeSettings, *, cancel_requested: Cal
     policy = LoadCompanyScoringPolicy(settings.strategy_config_path)
     now = ShanghaiClock(_utc_now).now
     documents = CompanyDocumentFiles.from_configuration(paths.company_documents, config)
-    facts = SQLiteCompanyFactsIndex(
-        paths.company, event_policy=policy.events, sqlite_policy=sql, adoption_clock=now,
-        cancel_requested=budget.stopped, io_budget=budget,
-    )
-    publisher = SQLiteCompanyNormalizedIndex(
-        paths.company_sources, facts, event_policy=policy.events, sqlite_policy=sql,
-        cancel_requested=budget.stopped, io_budget=budget, clean_material=lambda: None,
-    )
     manual_run = uuid4().hex
     client = BuildOpenAIClient(settings, budget.stopped)
     export = SyncProjectionExport(paths, sql, policy.events, policy.enabled, now, time.monotonic, budget.stopped)
+    publisher = export.supplement_writer(budget)
     return RunCompanySupplement(
         paths=paths, event_policy=policy.events, sqlite_policy=sql, read_document=documents.read,
         now=now, monotonic=time.monotonic, deadline=deadline, cancel_requested=cancel_requested,

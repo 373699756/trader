@@ -28,6 +28,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
 from trader.recommendation.infra.deepseek.cache import ReviewCache
 from trader.recommendation.application.ports.selection_financials import SelectionFinancialsPort
+from trader.recommendation.application.ports.selection_risk import ReviewRiskPort
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.market_feature_service import MarketFeatureService
 from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
@@ -106,6 +107,7 @@ class RuntimeMarketInputs:
     eligibility: CompanyEligibility
     market_data: MarketFeatureService
     selection_financials: SelectionFinancialsPort
+    selection_risk: ReviewRiskPort
 
 
 @dataclass(frozen=True)
@@ -173,6 +175,7 @@ def ProfileApplication(
         workers=context.workers,
         market_data=market.market_data,
         selection_financials=market.selection_financials,
+        selection_risk=market.selection_risk,
         eligibility=market.eligibility,
         budget=persistence.budget,
         review_cache=review_cache,

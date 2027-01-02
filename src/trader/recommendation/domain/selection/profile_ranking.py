@@ -11,6 +11,7 @@ from trader.recommendation.domain.evidence.seat_review import ReviewFinding
 from trader.recommendation.domain.publication.freeze_identity import FreezeItem
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.selection.company_risk import IssuerContext
 from trader.recommendation.domain.selection.gpt_market import SelectionStock
 
 
@@ -19,10 +20,15 @@ class RankingCandidate:
     item: FreezeItem
     stock: SelectionStock
     earlier: ReviewFinding | None
+    company: IssuerContext | None = None
 
     @property
     def sources(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys((*self.item.risk_codes, *self.stock.risk_flags, *self.stock.news_sources)))
+        risk = self.company.risk if self.company else None
+        return tuple(dict.fromkeys((
+            *self.item.risk_codes, *self.stock.risk_flags, *self.stock.news_sources,
+            *((risk.source,) if risk else ()),
+        )))
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +37,7 @@ class RankingGroup:
     snapshot: str
     model: str
     candidates: tuple[RankingCandidate, ...]
+    as_of: datetime
 
 
 @dataclass(frozen=True, slots=True)

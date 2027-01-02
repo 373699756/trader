@@ -104,7 +104,7 @@ class _Scenario:
         self.transport.__enter__.return_value = self.transport
         self.respond = respond
         self.transport.post.side_effect = self._send
-        self.budget = OpenAIBudget(tmp_path / "budget.sqlite3", lambda: self.now)
+        self.budget = OpenAIBudget(tmp_path / "metadata/openai.json", lambda: self.now)
         self.budget.initialize(replace(grant, credit_only_verified=True))
         client = OpenAIClient(
             GptSettings(True, 20, "", "fixture-only"), self.budget, lambda: self.transport, lambda: grant,

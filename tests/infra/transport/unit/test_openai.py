@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -17,8 +19,8 @@ from trader.infra.openai.budget import BudgetError, OpenAIBudget
 from trader.infra.openai.candidates import ManualCandidateExtractor
 from trader.infra.openai.client import OpenAIClient
 from trader.infra.openai.contracts import OpenAIGrant, OpenAIModel, OpenAIRequest, OpenAIUsage
+from trader.infra.openai.ledger import LockedLedger, ReadLedger, WriteLedger
 from trader.infra.settings.models import GptSettings
-from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 NOW = datetime(2027, 1, 4, 14, 35, tzinfo=ZoneInfo("Asia/Shanghai"))
 GRANT = OpenAIGrant(
@@ -81,14 +83,13 @@ class _Scenario:
         return self.client.respond(task, deadline=deadline, parse=_parse)
 
     def rows(self):
-        with SQLiteSession(self.budget.path, SQLiteConnectionOptions(read_only=True)) as db:
-            return db.run("SELECT * FROM attempts ORDER BY id").fetchall()
+        return json.loads(self.budget.path.read_bytes())["attempts"]
 
 
 def test_verified_host_access_requires_matching_ledger_credential_period_and_measured_timeout(tmp_path):
     grant = replace(GRANT, search_domains=(), verified_search_call_limit=0, trading_days=(NOW.date(),))
     clock = [NOW]
-    budget = OpenAIBudget(tmp_path / "openai_budget.sqlite3", lambda: clock[0])
+    budget = OpenAIBudget(tmp_path / "metadata/openai.json", lambda: clock[0])
     access = LocalAccess(grant, 7897, 10, 11, 12, 9, 20)
     assert LoadLocalAccess(budget, "fixture", 20) is None
     with pytest.raises(ValueError, match="unverified_local_access"):
@@ -106,9 +107,9 @@ def test_verified_host_access_requires_matching_ledger_credential_period_and_mea
     clock[0] = grant.expires_at
     assert LoadLocalAccess(budget, "fixture", 20) is None
     clock[0] = NOW
-    path = tmp_path / "openai_access.json"
+    path = budget.path
     data = json.loads(path.read_text())
-    data["allowance_nusd"] += 1
+    data["approval"]["access"]["grant"]["allowance_nusd"] += 1
     path.write_text(json.dumps(data))
     assert LoadLocalAccess(budget, "fixture", 20) is None
     path.write_text("[]")
@@ -150,8 +151,7 @@ def test_reconcile_verified_balance_retains_unknown_cost_and_renews_only_on_expl
     assert scenario.run().value == 3
     assert scenario.run(replace(TASK, task="unsettled")).error == "timeout"
     before = scenario.rows()
-    with SQLiteSession(scenario.budget.path) as db:
-        prior = db.run("SELECT authorization FROM periods").require_one()[0]
+    prior = ReadLedger(scenario.budget.path).periods[-1].authorization
     balance = 4_000_000_000
     current = replace(grant, allowance_nusd=balance + before[0]["cost"], protected_nusd=1_000_000_000)
     update = replace(access, grant=current)
@@ -173,8 +173,7 @@ def test_reconcile_verified_balance_retains_unknown_cost_and_renews_only_on_expl
     assert scenario.budget.allowance(current).daily_nusd == allowance.remaining_nusd
     scenario.elapsed += 86400
     assert LoadLocalAccess(scenario.budget, "fixture", 20) is None
-    with SQLiteSession(scenario.budget.path) as db:
-        prior = db.run("SELECT authorization FROM periods").require_one()[0]
+    prior = ReadLedger(scenario.budget.path).periods[-1].authorization
     renewed = replace(
         current, starts_at=current.expires_at, expires_at=current.expires_at + timedelta(days=30),
         trading_days=(current.expires_at.date(),), allowance_nusd=100_000_000_000,
@@ -350,7 +349,7 @@ def test_reprovisioning_cannot_change_verified_limits(tmp_path, changes):
 
 def test_locked_budget_at_short_deadline_never_sends(tmp_path):
     scenario = _Scenario(tmp_path / "ledger")
-    with SQLiteSession(scenario.budget.path) as db, SQLiteTransaction(db, immediate=True):
+    with LockedLedger(scenario.budget.path, 1):
         result = scenario.run(deadline=0.01)
         assert result.error == "ledger_unavailable" and result.attempts == 0
     scenario.transport.post.assert_not_called()
@@ -440,7 +439,8 @@ def test_approved_host_rechecks_credential_binding_after_reservation(tmp_path, m
 
     def revoke(*args, **kwargs):
         row = reserve(*args, **kwargs)
-        (tmp_path / "openai_access.json").write_text("{}")
+        with LockedLedger(scenario.budget.path, 1):
+            WriteLedger(scenario.budget.path, replace(ReadLedger(scenario.budget.path), approval=None))
         return row
 
     monkeypatch.setattr(OpenAIBudget, "reserve", revoke)
@@ -464,8 +464,7 @@ def test_new_period_keeps_last_minute_and_restarts_cannot_repeat_ten_to_six(tmp_
     restarted = OpenAIBudget(scenario.budget.path, scenario.budget.clock)
     with pytest.raises(BudgetError, match="duplicate_task"):
         restarted.reserve(request, grant, attempt=1, input_limit=1000)
-    with SQLiteSession(restarted.path) as db:
-        prior = db.run("SELECT authorization FROM periods").require_one()[0]
+    prior = ReadLedger(restarted.path).periods[-1].authorization
     scenario.elapsed += 15
     renewed = replace(
         grant, starts_at=grant.expires_at, expires_at=grant.expires_at + timedelta(days=30),
@@ -500,3 +499,89 @@ def test_independent_profile_and_cli_connections_share_reservations(tmp_path, ma
 
     with ThreadPoolExecutor(max_workers=5) as workers:
         assert sum(workers.map(reserve, ("v1", "v2", "v3", "v5", "cli"))) == admitted
+
+
+def _reserve_once(path, start, results):
+    budget = OpenAIBudget(path, lambda: NOW)
+    assert start.wait(10)
+    try:
+        budget.reserve(TASK, GRANT, attempt=1, input_limit=1000)
+    except BudgetError as exc:
+        results.put(str(exc))
+    else:
+        results.put("admitted")
+
+
+def test_processes_compete_for_one_task_without_overwriting_the_ledger(tmp_path):
+    path = tmp_path / "metadata/openai.json"
+    OpenAIBudget(path, lambda: NOW).initialize(GRANT)
+    ctx = multiprocessing.get_context("spawn")
+    start, results = ctx.Event(), ctx.Queue()
+    workers = [ctx.Process(target=_reserve_once, args=(path, start, results)) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    start.set()
+    try:
+        assert sorted(results.get(timeout=30) for _ in workers) == ["admitted", "duplicate_task"]
+        for worker in workers:
+            worker.join(20)
+            assert worker.exitcode == 0
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(5)
+        results.close()
+        results.join_thread()
+    assert len(ReadLedger(path).attempts) == 1
+
+
+def test_failed_atomic_replace_keeps_prior_snapshot_and_never_sends(tmp_path, monkeypatch):
+    path = tmp_path / "metadata/openai.json"
+    scenario = _Scenario(path, _response())
+    before = path.read_bytes()
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+
+    def fail(*_args):
+        raise OSError("interrupted")
+
+    target = "_replace_windows" if os.name == "nt" else "os.replace"
+    monkeypatch.setattr("trader.infra.atomic_files.json." + target, fail)
+    assert scenario.run().error == "ledger_unavailable"
+    scenario.transport.post.assert_not_called()
+    assert path.read_bytes() == before
+    assert sorted(item.name for item in path.parent.iterdir()) == [".openai.lock", "openai.json"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX private files")
+def test_nonprivate_and_linked_ledgers_fail_without_changing_history(tmp_path):
+    path = tmp_path / "metadata/openai.json"
+    scenario = _Scenario(path, _response())
+    before = path.read_bytes()
+    path.chmod(0o644)
+    assert scenario.run().error == "ledger_unavailable"
+    path.chmod(0o600)
+    copy = path.with_name("private.json")
+    path.rename(copy)
+    path.symlink_to(copy)
+    assert scenario.run().error == "ledger_unavailable"
+    path.unlink()
+    os.link(copy, path)
+    assert scenario.run().error == "ledger_unavailable"
+    assert copy.read_bytes() == before
+    scenario.transport.post.assert_not_called()
+
+
+def test_corrupted_receipt_prevents_reuse_and_cannot_be_reinitialized(tmp_path):
+    path = tmp_path / "metadata/openai.json"
+    scenario = _Scenario(path, HttpTimeout("fixture"))
+    assert scenario.run().error == "timeout"
+    before = path.read_bytes()
+    for corrupted in (before.replace(b'"cost":null', b'"cost":0'), before.replace(b'"cost":', b'"cost":0,"cost":')):
+        path.write_bytes(corrupted)
+        with pytest.raises(BudgetError, match="ledger_unavailable"):
+            scenario.budget.initialize(GRANT)
+        assert scenario.run(replace(TASK, task="another")).error == "ledger_unavailable"
+        assert path.read_bytes() == corrupted
+    assert scenario.transport.post.call_count == 1

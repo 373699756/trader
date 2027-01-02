@@ -51,7 +51,7 @@ def test_approved_host_arms_only_validated_tasks_and_expires_without_rollover(tm
     assert settings.data_paths.root.is_relative_to(tmp_path)
     settings = replace(settings, gpt=GptSettings(True, 20, "", "verified-test"))
     settings.data_paths.root.mkdir(parents=True, exist_ok=True)
-    ledger = OpenAIBudget(settings.data_paths.root / "openai_budget.sqlite3", lambda: clock[0])
+    ledger = OpenAIBudget(settings.data_paths.openai, lambda: clock[0])
     grant = OpenAIGrant(
         organization="organization", project="project", starts_at=SCAN - timedelta(hours=1),
         expires_at=SCAN + timedelta(days=2), allowance_nusd=100_000_000_000, protected_nusd=1_000_000_000, trading_days=(SCAN.date(),),

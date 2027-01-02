@@ -46,6 +46,7 @@ from trader.download.domain.company_events import (
 from trader.download.domain.company_evidence import CompanyFinancial, CompanyRatio
 from trader.download.domain.company_exclusions import CompanyExclusion, CompanyExclusionReason, CompanyExclusionSource
 from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.company_review_hints import CompanyReviewHint
 from trader.download.domain.company_source_records import (
     CompanyFinancialMissingField,
     CompanyFinancialScoringObservation,
@@ -60,7 +61,7 @@ from trader.download.infra.company_facts_protocol import (
     CompanyNumber,
 )
 from trader.download.infra.company_projection_validation import ValidateCompanyProjectionRow
-from trader.infra.serialization.canonical import CanonicalJsonBytes
+from trader.infra.serialization.canonical import CanonicalJsonBytes, ContentHash
 from trader.infra.serialization.shared_manifest import COMPANY_FILES, ShareSizeLimit
 
 _Row = Mapping[str, object]
@@ -81,6 +82,21 @@ class CompanyShareReader:
     _scoring: Mapping[str, CompanyFinancialScoringObservation]
     _supplements: Mapping[str, CompanyResearchFinancial]
     _documents: CompanyDocumentLinkSnapshot
+    review_cutoff: datetime
+    _hints: Mapping[str, tuple[CompanyReviewHint, ...]]
+
+    def read_review_hints(self, codes: tuple[str, ...], *, as_of: datetime) -> tuple[CompanyReviewHint, ...]:
+        if as_of.utcoffset() is None:
+            raise ValueError("company_review_time_invalid")
+        if self.review_cutoff > as_of:
+            return ()
+        day = as_of.astimezone(self.review_cutoff.tzinfo).date()
+        limits = {"forecast": 120, "notice": 7, "pledge": 30, "financial": 550}
+        return tuple(
+            hint for code in sorted(set(codes)) for hint in self._hints.get(code, ())
+            if (day < hint.day <= day + timedelta(days=180) if hint.category == "unlock"
+                else 0 <= (day - hint.day).days <= limits[hint.category])
+        )
 
     def publication_version(self) -> str:
         return self._documents.publication_hash
@@ -158,13 +174,17 @@ def _research_supplement(
         return None
     report = next(item for item in cast(list[_Row], row["reports"]) if "latest_financial" in cast(list[str], item["uses"]))
     references = cast(list[_Row], report["formal_references"])
-    if len(references) != 1 or references[0]["supplier_sha256"] != source.record_hash:
+    if (not references or any(ref["supplier_sha256"] != source.record_hash for ref in references)
+            or len({ref["original_sha256"] for ref in references}) != 1):
         return None
-    proof = references[0]
+    proof = max(references, key=lambda ref: _stamp(ref, "adopted_at"))
+    if any(_stamp(ref, "adopted_at") < latest.published_at for ref in references):
+        return None
     adopted = _stamp(proof, "adopted_at")
-    if adopted < latest.published_at:
+    fields = [field for ref in references for field in cast(list[str], ref["fields"])]
+    verified = set(fields)
+    if len(verified) != len(fields):
         return None
-    verified = cast(list[str], proof["fields"])
     values: list[float | None] = []
     supplemented = []
     for (field, observed), (_, formal) in zip(
@@ -188,6 +208,7 @@ def _research_supplement(
 
 def _rows(
     files: Mapping[str, bytes], name: str, cutoff: datetime, cancel_requested: Callable[[], bool] | None,
+    review_cutoff: datetime | None = None,
 ) -> Iterator[_Row]:
     raw = files[name]
     if not isinstance(raw, bytes) or len(raw) > ShareSizeLimit("company/" + name):
@@ -199,7 +220,7 @@ def _rows(
             row = json.loads(line)
             if not isinstance(row, dict) or CanonicalJsonBytes(row, ascii_only=False) + b"\n" != line:
                 raise ValueError("company_share_row_invalid")
-            key = ValidateCompanyProjectionRow(name, row, cutoff=cutoff)
+            key = ValidateCompanyProjectionRow(name, row, cutoff=cutoff, review_cutoff=review_cutoff)
         except (OverflowError, RecursionError) as exc:
             raise ValueError("company_share_row_invalid") from exc
         if key <= previous:
@@ -342,6 +363,37 @@ def _issuer(
     )
 
 
+def _hint(code: str, category: str, row: _Row, text: str) -> CompanyReviewHint:
+    return CompanyReviewHint(
+        code, category, date.fromisoformat(str(row["day"])), _stamp(row, "observed_at"),
+        text, "company:" + ContentHash((code, category, row)),
+    )
+
+
+def _financial_hint(code: str, row: _Row) -> CompanyReviewHint | None:
+    notes: list[str] = []
+    fields = cast(_Row, row["field_status"])
+    values = cast(Mapping[str, float | None], row["values"])
+    if row["status"] in {"existing_conflict", "revision_pending"}:
+        return _hint(code, "financial", row, "同报告期存在冲突或修订待核，不采用数值")
+    if row["status"] != "supplier_observation":
+        notes.append("记录有更新或冲突，待核修订")
+    if fields["roe_pct"] == "risk_only":
+        notes.append("ROE仅作风险参考")
+    for key, label in (("parent_net_profit", "归母亏损"), ("core_net_profit", "扣非亏损")):
+        value = values[key]
+        if value is not None and value < 0:
+            notes.append(label)
+    for key, label, limit in (("revenue_growth_pct", "营收", -10), ("net_profit_growth_pct", "归母", -20),
+                              ("core_profit_growth_pct", "扣非", -20)):
+        value = values[key]
+        if value is not None and value <= limit and fields[key] != "calculated_from_reports":
+            notes.append(f"{label}同比{value:.2f}%")
+    if any(value is None for value in values.values()):
+        notes.append("部分指标无可核实数值")
+    return _hint(code, "financial", row, "，".join(notes)) if notes else None
+
+
 def ReadCompanyShare(
     files: Mapping[str, bytes], *, cutoff: datetime, event_policy: CompanyEventPolicy,
     include_positives: bool, cancel_requested: Callable[[], bool] | None = None,
@@ -359,14 +411,20 @@ def ReadCompanyShare(
             or publication["include_positives"] is not include_positives):
         raise ValueError("company_share_policy_mismatch")
     published = _stamp(publication, "published_at")
+    review_cutoff = _stamp(publication, "review_cutoff")
+    hints: dict[str, list[CompanyReviewHint]] = defaultdict(list)
     identity = str(publication["sha256"])
     exclusions: list[CompanyExclusion] = []
     risks: dict[str, list[CompanyRiskEvent]] = defaultdict(list)
     positives: dict[str, list[CompanyPositiveEvent]] = defaultdict(list)
     receipts: list[CompanyRiskReceipt] = []
-    for event in _rows(files, "risks.jsonl", published, cancel_requested):
+    for event in _rows(files, "risks.jsonl", published, cancel_requested, review_cutoff):
         code = str(event["code"])
-        if event["kind"] == "exclusion":
+        if event["kind"] == "notice":
+            title = str(event["title"])
+            kind = "forecast" if "业绩预告" in title or "业绩快报" in title else "notice"
+            hints[code].append(_hint(code, kind, event, title[:80]))
+        elif event["kind"] == "exclusion":
             exclusions.append(CompanyExclusion(
                 code, CompanyExclusionReason[str(event["reason"]).upper()], _stamp(event, "effective_at"),
                 CompanyExclusionSource[str(event["source"]).upper()], str(event["source_key"]),
@@ -382,14 +440,19 @@ def ReadCompanyShare(
         else:
             raise ValueError("company_share_unexpected_positive")
     unlocks: dict[str, list[CompanyRatio]] = defaultdict(list)
-    for row in _rows(files, "unlock.jsonl", published, cancel_requested):
-        unlocks[str(row["code"])].append(_ratio(row))
+    for row in _rows(files, "unlock.jsonl", published, cancel_requested, review_cutoff):
+        code = str(row["code"])
+        if row["ratio_pct"] is not None:
+            unlocks[code].append(_ratio(row))
+        planned = cast(_Row | None, row["review_only"])
+        if planned is not None:
+            hints[code].append(_hint(code, "unlock", planned, f"计划解禁占总股本{planned['ratio_pct']}%，窗口未核全"))
     facts: dict[str, CompanyFacts] = {}
     scoring: dict[str, CompanyFinancialScoringObservation] = {}
     supplements: dict[str, CompanyResearchFinancial] = {}
     links: list[CompanyPublishedEvidenceLink] = []
-    financial = _rows(files, "financial.jsonl", published, cancel_requested)
-    pledges = _rows(files, "pledge.jsonl", published, cancel_requested)
+    financial = _rows(files, "financial.jsonl", published, cancel_requested, review_cutoff)
+    pledges = _rows(files, "pledge.jsonl", published, cancel_requested, review_cutoff)
     for item, finance, pledge in zip(chain((first,), coverage), financial, pledges, strict=True):
         code = str(item["code"])
         if code != finance["code"] or code != pledge["code"] or item is not first and item["publication"] is not None:
@@ -400,12 +463,23 @@ def ReadCompanyShare(
             code, item, finance, pledge, unlocks.get(code, ()), risks.get(code, ()), positives.get(code, ()), scoring,
         )
         latest = facts[code].latest_financial
+        review = cast(_Row | None, finance["review_only"])
+        if review is not None:
+            note = _financial_hint(code, review)
+            if note:
+                hints[code].append(note)
+        pledged = cast(_Row | None, pledge["review_only"])
+        if pledged is not None:
+            text = f"质押比例{pledged['ratio_pct']}%" if pledged["ratio_pct"] else "质押比例显示为零，精度待核"
+            if pledged["prior_pct"] is not None:
+                text += f"，较前期变化{pledged['change_pct_points']}个百分点"
+            hints[code].append(_hint(code, "pledge", pledged, text))
         if latest is not None and code in scoring:
             supplement = _research_supplement(finance, scoring[code], latest)
             if supplement is not None:
                 supplements[code] = supplement
         links.extend(_links(code, item))
-    if not (risks.keys() | positives.keys() | unlocks.keys()) <= facts.keys():
+    if not (risks.keys() | positives.keys() | unlocks.keys() | hints.keys()) <= facts.keys():
         raise ValueError("company_share_orphan_row")
     link_keys = {(entry.code, entry.link.evidence_id) for entry in links}
     if len(link_keys) != len(links):
@@ -423,6 +497,7 @@ def ReadCompanyShare(
     return CompanyShareReader(
         published, tuple(sorted(exclusions, key=lambda x: (x.code, x.reason, x.source, x.source_key))),
         MappingProxyType(facts), MappingProxyType(scoring), MappingProxyType(supplements), links_snapshot,
+        review_cutoff, MappingProxyType({code: tuple(items) for code, items in hints.items()}),
     )
 
 

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Protocol
 
+from trader.recommendation.application.ports.selection_financials import SelectionFinancialsPort
+from trader.recommendation.application.ports.selection_risk import ReviewRiskPort
 from trader.recommendation.application.runtime.gpt_schedule import GptProgress, GptSlot, GptTask, StopGptBatches
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
+from trader.recommendation.application.runtime.selection_context import ReadReviewHints, ReadSelectionContext
 from trader.recommendation.domain.evidence.hotspots import HotspotView
 from trader.recommendation.domain.evidence.seat_review import (
     CaptureReviewSeats,
@@ -43,6 +46,7 @@ class SeatReviewRunner:
     def __init__(
         self, current: Callable[[], CurrentBoards], source: ReviewSource, now: Callable[[], datetime],
         monotonic: Callable[[], float], *, batch_size: int, batch_limit: int,
+        risk: ReviewRiskPort | None = None, financials: SelectionFinancialsPort | None = None,
     ) -> None:
         if not 1 <= batch_size <= 4 or not 1 <= batch_limit <= 12:
             raise ValueError("review_capacity_invalid")
@@ -52,6 +56,8 @@ class SeatReviewRunner:
         self._monotonic = monotonic
         self._size = batch_size
         self._limit = batch_limit
+        self._risk = risk
+        self._financials = financials
         self._day: date | None = None
         self._finished: frozenset[str] = frozenset()
         self._results: tuple[SeatReview, ...] = ()
@@ -83,6 +89,12 @@ class SeatReviewRunner:
             subjects = capture.subjects
             if not subjects or len(subjects) > self._size * self._limit:
                 return False
+            codes = tuple(item.code for item in subjects)
+            context = ReadSelectionContext(self._financials, self._risk, codes, start)
+            hints = ReadReviewHints(self._risk, codes, start)
+            subjects = tuple(
+                replace(item, company=context[item.code], hints=hints.get(item.code, ())) for item in subjects
+            )
             results: list[SeatReview] = []
             halted = ""
             for offset in range(0, len(subjects), self._size):
@@ -108,7 +120,9 @@ class SeatReviewRunner:
 def _advisories(
     capture: ReviewCapture, batch: ReviewBatch, reply: ReviewReply, observed_at: datetime,
 ) -> tuple[SeatReview, ...]:
-    expected = {item.code: (*item.risks, *(entry.source_url for entry in item.news)) for item in batch.subjects}
+    expected = {item.code: item.sources for item in batch.subjects}
+    # A summary can paraphrase another input even when it cites a valid risk code. Isolate the whole call.
+    single_sources = {hint.source for item in batch.subjects for hint in item.hints}
     by_code = {item.code: item for item in reply.findings}
     failure = reply.failure
     if not failure and (set(by_code) != set(expected) or len(by_code) != len(reply.findings)):
@@ -125,5 +139,8 @@ def _advisories(
         elif finding.source not in expected[seat.code] or not finding.summary:
             reviews.append(SeatReview(seat, observed_at, "unavailable", failure="review_source_unverified"))
         else:
-            reviews.append(SeatReview(seat, observed_at, "pending_verification", finding.source, finding.summary))
+            reviews.append(SeatReview(
+                seat, observed_at, "pending_verification", finding.source, finding.summary,
+                single_source=finding.source in single_sources, review_only=bool(single_sources),
+            ))
     return tuple(reviews)

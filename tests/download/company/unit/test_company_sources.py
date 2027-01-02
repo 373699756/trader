@@ -19,6 +19,7 @@ from trader.download.domain.company_evidence import (
 )
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
 from trader.download.domain.download_failure import DownloadFailureContext, DownloadValidationFailure
+from trader.download.infra.company_disclosure_source import FetchCompanyReviewDisclosures
 from trader.download.infra.company_structured_source import DecodeCompanyFinancialPage
 from trader.download.infra.download_failure_diagnostics import DownloadFailureDiagnostics
 from trader.infra.http_contracts import HttpResponse, HttpResponseTooLarge
@@ -66,6 +67,104 @@ def test_cninfo_issuer_split_translates_transport_cancel_and_preserves_local_fil
         with pytest.raises(expected) as caught:
             source.split_queries(DisclosurePartition("sse", NOW.date(), NOW.date(), query=DisclosureQuery("shmb")))
         assert caught.value is error or caught.value.__cause__ is error
+
+
+class _ReviewSession(Session):
+    def get(self, url, **kwargs):
+        assert url.endswith("szse_stock.json") and kwargs["max_response_bytes"] <= 8 * 1024 * 1024
+        return HttpResponse(200, json.dumps({"stockList": [
+            {"code": "600001", "orgId": "issuer"}, {"code": "300002", "orgId": "other"},
+        ]}).encode())
+
+
+def _review(session, codes=("600001",), *, deadline=20, cancelled=False):
+    return FetchCompanyReviewDisclosures(
+        session, codes, NOW, monotonic=lambda: 0, deadline=deadline,
+        cancelled=lambda: cancelled, sleeper=lambda _: None,
+    )
+
+
+def _review_item(identity="12345", code="600001"):
+    return {
+        "secCode": code, "announcementId": identity, "announcementTitle": "分红公告",
+        "announcementTime": NOW.timestamp() * 1000, "adjunctUrl": f"finalpage/2026-10-18/{identity}.PDF",
+    }
+
+
+def test_direct_review_queries_only_selected_boards_and_original_pdfs_over_seven_days():
+    class Pages(_ReviewSession):
+        def post(self, url, **kwargs):
+            self.requests.append(kwargs)
+            query = kwargs["data"]
+            assert query["seDate"] == "2026-10-12~2026-10-18"
+            assert query["pageSize"] == "30" and kwargs["deadline"] == 20
+            if query["plate"] == "szcy":
+                assert query["stock"] == "300002,other" and query["column"] == "szse"
+                rows = [_review_item("78", "300002")]
+            else:
+                assert query["stock"] == "600001,issuer" and query["column"] == "sse"
+                rows = [_review_item(), _review_item("56", "600001,600003"),
+                        _review_item("57") | {"announcementTime": (NOW + timedelta(minutes=5)).timestamp() * 1000},
+                        _review_item("58") | {"adjunctUrl": ""}]
+            return HttpResponse(200, json.dumps({
+                "announcements": rows, "totalRecordNum": len(rows), "hasMore": False,
+            }).encode())
+
+    session = Pages({})
+    items = _review(session, ("600001", "300002"))
+    assert [item.identity for item in items] == ["78", "12345"]
+    assert len(session.requests) == 2 and all(item.url.endswith(f"/{item.identity}.PDF") for item in items)
+
+
+@pytest.mark.parametrize("change", (
+    {"secCode": "600002", "orgId": "issuer"}, {"orgId": "other"},
+    {"adjunctUrl": "finalpage/2026-10-18/9876.PDF"}, {"adjunctUrl": "finalpage/2026-10-11/12345.PDF"},
+    {"announcementTime": (NOW - timedelta(days=7)).timestamp() * 1000},
+))
+def test_direct_review_rejects_wrong_issuer_period_and_pdf_identity(change):
+    session = _ReviewSession({"totalRecordNum": 1, "hasMore": False, "announcements": [_review_item() | change]})
+    with pytest.raises((ValueError, DownloadValidationFailure)):
+        _review(session)
+
+
+def test_direct_review_rejects_duplicate_pages_and_never_calls_the_market_for_missing_stocks():
+    session = _ReviewSession({"totalRecordNum": 3, "hasMore": True, "announcements": [_review_item()]})
+    with pytest.raises(ValueError, match="duplicate_announcement"):
+        _review(session)
+    assert [row["data"]["pageNum"] for row in session.requests] == ["1", "2"]
+    with pytest.raises(ValueError, match="security_list_incomplete"):
+        _review(session, ("600003",))
+    with pytest.raises(ValueError, match="scope_invalid"):
+        _review(session, tuple(f"600{i:03d}" for i in range(49)))
+    assert len(session.requests) == 2
+
+
+def test_incomplete_roster_leaves_unmatched_codes_pending_without_losing_valid_issuers():
+    session = _ReviewSession({"totalRecordNum": 1, "hasMore": False, "announcements": [_review_item()]})
+    missing = []
+    item, = FetchCompanyReviewDisclosures(
+        session, ("600001", "600003"), NOW, monotonic=lambda: 0, deadline=20,
+        cancelled=lambda: False, sleeper=lambda _: None, unavailable=missing.append,
+    )
+    assert item.codes == ("600001",) and missing == ["600003"]
+
+
+def test_direct_review_propagates_http_deadline_and_cancellation_and_honors_total_cap():
+    from trader.download.domain.company_sync import CompanySourceCancelled
+
+    session = _ReviewSession({"totalRecordNum": 721, "hasMore": True, "announcements": [_review_item()]})
+    with pytest.raises(CompanySourceCancelled):
+        _review(session, cancelled=True)
+    with pytest.raises(CompanySourceFailure) as timed_out:
+        _review(session, deadline=0.5)
+    assert timed_out.value.category == "timeout" and not session.requests
+    with pytest.raises(ValueError, match="page_limit"):
+        _review(session)
+    assert len(session.requests) == 1
+    with pytest.raises(CompanySourceFailure) as denied:
+        _review(_ReviewSession({}, status=403))
+    assert denied.value.category == "access_denied"
+    assert _review(_ReviewSession({"totalRecordNum": 0, "hasMore": False, "announcements": None})) == ()
 
 
 def test_cninfo_uses_market_dates_default_sort_and_actual_more_flag():

@@ -67,6 +67,8 @@ from trader.infra.regular_file import OpenRegularFile
 
 CNINFO_DIRECTORY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
 CNINFO_DOCUMENT_PREFIX = "https://static.cninfo.com.cn/finalpage/"
+_CNINFO_SECURITIES_URL = "https://www.cninfo.com.cn/new/data/szse_stock.json"
+_REVIEW_PAGE_LIMIT = 24
 _CNINFO_HEADERS = (("User-Agent", "Mozilla/5.0"), ("Referer", "https://www.cninfo.com.cn/"))
 _DOCUMENT_HEADERS = (*_CNINFO_HEADERS, ("Accept-Encoding", "identity"))
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -207,33 +209,13 @@ class CninfoMarketDisclosureSource:
         if self._securities is None:
             response = self._request(
                 lambda: self._session.get(
-                    "https://www.cninfo.com.cn/new/data/szse_stock.json",
+                    _CNINFO_SECURITIES_URL,
                     timeout=self._timeout,
                     deadline=self._monotonic() + self._timeout,
                     cancel_requested=self._cancel_requested,
                 ),
             )
-            payload = _response_json(response)
-            rows = payload.get("stockList") if isinstance(payload, Mapping) else None
-            if not isinstance(rows, list) or not rows:
-                raise CompanyInputValidationFailure("cninfo_security_list_invalid")
-            parsed = []
-            for row in rows:
-                if (
-                    not isinstance(row, Mapping)
-                    or not isinstance(row.get("code"), str)
-                    or not isinstance(row.get("orgId"), str)
-                ):
-                    raise CompanyInputValidationFailure("cninfo_security_list_invalid")
-                try:
-                    parsed.append(DisclosureSecurity(row["code"], row["orgId"]))
-                except ValueError as exc:
-                    if str(exc) not in {"invalid stock code", "cninfo_security_invalid"}:
-                        raise
-                    raise CompanyInputValidationFailure("cninfo_security_list_invalid") from exc
-            if len({s.code for s in parsed}) != len(parsed):
-                raise CompanyInputValidationFailure("cninfo_security_list_invalid")
-            self._securities = tuple(sorted(parsed, key=lambda s: s.code))
+            self._securities = _security_members(response)
         members = tuple(s for s in self._securities if _plate(s.code) == query.plate)
         if not members:
             raise CompanyInputValidationFailure("cninfo_security_list_incomplete")
@@ -808,6 +790,115 @@ class CninfoMarketDisclosureSource:
         return output.decode("utf-8")
 
 
+def _security_members(response: HttpResponse) -> tuple[DisclosureSecurity, ...]:
+    payload = _response_json(response)
+    rows = payload.get("stockList") if isinstance(payload, Mapping) else None
+    if not isinstance(rows, list) or not rows:
+        raise CompanyInputValidationFailure("cninfo_security_list_invalid")
+    parsed = []
+    for row in rows:
+        if (
+            not isinstance(row, Mapping)
+            or not isinstance(row.get("code"), str)
+            or not isinstance(row.get("orgId"), str)
+        ):
+            raise CompanyInputValidationFailure("cninfo_security_list_invalid")
+        try:
+            parsed.append(DisclosureSecurity(row["code"], row["orgId"]))
+        except ValueError as exc:
+            if str(exc) not in {"invalid stock code", "cninfo_security_invalid"}:
+                raise
+            raise CompanyInputValidationFailure("cninfo_security_list_invalid") from exc
+    if len({s.code for s in parsed}) != len(parsed):
+        raise CompanyInputValidationFailure("cninfo_security_list_invalid")
+    return tuple(sorted(parsed, key=lambda s: s.code))
+
+
+@CompanySourceOperation
+def FetchCompanyReviewDisclosures(
+    transport: HttpTransport, codes: tuple[str, ...], cutoff: datetime, *,
+    monotonic: Callable[[], float], deadline: float, cancelled: Callable[[], bool], sleeper: Callable[[float], None],
+    unavailable: Callable[[str], None] | None = None,
+) -> tuple[Disclosure, ...]:
+    """Read seven calendar days for selected issuers. No global coverage or journal is advanced."""
+    if (not 1 <= len(codes) <= 48 or len(set(codes)) != len(codes) or cutoff.utcoffset() is None
+        or not math.isfinite(deadline) or any(not re.fullmatch("[0-9]{6}", code) for code in codes)):
+        raise CompanyInputValidationFailure("cninfo_review_scope_invalid")
+    cutoff = cutoff.astimezone(_SHANGHAI)
+    last_request = monotonic()
+
+    def remaining() -> float:
+        if cancelled():
+            raise HttpCancelled("http_cancelled")
+        seconds = deadline - monotonic()
+        if seconds <= 0:
+            raise HttpTimeout("cninfo_review_timeout")
+        return min(8.0, seconds)
+
+    response = transport.get(_CNINFO_SECURITIES_URL, timeout=remaining(), deadline=deadline,
+                             max_response_bytes=8 * 1024 * 1024, cancel_requested=cancelled)
+    CheckCompanyResponse(response)
+    remaining()
+    wanted = frozenset(codes)
+    members = [member for member in _security_members(response) if member.code in wanted]
+    if not members or (len(members) != len(wanted) and unavailable is None):
+        raise CompanyInputValidationFailure("cninfo_security_list_incomplete")
+    if unavailable is not None:
+        for missing in wanted.difference(member.code for member in members):
+            unavailable(missing)
+    results: list[Disclosure] = []
+    pages = 0
+    for group in _repair_groups(members):
+        selected = {member.code: member.org_id for member in group.securities}
+        partition = DisclosurePartition(EvidenceMarket(group.securities[0].code), cutoff.date() - timedelta(days=6),
+                                        cutoff.date(), query=group)
+        seen: set[str] = set()
+        while True:
+            if pages >= _REVIEW_PAGE_LIMIT:
+                raise CompanyInputValidationFailure("cninfo_review_page_limit")
+            delay = last_request + 1.0 - monotonic()
+            if delay > 0:
+                if delay >= remaining():
+                    raise HttpTimeout("cninfo_review_timeout")
+                sleeper(delay)
+            last_request = monotonic()
+            response = transport.post(
+                CNINFO_DIRECTORY_URL, data=_directory_page_form(partition, order=""), headers=dict(_CNINFO_HEADERS),
+                timeout=remaining(), deadline=deadline, max_response_bytes=2 * 1024 * 1024, cancel_requested=cancelled,
+            )
+            pages += 1
+            CheckCompanyResponse(response)
+            remaining()
+            payload = _response_json(response)
+            page = _parse_page(payload, partition)
+            page.validate_cursor(partition)
+            if page.total > (_REVIEW_PAGE_LIMIT - pages + 1) * partition.page_size + partition.received_rows:
+                raise CompanyInputValidationFailure("cninfo_review_page_limit")
+            assert isinstance(payload, Mapping)
+            for item, raw in zip(page.rows, payload.get("announcements") or (), strict=True):
+                if item.identity in seen:
+                    raise CompanyInputValidationFailure("cninfo_review_duplicate_announcement")
+                seen.add(item.identity)
+                if len(item.codes) != 1:
+                    continue
+                code = item.codes[0]
+                if code not in selected or raw.get("orgId") and raw["orgId"] != selected[code]:
+                    raise CompanyInputValidationFailure("cninfo_query_filter_ignored")
+                if item.published_at > cutoff or not item.url.lower().endswith(".pdf"):
+                    continue
+                prefix = f"{CNINFO_DOCUMENT_PREFIX}{item.published_at.date()}/{item.identity}."
+                if not re.fullmatch("[0-9]{1,20}", item.identity) or item.url[:-3] != prefix:
+                    raise CompanyInputValidationFailure("cninfo_review_document_identity_invalid")
+                results.append(item)
+            if not page.has_more:
+                break
+            partition = replace(partition, page=partition.page + 1, received_rows=len(seen), expected_rows=page.total)
+    remaining()
+    if len({item.identity for item in results}) != len(results):
+        raise CompanyInputValidationFailure("cninfo_review_duplicate_announcement")
+    return tuple(sorted(results, key=lambda item: (item.codes, item.published_at, item.identity)))
+
+
 def _plate(code: str) -> str:
     # CNInfo's main-board announcement totals include Shanghai B-share issuers.
     # Keep those rows for exact coverage; publication still uses its A-share population.
@@ -984,4 +1075,5 @@ __all__ = [
     "CninfoMarketDisclosureSource",
     "CompanyDownloadCapacityError",
     "DecodeCninfoDirectoryResponse",
+    "FetchCompanyReviewDisclosures",
 ]

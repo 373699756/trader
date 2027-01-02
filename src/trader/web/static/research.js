@@ -179,16 +179,16 @@
       if (local()) return;
       const board = latest?.boards[target];
       const message = showStatus();
-      panel.hidden = !board || (latest.after_close && (board.close_status !== "frozen" || !board.items.length));
-      if (panel.hidden) {
-        table.replaceChildren();
-        if (detail) closeDrawer();
-        return;
-      }
+      panel.hidden = false;
       const definition = render.tableDefinition({ strategy: target });
       panel.querySelector("colgroup").innerHTML = definition.columns;
       panel.querySelector("thead").innerHTML = definition.head;
       panel.querySelectorAll("th")[9].textContent = "评分 / 概率";
+      if (!board || (latest.after_close && (board.close_status !== "frozen" || !board.items.length))) {
+        table.replaceChildren();
+        if (detail) closeDrawer();
+        return;
+      }
       if (board.status !== "published" || !board.items.length) {
         const row = node("tr", "");
         const cell = node("td", board?.status === "published" ? "终选股票均已涨停，今日无可推荐席位" : message, "table-state");
@@ -225,6 +225,10 @@
           text.append(node("p", hint.summary));
           const link = hotspots?.source("查看依据", hint.source_url);
           if (link) text.append(link);
+          else if (hint.company_source) {
+            const label = hint.single_source ? "公司资料 · 单源待核" : "公司资料";
+            text.append(node("p", label + " · " + hint.company_source.slice(8, 20)));
+          }
           else if (hint.risk_code) text.append(node("p", "本地风险 · " + render.pipelineReasonLabel(hint.risk_code)));
           dom.drawerContent.append(text);
         }

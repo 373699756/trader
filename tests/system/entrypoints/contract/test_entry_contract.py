@@ -646,7 +646,7 @@ def test_company_gpt_verifies_locally_without_authorization_and_ignores_tushare(
     assert "fixture-only" not in output and "600001" not in output
     for file, contents in before.items():
         assert file.read_bytes() == contents
-    assert not (paths.root / "openai_budget.sqlite3").exists()
+    assert not paths.openai.exists()
     assert not (tmp_path / ".runtime").exists()
 
 

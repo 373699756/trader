@@ -243,6 +243,80 @@ def test_field_step_joins_fields_to_facts_in_the_current_formal_transaction(tmp_
     assert physical == []
 
 
+def test_older_field_pass_skips_only_newer_issuers_and_preserves_their_pending_inputs(tmp_path):
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, codes=("600001", "600002"))
+    later = scope.cutoff + timedelta(days=4)
+    with transport:
+        runtime.initialize(scope.codes, scope.cutoff)
+        runtime.material.set_population(scope.codes)
+        original, _ = reader.read(scope.codes)
+        newer = replace(original, published_at=later, pending_document_count=1)
+        runtime.normalized.publish_prepared(
+            (newer.code,), (newer,), (), (), (), later, field_rules_hash=CompanyFieldProofRulesHash(),
+        )
+        recovered = CompanyRecoveredInput(newer.code, "cninfo", "fixture", "a" * 64, b"b" * 32)
+        runtime.inputs.record_recovered(scope.identity, recovered)
+
+        def advance(eligible, cutoff):
+            return runtime.prepare_local(
+                replace(scope, cutoff=cutoff), check=lambda: None, cancel_requested=lambda: False,
+                eligible_codes=eligible, financial_query=BuildCompanyFinancialRoundQuery(cutoff),
+            )
+
+        for codes, expected in ((scope.codes, 1), ((newer.code,), 0)):
+            result = advance(codes, scope.cutoff)
+            assert result.processed_scope_complete and not result.can_continue
+            assert result.accepted_inputs == expected and newer.code not in result.changed_codes
+            assert reader.read((newer.code,)) == (newer,)
+            assert runtime.inputs.pending_recovered(scope.identity) == (recovered,)
+            with SQLiteSession(runtime.material.path) as raw:
+                assert [row[0] for row in raw.run("SELECT code FROM company_dirty_codes")] == [newer.code]
+        assert advance(scope.codes, later).accepted_inputs == 2
+        with SQLiteSession(runtime.material.path) as raw:
+            assert raw.run("SELECT code FROM company_dirty_codes").fetchall() == []
+    assert not physical
+
+
+@pytest.mark.parametrize("backfill", (True, False))
+def test_recovery_for_newer_issuer_hands_off_to_latest_round_without_acknowledging_old_work(tmp_path, backfill):
+    runtime, reader, transport, _ = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    day = scope.cutoff.date()
+    window = DisclosurePartition("sse", day - timedelta(days=365), day - timedelta(days=1))
+    doc = Disclosure("cninfo", "accepted", scope.codes, "普通公告", scope.cutoff - timedelta(days=2), "", "a" * 64)
+
+    def sync(cutoff):
+        return runtime.run(
+            scope.codes, cutoff, CompanySyncBudget(None, None, None, float("inf")),
+            monotonic=lambda: 0, cancel_requested=lambda: False, latest_only=backfill,
+        )
+
+    with transport:
+        runtime.initialize(scope.codes, scope.cutoff)
+        if backfill:
+            runtime.material.register_partition(window, scope.cutoff)
+            runtime.material.commit_page(window, DisclosurePage((doc,), 2, True), scope.cutoff)
+        assert sync(scope.cutoff).inputs_settled
+        later = scope.cutoff + timedelta(days=1)
+        newer = replace(reader.read(scope.codes)[0], published_at=later)
+        runtime.normalized.publish_prepared(
+            scope.codes, (newer,), (), (), (), later, field_rules_hash=CompanyFieldProofRulesHash(),
+        )
+        recovered = CompanyRecoveredInput(newer.code, doc.source, doc.identity, doc.digest, b"b" * 32)
+        runtime.inputs.record_recovered(scope.identity, recovered)
+        refreshed = sync(later)
+        assert refreshed.scope.cutoff == later and refreshed.inputs_settled
+        assert runtime.inputs.pending_recovered(scope.identity) == (recovered,)
+        with SQLiteSession(runtime.material.path) as raw:
+            assert raw.run(
+                "SELECT prepared FROM company_recovered_input WHERE scope=? AND code=?",
+                (refreshed.scope.identity, newer.code),
+            ).require_one()[0] == 1
+        if backfill:
+            assert runtime.material.pending_partitions(window)[0].page == 2
+
+
 def test_field_row_reuse_observes_current_scalars_and_children_without_a_new_head(tmp_path):
     runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
     codes = ("600001", "600002")
