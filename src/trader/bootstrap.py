@@ -144,7 +144,6 @@ from trader.recommendation.infra.market_data.providers.sina import SinaClient
 from trader.recommendation.infra.market_data.providers.tencent import TencentClient, TencentFullMarketSource
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
-from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.recommendation.infra.market_data.trading_calendar import ChinaTradingCalendar
@@ -157,7 +156,7 @@ from trader.recommendation.infra.persistence.selection_journal import SQLiteSele
 from trader.recommendation.infra.runtime import composition_inputs, startup_readiness
 from trader.recommendation.infra.runtime.application_system import ApplicationSystem, RuntimeWorkerResources
 from trader.recommendation.infra.runtime.initialization import FixedCacheTtl as _fixed_cache_ttl
-from trader.recommendation.infra.runtime.initialization import PreloadProfileInputs, StartupInitializers
+from trader.recommendation.infra.runtime.initialization import RegisterProfileInputs, StartupInitializers
 from trader.recommendation.infra.runtime.profiled_application import ProfiledApplicationSystem
 from trader.recommendation.infra.runtime.publication_persistence import BuildPublicationPersistence
 from trader.recommendation.infra.scoring import profile_factory
@@ -793,8 +792,9 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         authorized_strategies=authorized_strategies, recommendation_rounds=recommendation_rounds, cadence_planner=cadence_planner,
         gpt_market=gpt_market,
     )
-    input_preloader = _build_input_preloader(
-        context, market, shared_inputs, model_publications,
+    input_preloader = RegisterProfileInputs(
+        context, market, shared_inputs,
+        initialize_models=model_publications.initialize, observe_models=model_publications.observe_publication,
         model_version=startup_readiness.ProfileModelIdentity(loaded_profile, tomorrow_predictor, model_failure),
     )
     supervisor = runtime_supervisor.RuntimeSupervisor(
@@ -822,28 +822,6 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         supervisor=supervisor, scheduler=scheduler, preloader=input_preloader, web_services=web_services,
         review_cache=review_cache, owns_shared_resources=shared_inputs is None,
     )
-
-
-def _build_input_preloader(
-    context: composition_inputs.RuntimeBuildContext, market: composition_inputs.RuntimeMarketInputs,
-    shared_inputs: composition_inputs.SharedRecommendationInputs | None,
-    model_publications: PublishedTrainingState, *, model_version: str,
-) -> PublishedInputPreloader:
-    market_data = market.market_data
-    initialize = partial(
-        PreloadProfileInputs, context=context, market_data=market_data, eligibility=market.eligibility,
-        model_version=model_version, register_blacklist=shared_inputs is None and context.owns_shared_runtime,
-    )
-    if shared_inputs is None:
-        preloader = PublishedInputPreloader(market_data.history, initialize=initialize)
-    else:
-        preloader = shared_inputs.input_preloader
-        preloader.register(market_data.history, initialize)
-    preloader.register_startup_observer(model_publications.initialize)
-    for observe in (market_data.references.observe_publication, market_data.history.observe_publication,
-                    market_data.research.observe_publication, model_publications.observe_publication):
-        preloader.register_publication_observer(observe)
-    return preloader
 
 
 def BuildProfiledSystem(
@@ -1398,15 +1376,36 @@ def _build_publication(
 
 
 def ExecuteCompanySupplement(settings: RuntimeSettings, *, cancel_requested: Callable[[], bool]) -> CompanySupplementResult:
+    from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex
     from trader.download.infra.company_supplement import RunCompanySupplement
+    from trader.download.infra.company_sync_io import CompanySyncIoBudget
+    from trader.infra.openai.candidates import ManualCandidateExtractor
 
     config = download_settings.LoadCompanySyncConfiguration(settings.project_root)
     duration = min(config.round_timeout_seconds or float("inf"), settings.pipeline.round_timeout_seconds)
-    documents = CompanyDocumentFiles.from_configuration(settings.data_paths.company_documents, config)
+    deadline = time.monotonic() + duration
+    budget = CompanySyncIoBudget(deadline=deadline, monotonic=time.monotonic, cancel_requested=cancel_requested)
+    paths, sql = settings.data_paths, BuildSQLitePolicy(settings)
+    policy = LoadCompanyScoringPolicy(settings.strategy_config_path)
+    now = ShanghaiClock(_utc_now).now
+    documents = CompanyDocumentFiles.from_configuration(paths.company_documents, config)
+    facts = SQLiteCompanyFactsIndex(
+        paths.company, event_policy=policy.events, sqlite_policy=sql, adoption_clock=now,
+        cancel_requested=budget.stopped, io_budget=budget,
+    )
+    publisher = SQLiteCompanyNormalizedIndex(
+        paths.company_sources, facts, event_policy=policy.events, sqlite_policy=sql,
+        cancel_requested=budget.stopped, io_budget=budget, clean_material=lambda: None,
+    )
+    manual_run = uuid4().hex
+    client = BuildOpenAIClient(settings, budget.stopped)
+    export = SyncProjectionExport(paths, sql, policy.events, policy.enabled, now, time.monotonic, budget.stopped)
     return RunCompanySupplement(
-        paths=settings.data_paths, event_policy=LoadCompanyScoringPolicy(settings.strategy_config_path).events,
-        sqlite_policy=BuildSQLitePolicy(settings), read_document=documents.read, now=ShanghaiClock(_utc_now).now,
-        monotonic=time.monotonic, deadline=time.monotonic() + duration, cancel_requested=cancel_requested,
+        paths=paths, event_policy=policy.events, sqlite_policy=sql, read_document=documents.read,
+        now=now, monotonic=time.monotonic, deadline=deadline, cancel_requested=cancel_requested,
+        manual_run=manual_run, extractor=ManualCandidateExtractor(client, manual_run),
+        checkpoint=paths.company_raw / "financial_locations.json", publisher=publisher,
+        export=partial(export.export_company, has_pending_publication=publisher.has_pending_publication),
     )
 
 

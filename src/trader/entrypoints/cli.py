@@ -16,6 +16,7 @@ from trader.download.application.sync_data import SyncResult
 from trader.download.domain.company_evidence import CompanyDatabaseRole
 from trader.download.domain.company_sync import CompanySyncRoundRebuildBlocked
 from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.infra.process_lock import ProcessLockError
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.infra.signal_cancellation import ManualCancellation
 from trader.infra.sqlite_policy import SQLiteIoPolicy
@@ -78,7 +79,7 @@ def BuildParser() -> argparse.ArgumentParser:
     sync.add_argument("target", nargs="?", default="all", choices=("all", "company", "history"))
     sync.add_argument(
         "action", nargs="?", choices=("fill", "gpt"),
-        help="Use sync company fill for annual announcements or sync company gpt for a read-only local gap check.",
+        help="Use sync company fill for annual announcements or sync company gpt to verify and publish financial evidence.",
     )
     subparsers.add_parser(
         "training-reminder-status",
@@ -113,7 +114,7 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
             parser.error("annual announcement collection requires sync company fill")
         if args.action == "gpt":
             if args.target != "company":
-                parser.error("local field checks require sync company gpt")
+                parser.error("financial supplementation requires sync company gpt")
             return _run_company_supplement(args)
         from trader.bootstrap import CreateSyncProgress
 
@@ -186,38 +187,72 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
 
 
 def _run_company_supplement(args: argparse.Namespace) -> int:
-    from trader.bootstrap import ExecuteCompanySupplement
+    from trader.bootstrap import ExecuteCompanySupplement, PrepareRuntimeDisk
+    from trader.download.entrypoints.sync_projection import ProjectDownloadExport
 
+    mode = "company_supplement"
+    busy = "公司资料正在写入，请等待公司同步、年度补采或其他补证任务结束后重试。"
     try:
-        runtime = LoadRuntimeSettings(_absolute_config_path(args.config), offline=True)
+        runtime = LoadRuntimeSettings(_absolute_config_path(args.config), load_tushare=False)
+        runtime = PrepareRuntimeDisk(runtime, report=False)
         with ManualCancellation(timeout_seconds=runtime.pipeline.shutdown_timeout_seconds) as cancelled:
             try:
                 result = ExecuteCompanySupplement(runtime, cancel_requested=cancelled.is_set)
             except InterruptedError:
                 status = "cancelled" if cancelled.is_set() else "timeout"
-                print(json.dumps({"status": status, "mode": "read_only"}))
+                print(json.dumps({"status": status, "mode": mode}))
                 return 130 if status == "cancelled" else 2
     except KeyboardInterrupt:
-        print(json.dumps({"status": "cancelled", "mode": "read_only"}))
+        print(json.dumps({"status": "cancelled", "mode": mode}))
         return 130
-    except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
-        print(json.dumps({"status": "failed", "mode": "read_only", "category": type(exc).__name__}))
+    except ProcessLockError:
+        print(json.dumps({
+            "status": "failed", "mode": mode, "failure": "company_lock_busy", "message": busy,
+        }, ensure_ascii=False))
         return 2
-    status = "cancelled" if cancelled.is_set() else "pending" if result.pending else "completed"
-    print(json.dumps({
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+        print(json.dumps({"status": "failed", "mode": mode, "category": type(exc).__name__}))
+        return 2
+    reasons = dict(result.reasons)
+    if cancelled.is_set() or "shared_export_cancelled" in reasons:
+        status, code = "cancelled", 130
+    elif result.export_failed or "company_lock_busy" in reasons:
+        status, code = "failed", 2
+    elif result.pending or result.export is None or reasons.keys() & {
+        "daily_sync_required", "publication_recheck_required", "publication_deferred",
+    }:
+        status, code = "pending", 1
+    else:
+        status, code = "completed", 0
+    summary: dict[str, object] = {
         "status": status,
-        "mode": "read_only",
-        "gpt": {"outbound": False, "reason": "authorization_required"},
+        "mode": mode,
+        "gpt": {"outbound": result.requests > 0},
         "scanned_stocks": result.scanned_stocks,
         "gaps": dict(result.gaps),
         "python_resolved": result.python_resolved,
         "requests": result.requests,
         "cost_nusd": result.cost_nusd,
+        "cost_complete": not reasons.get("usage_unconfirmed"),
         "published": result.published,
         "pending": result.pending,
-        "reasons": dict(result.reasons),
-    }, ensure_ascii=False, sort_keys=True))
-    return 130 if status == "cancelled" else 1 if status == "pending" else 0
+        "pending_unit": "fields",
+        "reasons": reasons,
+        "export": ProjectDownloadExport(result.export) if result.export is not None else None,
+        "export_failed": result.export_failed,
+    }
+    if result.export_failed:
+        summary["failure"] = next(
+            (name for name in ("shared_export_cancelled", "shared_export_timeout") if name in reasons),
+            "shared_export_failed",
+        )
+        summary["message"] = f"本轮已入库 {result.published} 个财务字段，share/ 共享文件导出未完成，请勿使用本轮共享结果。"
+    elif "company_lock_busy" in reasons:
+        summary.update(failure="company_lock_busy", message=busy)
+    elif "daily_sync_required" in reasons:
+        summary["message"] = "公司同步轮次已过期，请先执行 sync company 完成当日更新，再执行 sync company gpt。"
+    print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
+    return code
 
 
 def _run_sync(args: argparse.Namespace, progress: SyncProgress) -> int:

@@ -78,8 +78,10 @@ from trader.infra.settings.scheduler import ParseGptSchedule, ParseMinute
 from trader.infra.settings.sqlite_policy import ParseSQLiteSettings
 
 
-def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = False) -> RuntimeSettings:
-    """Offline replay uses only captured configuration, without host overrides or credentials."""
+def LoadRuntimeSettings(
+    config_path: str | os.PathLike[str], *, offline: bool = False, load_tushare: bool = True,
+) -> RuntimeSettings:
+    """Offline replay skips all credentials. Company supplementation needs only GPT credentials."""
     path = Path(config_path).expanduser().resolve()
     raw = _read_config_sections(
         path,
@@ -290,7 +292,9 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = 
             circuit_breaker_failures=_integer(market_raw, "circuit_breaker_failures", minimum=1),
             circuit_breaker_seconds=_integer(market_raw, "circuit_breaker_seconds", minimum=1),
             source_contracts=_text_mapping(market_raw, "source_contracts"),
-            tushare=_parse_tushare_settings(_mapping(market_raw, "tushare"), project_root, offline=offline),
+            tushare=_parse_tushare_settings(
+                _mapping(market_raw, "tushare"), project_root, offline=offline or not load_tushare,
+            ),
             cache_policy=_parse_cache_policy(_mapping(market_raw, "cache_policy")),
         ),
         performance_budgets=_parse_performance_budgets(performance_raw),

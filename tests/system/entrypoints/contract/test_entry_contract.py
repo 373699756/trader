@@ -230,6 +230,7 @@ def test_run_script_help_lists_retained_download_and_training_commands(tmp_path:
     assert "./run.sh train v3 tomorrow       只训练 V3 的 Tomorrow 策略" in commands
     assert "./run.sh train v2 d25            只训练 V2 的 D25 策略" in commands
     assert "./run.sh train v5 " in commands
+    assert "获授权后用 GPT 补证，核实后入库并导出到 share/" in commands
     for removed in ("高级配置", "scripts/tools.py", "--repair-codes", "--json", "--diagnostics", "--fill"):
         assert removed not in completed.stdout
     assert "--allow-partial-history" not in completed.stdout
@@ -578,64 +579,144 @@ def test_company_gpt_has_no_unscoped_or_paid_cli_argument(args):
     assert error.value.code == 2
 
 
-def test_company_gpt_uses_only_local_published_data_without_credentials_or_writes(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("api_key", ("", "fixture-only"))
+def test_company_gpt_verifies_locally_without_authorization_and_ignores_tushare(tmp_path, monkeypatch, capsys, api_key):
     from tests.helpers.download.company.financial_admission import RegisterFinancialJournal
     from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, CompanyResearchFixture
-    from tests.helpers.shared.configuration import SQLitePolicyFixture
+    from tests.helpers.shared.reference_fixtures import PreparedFixture
     from trader.download.domain.company_evidence import CompanyListing
+    from trader.download.domain.security_master import ListedSecurity
     from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
+    from trader.download.infra.reference_index import SQLiteReferenceIndex
+    from trader.infra.process_lock import ProcessLock
 
-    monkeypatch.setenv("TUSHARE_TOKEN", "fixture-only")
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
     path = BuildColdStartConfig(tmp_path)
     schedule = path.with_name("scheduler.json")
     raw = json.loads(schedule.read_text(encoding="utf-8"))
     raw["gpt"]["enabled"] = True
     schedule.write_text(json.dumps(raw), encoding="utf-8")
-    paths = LoadRuntimeSettings(path, offline=True).data_paths
+    offline = LoadRuntimeSettings(path, offline=True)
+    assert not offline.gpt.api_key
+    paths, sql = offline.data_paths, SQLitePolicyFixture(offline)
     assert paths.root.is_relative_to(tmp_path)
     now = datetime.fromisoformat("2027-01-04T10:00:00+08:00")
     fixture = CompanyResearchFixture(
         paths.company_sources, facts_path=paths.company, documents=CompanyDocumentFilesFixture(paths.company_documents),
-        listings=(CompanyListing("600001", now.date()),),
+        listings=(CompanyListing("600001", now.date()),), sqlite_policy=sql,
     )
     fixture.initialize()
     fixture.publish(("600001",), now)
-    journal = SQLiteCompanySyncRoundJournal(paths.company_sync, sqlite_policy=SQLitePolicyFixture(),
-                                            publication_identity=lambda: "")
+    journal = SQLiteCompanySyncRoundJournal(paths.company_sync, sqlite_policy=sql, publication_identity=lambda: "")
     RegisterFinancialJournal(journal, ("600001",), now)
+    security = ListedSecurity("600001", "测试股份", "main", now.date(), None, "exchange_security_master")
+    prepared = PreparedFixture(now, (security,))
+    SQLiteReferenceIndex(paths.reference_database, sqlite_policy=sql).publish(
+        prepared, prepared.st_evidence, completion_clock=lambda: now,
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", api_key)
+    monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
+    monkeypatch.setenv("TUSHARE_TOKEN_FILE", str(tmp_path / "missing.token"))
     monkeypatch.setattr("trader.bootstrap._utc_now", lambda: now)
 
     def denied(*_args, **_kwargs):
-        pytest.fail("read-only company checks must not access credentials, sync, GPT or disk configuration")
+        pytest.fail("supplementation without authorization must not download, contact GPT or load supplier tokens")
 
-    for name in ("ExecuteSync", "BuildOpenAIClient", "OpenExternalHttp", "PrepareRuntimeDisk"):
+    for name in ("ExecuteSync", "OpenExternalHttp", "RequestsHttpTransport.execute"):
         monkeypatch.setattr(f"trader.bootstrap.{name}", denied)
-    monkeypatch.setattr("trader.infra.settings.runtime_loader.ReadCredentialFile", denied)
     monkeypatch.setattr("trader.infra.settings.runtime_loader._load_tushare_token", denied)
-    before = {file: file.read_bytes() for file in paths.root.rglob("*") if file.is_file()}
-    assert Main(["--config", str(path), "sync", "company", "gpt"]) == 1
+    args = ["--config", str(path), "sync", "company", "gpt"]
+    before = {file: file.read_bytes() for file in (paths.company, paths.company_sources, paths.company_sync)}
+    with ProcessLock(paths.company_raw / "evidence.lock"):
+        assert Main(args) == 2
+        busy = json.loads(capsys.readouterr().out)
+        assert busy["failure"] == "company_lock_busy" and "requests" not in busy
+        assert "年度补采" in busy["message"] and not paths.share.exists()
+    assert Main(args) == 1
     output = capsys.readouterr().out
     payload = json.loads(output)
-    assert payload["status"] == "pending" and payload["mode"] == "read_only"
+    assert payload["status"] == "pending" and payload["mode"] == "company_supplement"
     assert payload["scanned_stocks"] == 1
     assert payload["gpt"]["outbound"] is False
     assert payload["requests"] == payload["cost_nusd"] == payload["published"] == 0
     assert payload["pending"] == sum(payload["gaps"].values()) == 8
+    assert payload["pending_unit"] == "fields" and payload["cost_complete"]
     assert payload["reasons"] == {"source_missing": 8}
+    assert not payload["export_failed"] and payload["export"]["root"] == "share/"
+    assert "manifest.json" in payload["export"]["changed"] and (paths.share / "manifest.json").is_file()
     assert "fixture-only" not in output and "600001" not in output
-    after = {file: file.read_bytes() for file in paths.root.rglob("*") if file.is_file()}
     for file, contents in before.items():
-        assert after[file] == contents
-    # SQLite mode=ro may create the shared WAL index for coordination with a
-    # concurrent writer. Neither a new business file nor a WAL frame is allowed.
-    sidecars = {
-        database.with_name(database.name + suffix)
-        for database in (paths.company, paths.company_sources, paths.company_sync) for suffix in ("-wal", "-shm")
-    }
-    assert after.keys() - before.keys() <= sidecars
-    assert all(not data for file, data in after.items() if file.name.endswith("-wal"))
+        assert file.read_bytes() == contents
+    assert not (paths.root / "openai_budget.sqlite3").exists()
     assert not (tmp_path / ".runtime").exists()
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    (None, "completed", 0),
+    ("shared_export_failed", "failed", 2),
+    ("shared_export_timeout", "failed", 2),
+    ("shared_export_cancelled", "cancelled", 130),
+])
+def test_company_gpt_distinguishes_committed_fields_from_export(tmp_path, monkeypatch, capsys, failure, status, code):
+    from trader.download.application.company_supplement import CompanySupplementResult
+    from trader.download.application.sync_data import DownloadExport
+
+    path = BuildColdStartConfig(tmp_path)
+    schedule = path.with_name("scheduler.json")
+    raw = json.loads(schedule.read_text(encoding="utf-8"))
+    raw["gpt"]["enabled"] = True
+    schedule.write_text(json.dumps(raw), encoding="utf-8")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-private")
+    now = datetime.fromisoformat("2027-01-04T10:00:00+08:00")
+    changed = ("company/financial.jsonl", "manifest.json")
+    export = DownloadExport(("company/financial.jsonl", "meta/calendar.json", "manifest.json"), changed, now, now, now)
+
+    def supplement(settings, *, cancel_requested):
+        assert settings.gpt.api_key == "fixture-private" and not cancel_requested()
+        return CompanySupplementResult(
+            scanned_stocks=2, gaps=(("book_value_per_share", 2),), python_resolved=1, requests=2,
+            cost_nusd=12345, published=2, pending=0, reasons=((failure, 1),) if failure else (),
+            export=None if failure else export, export_failed=bool(failure),
+        )
+
+    monkeypatch.setattr("trader.bootstrap.ExecuteCompanySupplement", supplement)
+    assert Main(["--config", str(path), "sync", "company", "gpt"]) == code
+    output = capsys.readouterr().out
+    assert "fixture-private" not in output
+    payload = json.loads(output)
+    assert payload["status"] == status and payload["mode"] == "company_supplement"
+    assert payload["gpt"]["outbound"] and payload["requests"] == 2 and payload["cost_nusd"] == 12345
+    assert payload["python_resolved"] == 1 and payload["published"] == 2 and payload["pending"] == 0
+    assert payload["export_failed"] is bool(failure)
+    if failure:
+        assert payload["failure"] == failure and payload["reasons"] == {failure: 1}
+        assert payload["export"] is None and "已入库 2 个财务字段" in payload["message"]
+    else:
+        assert payload["export"] == {
+            "root": "share/", "files": list(export.files), "changed": list(changed),
+            "cutoff": now.isoformat(), "company_published_at": now.isoformat(), "reference_completed_at": now.isoformat(),
+        }
+
+
+@pytest.mark.parametrize("reason", (None, "daily_sync_required", "publication_recheck_required", "company_lock_busy"))
+def test_company_gpt_unconfirmed_delivery_retains_request_and_cost_receipts(tmp_path, monkeypatch, capsys, reason):
+    from trader.download.application.company_supplement import CompanySupplementResult
+
+    path = BuildColdStartConfig(tmp_path)
+    reasons = {"usage_unconfirmed": 1}
+    if reason:
+        reasons[reason] = 1
+    result = CompanySupplementResult(1, (), 0, 2, 123, 0, 0, tuple(reasons.items()))
+    monkeypatch.setattr("trader.bootstrap.ExecuteCompanySupplement", lambda *args, **kwargs: result)
+    code = Main(["--config", str(path), "sync", "company", "gpt"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["requests"] == 2 and payload["cost_nusd"] == 123 and not payload["cost_complete"]
+    assert payload["reasons"] == reasons and payload["export"] is None
+    if reason == "company_lock_busy":
+        assert code == 2 and payload["status"] == "failed" and payload["failure"] == reason
+    else:
+        assert code == 1 and payload["status"] == "pending" and payload["pending"] == 0
+        if reason == "daily_sync_required":
+            assert "先执行 sync company" in payload["message"] and "再执行 sync company gpt" in payload["message"]
 
 
 def test_company_gpt_missing_publication_never_starts_a_download(tmp_path, capsys):
@@ -665,7 +746,7 @@ def test_company_gpt_cancellation_and_timeout_are_distinct(tmp_path, capsys, mon
     code = Main(["--config", str(path), "sync", "company", "gpt"])
     assert code == (130 if requested else 2)
     assert json.loads(capsys.readouterr().out) == {
-        "mode": "read_only", "status": "cancelled" if requested else "timeout",
+        "mode": "company_supplement", "status": "cancelled" if requested else "timeout",
     }
 
 

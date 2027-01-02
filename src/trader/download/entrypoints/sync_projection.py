@@ -3,7 +3,7 @@
 from typing import Literal
 
 from trader.download.application.progress_message import ProgressState
-from trader.download.application.sync_data import SyncResult, SyncTaskResult
+from trader.download.application.sync_data import DownloadExport, SyncResult, SyncTaskResult
 from trader.download.entrypoints.history_maintenance_projection import ProjectHistoryMaintenanceStatus
 
 
@@ -15,6 +15,17 @@ def _status(result: SyncResult) -> Literal["cancelled", "failed", "completed", "
     return "completed" if result.exit_code == 0 else "pending"
 
 
+def ProjectDownloadExport(export: DownloadExport) -> dict[str, object]:
+    return {
+        "root": "share/",
+        "cutoff": export.cutoff.isoformat(),
+        "company_published_at": export.company_published_at.isoformat(),
+        "reference_completed_at": export.reference_completed_at.isoformat(),
+        "files": export.files,
+        "changed": export.changed,
+    }
+
+
 def ProjectSyncResult(result: SyncResult) -> dict[str, object]:
     summary: dict[str, object] = {
         "status": _status(result),
@@ -22,14 +33,7 @@ def ProjectSyncResult(result: SyncResult) -> dict[str, object]:
         "tasks": [_task(task) for task in result.tasks],
     }
     if result.export is not None:
-        summary["export"] = {
-            "root": "share/",
-            "cutoff": result.export.cutoff.isoformat(),
-            "company_published_at": result.export.company_published_at.isoformat(),
-            "reference_completed_at": result.export.reference_completed_at.isoformat(),
-            "files": result.export.files,
-            "changed": result.export.changed,
-        }
+        summary["export"] = ProjectDownloadExport(result.export)
     return summary
 
 
@@ -140,6 +144,7 @@ def _task(task: SyncTaskResult) -> dict[str, object]:
 
 __all__ = [
     "FormatSyncExport",
+    "ProjectDownloadExport",
     "ProjectSyncResult",
     "ProjectSyncTerminalState",
 ]

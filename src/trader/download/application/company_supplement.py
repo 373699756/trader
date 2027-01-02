@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from trader.download.application.sync_data import DownloadExport
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_source_records import CompanyFinancialField, CompanyFinancialSourceObservation
 from trader.download.domain.company_supplement import SUPPLEMENT_FIELDS, MissingCompanyFinancialFields
@@ -24,6 +25,8 @@ class CompanySupplementResult:
     published: int
     pending: int
     reasons: tuple[tuple[str, int], ...]
+    export: DownloadExport | None = None
+    export_failed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

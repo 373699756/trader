@@ -45,7 +45,7 @@ V5 需要 PyTorch，启动脚本只安装基础依赖。虚拟环境缺少 PyTor
 | 依次更新参考、完整历史和公司资料 | ./run.sh sync |
 | 只维护完整历史，不自动训练 | ./run.sh sync history |
 | 只更新公司资料 | ./run.sh sync company |
-| 只读核对财务缺口，向终端输出 JSON | ./run.sh sync company gpt |
+| 手动补证财务缺口，核准后写入正式 SQLite 并更新共享文件 | ./run.sh sync company gpt |
 | 训练 V1、V2、V3、V5 各自的 Tomorrow 和 D25 | ./run.sh train |
 | 训练 V1、V3 各自的 Tomorrow 和 D25 | ./run.sh train v1,v3 |
 | 训练 Tomorrow 的四个档位 | ./run.sh train tomorrow |
@@ -65,7 +65,9 @@ Shell与PowerShell使用相同的精简命令和参数范围，Windows可将上�
 
 **同步后在哪里找 JSON 文件？** `./run.sh sync`、`./run.sh sync company` 和 `./run.sh sync company fill` 在公司任务收尾核验正式发布和本轮参考资料，默认写入 `data/share/`。其中 `company/` 有财务、风险、质押、解禁和覆盖五份 JSONL，`meta/` 有证券、ST、行业划分和交易日历。逐股分类见 `meta/industry.jsonl`，缺分类的股票保留原因。`manifest.json` 记录下载文件和已交付模型的摘要、行数及各自截止时间。清单相同就不改写。详见[文件名和导出条件](docs/index.html#d-共享投影)。
 
-续传时已发布的资料可能早于今天。请对照摘要中的公司正式发布时间、参考完成时间和同步状态。只有历史任务或只读缺口核对时不会生成这组文件。导出不调用 GPT，也不上传文件。
+续传时已发布的资料可能早于今天。请对照摘要中的公司正式发布时间、参考完成时间和同步状态。`sync history` 只更新本地参考与历史库。普通导出不调用 GPT，也不上传文件。
+
+**手动补全公司财务字段。** 当天同步完成且没有其他公司写入任务时运行 `./run.sh sync company gpt`。Python 先核验八项财务缺口，仍缺每股净资产或营收同比时，可用有本机授权的 GPT 在留存原件中定位。单次最多使用 2 美元赠额，不能动用自动任务预留。通过原件复核后写入正式库，再更新 `data/share/company/` 和清单。终端的 `published` 是本轮入库字段数，`export.changed` 是实际更新的文件。若 `export_failed` 为真，修复导出条件后重跑同一命令即可补导。详见[手动补证](docs/index.html#d-手动补证)。
 
 **服务读取哪些文件？** 先运行 `./run.sh sync`，再运行 `./run.sh train`。所选档位的训练收尾时，程序自动把通过校验的模型和元数据成对写入 `data/share/models/<档位>/<策略>/`。单档进度中显示的“模型发布”指训练工作目录，整次命令收尾后再检查共享清单。重新启动 `./run.sh` 后，荐股从 `data/share/` 读取公司、证券、ST、行业、日历和模型。历史行情仍读 `data/history/`。旧导出目录不会被读取或迁移，缺失或损坏时请检查同步和训练结果。
 

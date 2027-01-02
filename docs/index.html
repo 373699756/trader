@@ -1460,7 +1460,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <h2 id="a-2-荐股要达到的效果">2. 荐股要达到的效果</h2>
 <p>Tomorrow 和 D25 各有 V1、V2、V3、V5 四档本地榜。每个组合独立选股，最多八张本地短线榜。另有两张 GPT 当日研究榜，按相同目标独立选股。切换来源不占用本地席位，也不改变正式冻结和结算。</p>
 <p>看本地榜时，风险栏可附有来源的待核提示。切到 GPT 时，查看全市场初筛覆盖、14:45 原件与最新报价。没有有效原件就展示原因。</p>
-<p>按业务查看 <a href="#b-gpt-runtime">系统调度与授权</a>、<a href="#c-gpt-selection">独立选股</a>、<a href="#c-gpt-seats">席位复核</a>、<a href="#d-手动补证">公司缺口核对</a>、<a href="#d-日更回放">日更回放</a>和<a href="#e-76-模型交接">训练模型交接</a>。待验部分见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>。</p>
+<p>按业务查看 <a href="#b-gpt-runtime">系统调度与授权</a>、<a href="#c-gpt-selection">独立选股</a>、<a href="#c-gpt-seats">席位复核</a>、<a href="#d-手动补证">公司财务补证</a>、<a href="#d-日更回放">日更回放</a>和<a href="#e-76-模型交接">训练模型交接</a>。待验部分见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>。</p>
 <h3 id="a-荐股资格">哪些股票能参加本轮评分？</h3>
 <ul>
 <li><strong>先核名单。</strong> 启动时读取全部股票及 ST 状态，排除已确认当前 ST、曾 ST 或退市的股票，再核其他资格。</li>
@@ -1494,7 +1494,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <li><strong>只更新历史。</strong> <code>./run.sh sync history</code> 更新历史行情。</li>
 <li><strong>只更新公司资料。</strong> <code>./run.sh sync company</code> 获取最新资料。</li>
 <li><strong>补采年度公告。</strong> 使用 <code>./run.sh sync company fill</code>。</li>
-<li><strong>核对财务缺口。</strong>使用 <code>./run.sh sync company gpt</code>，Windows 使用 <code>.\run.ps1 sync company gpt</code>。当前仅本地只读预览，不调用 GPT 或发布。缺口未解决时退出 1，故障或超时退出 2，取消退出 130。</li>
+<li><strong>补全财务字段。</strong>使用 <code>./run.sh sync company gpt</code>，Windows 使用 <code>.\run.ps1 sync company gpt</code>。先在本机复核，必要时由 GPT 定位原文。核准后写入正式库并刷新共享文件。缺口未解决时退出 1，故障或超时退出 2，取消退出 130。</li>
 </ul>
 <p>短窗市场数据仅供独立诊断。训练和荐股从正式年度历史读取相应窗口。</p>
 <h3 id="a-同步检查">下载前后要查什么？</h3>
@@ -2459,7 +2459,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <p><code>gpt</code> 由 <code>LoadRuntimeSettings</code> 解析为 <code>GptSettings</code>。开关和超时进入运行配置摘要，密钥不进入。离线或关闭时不查找 GPT 凭据。开启时优先读取 <code>OPENAI_API_KEY</code> 环境变量，其次查项目根目录 <code>.token_key</code> 的同名赋值。共享文件按键区分行情与 OpenAI，不能互借或使用无名称的单行密钥。POSIX 文件仅允许属主访问。凭据缺失或无效时保留本地功能，配置诊断只列开关、超时、外呼状态与原因。</p>
 <p><strong>授权范围。</strong> 开启配置后，组合根仍需核对本机 <code>openai_access.json</code> 与 <code>openai_budget.sqlite3</code>。前者限定机器、凭据、账本路径、已核账期、允许的模型、回环代理端口及实测耗时，后者保存账期授权摘要、每次请求的预占和结算。两者均留在本机数据目录。没有匹配授权的机器只能预览。授权过期停止新请求，不能按自然月重置，不能靠重启补发或创建新额度。</p>
 <p><strong>连接和费用。</strong> 经授权的 GPT 请求通过指定本机代理连接 OpenAI Responses 接口，保留 TLS 证书校验并禁止重定向。行情与下载的网络策略不变。配置开关、持有密钥或登录 ChatGPT 都不能证明尚有赠额。账本按每次物理尝试先事务预占，失败和重试均计数。缺用量回执时保留预占，组织、项目、模型或费用异常时停止派发并核账。预占和估算费用不能代替组织账单。</p>
-<p>本机当前允许无检索的独立选股和席位复核。初筛必须留足账期保护额度，只有终选与席位复核可以动用这部分额度，所有任务仍受账期总额、总次数和每分钟次数限制。手动 Company 入口仍只读，隔离补证每轮最多 2 美元，不动用自动任务预留。网络暂错、短期限流或服务端暂错最多重试两次，结构纠正最多一次且计入这两次。超时、授权或额度不足停止。风险提示不得改变分数、动作或正式历史。</p>
+<p>本机经授权可执行无检索的独立选股、席位复核和手动财务补证。初筛必须留足账期保护额度，只有终选与席位复核可以动用这部分额度，所有任务仍受账期总额、总次数和每分钟次数限制。手动 Company 补证每轮最多 2 美元，不动用自动任务预留。网络暂错、短期限流或服务端暂错最多重试两次，结构纠正最多一次且计入这两次。超时、授权或额度不足停止。风险提示不得改变分数、动作或正式历史。</p>
 <p>来源：<code>config/scheduler.json</code>。<code>runtime_loader.LoadRuntimeSettings</code> → <code>PipelineSettings</code> → <code>bootstrap</code>、<code>runtime/schedule.py</code>、<code>supervisor.py</code>及各有界队列。事件队列/worker为正整数，执行器排队容量和来源urgent线程数允许0；轮期限0.1–180秒，停止期限≥0.1秒；预载提示0.001–3600秒；cadence为正秒。所有字段启动生效；除<code>history_preload</code>外进入runtime身份。</p>
 <p>盘中时点和容量由 <code>ParseGptSchedule</code> 校验，同一交易日只调度当前有效时段，过期的热点不逐条追发。日内任务计划本身不授予主机身份或外呼权限。热点按交易日和任务去重，原始证据、关联代码和时刻核实后才能展示。失败保留同日有效结果，标记降级，跨日不沿用。</p>
 <div class="table-wrap" tabindex="0"><table>
@@ -9130,7 +9130,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>正式结算按已冻结证券、交易日和已发布 History 身份读取。证券后来离开当前资格总体时，仍可读取此前已提交且覆盖目标交易日的行情。该读取范围只用于已有正式冻结的结算取证。Tomorrow 核验下一交易日，D25 核验第 2 至第 5 个市场交易日的同基复权收盘。停牌估值须有明确停牌和可信价格证据。缺行、推定停牌和未经供应商证实的重建价保持待证。</p>
 <p>普通下载中断后重跑原命令。<code>./run.sh sync company fill</code> 专用于年度公告补采。各恢复路径均重新核对当前证券资格和原发布凭据。</p>
 <p>公司任务收尾时，已核验的正式资料自动导出到资料根目录下的 <a href="#d-共享投影"><code>share/</code></a>。无需为生成文件追加 <code>gpt</code> 或 <code>fill</code>。每行一条记录的文件使用 <code>.jsonl</code> 后缀。</p>
-<p>只想知道公司资料缺什么时，先看<a href="#d-公告核对">三库逐字段工作簿</a>。要用本机留存原件复核财务缺口，单独执行 <a href="#d-手动补证"><code>./run.sh sync company gpt</code></a>。这个入口只读，普通同步、年度补采和荐股均不会自动调用它。核对旧报派发和共享文件时，分别使用<a href="#d-日更回放">日更回放</a>和<a href="#d-共享投影">仓库外投影</a>。</p>
+<p>只想知道公司资料缺什么时，先看<a href="#d-公告核对">三库逐字段工作簿</a>。要用本机留存原件复核财务缺口，单独执行 <a href="#d-手动补证"><code>./run.sh sync company gpt</code></a>。此命令会写入核准结果。普通同步、年度补采和荐股均不会自动调用它。核对旧报派发和共享文件时，分别使用<a href="#d-日更回放">日更回放</a>和<a href="#d-共享投影">仓库外投影</a>。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -9252,11 +9252,11 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>三季报的主要指标表以人民币千元或百万元列示时，可独立核验明确标注元或元／股的每股净资产。表头须按本期末、上年末、变动幅度唯一定位三列，支持年月日分行与行名跨数字行。只取本期末的每股值，不乘表内金额单位，也不据此采纳同表其他金额。币种、期间、行名或列位存疑时保留空值。原件身份、来源对照、连续修订及采用时间仍须通过。</p>
 <p>正文提取记录保存实际完成时间。轮次截止后才提取的财报原件留给截止时间更晚的轮次核验。荐股从正式采用时点起才可使用新凭据。已核财报或其更正说明换版时，即使数值相同，也要复核新原件并登记新回执。撤回、版本冲突或佐证失效时，最新一期保留报告期和待核原因，缺乏独立支持的数值退出当前评分，原回执可供追溯。</p>
 <p>普通财报的供应商字段齐全时也要核对原件。若报告期次日至本轮截止的全市场目录已连续查齐，两个入口可从已有目录将同股同期、披露日吻合且更新日等于披露日的普通报告纳入原件队列。原件与更正证明共用市场主查询、子查询、原始行数、查询范围、截止及正文摘要核验。同期间供应商观测冲突、后续可疑修订或当日仅有日期的原件不能签发新数值。多证券公告涉及本股本期撤回时，保留旧报告需求，不能据该公告采纳替代值。仅变更预约披露时间不构成财报更正。正式采用时间来自实际提交，未换版、同数值的原件延长核验范围时沿用首次采用时间。</p>
-<h4 id="d-手动补证">怎样单独复核财务缺口</h4>
+<h4 id="d-手动补证">怎样补全公司财务字段并更新共享文件</h4>
 <p><code>./run.sh sync company gpt</code> 从 <code>company_sync.sqlite3</code> 读取当前轮次冻结的证券、财务查询与截止，核对来源批次和正式库封签。范围外留存的证券不参与。同步截止和正式发布时间分别核对，不能用较晚的发布时间把旧轮次当成今日资料。轮次早于上海当天时，缺口标为 <code>daily_sync_required</code>，先做普通日更。</p>
-<p>程序按证券、报告期和修订核对八项财务缺口。最新来源期晚于已有正式报时，旧期数值不抵扣新期缺口。来源缺失、版本冲突、截止后观测或无法确认原件时保留原因。Python 只复核已留存的原件正文，检查披露与更正链、期间、币种、单位和表格位置。该命令不下载材料、不读取模型凭据、不向 GPT 发请求，也不发布结果。</p>
-<p>标准输出为 JSON。<code>gaps</code> 按字段列出缺口，<code>python_resolved</code> 计本地核验通过的字段，<code>published</code> 计实际发布的字段。只读核验通过后，尚未发布的字段仍计入 <code>pending</code>，原因包含 <code>publication_disabled</code>。退出码 0 表示无待补，1 表示仍待补，2 表示核验失败，130 表示取消。</p>
-<p>隔离验证可显式注入候选定位器和既有发布器。只有 Python 尚未核实的每股净资产和营收同比可进入定位步骤。同股同报可合并请求，检查点逐字段绑定原件修订和提取规则。候选只提供定位线索，必须由 Python 回到原件独立取值。采用前再核当前轮次、正式发布身份、原件摘要和规则，任何一项变化都保留待核。生产命令没有接入这两个写入或外呼环节。</p>
+<p>按证券、报告期和修订核对八项财务缺口。Python 先核对同一期结构化来源、留存的财报正文、披露与更正链、表头、币种和单位。能直接核验的字段无需请求。仍缺每股净资产或营收同比时，合并同股同报请求，由 Terra 在必要的原文片段中定位。仅在本机授权有效、账期赠额和请求数允许时通过配置的代理请求，每次手动命令上限为 2 美元，不使用自动任务预留。未启用联网搜索或下载新原件，缺证、错期、单位错误或来源冲突的项目继续待补。</p>
+<p>模型提供行号和表头，Python 独立从原件复核数值。检查点按原件、修订和规则保留在本机。请求期间释放公司写锁和数据库事务。若同步或年度补采占用公司写锁，等它结束后重试。请求超时或额度不足时，暂缓该股的补证，其他股票已核准的字段仍可入库。发布前重新核对当前轮次、正式库身份、规则及原件，合格结果经原发布流程写入 <code>company_published.sqlite3</code>，再从同一发布和当天完成的参考资料更新 <code>share/company/</code>、<code>share/meta/</code> 和清单，保留已交付模型。不会将模型回答直接作为财务事实写入。</p>
+<p>终端 JSON 的 <code>gaps</code> 是开始时各项缺口，<code>python_resolved</code> 为本地核验数，<code>requests</code> 为请求数，<code>cost_nusd</code> 为已确认的纳美元费用，<code>cost_complete</code> 表示费用是否齐全。<code>published</code> 按本次实际入库字段计数，<code>pending</code> 和 <code>reasons</code> 列出待补及原因。<code>export.changed</code> 列出变动文件，没有变更时为空列表。若 <code>export_failed</code> 为真，已入库结果保留，排除故障后可重跑同一命令补导。退出码 0 表示完成，1 表示仍待补或待复核，2 表示写锁忙、故障或超时，130 表示取消。</p>
 <h4 id="d-公告核对">怎样核对原件覆盖和公告条数</h4>
 <p><code>.venv/bin/python3 scripts/tools.py download company field-coverage</code> 离线读取三库，将 Excel 工作簿写到运行目录的 <code>reports/</code>。可在命令后加 <code>-- --output /var/tmp/company-fields.xlsx</code> 指定新文件。核对原件回执时只对系统临时目录的来源库副本执行统计分析。副本上限 1 GiB，需预留来源库两倍的可用空间。读取期间任一库出现新提交时停止出表。</p>
 <p>工作簿以本轮冻结的证券数为分母，逐项列出有值和缺值的股数与比例。财务表并列来源观测、保留的评分财报、最新正式财报和 D25 可读观测，只在同股同期比较数值。异期、多修订、来源有值但未采用、尚未核实和已有不适用凭据分别记录。整报可追溯不代表每个字段已获原件证明。逐字段补证只认该份回执实际支持的字段。</p>
@@ -12234,8 +12234,8 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>库存、正式字段及凭据检查使用固定本地读视图。目录、分页及失败PDF诊断可按具名动作有界联网；恢复、OCR和流水线对照需要隔离输出。正文容量恢复诊断从最近50条失败中选当前版本未核正文，最多2篇。真实流水线对照最多12篇。报告区分操作成功、材料恢复、字段发布与完整覆盖；浏览器示例账本归荐股展示。</p>
 <h4 id="d-共享投影">同步后在哪里查看公司和参考资料</h4>
 <p><strong>普通同步自动导出。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务返回后，核对同一正式发布的封签、内容摘要与提取规则，再按上海时间读取本轮已完成的参考观测并核对身份。默认生成 <code>data/share/company/</code> 五份 JSONL、<code>data/share/meta/</code> 三份 JSONL 和一份日历 JSON，最后写 <code>data/share/manifest.json</code>。自定义资料根时使用该目录下的 <code>share/</code>。仅本机生成，不上传、不调用 GPT。</p>
-<p><strong>怎样看日期和状态。</strong> 公司仍在续传时，可导出已核验的正式记录，原有待补或失败状态保留。清单的 <code>download_cutoff</code> 取公司发布时间与参考完成时间的较晚值，<code>cutoff</code> 还要计入已交付模型的训练时刻，不能用它推断所有财报已更新到当天。<code>sync history</code> 和只读的 <code>sync company gpt</code> 不刷新这些文件。公司任务没有返回正式发布摘要、已取消或已耗尽轮次预算时不导出。</p>
-<p><strong>写入与失败。</strong> 导出复用公司写锁，独立限时 180 秒。同步和训练共用资料根下的 <code>.share.lock</code>。先验证现有清单及全部列出的文件，保留另一方已交付的文件，临时写入变动内容并读回，未变文件不改写。安装时先换业务文件，最后换清单，普通写入错误或取消会尝试回滚。目录不完整、含额外文件、清单不符、发布身份变化或写入失败时，报告 <code>shared_export_failed</code> 并保留数据库和下载断点。首次切换直接依次运行 <code>sync</code> 与 <code>train</code> 生成新目录。旧导出目录不读取、不迁移。请勿把其他文件放入此目录。读取或复制前应核对整份清单，不能将进程中断后的部分文件当成完整一批。</p>
+<p><strong>怎样看日期和状态。</strong> 公司仍在续传时，可导出已核验的正式记录，原有待补或失败状态保留。清单的 <code>download_cutoff</code> 取公司发布时间与参考完成时间的较晚值，<code>cutoff</code> 还要计入已交付模型的训练时刻，不能用它推断所有财报已更新到当天。<code>sync history</code> 不刷新这些文件。<code>sync company gpt</code> 另按<a href="#d-手动补证">手动补证</a>流程更新。公司任务没有返回正式发布摘要、已取消或已耗尽轮次预算时不导出。</p>
+<p><strong>写入与失败。</strong> 普通同步导出复用公司写锁，独立限时 180 秒。手动补证的导出计入该命令的总时限。同步和训练共用资料根下的 <code>.share.lock</code>。先验证现有清单及全部列出的文件，保留另一方已交付的文件，临时写入变动内容并读回，未变文件不改写。安装时先换业务文件，最后换清单，普通写入错误或取消会尝试回滚。目录不完整、含额外文件、清单不符、发布身份变化或写入失败时，报告 <code>shared_export_failed</code> 并保留数据库和下载断点。首次切换直接依次运行 <code>sync</code> 与 <code>train</code> 生成新目录。旧导出目录不读取、不迁移。请勿把其他文件放入此目录。读取或复制前应核对整份清单，不能将进程中断后的部分文件当成完整一批。</p>
 <p><strong>隔离副本复查。</strong> 以下命令只用于单独检查封存副本，日常同步无需另跑。</p>
 <p>两条 <code>project</code> 命令只读仓库外的数据库副本。输入文件和已有的 <code>--shared-root</code> 使用互不包含的绝对路径，避开项目、活动资料和运行目录，不使用软链接。将示例时间换成实际上海业务截止。公司库保留配套 <code>.sha256</code> 及封存时的非空 WAL，使用正式库自身的发布时间。参考库按指定截止选取当天最后完成的正式观测。若观测已绑定行业，须将对应的 <code>industry.sqlite3</code> 副本和 <code>company_st.sqlite3</code> 放在同一目录。</p>
 <pre><code>.venv/bin/python3 scripts/tools.py download company project -- --company-database /var/tmp/frozen/company_published.sqlite3 --shared-root /var/tmp/share

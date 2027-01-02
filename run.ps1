@@ -20,7 +20,7 @@ function Show-Usage {
   .\run.ps1 sync history            更新历史，自动续传
   .\run.ps1 sync company            更新每股最新公司字段，自动续传
   .\run.ps1 sync company fill       手动补采年度公告
-  .\run.ps1 sync company gpt        只读核验公司字段缺口，当前不调用 GPT、不发布
+  .\run.ps1 sync company gpt        本地核验财务缺口，获授权后用 GPT 补证，核实后入库并导出到 share/
   .\run.ps1 train                   使用本地历史训练 V1、V2、V3、V5
   .\run.ps1 train v1,v2             使用本地历史训练 V1、V2
   .\run.ps1 train v5                单独训练 V5

@@ -11,11 +11,14 @@ from trader.infra.settings import RuntimeSettings
 from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.market_feature_service import MarketFeatureService
+from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
 from trader.recommendation.infra.market_data.reference_initialization import InitializeMarketReferences
 from trader.recommendation.infra.runtime.composition_inputs import (
     RuntimeBuildContext,
+    RuntimeMarketInputs,
     RuntimePersistenceContext,
     RuntimePublicationContext,
+    SharedRecommendationInputs,
 )
 
 
@@ -47,6 +50,28 @@ def PreloadProfileInputs(
     )
 
 
+def RegisterProfileInputs(
+    context: RuntimeBuildContext, market: RuntimeMarketInputs, shared_inputs: SharedRecommendationInputs | None,
+    *, initialize_models: Callable[[Callable[[], bool]], None],
+    observe_models: Callable[[Callable[[], bool]], None], model_version: str,
+) -> PublishedInputPreloader:
+    market_data = market.market_data
+    initialize = partial(
+        PreloadProfileInputs, context=context, market_data=market_data, eligibility=market.eligibility,
+        model_version=model_version, register_blacklist=shared_inputs is None and context.owns_shared_runtime,
+    )
+    if shared_inputs is None:
+        preloader = PublishedInputPreloader(market_data.history, initialize=initialize)
+    else:
+        preloader = shared_inputs.input_preloader
+        preloader.register(market_data.history, initialize)
+    preloader.register_startup_observer(initialize_models)
+    for observe in (market_data.references.observe_publication, market_data.history.observe_publication,
+                    market_data.research.observe_publication, observe_models):
+        preloader.register_publication_observer(observe)
+    return preloader
+
+
 def StartupInitializers(
     context: RuntimeBuildContext, run_scope: RecommendationRunScope, market_data: MarketFeatureService,
     persistence: RuntimePersistenceContext, publication: RuntimePublicationContext, *, initialize_budget: bool,
@@ -74,4 +99,4 @@ def StartupInitializers(
     return initializers
 
 
-__all__ = ["FixedCacheTtl", "PreloadProfileInputs", "StartupInitializers"]
+__all__ = ["FixedCacheTtl", "PreloadProfileInputs", "RegisterProfileInputs", "StartupInitializers"]

@@ -17,21 +17,36 @@ from tests.helpers.download.company.financial_admission import (
 from tests.helpers.download.company.normalized_round import FinancialPage
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.download.domain.company_evidence import Disclosure, DisclosurePage, DisclosurePartition, StructuredCompanyQuery
+from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
+from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader import bootstrap
+from trader.download.domain.company_evidence import (
+    Disclosure,
+    DisclosurePage,
+    DisclosurePartition,
+    StructuredCompanyQuery,
+)
 from trader.download.domain.company_financial_admission import (
     CompanyFinancialRevisionProof,
     CompanyQualifiedFinancialOriginal,
 )
+from trader.download.domain.company_source_records import CompanyFinancialSourceRecordHash
 from trader.download.domain.company_supplement import LOCATABLE_FIELDS
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncRoundScope
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
 from trader.download.infra.company_financial_publication import ReadCompanyFinancialIssuerEvidence
+from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex
 from trader.download.infra.company_supplement import RunCompanySupplement
 from trader.download.infra.company_supplement_candidates import CompanyCandidateReview
-from trader.infra.openai.contracts import OpenAIResult, OpenAIUsage
+from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.download.infra.share_inputs import PublishedShareInputs
+from trader.download.infra.sync_projection_export import SyncProjectionExport
+from trader.infra.openai.client import OpenAIClient
+from trader.infra.openai.contracts import OpenAIModel, OpenAIResult, OpenAIUsage
+from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.share_files import ReadShare
 from trader.infra.sqlite_connection import SQLiteSession
 
 _CUTOFF = ADMISSION_CUTOFF + timedelta(days=3)
@@ -53,25 +68,38 @@ class _Paths(DataPaths):
         return self.root / "company" / "formal.sqlite3"
 
 
-def _setup(tmp_path, monkeypatch, body, *, retained=()):
+def _setup(tmp_path, monkeypatch, body, *, retained=(), second_local=False):
     paths = _Paths(tmp_path)
-    scope = CompanySyncRoundScope(("600001",), _CUTOFF)
+    scope = CompanySyncRoundScope(("600001", "600002") if second_local else ("600001",), _CUTOFF)
     query = StructuredCompanyQuery("financial", _CUTOFF.date() - timedelta(days=365), _CUTOFF.date())
-    original = Disclosure("cninfo", "issuer-1", scope.codes, "2026年第三季度报告", AT,
+    original = Disclosure("cninfo", "issuer-1", ("600001",), "2026年第三季度报告", AT,
                           "https://static.cninfo.com.cn/report/issuer-1.pdf", "1" * 64)
     runtime, reader, transport, calls = BuildCompanyRuntime(paths.company.parent)
     documents = CompanyDocumentFiles(paths.company_documents, max_text_characters=100000, max_bytes=1000000, reserve_bytes=1)
     monkeypatch.setattr(runtime.facts, "_adoption_clock", lambda: _CUTOFF)
     report = replace(AdmissionObservation(growth=21), observed_at=_CUTOFF)
+    reports = [report]
+    documents_by_issuer = [(original, body)]
+    if second_local:
+        other = replace(report.financial, code="600002")
+        digest = CompanyFinancialSourceRecordHash(
+            other, "600002.SH", report.source_notice_at, report.source_updated_at, report.currency,
+        )
+        reports.append(replace(report, financial=other, source_security_identity="600002.SH", record_hash=digest))
+        second = replace(original, identity="issuer-2", codes=("600002",), digest="2" * 64,
+                         url="https://static.cninfo.com.cn/report/issuer-2.pdf")
+        documents_by_issuer.append((second, _BODY.replace("600001", "600002")))
 
     with transport:
         runtime.initialize(scope.codes + retained, _CUTOFF)
-        runtime.normalized.accept(query, FinancialPage(report), scope.codes, _CUTOFF)
+        runtime.normalized.accept(query, FinancialPage(*reports), scope.codes, _CUTOFF)
         history = DisclosurePartition("sse", report.financial.report_date + timedelta(days=1), _CUTOFF.date() - timedelta(days=1))
         current = DisclosurePartition("sse", _CUTOFF.date(), _CUTOFF.date())
         runtime.material.register_partition(history, _CUTOFF)
-        runtime.material.commit_page(history, DisclosurePage((original,), 1, False), _CUTOFF)
-        runtime.material.commit_document(original, DocumentExtraction(body), AT)
+        disclosures = tuple(item for item, _ in documents_by_issuer)
+        runtime.material.commit_page(history, DisclosurePage(disclosures, len(disclosures), False), _CUTOFF)
+        for document, text in documents_by_issuer:
+            runtime.material.commit_document(document, DocumentExtraction(text), AT)
         runtime.prepare_local(scope, check=lambda: None, cancel_requested=lambda: False,
                               eligible_codes=scope.codes, financial_query=query)
         assert reader.read(scope.codes)[0].latest_financial is None
@@ -80,13 +108,13 @@ def _setup(tmp_path, monkeypatch, body, *, retained=()):
         RegisterFinancialJournal(runtime.journal, scope.codes, scope.cutoff)
     assert not calls
 
-    def run(extractor=None, *, publish=False, now=_ADOPTED):
+    def run(extractor=None, *, publish=False, now=_ADOPTED, export=None, monotonic=lambda: 0):
         monkeypatch.setattr(runtime.facts, "_adoption_clock", lambda: now)
         return RunCompanySupplement(
             paths=paths, event_policy=CompanyEventPolicyFixture(), sqlite_policy=SQLitePolicyFixture(),
-            read_document=documents.read, now=lambda: now, monotonic=lambda: 0, deadline=120,
+            read_document=documents.read, now=lambda: now, monotonic=monotonic, deadline=120,
             cancel_requested=lambda: False, extractor=extractor, manual_run="fixture",
-            checkpoint=tmp_path / "checkpoint.json", publisher=runtime.normalized if publish else None,
+            checkpoint=tmp_path / "checkpoint.json", publisher=runtime.normalized if publish else None, export=export,
         )
 
     def refresh(*, latest_only):
@@ -133,6 +161,37 @@ class _Locator:
         return OpenAIResult(parsed, attempts=1, usage=OpenAIUsage(100, 10, 0, 0, 0))
 
 
+def test_manual_command_uses_the_normal_publisher_then_installs_the_verified_export(tmp_path, monkeypatch):
+    paths, reader, _, _ = _setup(tmp_path, monkeypatch, _TWO_CELLS)
+    runtime = replace(RuntimeSettingsFixture(), data_paths=paths)
+    locator = _Locator()
+
+    def respond(_client, request, *, deadline, parse):
+        assert request.manual_run and request.model is OpenAIModel.TERRA and not request.use_protected
+        assert not request.search_domains and request.task.startswith("manual.company.")
+        return locator.extract(input_text=request.input_text, parse=parse)
+
+    security = replace(PreparedFixture(_CUTOFF).official_universe[0], code="600001", source_version="exchange_security_master")
+    prepared = PreparedFixture(_CUTOFF, (security,))
+    index = SQLiteReferenceIndex(paths.reference_database, sqlite_policy=SQLitePolicyFixture())
+    index.publish(prepared, prepared.st_evidence, completion_clock=lambda: _CUTOFF)
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: _ADOPTED)
+    monkeypatch.setattr(OpenAIClient, "respond", respond)
+    first = bootstrap.ExecuteCompanySupplement(runtime, cancel_requested=lambda: False)
+    assert first.requests == locator.calls == 1 and first.published == 8 and not first.pending
+    assert reader.read(("600001",))[0].latest_financial.book_value_per_share == 9.0
+    assert first.export is not None and len(first.export.changed) == 10 and not first.export_failed
+    repeated = bootstrap.ExecuteCompanySupplement(runtime, cancel_requested=lambda: False)
+    assert repeated.published == repeated.requests == repeated.pending == 0 and locator.calls == 1
+    assert repeated.export is not None and not repeated.export.changed
+    snapshot = ReadShare(paths.share)
+    assert snapshot.download_cutoff == _ADOPTED
+    financial = json.loads(snapshot.content("company/financial.jsonl"))
+    latest = next(row for row in financial["reports"] if "latest_financial" in row["uses"])
+    assert latest["values"]["book_value_per_share"] == 9.0
+    assert latest["values"]["revenue_growth_pct"] == 21.0
+
+
 def test_python_first_preview_never_writes_and_complete_reports_never_request(tmp_path, monkeypatch):
     paths, reader, run, _ = _setup(tmp_path, monkeypatch, _BODY)
     locator = _Locator()
@@ -148,6 +207,144 @@ def test_python_first_preview_never_writes_and_complete_reports_never_request(tm
     assert reader.read(("600001",))[0].latest_financial.book_value_per_share == 9.0
     repeat = run(locator, publish=True)
     assert repeat.pending == repeat.requests == repeat.published == locator.calls == 0
+
+
+def test_export_failure_preserves_publication_and_retries_without_spending(tmp_path, monkeypatch):
+    paths, reader, run, _ = _setup(tmp_path, monkeypatch, _TABS)
+    locator = _Locator()
+    parent = reader.publication_identity()
+
+    def fail_export(publication):
+        with (ProcessLock(paths.company_raw / "evidence.lock", label="test company export"),
+              ProcessLock(paths.company_raw / "supplement.lock", label="test manual export")):
+            assert publication == reader.publication_version() != parent
+            raise OSError("unavailable")
+
+    failed = run(locator, publish=True, export=fail_export)
+    assert failed.published == 8 and failed.pending == 0 and failed.requests == locator.calls == 1
+    assert failed.export is None and failed.export_failed and dict(failed.reasons)["shared_export_failed"] == 1
+    assert reader.read(("600001",))[0].latest_financial.book_value_per_share == 9
+    assert not paths.share.exists()
+
+    company = reader.publication_version()
+    security = replace(PreparedFixture(_CUTOFF).official_universe[0], source_version="exchange_security_master")
+    reference = PreparedFixture(_CUTOFF, (security,))
+    index = SQLiteReferenceIndex(paths.reference_database, sqlite_policy=SQLitePolicyFixture())
+    index.publish(reference, reference.st_evidence, completion_clock=lambda: _CUTOFF)
+    policy = CompanyEventPolicyFixture()
+    exporter = SyncProjectionExport(paths, SQLitePolicyFixture(), policy, True, lambda: _ADOPTED, lambda: 0, lambda: False)
+
+    def refresh_share(publication):
+        return exporter.export_company(publication, has_pending_publication=lambda: False)
+
+    with pytest.raises(ValueError, match="download_export_company_pending"):
+        exporter.export_company(company, has_pending_publication=lambda: True)
+    assert not paths.share.exists()
+    recovered = run(locator, publish=True, export=refresh_share)
+    assert recovered.export is not None and not recovered.export_failed
+    assert recovered.requests == recovered.published == recovered.pending == 0 and locator.calls == 1
+    assert recovered.export.company_published_at == _ADOPTED and "company/financial.jsonl" in recovered.export.changed
+    shared = PublishedShareInputs(paths.share, policy, True, lambda: _ADOPTED)
+    assert shared.publication_version() == reader.publication_version() == company
+    facts = []
+    shared.visit(("600001",), facts.append)
+    assert tuple(facts) == reader.read(("600001",))
+    repeat = run(locator, publish=True, export=refresh_share)
+    assert repeat.export is not None and repeat.export.changed == () and locator.calls == 1
+    monkeypatch.setattr(SQLiteCompanyNormalizedIndex, "has_pending_publication", lambda _: True)
+    pending = run(locator, publish=True, export=lambda _: pytest.fail("blocked re-export"))
+    assert pending.export is None and not pending.export_failed and pending.pending == 0
+    assert dict(pending.reasons)["publication_recheck_required"] == 1
+
+
+def test_transient_or_unauthorized_location_defers_only_that_issuer_and_can_resume(tmp_path, monkeypatch):
+    _, reader, run, _ = _setup(tmp_path, monkeypatch, _TABS, second_local=True)
+
+    class Retry(_Locator):
+        failures = ["authorization_required", "timeout"]
+
+        def extract(self, **request):
+            assert request["deadline"] == 90
+            if self.failures:
+                error = self.failures.pop(0)
+                return OpenAIResult(error=error, attempts=int(error == "timeout"))
+            return super().extract(**request)
+
+    locator = Retry()
+    blocked = run(locator, publish=True)
+    assert blocked.requests == 0 and blocked.published == 8 and blocked.pending == 8
+    assert dict(blocked.reasons)["authorization_required"] == 1 and dict(blocked.reasons)["publication_deferred"] == 7
+    missing, complete = reader.read(("600001", "600002"))
+    assert missing.latest_financial is None and complete.latest_financial.book_value_per_share == 9
+    interrupted = run(locator, publish=True)
+    assert interrupted.requests == 1 and interrupted.published == 0 and interrupted.pending == 8
+    assert dict(interrupted.reasons)["timeout"] == 1
+    cooling = run(locator, publish=True)
+    assert cooling.requests == cooling.published == 0 and dict(cooling.reasons)["retry_cooldown"] == 1
+    assert reader.read(("600001",))[0] == missing
+    resumed = run(locator, publish=True, now=_ADOPTED + timedelta(minutes=6))
+    assert resumed.requests == 1 and resumed.published == 8 and resumed.pending == 0
+    assert reader.read(("600001",))[0].latest_financial.book_value_per_share == 9
+
+
+def test_request_deadline_stops_paid_work_but_allows_local_publication(tmp_path, monkeypatch):
+    _, reader, run, _ = _setup(tmp_path, monkeypatch, _TABS, second_local=True)
+    locator = _Locator()
+    clock = iter((0,))
+    result = run(locator, publish=True, monotonic=lambda: next(clock, 91))
+    assert locator.calls == result.requests == 0 and dict(result.reasons)["deadline"] == 1
+    assert result.published == result.pending == 8
+    first, second = reader.read(("600001", "600002"))
+    assert first.latest_financial is None and second.latest_financial.book_value_per_share == 9
+
+
+@pytest.mark.parametrize("cause", ("rules", "pending"))
+def test_ineligible_publication_is_rejected_before_any_paid_attempt(tmp_path, monkeypatch, cause):
+    paths, reader, run, _ = _setup(tmp_path, monkeypatch, _TABS)
+    before = reader.publication_identity()
+    if cause == "rules":
+        monkeypatch.setattr("trader.download.infra.company_supplement.CompanyFieldProofRulesHash", lambda: bytes(32))
+    else:
+        monkeypatch.setattr(SQLiteCompanyNormalizedIndex, "has_pending_publication", lambda _: True)
+    locator = _Locator()
+    result = run(locator, publish=True, export=lambda _: pytest.fail("unverified publisher"))
+    assert result.requests == result.published == locator.calls == 0
+    assert result.pending == 8 and dict(result.reasons)["publication_recheck_required"] == 8
+    assert not result.export_failed and result.export is None
+    assert before == reader.publication_identity() and paths.company.exists()
+    assert not (tmp_path / "checkpoint.json").exists()
+
+
+def test_supplement_respects_lock_and_scope_before_billing_or_export(tmp_path, monkeypatch):
+    paths, _, run, _ = _setup(tmp_path, monkeypatch, _TABS)
+    locator = _Locator()
+
+    def forbidden(_publication):
+        pytest.fail("unexpected share export")
+
+    with pytest.raises(ValueError, match="export_requires_publisher"):
+        run(locator, export=forbidden)
+    for name in ("evidence.lock", "supplement.lock"):
+        with ProcessLock(paths.company_raw / name, label="busy company task"), pytest.raises(ProcessLockError):
+            run(locator, publish=True, export=forbidden)
+    stale = run(locator, publish=True, now=_ADOPTED + timedelta(days=1), export=forbidden)
+    assert stale.export is None and not stale.export_failed and dict(stale.reasons) == {"daily_sync_required": 8}
+    assert stale.requests == stale.published == locator.calls == 0 and not (tmp_path / "checkpoint.json").exists()
+
+
+@pytest.mark.parametrize(("failure", "reason"), (
+    (InterruptedError, "shared_export_cancelled"), (TimeoutError, "shared_export_timeout"),
+))
+def test_export_stop_does_not_relabel_adopted_fields_as_pending(tmp_path, monkeypatch, failure, reason):
+    _, reader, run, _ = _setup(tmp_path, monkeypatch, _BODY)
+
+    def stop(publication):
+        assert publication == reader.publication_version()
+        raise failure()
+
+    result = run(publish=True, export=stop)
+    assert result.published == 8 and result.pending == result.requests == 0
+    assert result.export_failed and result.export is None and dict(result.reasons)[reason] == 1
 
 
 def test_candidate_coordinates_cannot_change_amount_and_original_receipt_remains_visible(tmp_path, monkeypatch):
@@ -228,7 +425,8 @@ def test_changed_source_during_request_discards_stale_approval_and_recounts(tmp_
             return response
 
     before = paths.company.read_bytes()
-    result = run(Changing(), publish=True)
+    result = run(Changing(), publish=True, export=lambda _: pytest.fail("must not export obsolete approvals"))
+    assert result.export is None and not result.export_failed
     assert result.requests == 1 and result.published == result.python_resolved == 0
     assert result.pending == 8 and dict(result.reasons)["source_revision_conflict"] == 8
     assert dict(result.reasons)["publication_recheck_required"] == 8

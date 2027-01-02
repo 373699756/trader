@@ -53,7 +53,7 @@ _DOMAINS = ("cninfo.com.cn", "sse.com.cn", "szse.cn", "bse.cn")
 _COORDINATES = re.compile(r"located\|[01]:[1-9][0-9]{0,5}:[1-9][0-9]{0,5}")
 _TRANSIENT = {"timeout", "connection_error", "transport_error", "rate_limit", "temporary_limit", "server_error"}
 _REJECTED = {"invalid_receipt", "invalid_output", "schema_error", "refusal", "missing_output", "incomplete"}
-_STOP = {"disabled", "authorization_required", "request_limit", "budget_exhausted", "manual_limit",
+_STOP = {"disabled", "offline", "credential_invalid", "authorization_required", "request_limit", "budget_exhausted", "manual_limit",
          "rate_limit", "reconciliation_required", "ledger_unavailable", "period_unverified", "deadline", "cancelled",
          "account_mismatch", "model_mismatch", "usage_exceeded", "duplicate_task", "credential_missing",
          "reservation_mismatch", "reservation_exceeded", "temporary_limit", "authentication", "quota", "request_rejected"}
@@ -67,6 +67,13 @@ class CompanyLocatorAttempt:
     cost_nusd: int = 0
     incomplete_usage: bool = False
     stop: bool = False
+
+    @property
+    def awaiting_retry(self) -> bool:
+        return self.stop or any(
+            reason in _TRANSIENT or reason in ("checkpoint_in_flight", "retry_cooldown")
+            for reason in self.reasons
+        )
 
 
 def _parse(value: object) -> CompanyLocationResult:

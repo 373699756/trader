@@ -275,7 +275,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         <tbody>
           <tr><td><code>./run.sh sync company</code></td><td>主机每日或手动</td><td>Python 更新最新字段、增量公告和未完任务。复用已有原件和分页。</td><td>0 次</td></tr>
           <tr><td><code>./run.sh sync company fill</code></td><td>人工需要年度覆盖时</td><td>原功能保持。按该轮固定截止 T 核对 T−365 至 T 的公告目录、原件、正文和回执，原页续传。</td><td>0 次</td></tr>
-          <tr><td><code>./run.sh sync company gpt</code></td><td>人工按需</td><td>按当前同步轮次只读核验八项财务缺口，输出 JSON。按字段统计尚缺及原因，当前命令不发布。</td><td>当前 0 次</td></tr>
+          <tr><td><code>./run.sh sync company gpt</code></td><td>人工按需</td><td>核验八项财务缺口，复核合格后写入正式 SQLite，再刷新共享文件和清单。</td><td>先本地提取，必要时请求 Terra，每轮最多 2 美元</td></tr>
         </tbody>
       </table>
     </div>
@@ -316,14 +316,14 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
   </section>
   <section id="supplement">
     <h2><span class="num">05</span>Company GPT 手动补缺</h2>
-    <p>GPT 可以在已有原件中定位表格，也可以用联网检索寻找最新公开材料。能否写入取决于 Python 能否从可信原件独立复核。未披露、无适用字段或存在冲突时保留原状态。</p>
+    <p>当前手动命令使用本机留存原件，GPT 辅助定位每股净资产和营收同比。联网寻找新材料仍是后续目标。能否写入取决于 Python 能否从可信原件独立复核。未披露、无适用字段或存在冲突时保留原状态。</p>
     <ol>
       <li><strong>查缺口。</strong>先核发布基线与截止，资料过旧时先走普通日更或标待核。按证券、报告期、字段、原件修订和提取规则去重。分清来源空值、提取失败、待核、来源冲突、尚未披露、不适用。确定无依据的项目等新证据，临时网络错误冷却后可重试。优先影响硬风险和实际评分的字段。</li>
       <li><strong>先用 Python。</strong>对照同一期结构化来源、原件索引与已留存 PDF，依次用表格、正文和必要的 OCR。已有合格证据直接交原核验器，全程零付费请求。</li>
-      <li><strong>再用 GPT。</strong>同股同报告的缺口合并给 Terra，只发送必要页段。若本地没有原件，才允许按需检索交易所、巨潮、监管部门或发行人公告。限制检索次数和域名，网页及 PDF 内容仅作为待查资料。</li>
+      <li><strong>再用 GPT。</strong>同股同报告的缺口合并给 Terra，只发送必要页段。本地缺原件时保留待补。后续检索范围限于交易所、巨潮、监管部门或发行人公告。限制检索次数和域名，网页及 PDF 内容仅作为待查资料。</li>
       <li><strong>收取候选证据。</strong>要求返回代码、主体、报告期、字段、原值、币种与单位、归一值、原件 URL、发布日期、修订关系、页码及表头或行段。返回未知、拒答、来源缺失和解析失败各有独立结果。</li>
       <li><strong>独立复核。</strong>Python 重新定位原件，确认主体、日期、累计期间、列名、单位换算、修订链和原值。百分数与百分点、元与万元、每股与合计、合并报表与母公司均须区分。未经核验的摘要不能写入正式库。</li>
-      <li><strong>原路径发布。</strong>网络期间不占写事务。落库前重读来源和发布基线，若已更正则丢弃过时候选并重算缺口。由下载侧唯一发布者登记凭据、采用时间和结果。新取得或刚完成解析的原件按新可见时刻复验，不回填旧轮，正常日更及年度补采可再次验证。</li>
+      <li><strong>原路径发布。</strong>网络期间不占写事务。落库前重读来源和发布基线，若已更正则丢弃过时候选并重算缺口。由下载侧唯一发布者登记凭据、采用时间和结果，发布到正式 SQLite 后按清单更新共享文件。新取得或刚完成解析的原件按新可见时刻复验，不回填旧轮，正常日更及年度补采可再次验证。</li>
     </ol>
     <div class="warn"><strong>不补造结论。</strong>缺失值不填 0，没有检索结果不解除风险。最新正式归母或扣非利润任一为负，按正式亏损规则处理。营收同比 ≤ −10%、归母或扣非同比 ≤ −20% 的恶化判断沿用现有正式证据要求。供应商观测和 GPT 文本不得替代硬门依据。</div>
     <p>操作摘要列出扫描股数、各字段缺口数、Python 已解决数、GPT 请求数与费用、正式新增、待核及跳过原因。无缺口时请求数必须为 0，预算用尽时保留余项供下一次手动继续。</p>
@@ -333,7 +333,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <p><strong>本地用 SQLite 做查询和事务，Git 只交换稳定的最终结果。</strong>逐股或逐事件数据用 JSONL，一行一条记录。小型整体对象和模型用 JSON。只按功能和变化频率分文件，四千多股无需再按代码拆成 00、01 等目录。</p>
     <h3>Company 固定五个文件</h3>
     <p class="note">路径相对拟议的私有数据仓库。以下表格描述目标字段。本机样本只提炼已存在的正式证据，尚无独立确认时刻或完整覆盖的项目不能补造。实际范围见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>。</p>
-    <p><strong>日常文件在 <code>data/share/</code>。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务收尾时自动核验并导出<code>company/</code> 五份公司资料、<code>meta/</code> 四份参考资料和清单。<code>train</code> 把通过核验的模型对写入 <code>models/</code>。重启服务后从这份清单读取下载资料和模型，历史行情仍在本地。JSONL 按证券或事件排序，每行写一个 JSON 对象。续传期间须分别看公司正式发布时间和参考完成时间。只读 <code>sync company gpt</code> 仅向终端输出缺口报告。具体条件及隔离复查方法见<a href="index.html#d-共享投影">下载设计</a>。</p>
+    <p><strong>日常文件在 <code>data/share/</code>。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务收尾时自动核验并导出<code>company/</code> 五份公司资料、<code>meta/</code> 四份参考资料和清单。<code>train</code> 把通过核验的模型对写入 <code>models/</code>。重启服务后从这份清单读取下载资料和模型，历史行情仍在本地。JSONL 按证券或事件排序，每行写一个 JSON 对象。续传期间须分别看公司正式发布时间和参考完成时间。<code>sync company gpt</code> 复核后按正式发布更新共享资料，终端分别报告入库字段和导出文件。具体条件及隔离复查方法见<a href="index.html#d-共享投影">下载设计</a>。</p>
     <p>本机样本的财务、质押和覆盖各 4,405 行。风险 213 行由 179 条风险事件和 34 条手动排除凭据组成，解禁 20 行。读入时按记录类型和来源区分风险事件、配置黑名单和独立的 ST 证据。</p>
     <div class="scroll">
       <table class="compact">
@@ -405,7 +405,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       </table>
     </div>
     <p>每次估算为（输入量 × 输入单价 + 计费输出量 × 输出单价）÷ 1,000,000 + 检索次数 × 0.01。表中输入已包括假定的检索内容，输出包括计费推理量。一次请求可能调用多次工具，须分别计数。实际按回执和账单对账。</p>
-    <p>按表中用量，22 天约 36.96 美元。扣除预留后约余 53.04 美元，可用于重试和手动补缺。建议 <code>company gpt</code> 单轮先限 2 美元，且不挤占剩余交易日的自动任务。88 次仅为计划样例。关闭额外检索且第二轮无变化时，同样规模只需 68 次。</p>
+    <p>按表中用量，22 天约 36.96 美元。扣除预留后约余 53.04 美元，可用于重试和手动补缺。<code>company gpt</code> 单轮上限为 2 美元，且不挤占剩余交易日的自动任务。88 次仅为计划样例。关闭额外检索且第二轮无变化时，同样规模只需 68 次。</p>
     <div class="calculator" id="calculator" hidden>
       <strong>按自己的账期试算</strong>
       <p class="note">沿用上表示例单价和用量，按两轮各 12 批复核估算，不含重试。目标流程另含 4 次热点与 8 次事件检索。预留额可供终选和复核使用。输入只在本页计算，不保存、不发送。</p>
@@ -810,7 +810,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         <tbody>
           <tr><td>首次及每日盘前</td><td>主机用 <code>./run.sh sync</code>，副机用已核参考更新本机 History。需要训练时主机用 <code>./run.sh train</code>。</td><td>两机核对上一交易日、行业有效期、实际加载的 History、模型与公司资料。超时按<a href="#daily-input">盘前截止规则</a>处理。</td></tr>
           <tr><td>日常看盘</td><td><code>./run.sh</code> 启动服务。原有 <code>./run.sh v2</code> 等选择保留。</td><td>检查运行角色、采用时间、行情时点和预算。四档进程共享当日 GPT 任务。</td></tr>
-          <tr><td>资料不全</td><td>先 <code>./run.sh sync company</code>。只有需要年度目录时才追加 <code>fill</code>。用 <code>./run.sh sync company gpt</code> 只读定位最新缺口。</td><td>对照<a href="index.html#d-手动补证">补证条件</a>核查字段和证据。只读入口不外呼、不写回正式库。</td></tr>
+          <tr><td>资料不全</td><td>先 <code>./run.sh sync company</code>。只有需要年度目录时才追加 <code>fill</code>。用 <code>./run.sh sync company gpt</code> 补全能核实的财务字段。</td><td>对照<a href="index.html#d-手动补证">补证条件</a>核查字段和证据。核对入库字段数和共享文件更新结果。</td></tr>
           <tr><td>尾盘与收盘</td><td>查看本地风险提示、14:45 GPT 研究原件和 15:00 本地八榜冻结状态。</td><td>本地榜核对缺榜、待冻、已冻和补冻。GPT 原件不参与正式冻结与结算。</td></tr>
           <tr><td>换机或异常</td><td>先核对发布清单和角色。外呼异常关闭 GPT，导入异常保留完整旧快照。</td><td>本地榜与只读页面可用。原件、正式冻结、结算和请求账本受保护。</td></tr>
         </tbody>

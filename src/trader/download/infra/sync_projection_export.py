@@ -27,6 +27,15 @@ class SyncProjectionExport:
     cancelled: Callable[[], bool]
 
     def export(self, prepared: PreparedReference, publication: str) -> DownloadExport:
+        return self._export(prepared, publication, None)
+
+    def export_company(self, publication: str, *, has_pending_publication: Callable[[], bool]) -> DownloadExport:
+        """After manual adoption bind the new facts to today's completed reference, without a download."""
+        return self._export(None, publication, has_pending_publication)
+
+    def _export(
+        self, prepared: PreparedReference | None, publication: str, has_pending_publication: Callable[[], bool] | None,
+    ) -> DownloadExport:
         deadline = self.monotonic() + 180
 
         def stopped() -> bool:
@@ -42,6 +51,8 @@ class SyncProjectionExport:
         # Reacquire the producer's lock after journal closure. A concurrent sync
         # that advanced the publication in the meantime must not supply this batch.
         with ProcessLock(self.paths.company_raw / "evidence.lock", label="sync company"):
+            if has_pending_publication is not None and has_pending_publication():
+                raise ValueError("download_export_company_pending")
             now = self.clock()
             company = ReadCompanyProjection(
                 self.paths.company, event_policy=self.event_policy, include_positives=self.include_positives,
@@ -53,7 +64,7 @@ class SyncProjectionExport:
                 self.paths.reference_database, cutoff=now, sqlite_policy=self.sqlite_policy, cancel_requested=stopped,
             )
             observation = reference.snapshot.observation
-            if observation.reference.identity != prepared.identity:
+            if prepared is not None and observation.reference.identity != prepared.identity:
                 raise ValueError("download_export_reference_changed")
             cutoff = max(company.cutoff, observation.completed_at)
             files = DownloadProjectionFiles(company.files, reference.files)

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from math import isfinite
@@ -18,10 +21,14 @@ from trader.download.application.company_supplement import (
     CompanySupplementTask,
     PlanCompanySupplement,
 )
+from trader.download.application.sync_data import DownloadExport
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_evidence import EvidenceMarket
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_financial_admission import CompanyFinancialAdmission, CompanyQualifiedFinancialOriginal
+from trader.download.domain.company_financial_admission import (
+    CompanyFinancialAdmission,
+    CompanyQualifiedFinancialOriginal,
+)
 from trader.download.domain.company_normalization import ApplyCompanyFinancialAdmission
 from trader.download.domain.company_source_records import CompanyFinancialField
 from trader.download.domain.company_supplement import (
@@ -55,7 +62,7 @@ from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.download.infra.company_supplement_candidates import CompanyCandidateReview
 from trader.download.infra.company_sync_journal import COMPANY_SYNC_JOURNAL_SCHEMA, ReadCompanySyncActivePlan
 from trader.infra.openai.candidates import CandidateExtractor
-from trader.infra.process_lock import ProcessLock
+from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import (
     EnsureSQLiteSchema,
@@ -157,29 +164,35 @@ def _read_originals(
     return ({item.supplier.financial.code: item for item in originals}, {item.report.code: item for item in admissions})
 
 
+def _ready_to_publish(
+    publisher: SQLiteCompanyNormalizedIndex, formal: SQLiteConnection, expected: CompanyPublicationIdentity, rules: bytes,
+) -> bool:
+    marker = formal.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
+    return (ReadCompanyPublicationIdentity(formal) == expected and marker is not None and marker[0] == rules
+            and CompanyFieldProofRulesHash() == rules and not publisher.has_pending_publication())
+
+
 def _publish(
     publisher: SQLiteCompanyNormalizedIndex, paths: DataPaths, sqlite_policy: SQLiteIoPolicy,
     source: SQLiteConnection, formal: SQLiteConnection, expected: CompanyPublicationIdentity, rules: bytes,
     scope: CompanySyncRoundScope,
     approvals: list[_Approval], adopted_at: datetime, read_document: Callable[[bytes], str],
     check: Callable[[], None],
-) -> int:
+) -> CompanyPublicationIdentity | None:
     """While holding the ordinary Company writer lock, re-read every original and its current parent."""
     prepared: list[CompanyFacts] = []
     proofs: list[CompanyFinancialAdmission] = []
     codes = tuple(sorted(approval.task.issuer.code for approval in approvals))
     with SQLiteTransaction(source), SQLiteTransaction(formal):
-        marker = formal.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
-        if (ReadCompanyPublicationIdentity(formal) != expected or marker is None or marker[0] != rules
-            or CompanyFieldProofRulesHash() != rules or publisher.has_pending_publication()):
-            return 0
+        if not _ready_to_publish(publisher, formal, expected, rules):
+            return None
         previous, fields = ReadCompanyFactsWithFieldResults(formal, codes)
         if previous != tuple(sorted((item.task.issuer for item in approvals), key=lambda item: item.code)):
-            return 0
+            return None
         current = PlanCompanySupplement(previous, ReadCompanyFinancialObservations(source, codes),
                                         scope.cutoff, adopted_at)
         if set(current.tasks) != {approval.task for approval in approvals}:
-            return 0
+            return None
         confirmations = {cutoff: CompanyFinancialConfirmationCodes(source, cutoff)
                          for cutoff in {item.cutoff for item in approvals}}
         links = ReadCompanyDocumentLinks(formal, codes)
@@ -190,13 +203,13 @@ def _publish(
                                                confirmations[item.cutoff])
             original = originals.get(code)
             if original is None or original.body_hash != item.body_hash:
-                return 0
+                return None
             proof = _combined(item.task, original, found.get(code), item.locations, item.cutoff)
             if proof is None or proof != item.proof:
-                return 0
+                return None
             accepted = _accept(item.task, proof, item.cutoff)
             if accepted is None or accepted[1] != item.fields:
-                return 0
+                return None
             prepared.append(replace(accepted[0], published_at=adopted_at))
             proofs.append(proof)
     receipts = tuple(receipt for proof in proofs for receipt in CompanyFinancialAdmissionReceipts(
@@ -209,6 +222,10 @@ def _publish(
     )
     with (SQLiteSession(paths.company_sources, sqlite_policy=sqlite_policy) as dependencies,
           SQLiteTransaction(dependencies, immediate=True), SQLiteTransaction(formal)):
+        committed = ReadCompanyPublicationIdentity(formal)
+        if (committed is None or committed.content_hash == expected.content_hash
+                or committed.extraction_hash != expected.extraction_hash or committed.published_at < adopted_at):
+            raise ValueError("company_supplement_publication_mismatch")
         registered = ReadCompanyFactRows(formal, codes)
         if len(registered) != len(prepared) or any(
             not CompanyFinancialAdmissionMatches(proof, fact.latest_financial)
@@ -216,7 +233,33 @@ def _publish(
         ):
             raise ValueError("company_supplement_publication_mismatch")
         RegisterCompanyMaterialDependencies(dependencies, formal, registered, expected.extraction_hash)
-    return sum(len(item.fields) for item in approvals)
+    return committed
+
+
+def _export_publication(
+    result: CompanySupplementResult, publication: CompanyPublicationIdentity, export: Callable[[str], DownloadExport],
+    cancel_requested: Callable[[], bool], monotonic: Callable[[], float], deadline: float,
+) -> CompanySupplementResult:
+    """A failed share refresh must not erase the count already verified in the formal publication."""
+    try:
+        if cancel_requested():
+            raise InterruptedError("company_supplement_export_cancelled")
+        if monotonic() >= deadline:
+            raise TimeoutError("company_supplement_export_timeout")
+        exported = export(publication.content_hash.hex())
+        if not isinstance(exported, DownloadExport) or exported.company_published_at != publication.published_at:
+            raise ValueError("company_supplement_export_publication_mismatch")
+    except (CancelledError, InterruptedError):
+        failure = "shared_export_timeout" if not cancel_requested() and monotonic() >= deadline else "shared_export_cancelled"
+    except TimeoutError:
+        failure = "shared_export_timeout"
+    except (OSError, RuntimeError, ValueError, OverflowError, sqlite3.Error):
+        failure = "shared_export_failed"
+    else:
+        return replace(result, export=exported)
+    reasons = Counter(dict(result.reasons))
+    reasons[failure] += 1
+    return replace(result, reasons=tuple(sorted(reasons.items())), export_failed=True)
 
 
 def RunCompanySupplement(
@@ -225,8 +268,9 @@ def RunCompanySupplement(
     deadline: float, cancel_requested: Callable[[], bool], manual_run: str = "",
     extractor: CandidateExtractor | None = None, checkpoint: Path | None = None,
     publisher: SQLiteCompanyNormalizedIndex | None = None,
+    export: Callable[[str], DownloadExport] | None = None,
 ) -> CompanySupplementResult:
-    """Read-only by default. An isolated publisher and manual extractor are separate capabilities."""
+    """Read-only by default. Publishing and manual extraction require separate capabilities."""
     def stopped() -> bool:
         return cancel_requested() or monotonic() >= deadline
 
@@ -236,6 +280,12 @@ def RunCompanySupplement(
 
     if not isfinite(deadline):
         raise ValueError("company_supplement_deadline_required")
+    # A locator may consume its entire allowance. Leave time for checking originals again and committing.
+    review_deadline = deadline
+    if publisher is not None:
+        review_deadline -= min(30.0, max(0.0, deadline - monotonic()) / 4)
+    if export is not None and publisher is None:
+        raise ValueError("company_supplement_export_requires_publisher")
     if publisher is not None and (publisher.path.resolve() != paths.company_sources.resolve()
                                   or publisher.formal_path.resolve() != paths.company.resolve()):
         raise ValueError("company_supplement_publisher_mismatch")
@@ -247,8 +297,15 @@ def RunCompanySupplement(
     observed_at = observed_at.astimezone(_ZONE)
     source_file = paths.company_sources.stat()
     journal_file = paths.company_sync.stat()
-    initial = VerifySQLiteFile(paths.company, sqlite_policy=sqlite_policy, check=check, file_only=True)
-    with (SQLiteSession(paths.company_sync, _READ_ONLY, sqlite_policy=sqlite_policy, cancel_requested=stopped) as journal,
+    lock_file = paths.company_raw / "evidence.lock"
+    export_head: CompanyPublicationIdentity | None = None
+    preflight = ProcessLock(lock_file, label="manual company supplement") if publisher is not None else nullcontext()
+    with preflight:
+        initial = VerifySQLiteFile(paths.company, sqlite_policy=sqlite_policy, check=check, file_only=True)
+    manual_lock = (ProcessLock(paths.company_raw / "supplement.lock", label="manual company supplement")
+                   if publisher is not None else nullcontext())
+    with (manual_lock,
+          SQLiteSession(paths.company_sync, _READ_ONLY, sqlite_policy=sqlite_policy, cancel_requested=stopped) as journal,
           SQLiteSession(paths.company_sources, _READ_ONLY, sqlite_policy=sqlite_policy, cancel_requested=stopped) as source,
           SQLiteSession(paths.company, _READ_ONLY, sqlite_policy=sqlite_policy, cancel_requested=stopped) as formal):
         generation = source.run("PRAGMA data_version").require_one()[0]
@@ -276,9 +333,18 @@ def RunCompanySupplement(
                                          file_only=True, previous=seal) == seal)
 
         rules = CompanyFieldProofRulesHash()
+        reasons: Counter[str] = Counter(dict(plan.reasons))
+        pending = sum(count for _, count in plan.gaps)
+        if publisher is not None:
+            # Check the writer and applicable proof rules before paying for an unusable answer.
+            with ProcessLock(lock_file, label="manual company supplement"), SQLiteTransaction(formal):
+                if not unchanged() or not _ready_to_publish(publisher, formal, identity, rules):
+                    reasons["publication_recheck_required"] += pending or 1
+                    return CompanySupplementResult(
+                        len(scope.codes), plan.gaps, 0, 0, 0, 0, pending, tuple(sorted(reasons.items())),
+                    )
         review = (CompanyCandidateReview(extractor, manual_run, checkpoint, rules)
                   if extractor is not None and checkpoint is not None else None)
-        reasons: Counter[str] = Counter(dict(plan.reasons))
         groups: dict[datetime, list[CompanySupplementTask]] = defaultdict(list)
         for task in plan.tasks:
             cutoff = windows.get(EvidenceMarket(task.issuer.code))
@@ -286,7 +352,6 @@ def RunCompanySupplement(
                 reasons["revision_window_unverified"] += len(task.fields)
             else:
                 groups[cutoff].append(task)
-        pending = sum(count for _, count in plan.gaps)
         python_resolved = requests = cost = published = 0
         approved: list[_Approval] = []
         block_requests = False
@@ -297,7 +362,7 @@ def RunCompanySupplement(
                 batch = tuple(tasks[offset:offset + 8])
                 with SQLiteTransaction(source):
                     originals, local = _read_originals(source, batch, cutoff, read_document, check, confirmation_codes)
-                # The extractor never owns a database transaction or a publication lock.
+                # Only the manual run is serialized. The extractor holds neither a transaction nor the Company writer.
                 for task in batch:
                     check()
                     code = task.issuer.code
@@ -315,14 +380,19 @@ def RunCompanySupplement(
                     remaining = tuple(field for field in remaining if field not in blocked)
                     wanted = tuple(field for field in remaining if field in LOCATABLE_FIELDS)
                     locations = None
+                    awaiting_retry = bool(wanted)
+                    if wanted and review is not None and not block_requests and monotonic() >= review_deadline:
+                        reasons["deadline"] += len(wanted)
+                        block_requests = True
                     if wanted and review is not None and not block_requests and unchanged():
-                        attempt = review.locate(original, wanted, now(), deadline)
+                        attempt = review.locate(original, wanted, now(), review_deadline)
                         requests += attempt.attempts
                         cost += attempt.cost_nusd
                         if attempt.incomplete_usage:
                             reasons["usage_unconfirmed"] += 1
                         block_requests = attempt.stop
                         reasons.update(attempt.reasons)
+                        awaiting_retry = attempt.awaiting_retry
                         if attempt.result is not None:
                             candidate = _combined(task, original, proof, attempt.result, cutoff)
                             if candidate is not None and (confirmed := _accept(task, candidate, cutoff)) is not None:
@@ -336,31 +406,60 @@ def RunCompanySupplement(
                             is_null = any(item.field == field for item in task.observation.missing_fields)
                             reasons["source_null" if is_null else "extraction_unverified"] += 1
                     if proof is not None and accepted is not None:
+                        # A partial publication would move this issuer beyond the verified revision window.
+                        if awaiting_retry and publisher is not None:
+                            reasons["publication_deferred"] += len(accepted[1])
+                            continue
                         approved.append(_Approval(task, cutoff, original.body_hash, proof, accepted[1], locations))
-        if approved and publisher is not None:
-            with ProcessLock(paths.company_raw / "evidence.lock", label="manual company supplement"):
-                adopted_at = now()
-                if adopted_at >= observed_at and adopted_at.astimezone(_ZONE).date() == observed_at.date() and unchanged():
-                    published = _publish(publisher, paths, sqlite_policy, source, formal, identity, rules, scope, approved,
-                                         adopted_at, read_document, check)
-                if not published:
-                    reasons["publication_recheck_required"] += sum(len(item.fields) for item in approved)
-                    VerifySQLiteFile(paths.company, sqlite_policy=sqlite_policy, check=check, file_only=True)
-                    with (SQLiteSession(paths.company_sync, _READ_ONLY, sqlite_policy=sqlite_policy,
-                                        cancel_requested=stopped) as active,
-                          SQLiteSession(paths.company_sources, _READ_ONLY, sqlite_policy=sqlite_policy,
-                                        cancel_requested=stopped) as latest,
-                          SQLiteSession(paths.company, _READ_ONLY, sqlite_policy=sqlite_policy,
-                                        cancel_requested=stopped) as head,
-                          SQLiteTransaction(active), SQLiteTransaction(latest), SQLiteTransaction(head)):
-                        _, scope, plan = _plan(active, latest, head, event_policy, adopted_at)
-                        pending = sum(count for _, count in plan.gaps)
-                        reasons.update(dict(plan.reasons))
-                        python_resolved = 0
+        if publisher is not None and (approved or export is not None):
+            try:
+                lock = ProcessLock(lock_file, label="manual company supplement")
+                lock.acquire()
+            except ProcessLockError:
+                reasons["company_lock_busy"] += 1
+            else:
+                try:
+                    adopted_at = now()
+                    same_day = (scope.cutoff.astimezone(_ZONE).date() == observed_at.date()
+                                and adopted_at >= observed_at and adopted_at.astimezone(_ZONE).date() == observed_at.date())
+                    if same_day and unchanged():
+                        if approved:
+                            export_head = _publish(
+                                publisher, paths, sqlite_policy, source, formal, identity, rules, scope, approved,
+                                adopted_at, read_document, check,
+                            )
+                            if export_head is not None:
+                                published = sum(len(item.fields) for item in approved)
+                        elif _ready_to_publish(publisher, formal, identity, rules):
+                            # A previous run may have committed successfully but failed to install the share.
+                            export_head = identity
+                    if approved and not published:
+                        reasons["publication_recheck_required"] += sum(len(item.fields) for item in approved)
+                        VerifySQLiteFile(paths.company, sqlite_policy=sqlite_policy, check=check, file_only=True)
+                        with (SQLiteSession(paths.company_sync, _READ_ONLY, sqlite_policy=sqlite_policy,
+                                            cancel_requested=stopped) as active,
+                              SQLiteSession(paths.company_sources, _READ_ONLY, sqlite_policy=sqlite_policy,
+                                            cancel_requested=stopped) as latest,
+                              SQLiteSession(paths.company, _READ_ONLY, sqlite_policy=sqlite_policy,
+                                            cancel_requested=stopped) as head,
+                              SQLiteTransaction(active), SQLiteTransaction(latest), SQLiteTransaction(head)):
+                            _, scope, plan = _plan(active, latest, head, event_policy, adopted_at)
+                            pending = sum(count for _, count in plan.gaps)
+                            reasons.update(dict(plan.reasons))
+                            python_resolved = 0
+                    elif same_day and export_head is None:
+                        reasons["publication_recheck_required"] += 1
+                    if not same_day:
+                        reasons.setdefault("daily_sync_required", 1)
+                finally:
+                    lock.release()
         elif approved:
             reasons["publication_disabled"] += sum(len(item.fields) for item in approved)
-        return CompanySupplementResult(len(scope.codes), plan.gaps, python_resolved, requests, cost, published,
-                                       pending - published, tuple(sorted(reasons.items())))
+    result = CompanySupplementResult(len(scope.codes), plan.gaps, python_resolved, requests, cost, published,
+                                     pending - published, tuple(sorted(reasons.items())))
+    if export is not None and export_head is not None:
+        return _export_publication(result, export_head, export, cancel_requested, monotonic, deadline)
+    return result
 
 
 __all__ = ["RunCompanySupplement"]
