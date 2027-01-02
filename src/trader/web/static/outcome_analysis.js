@@ -50,6 +50,7 @@
     metric(list, "已结有价 / 缺价", `${row.priced_count} / ${row.unpriced_count}`);
     change(list, "平均涨跌幅", row.mean_return_pct);
     change(list, "最差涨跌幅", row.worst_return_pct);
+    rate(list, "上涨比例", row.rise_rate_pct, row.rise_count, row.priced_count);
     rate(list, "下跌比例", row.decline_rate_pct, row.decline_count, row.priced_count);
     rate(list, "大跌比例", row.drop_5_rate_pct, row.drop_5_count, row.priced_count);
     return list;

@@ -24,7 +24,7 @@
 .outcome-analysis section + section { margin-top: 8px; }
 .outcome-analysis dl {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.2fr) repeat(8, minmax(0, 1fr));
   gap: 10px;
   margin: 0;
   padding: 10px;
@@ -38,8 +38,9 @@
 .outcome-analysis .outcome-negative { color: var(--green); }
 .outcome-analysis .outcome-positive { color: var(--red); }
 @media (max-width: 1279px) {
-  .outcome-analysis dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .outcome-analysis dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 719px) {
   .outcome-analysis dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .outcome-analysis .outcome-tier { grid-column: 1 / -1; }
 }

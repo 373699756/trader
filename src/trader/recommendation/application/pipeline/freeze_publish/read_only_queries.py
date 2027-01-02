@@ -141,6 +141,7 @@ class OutcomeTierSummary:
     freeze_dates: tuple[date, ...] = ()
     settled_dates: tuple[date, ...] = ()
     priced_count: int = 0
+    rise_count: int = 0
     decline_count: int = 0
     drop_5_count: int = 0
     mean_return_pct: float | None = None
@@ -533,6 +534,7 @@ class UnifiedFreezeQueries:
                 tuple(day.isoformat() for day in item.freeze_dates),
                 tuple(day.isoformat() for day in item.settled_dates),
                 item.priced_count,
+                item.rise_count,
                 item.decline_count,
                 item.drop_5_count,
                 item.mean_return_pct,

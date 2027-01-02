@@ -71,6 +71,8 @@ def SerializeOutcomeSummary(item: OutcomeTierSummary) -> dict[str, object]:
             ),
             "priced_count": item.priced_count,
             "unpriced_count": item.complete_count - item.priced_count,
+            "rise_count": item.rise_count,
+            "rise_rate_pct": 100 * item.rise_count / item.priced_count if item.priced_count else None,
             "decline_count": item.decline_count,
             "decline_rate_pct": 100 * item.decline_count / item.priced_count if item.priced_count else None,
             "drop_5_count": item.drop_5_count,

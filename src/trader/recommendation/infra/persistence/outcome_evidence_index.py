@@ -164,6 +164,7 @@ class SQLiteOutcomeEvidenceIndex:
                                 freeze_dates=freeze_dates,
                                 settled_dates=tuple(day for day in freeze_dates if day in days),
                                 priced_count=len(priced),
+                                rise_count=sum(change > 0 for change in priced),
                                 decline_count=sum(change < 0 for change in priced),
                                 drop_5_count=sum(change <= -5 for change in priced),
                                 mean_return_pct=math.fsum(priced) / len(priced) if priced else None,

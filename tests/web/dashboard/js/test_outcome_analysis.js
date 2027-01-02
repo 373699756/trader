@@ -43,11 +43,13 @@ function payload(strategy, profile, threshold = 500) {
     freeze_dates: ["2027-01-04", "2026-12-31"], settled_dates: ["2026-12-31"],
     sample_count: 4, complete_count: 3, pending_count: 1, hit_count: 1, hit_rate_pct: 100 / 3,
     priced_count: 2, unpriced_count: 1, mean_return_pct: 0, worst_return_pct: -5,
+    rise_count: 1, rise_rate_pct: 50,
     decline_count: 1, decline_rate_pct: 50, drop_5_count: 1, drop_5_rate_pct: 50,
   };
   const empty = {
     ...row, tier: "recommend", settled_dates: [], sample_count: 1, complete_count: 0, hit_count: 0, hit_rate_pct: null,
     priced_count: 0, unpriced_count: 0, mean_return_pct: null, worst_return_pct: null,
+    rise_count: 0, rise_rate_pct: null,
     decline_count: 0, decline_rate_pct: null, drop_5_count: 0, drop_5_rate_pct: null,
   };
   return { strategy, scoring_profile: profile, outcome_summaries: [empty, { ...row, tier: "selected" }] };
@@ -88,6 +90,8 @@ async function run() {
   assert.match(results.textContent, /≥ 2.5%/);
   assert.match(results.textContent, /2026-12-31 至 2027-01-04/);
   assert.match(results.textContent, /33.33% 1\/3/);
+  assert.match(results.textContent, /上涨比例 50.00% 1\/2 下跌比例/);
+  assert.match(results.textContent, /其中可执行.*上涨比例 — 下跌比例/);
   assert.match(results.textContent, /大跌比例 50.00% 1\/2/);
   assert.match(results.textContent, /平均涨跌幅 0.00%/);
   assert.match(results.textContent, /最差涨跌幅 -5.00%/);

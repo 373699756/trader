@@ -122,6 +122,7 @@ def test_effects_use_only_settled_labels_and_priced_changes_in_the_requested_lan
     assert (all_seats["sample_count"], all_seats["complete_count"], all_seats["pending_count"]) == (4, 3, 1)
     assert all_seats["hit_count"] == 1 and all_seats["hit_rate_pct"] == pytest.approx(100 / 3)
     assert (all_seats["priced_count"], all_seats["unpriced_count"]) == (2, 1)
+    assert (all_seats["rise_count"], all_seats["rise_rate_pct"]) == (1, 50)
     assert all_seats["mean_return_pct"] == 0 and all_seats["worst_return_pct"] == -5
     assert all_seats["decline_count"] == all_seats["drop_5_count"] == 1
     assert all_seats["decline_rate_pct"] == all_seats["drop_5_rate_pct"] == 50
@@ -129,15 +130,39 @@ def test_effects_use_only_settled_labels_and_priced_changes_in_the_requested_lan
     executable = rows[500, "recommend"]
     assert (executable["sample_count"], executable["hit_rate_pct"], executable["mean_return_pct"]) == (2, 50, 5)
     assert executable["drop_5_rate_pct"] == 0
+    assert (executable["rise_count"], executable["rise_rate_pct"]) == (1, 100)
     waiting = rows[800, "selected"]
     assert waiting["freeze_dates"] == [latest.isoformat()] and waiting["settled_dates"] == []
     assert waiting["pending_count"] == 2 and waiting["complete_count"] == 0
     assert all(waiting[key] is None for key in (
-        "hit_rate_pct", "mean_return_pct", "worst_return_pct", "drop_5_rate_pct", "decline_rate_pct",
+        "hit_rate_pct", "mean_return_pct", "worst_return_pct", "rise_rate_pct", "drop_5_rate_pct", "decline_rate_pct",
     ))
     assert other["scoring_profile"] == "v3" and len(other["outcome_summaries"]) == 2
     assert other["outcome_summaries"][1]["hit_rate_pct"] == 0
+    assert other["outcome_summaries"][1]["rise_rate_pct"] == 0
     assert multi["strategy"] == "d25" and multi["outcome_summaries"][1]["mean_return_pct"] == -2
+    assert multi["outcome_summaries"][1]["rise_rate_pct"] == 50
+
+
+def test_flat_is_priced_and_a_gain_below_the_target_is_still_a_rise(tmp_path: Path) -> None:
+    day = date(2026, 12, 21)
+    record = WriteBaselineFreeze(tmp_path, "v2", Strategy.TOMORROW, day, outcomes=(TargetOutcome.PENDING,) * 2)
+    paths = DataPaths(tmp_path)
+    policy = SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(paths.recommendation("v2") / "freeze.sqlite3", sqlite_policy=policy)
+    outcomes = SQLiteOutcomeEvidenceIndex(
+        paths.research("v2"), records, sqlite_policy=policy, tomorrow_database=tmp_path / "research/tomorrow/outcomes.sqlite3",
+    )
+    settled = record.committed_at + timedelta(days=1)
+    for code, close in (("600001", 101), ("600002", 100)):
+        target = OutcomeTarget(
+            record.version, Strategy.TOMORROW, day.isoformat(), code, 100, None,
+            prediction_target=PredictionTarget(Strategy.TOMORROW, 500).identity,
+        )
+        evidence = TomorrowCloseEvidence(code, day, settled.date(), "fixture", Decimal(100), Decimal(100), Decimal(close), False)
+        outcomes.save_tomorrow_outcomes((TomorrowRecommendationOutcome(target, evidence, TargetOutcome.MISS, settled),))
+    selected = next(row for row in outcomes.summaries(Strategy.TOMORROW) if row.tier == "selected")
+    assert (selected.priced_count, selected.rise_count, selected.decline_count, selected.hit_count) == (2, 1, 0, 0)
 
 
 def test_history_etag_tracks_settled_price_changes_and_outage_does_not_look_like_no_samples(tmp_path: Path) -> None:
@@ -148,7 +173,8 @@ def test_history_etag_tracks_settled_price_changes_and_outage_does_not_look_like
     class Reader:
         summary = OutcomeTierSummary(
             "selected", 1, 2, 2, None, None, PredictionTarget(Strategy.TOMORROW, 500).identity, 1,
-            (day,), (day,), 2, 1, 1, 0, -5,
+            (day,), (day,), priced_count=2, rise_count=1, decline_count=1, drop_5_count=1,
+            mean_return_pct=0, worst_return_pct=-5,
         )
         broken = False
 
@@ -174,6 +200,9 @@ def test_history_etag_tracks_settled_price_changes_and_outage_does_not_look_like
     reader.summary = replace(reader.summary, mean_return_pct=1)
     changed = client.get(history, headers={"If-None-Match": original.headers["ETag"]})
     assert changed.status_code == 200 and changed.headers["ETag"] != original.headers["ETag"]
+    reader.summary = replace(reader.summary, rise_count=0)
+    changed_rises = client.get(history, headers={"If-None-Match": changed.headers["ETag"]})
+    assert changed_rises.status_code == 200 and changed_rises.headers["ETag"] != changed.headers["ETag"]
     reader.broken = True
     unavailable = client.get(url)
     assert unavailable.status_code == 503 and unavailable.get_json()["error"]["code"] == "outcome_summary_unavailable"
