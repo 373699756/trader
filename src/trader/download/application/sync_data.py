@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from trader.download.application.download_failure import DownloadFailurePort
@@ -42,10 +43,20 @@ class SyncTaskResult:
 
 
 @dataclass(frozen=True)
+class DownloadExport:
+    files: tuple[str, ...]
+    changed: tuple[str, ...]
+    cutoff: datetime
+    company_published_at: datetime
+    reference_completed_at: datetime
+
+
+@dataclass(frozen=True)
 class SyncResult:
     tasks: tuple[SyncTaskResult, ...]
     failure: str | None = None
     cancelled: bool = False
+    export: DownloadExport | None = None
 
     @property
     def exit_code(self) -> int:
@@ -61,6 +72,7 @@ class SyncData:
     company: Callable[[PreparedReference], CompanySyncRoundResult]
     cancelled: Callable[[], bool]
     failures: DownloadFailurePort | None = None
+    export: Callable[[PreparedReference, str], DownloadExport] | None = None
 
     def execute(self, target: SyncTarget) -> SyncResult:
         if target not in ("all", "history", "company"):
@@ -105,7 +117,22 @@ class SyncData:
                     if self.failures is not None:
                         self.failures(DownloadFailureContext(f"{task}_synchronization"), exc)
                     tasks.append(SyncTaskResult(task, "failed", _failure_category(exc)))
-            return SyncResult(tuple(tasks))
+            company = tasks[-1].company
+            if self.cancelled():
+                return SyncResult(tuple(tasks), cancelled=True)
+            if self.export is None or company is None or not company.publication_hash or company.budget_exhausted:
+                return SyncResult(tuple(tasks))
+            # A pending supplier step does not invalidate already published facts.
+            # Preserve the original task status and never project uncommitted rows.
+            try:
+                exported = self.export(reference, company.publication_hash)
+            except (CancelledError, OSError, RuntimeError, ValueError, OverflowError) as exc:
+                if self.cancelled():
+                    return SyncResult(tuple(tasks), cancelled=True)
+                if self.failures is not None:
+                    self.failures(DownloadFailureContext("shared_export"), exc)
+                return SyncResult(tuple(tasks), failure="shared_export_failed")
+            return SyncResult(tuple(tasks), export=exported)
         except KeyboardInterrupt:
             return SyncResult(tuple(tasks), cancelled=True)
 
@@ -129,4 +156,4 @@ class SyncData:
         )
 
 
-__all__ = ["SyncData", "SyncDatabaseError", "SyncResult", "SyncTarget", "SyncTaskResult"]
+__all__ = ["DownloadExport", "SyncData", "SyncDatabaseError", "SyncResult", "SyncTarget", "SyncTaskResult"]

@@ -223,7 +223,7 @@ def _run_company_supplement(args: argparse.Namespace) -> int:
 def _run_sync(args: argparse.Namespace, progress: SyncProgress) -> int:
     from trader.bootstrap import ExecuteSync, PrepareRuntimeDisk, ValidateSyncConfiguration
     from trader.download.entrypoints.company_result_feedback import FormatCompanySyncSummary
-    from trader.download.entrypoints.sync_projection import ProjectSyncResult, ProjectSyncTerminalState
+    from trader.download.entrypoints.sync_projection import FormatSyncExport, ProjectSyncResult, ProjectSyncTerminalState
 
     company_only = args.target == "company"
     task = ProgressTask("启动", "configuration", "配置检查")
@@ -262,6 +262,9 @@ def _run_sync(args: argparse.Namespace, progress: SyncProgress) -> int:
     if company_only:
         print(FormatCompanySyncSummary(result, terminal_state))
         return result.exit_code
+    detail = FormatSyncExport(result)
+    if detail is None and result.failure is not None:
+        detail = f"前置失败 {result.failure}"
     progress(ProgressMessage(tuple(ProgressField(f"{task.task} {'待补齐' if task.status == 'pending' else task.status} 原因 {task.reason or '无'}") for task in result.tasks)
                              + tuple(ProgressField(f"company·{family.family.value} 错误 {family.result.failure}", ProgressLevel.ERROR)
                                      for task in result.tasks if task.company is not None
@@ -269,7 +272,7 @@ def _run_sync(args: argparse.Namespace, progress: SyncProgress) -> int:
                              + tuple(ProgressField(f"公司失败记录 company/company_sync.sqlite3；轮次 {task.company.round_id}")
                                      for task in result.tasks if task.company is not None
                                      and any(family.result.failure is not None for family in task.company.families))
-                             + ((ProgressField(f"前置失败 {result.failure}"),) if result.failure is not None else ()),
+                             + ((ProgressField(detail),) if detail is not None else ()),
                              task=ProgressTask("sync", "result", "结果汇总"),
                              state=terminal_state, finished=True))
     print(json.dumps(ProjectSyncResult(result), ensure_ascii=False, sort_keys=True, indent=2))

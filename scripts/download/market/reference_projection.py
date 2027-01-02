@@ -11,13 +11,14 @@ from pathlib import Path
 
 from scripts.core.contracts import ToolOutcome
 from scripts.core.paths import PROJECT_ROOT
-from scripts.download.projection import ExternalProjectionPath, StageProjectionGroup
+from scripts.download.projection import ExternalProjectionPath
 from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.reference_shared_projection import (
     ReadReferenceProjection,
     ReferenceManifestMetadata,
     ReferenceProjection,
 )
+from trader.download.infra.shared_projection_stage import StageProjectionGroup
 from trader.infra.settings import LoadRuntimeSettings
 
 

@@ -16,11 +16,36 @@ def _status(result: SyncResult) -> Literal["cancelled", "failed", "completed", "
 
 
 def ProjectSyncResult(result: SyncResult) -> dict[str, object]:
-    return {
+    summary: dict[str, object] = {
         "status": _status(result),
         "failure": result.failure,
         "tasks": [_task(task) for task in result.tasks],
     }
+    if result.export is not None:
+        summary["export"] = {
+            "root": "shared/",
+            "cutoff": result.export.cutoff.isoformat(),
+            "company_published_at": result.export.company_published_at.isoformat(),
+            "reference_completed_at": result.export.reference_completed_at.isoformat(),
+            "files": result.export.files,
+            "changed": result.export.changed,
+        }
+    return summary
+
+
+def FormatSyncExport(result: SyncResult) -> str | None:
+    """Report the local export separately from the state of the source databases."""
+    if result.failure == "shared_export_failed":
+        return "共享文件导出失败，请勿将资料目录下的 shared/ 用作本轮结果。"
+    export = result.export
+    if export is None:
+        return None
+    return (
+        f"资料目录下的 shared/ 已核验，共 {len(export.files)} 个文件，更新 {len(export.changed)} 个。"
+        f"导出截止 {export.cutoff.isoformat(timespec='seconds')}，"
+        f"公司正式发布时间 {export.company_published_at.isoformat(timespec='seconds')}，"
+        f"参考完成时间 {export.reference_completed_at.isoformat(timespec='seconds')}。"
+    )
 
 
 def ProjectSyncTerminalState(result: SyncResult) -> ProgressState:
@@ -114,6 +139,7 @@ def _task(task: SyncTaskResult) -> dict[str, object]:
 
 
 __all__ = [
+    "FormatSyncExport",
     "ProjectSyncResult",
     "ProjectSyncTerminalState",
 ]

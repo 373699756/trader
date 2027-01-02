@@ -54,6 +54,7 @@ from trader.download.infra.history_sync_io import HistorySyncIo, HistorySyncReso
 from trader.download.infra.published_history_snapshot import HddHistoryReadAhead, SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.sync_database_failure import AdaptSyncDatabaseFailures
+from trader.download.infra.sync_projection_export import SyncProjectionExport
 from trader.download.infra.tencent_qfq_supplier import (
     TencentQfqDependencies,
     TencentQfqOptions,
@@ -161,13 +162,8 @@ from trader.recommendation.infra.scoring import profile_factory
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
 from trader.recommendation.infra.settings.history_quotes import LoadHistoryQuoteSettings
-from trader.recommendation.infra.settings.loading import (
-    LoadBlacklistCodes,
-    LoadLongWatchlist,
-    LoadPredictionTargets,
-    LoadProfileStrategySettings,
-    LoadStrategySettings,
-)
+from trader.recommendation.infra.settings import loading as strategy_settings
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets, LoadStrategySettings
 from trader.recommendation.infra.status_projection import RuntimeStatus as _runtime_status
 from trader.training.application.research_audit import PrepareResearchAuditFactory
 from trader.training.application.research_runtime import ResearchRuntime
@@ -275,7 +271,7 @@ def ExecuteSync(
     def sync_history(reference: PreparedReference) -> HistoryMaintenanceStatus:
         configuration = LoadHistorySyncConfiguration(settings.project_root, paths)
         return history_progress.run(partial(
-                ExecuteHistoryDownload, configuration, blacklist_codes=LoadBlacklistCodes(settings.strategy_config_path),
+                ExecuteHistoryDownload, configuration, blacklist_codes=strategy_settings.LoadBlacklistCodes(settings.strategy_config_path),
                 shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds,
                 reference=reference, progress=history_progress, clock=lambda: reference.checked_at,
                 cancel_requested=cancel_requested, disk_medium=settings.disk_medium,
@@ -283,6 +279,7 @@ def ExecuteSync(
                 sqlite_policy=sqlite_policy, verification_cache=file_verification,
         ))
 
+    policy = LoadCompanyScoringPolicy(settings.strategy_config_path) if target != "history" else None
     return SyncData(
         prepare=AdaptSyncDatabaseFailures(lambda: report.run("参考", lambda: _prepare_reference(
             paths.reference, clock.now(), progress,
@@ -298,6 +295,9 @@ def ExecuteSync(
         ))),
         cancelled=cancel_requested,
         failures=report.report_failure,
+        export=AdaptSyncDatabaseFailures(SyncProjectionExport(
+            paths, sqlite_policy, policy.events, policy.enabled, clock.now, time.monotonic, cancel_requested,
+        ).export) if policy else None,
     ).execute(target)
 
 
@@ -305,7 +305,7 @@ def ValidateSyncConfiguration(settings: RuntimeSettings, target: SyncTarget) -> 
     download_settings.LoadIndustryRefreshSchedule(settings.project_root)
     if target in ("all", "history"):
         LoadHistorySyncConfiguration(settings.project_root, settings.data_paths)
-        LoadBlacklistCodes(settings.strategy_config_path)
+        strategy_settings.LoadBlacklistCodes(settings.strategy_config_path)
     if target in ("all", "company"):
         download_settings.LoadCompanySyncConfiguration(settings.project_root)
         LoadCompanyScoringPolicy(settings.strategy_config_path)
@@ -447,7 +447,7 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
     return LoadConfigurationReport(
         runtime=runtime,
         strategy=LoadStrategySettings(runtime.strategy_config_path, scoring_profile=profile),
-        watchlist_version=LoadLongWatchlist(runtime.long_watchlist_path).watchlist_version,
+        watchlist_version=strategy_settings.LoadLongWatchlist(runtime.long_watchlist_path).watchlist_version,
         download=LoadHistorySyncConfiguration(root, runtime.data_paths),
         download_failure=LoadDownloadFailureConfiguration(root),
     )
@@ -719,7 +719,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
             "tomorrow_probability_model_unavailable profile=%s target=%s category=%s",
             profile_id, tomorrow_target.identity, type(exc).__name__,
         )
-    watchlist = configuration.watchlist if configuration is not None else LoadLongWatchlist(settings.long_watchlist_path)
+    watchlist = configuration.watchlist if configuration is not None else strategy_settings.LoadLongWatchlist(settings.long_watchlist_path)
     now = _utc_now
     latency = LatencyWaterfall()
     cadence_policy = policy_settings.BuildCadencePolicy(settings.pipeline)
@@ -851,10 +851,10 @@ def BuildProfiledSystem(
     selected = settings.default_server_profiles if profiles is None else ",".join(profiles)
     profiles = profile_selection.ParseProfileSelection(selected)
     default_profile = "v2" if "v2" in profiles else profiles[0]
-    strategies = LoadProfileStrategySettings(settings.strategy_config_path, profiles)
+    strategies = strategy_settings.LoadProfileStrategySettings(settings.strategy_config_path, profiles)
     default_strategy = next(strategy for strategy in strategies if strategy.scoring_profile == default_profile)
     configuration = composition_inputs.RecommendationConfiguration(
-        settings, default_strategy, LoadLongWatchlist(settings.long_watchlist_path),
+        settings, default_strategy, strategy_settings.LoadLongWatchlist(settings.long_watchlist_path),
         StartupProfileInspections() if len(profiles) > 1 else None,
     )
     publication_lock = threading.RLock()

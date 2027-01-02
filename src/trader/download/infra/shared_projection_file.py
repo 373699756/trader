@@ -5,8 +5,18 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from trader.infra.serialization.canonical import CanonicalJsonBytes
+from trader.infra.serialization.shared_manifest import ManifestEntry, SharedManifestDocument
+
+
+def ProjectionDependencies(path: str) -> tuple[str, ...]:
+    if path in ("company/risks.jsonl", "company/unlock.jsonl"):
+        return ("company/coverage.jsonl",)
+    if path == "reference/st.jsonl":
+        return ("reference/securities.jsonl",)
+    return ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,4 +46,15 @@ def BuildProjectionFile(
     return SharedProjectionFile(name, bytes(payload), count)
 
 
-__all__ = ["BuildProjectionFile", "SharedProjectionFile"]
+def DownloadManifest(
+    files: tuple[SharedProjectionFile, ...], cutoff: datetime, reference: Mapping[str, object],
+) -> SharedProjectionFile:
+    entries = tuple(
+        ManifestEntry(item.name, item.sha256, len(item.contents), item.rows, ProjectionDependencies(item.name))
+        for item in files
+    )
+    document = SharedManifestDocument(cutoff, entries, reference)
+    return SharedProjectionFile("manifest.json", CanonicalJsonBytes(document, ascii_only=False), 1)
+
+
+__all__ = ["BuildProjectionFile", "DownloadManifest", "ProjectionDependencies", "SharedProjectionFile"]

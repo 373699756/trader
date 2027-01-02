@@ -9,12 +9,18 @@ import pytest
 
 from scripts.core.paths import PROJECT_ROOT
 from scripts.download.company.company_projection import StageCompanyProjection
+from scripts.infra.shared_preview import ReadSharedSnapshot
 from tests.helpers.download.company.normalized_round import FINANCIAL_CUTOFF, FinancialObservation
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
+from tests.helpers.download.company_round import CompanySyncRoundFixture
+from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader import bootstrap
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_evidence import CompanyRatio
 from trader.download.domain.company_exclusions import CompanyExclusion, CompanyExclusionReason, CompanyExclusionSource
 from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import company_shared_projection
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_financial_observations import (
@@ -22,7 +28,10 @@ from trader.download.infra.company_financial_observations import (
     CompanyFinancialScoringSourceKey,
 )
 from trader.download.infra.company_projection_validation import ValidateCompanyProjectionRow
+from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.serialization.canonical import CanonicalJsonBytes
+from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.infra.sqlite_publication import SqlitePublicationError
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
@@ -70,6 +79,80 @@ def _publication(root: Path):
 
 def _inventory(directory):
     return {entry.name: (entry.stat().st_mtime_ns, entry.read_bytes()) for entry in directory.iterdir()}
+
+
+@pytest.mark.parametrize(("target", "fill"), (("all", False), ("company", True)))
+def test_sync_exports_only_committed_groups_and_preserves_pending_status(tmp_path, monkeypatch, target, fill):
+    paths = DataPaths(tmp_path)
+    paths.company.parent.mkdir()
+    writer, _, _ = _publication(paths.company.parent)
+    runtime = replace(LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True), data_paths=paths)
+    with SQLiteSession(writer.path, SQLiteConnectionOptions(read_only=True)) as connection:
+        head = ReadCompanyPublicationIdentity(connection)
+    assert head is not None
+    completed = head.published_at + timedelta(days=1, minutes=2)
+    security = ListedSecurity("600001", "测试股份", "main", date(1999, 1, 1), None, "exchange_security_master")
+    prepared = PreparedFixture(completed - timedelta(minutes=1), (security,))
+    index = SQLiteReferenceIndex(paths.reference_database, sqlite_policy=bootstrap.BuildSQLitePolicy(runtime))
+    index.publish(prepared, prepared.st_evidence, completion_clock=lambda: completed)
+    company = replace(CompanySyncRoundFixture(FINANCIAL_CUTOFF), publication_hash=head.content_hash.hex())
+    history = HistoryMaintenanceStatus(
+        "completed", None, paths.history, "tencent", None, "a" * 64, completed.date(), completed.date(), 0,
+    )
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: completed + timedelta(seconds=1))
+    monkeypatch.setattr(bootstrap, "LoadRuntimeSettings", lambda _: runtime)
+    monkeypatch.setattr(bootstrap, "_prepare_reference", lambda *args, **kwargs: prepared)
+    monkeypatch.setattr(bootstrap, "ExecuteHistoryDownload", lambda *args, **kwargs: history)
+    monkeypatch.setattr(bootstrap, "ExecuteCompanySync", lambda *args, **kwargs: company)
+
+    def sync():
+        return bootstrap.ExecuteSync(runtime.config_path, target, backfill_announcements=fill)
+
+    shared = tmp_path / "shared"
+    if fill:
+        shared.mkdir()
+    result = sync()
+    assert result.exit_code == 0 and result.export is not None
+    assert result.export.company_published_at == head.published_at
+    assert result.export.reference_completed_at == result.export.cutoff == completed
+    assert result.export.files == result.export.changed and len(result.export.files) == 9
+    assert len(ReadSharedSnapshot(shared).files) == 8
+    before = {name: (shared / name).stat().st_mtime_ns for name in result.export.files}
+    company = replace(company, inputs_settled=False)
+    pending = sync()
+    assert pending.exit_code == 1 and pending.tasks[-1].status == "pending"
+    assert pending.export is not None and pending.export.changed == ()
+    company = replace(company, publication_hash="0" * 64)
+    assert sync().failure == "shared_export_failed"
+    company = replace(company, publication_hash="")
+    assert sync().export is None
+    assert {name: (shared / name).stat().st_mtime_ns for name in before} == before
+    if fill:
+        return
+
+    # A new completion changes calendar.json and the manifest. Fail after the
+    # calendar replacement and require the previous batch to remain readable.
+    company = replace(company, publication_hash=head.content_hash.hex())
+    index.publish(prepared, prepared.st_evidence, completion_clock=lambda: completed + timedelta(seconds=1))
+    previous = ReadSharedSnapshot(shared)
+    original = Path.replace
+    attempted = []
+
+    def fail_manifest(path, destination):
+        attempted.append(destination.name)
+        if destination.name == "manifest.json":
+            raise OSError("write failed")
+        return original(path, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_manifest)
+        failed = sync()
+    assert failed.failure == "shared_export_failed" and failed.export is None
+    assert attempted == ["calendar.json", "manifest.json"] and ReadSharedSnapshot(shared) == previous
+    assert sync().export.changed == ("reference/calendar.json", "manifest.json")
+    damaged = shared / "company/financial.jsonl"
+    damaged.write_bytes(b"{}\n")
+    assert sync().failure == "shared_export_failed" and damaged.read_bytes() == b"{}\n"
 
 
 def test_projection_replays_unchanged_and_localizes_one_field_update(tmp_path):

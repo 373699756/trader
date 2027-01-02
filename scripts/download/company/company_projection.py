@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 from scripts.core.contracts import ToolOutcome
 from scripts.core.paths import PROJECT_ROOT
-from scripts.download.projection import ExternalProjectionPath, StageProjectionGroup
+from scripts.download.projection import ExternalProjectionPath
 from trader.bootstrap import BuildSQLitePolicy
-from trader.download.infra.company_projection_validation import ValidateCompanyProjectionRow
 from trader.download.infra.company_shared_projection import CompanyProjection, ReadCompanyProjection
-from trader.download.infra.shared_projection_file import SharedProjectionFile
+from trader.download.infra.shared_projection_stage import StageProjectionGroup
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
@@ -24,17 +21,6 @@ from trader.recommendation.infra.settings.loading import LoadStrategySettings
 class StagedCompanyProjection:
     projection: CompanyProjection
     changed: tuple[str, ...]
-
-
-def _verify_file(item: SharedProjectionFile, cutoff: datetime, deadline: float) -> None:
-    previous: tuple[str, ...] = ()
-    for raw in item.contents.splitlines():
-        if time.monotonic() >= deadline:
-            raise TimeoutError("company_projection_timeout")
-        key = ValidateCompanyProjectionRow(item.name, json.loads(raw), cutoff=cutoff)
-        if key <= previous:
-            raise ValueError("company_projection_duplicate_or_unordered")
-        previous = key
 
 
 def StageCompanyProjection(database: Path, shared_root: Path) -> StagedCompanyProjection:
@@ -50,8 +36,6 @@ def StageCompanyProjection(database: Path, shared_root: Path) -> StagedCompanyPr
         source, event_policy=strategy.company_scoring.events, sqlite_policy=BuildSQLitePolicy(runtime),
         include_positives=strategy.company_scoring.enabled, cancel_requested=lambda: time.monotonic() >= deadline,
     )
-    for item in projection.files:
-        _verify_file(item, projection.cutoff, deadline)
     changed = StageProjectionGroup(shared / "company", projection.files, deadline)
     return StagedCompanyProjection(projection, changed)
 

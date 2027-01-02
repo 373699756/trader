@@ -1490,7 +1490,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <h2 id="a-3-下载要达到的效果">3. 下载要达到的效果</h2>
 <p>日常下载准备荐股和训练共用的非实时资料。按这次要更新的内容选择命令。</p>
 <ul>
-<li><strong>完整同步。</strong> <code>./run.sh sync</code> 依次准备参考、历史和公司资料。</li>
+<li><strong>完整同步。</strong> <code>./run.sh sync</code> 依次准备参考、历史和公司资料。公司任务收尾时核验正式发布并导出到 <a href="#d-共享投影"><code>data/shared/</code></a>。</li>
 <li><strong>只更新历史。</strong> <code>./run.sh sync history</code> 更新历史行情。</li>
 <li><strong>只更新公司资料。</strong> <code>./run.sh sync company</code> 获取最新资料。</li>
 <li><strong>补采年度公告。</strong> 使用 <code>./run.sh sync company fill</code>。</li>
@@ -1655,6 +1655,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <h3 id="b-同步后生效">手动同步后何时采用新资料？</h3>
 <ul>
 <li><strong>同步数据。</strong><code>./run.sh sync</code> 先准备公共参考，再依次更新历史和公司资料。单项更新用 <code>./run.sh sync history</code> 或 <code>./run.sh sync company</code>。</li>
+<li><strong>确认本机导出。</strong>全量同步的终端 JSON 在导出成功时附带 <code>export</code>，分别列出相对资料根的 <code>root</code>、全部文件 <code>files</code>、本次变动 <code>changed</code>、公司发布时间 <code>company_published_at</code>、参考完成时间 <code>reference_completed_at</code> 和两者较晚的 <code>cutoff</code>。单项公司同步显示中文摘要。<a href="#d-共享投影">导出文件</a>与同步状态分别核对，服务仍从本机正式库读取。</li>
 <li><strong>公司资料。</strong>日常公司字段使用<code>sync company</code>更新至本次截止，较早年度公告仅由显式的<code>sync company fill</code>沿原材料及断点补采。单项公司同步读取本地行业发布，不触发全市场行业刷新。</li>
 <li><strong>训练入口。</strong>Shell与PowerShell启动器使用相同的精简命令范围，训练支持<code>train [档位列表] [tomorrow|d25]</code>。训练JSON／诊断文件参数在环境准备前拒绝，独立<code>trader-cli</code>继续提供这两项能力。</li>
 <li><strong>补缺范围。</strong>历史／行情手动补缺、定向范围及专属辅助字段扫描已从启动器、CLI、组合根及业务执行链删除。普通同步的自动缺价处理、断点和有界停牌复核保留。完成条件及限制以d第1章为准。</li>
@@ -9128,6 +9129,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p><code>./run.sh sync</code> 先准备公共参考，再依次运行 <code>history</code> 和 <code>company</code>。指定 <code>./run.sh sync history</code> 或 <code>./run.sh sync company</code> 可单独更新并续传，各自保留任务、问题和断点。表中频率供人工安排。</p>
 <p>正式结算按已冻结证券、交易日和已发布 History 身份读取。证券后来离开当前资格总体时，仍可读取此前已提交且覆盖目标交易日的行情。该读取范围只用于已有正式冻结的结算取证。Tomorrow 核验下一交易日，D25 核验第 2 至第 5 个市场交易日的同基复权收盘。停牌估值须有明确停牌和可信价格证据。缺行、推定停牌和未经供应商证实的重建价保持待证。</p>
 <p>普通下载中断后重跑原命令。<code>./run.sh sync company fill</code> 专用于年度公告补采。各恢复路径均重新核对当前证券资格和原发布凭据。</p>
+<p>公司任务收尾时，已核验的正式资料自动导出到资料根目录下的 <a href="#d-共享投影"><code>shared/</code></a>。无需为生成文件追加 <code>gpt</code> 或 <code>fill</code>。每行一条记录的文件使用 <code>.jsonl</code> 后缀。</p>
 <p>只想知道公司资料缺什么时，先看<a href="#d-公告核对">三库逐字段工作簿</a>。要用本机留存原件复核财务缺口，单独执行 <a href="#d-手动补证"><code>./run.sh sync company gpt</code></a>。这个入口只读，普通同步、年度补采和荐股均不会自动调用它。核对旧报派发和共享文件时，分别使用<a href="#d-日更回放">日更回放</a>和<a href="#d-共享投影">仓库外投影</a>。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -12105,9 +12107,9 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 </tr>
 <tr>
 <td>raw_capacity_bytes</td>
-<td>6442450944</td>
+<td>8589934592</td>
 <td>int，字节，≥1，另受容量约束</td>
-<td>CompanyRawFiles.capacity，受管原件容量 6 GiB</td>
+<td>CompanyRawFiles.capacity，受管原件容量 8 GiB</td>
 </tr>
 <tr>
 <td>raw_analysis_reserve_bytes</td>
@@ -12230,7 +12232,11 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <p>显式历史诊断覆盖供应商能力、正式发布与缺口、行业、年度布局及恢复。供应商对照允许有界联网，合成写入和候选恢复写隔离目标。跨业务存储测量归公共工具，训练样本投影由训练消费者核对。</p>
 <h3 id="d-112-company检查及不同副作用">11.2 company检查及不同副作用</h3>
 <p>库存、正式字段及凭据检查使用固定本地读视图。目录、分页及失败PDF诊断可按具名动作有界联网；恢复、OCR和流水线对照需要隔离输出。正文容量恢复诊断从最近50条失败中选当前版本未核正文，最多2篇。真实流水线对照最多12篇。报告区分操作成功、材料恢复、字段发布与完整覆盖；浏览器示例账本归荐股展示。</p>
-<h4 id="d-共享投影">怎样从正式副本提取公司和参考资料</h4>
+<h4 id="d-共享投影">同步后在哪里查看公司和参考资料</h4>
+<p><strong>普通同步自动导出。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务返回后，核对同一正式发布的封签、内容摘要与提取规则，再按上海时间读取本轮已完成的参考观测并核对身份。默认生成 <code>data/shared/company/</code> 五份 JSONL、<code>data/shared/reference/</code> 两份 JSONL 和一份日历 JSON，最后写 <code>data/shared/manifest.json</code>。自定义资料根时使用该目录下的 <code>shared/</code>。仅本机生成，不上传、不调用 GPT。</p>
+<p><strong>怎样看日期和状态。</strong> 公司仍在续传时，可导出已核验的正式记录，原有待补或失败状态保留。清单截止取公司发布时间与参考完成时间的较晚值，不能用它推断所有财报已更新到当天。<code>sync history</code> 和只读的 <code>sync company gpt</code> 不刷新这些文件。公司任务没有返回正式发布摘要、已取消或已耗尽轮次预算时不导出。</p>
+<p><strong>写入与失败。</strong> 导出复用公司写锁，独立限时 180 秒。先验证现有清单及八份文件，临时写入变动内容并读回，未变文件不改写。安装时先换业务文件，最后换清单，普通写入错误或取消会尝试回滚。目录不完整、含额外文件、清单不符、发布身份变化或写入失败时，报告 <code>shared_export_failed</code> 并保留数据库和下载断点。请勿把其他文件放入此目录。读取或复制前应核对整份清单，不能将进程中断后的部分文件当成完整一批。</p>
+<p><strong>隔离副本复查。</strong> 以下命令只用于单独检查封存副本，日常同步无需另跑。</p>
 <p>两条 <code>project</code> 命令只读仓库外的数据库副本。输入文件和已有的 <code>--shared-root</code> 使用互不包含的绝对路径，避开项目、活动资料和运行目录，不使用软链接。将示例时间换成实际上海业务截止。公司库保留配套 <code>.sha256</code> 及封存时的非空 WAL，使用正式库自身的发布时间。参考库按指定截止选取当天最后完成的正式观测。</p>
 <pre><code>.venv/bin/python3 scripts/tools.py download company project -- --company-database /var/tmp/frozen/company_published.sqlite3 --shared-root /var/tmp/shared
 .venv/bin/python3 scripts/tools.py download reference project -- --reference-database /var/tmp/frozen/company_st.sqlite3 --shared-root /var/tmp/shared --cutoff 2027-01-01T12:00:00+08:00</code></pre>

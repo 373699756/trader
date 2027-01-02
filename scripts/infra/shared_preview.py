@@ -17,16 +17,18 @@ from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.core.reporting import EmitReport
 from scripts.infra.shared_read import ProbeSharedRead, SharedReadError
 from scripts.training.models.model_handoff import ModelHandoffError, ModelInspection, VerifySharedModels
+from trader.download.infra.company_shared_projection import COMPANY_FILES
 from trader.download.infra.reference_shared_projection import REFERENCE_FILES
+from trader.download.infra.shared_projection_file import ProjectionDependencies
 from trader.infra.atomic_files.json import AtomicWriteJson
 from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.regular_file import OpenRegularFileLines, ReadRegularFile
 from trader.infra.serialization.canonical import CanonicalJsonBytes
+from trader.infra.serialization.shared_manifest import ManifestEntry, SharedManifestDocument
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 
-_COMPANY = ("coverage.jsonl", "financial.jsonl", "pledge.jsonl", "risks.jsonl", "unlock.jsonl")
 _MODELS = tuple(
     f"models/{profile}/{strategy.value}/{name}"
     for profile in SCORING_PROFILE_IDS for strategy in (Strategy.TOMORROW, Strategy.D25)
@@ -46,12 +48,7 @@ class SharedRow:
 
 
 @dataclass(frozen=True, slots=True)
-class SharedFile:
-    path: str
-    sha256: str
-    size: int
-    rows: int
-    dependencies: tuple[str, ...]
+class SharedFile(ManifestEntry):
     records: tuple[SharedRow, ...] = field(default=(), repr=False)
 
 
@@ -120,9 +117,9 @@ def _inventory(root: Path) -> tuple[_FileState, ...]:
         raise SharedPreviewError("unexpected_shared_layout")
     paths = [_MANIFEST] if _MANIFEST in names else []
     if "company" in names:
-        if _entries(root / "company", len(_COMPANY)) != set(_COMPANY):
+        if _entries(root / "company", len(COMPANY_FILES)) != set(COMPANY_FILES):
             raise SharedPreviewError("incomplete_company_group")
-        paths.extend(f"company/{name}" for name in _COMPANY)
+        paths.extend(f"company/{name}" for name in COMPANY_FILES)
     if "reference" in names:
         if _entries(root / "reference", len(REFERENCE_FILES)) != set(REFERENCE_FILES):
             raise SharedPreviewError("incomplete_reference_group")
@@ -169,7 +166,7 @@ def _company_file(path: Path, cutoff: datetime) -> SharedFile:
             records.append(SharedRow(key, raw))
             digest.update(raw)
             size += len(raw)
-    dependencies = ("company/coverage.jsonl",) if path.name in {"risks.jsonl", "unlock.jsonl"} else ()
+    dependencies = ProjectionDependencies(f"company/{path.name}")
     return SharedFile(f"company/{path.name}", digest.hexdigest(), size, len(records), dependencies, tuple(records))
 
 
@@ -190,7 +187,7 @@ def _reference_files(
                 SharedRow(ValidateReferenceProjectionRow(name, _json_object(row), cutoff=cutoff), row)
                 for row in raw.splitlines()
             ) if name.endswith(".jsonl") else ()
-            dependencies = ("reference/securities.jsonl",) if name == "st.jsonl" else ()
+            dependencies = ProjectionDependencies(f"reference/{name}")
             files.append(SharedFile(
                 f"reference/{name}", hashlib.sha256(raw).hexdigest(), len(raw),
                 len(records) if name.endswith(".jsonl") else 1, dependencies, records,
@@ -198,19 +195,6 @@ def _reference_files(
     except (ValueError, OverflowError, RecursionError) as exc:
         raise SharedPreviewError("invalid_shared_reference") from exc
     return ReferenceManifestMetadata(reference)
-
-
-def _manifest(
-    cutoff: datetime, files: tuple[SharedFile, ...], reference: dict[str, object] | None,
-) -> dict[str, object]:
-    return {
-        "cutoff": cutoff.isoformat(), "reference": reference,
-        "files": [
-            {"path": item.path, "sha256": item.sha256, "bytes": item.size, "rows": item.rows,
-             "dependencies": item.dependencies}
-            for item in files
-        ],
-    }
 
 
 def _check_company_keys(files: list[SharedFile]) -> None:
@@ -263,7 +247,7 @@ def _snapshot(root: Path, cutoff: datetime | None, *, build: bool) -> SharedSnap
                 dependencies = (f"{prefix}/metadata.json",) if stem == "model" else ()
                 files.append(SharedFile(name, str(head[f"{stem}_sha256"]), sizes[name], 1, dependencies))
     ordered = tuple(sorted(files, key=lambda item: item.path))
-    expected = _manifest(cutoff, ordered, reference)
+    expected = SharedManifestDocument(cutoff, ordered, reference)
     if _inventory(root) != inventory:
         raise SharedPreviewError("shared_input_changed")
     encoded = CanonicalJsonBytes(expected, ascii_only=False)

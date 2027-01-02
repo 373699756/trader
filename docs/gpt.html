@@ -333,7 +333,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <p><strong>本地用 SQLite 做查询和事务，Git 只交换稳定的最终结果。</strong>逐股或逐事件数据用 JSONL，一行一条记录。小型整体对象和模型用 JSON。只按功能和变化频率分文件，四千多股无需再按代码拆成 00、01 等目录。</p>
     <h3>Company 固定五个文件</h3>
     <p class="note">路径相对拟议的私有数据仓库。以下表格描述目标字段。本机样本只提炼已存在的正式证据，尚无独立确认时刻或完整覆盖的项目不能补造。实际范围见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>。</p>
-    <p>用 <code>download company project</code> 读取仓库外带封签的正式库副本。按证券或事件排序，每行写一个 JSON 对象，保留代码、业务日期、用途、缺证原因和证据摘要。公告原件、整库及访问凭据留在本机。用 <code>infra shared preview</code> 生成并核验 <code>shared/manifest.json</code> 的文件摘要、行数及业务截止。</p>
+    <p><strong>日常文件在 <code>data/shared/</code>。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务收尾时自动核验并导出五份公司资料、三份参考资料和清单。按证券或事件排序，每行写一个 JSON 对象。续传期间须分别看公司正式发布时间和参考完成时间。只读 <code>sync company gpt</code> 仅向终端输出缺口报告。具体条件及隔离复查方法见<a href="index.html#d-共享投影">下载设计</a>。</p>
     <p>本机样本的财务、质押和覆盖各 4,405 行。风险 213 行由 179 条风险事件和 34 条手动排除凭据组成，解禁 20 行。读入时按记录类型和来源区分风险事件、配置黑名单和独立的 ST 证据。</p>
     <div class="scroll">
       <table class="compact">

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from trader.download.infra.company_financial_publication import (
     CompanyPublishedFinancialReference,
     ReadPublishedFinancialReferences,
 )
+from trader.download.infra.company_projection_validation import ValidateCompanyProjectionRow
 from trader.download.infra.shared_projection_file import BuildProjectionFile, SharedProjectionFile
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.sqlite_connection import (
@@ -39,6 +41,8 @@ from trader.infra.sqlite_connection import (
 )
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import VerifySQLiteFile
+
+COMPANY_FILES = ("coverage.jsonl", "financial.jsonl", "pledge.jsonl", "risks.jsonl", "unlock.jsonl")
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,7 +250,15 @@ def ReadCompanyProjection(
             final = VerifySQLiteFile(database, sqlite_policy=sqlite_policy, file_only=True, check=check, previous=initial)
             if initial != final:
                 raise ValueError("company_projection_publication_changed")
-        return projection
+    for item in projection.files:
+        previous: tuple[str, ...] = ()
+        for raw in item.contents.splitlines():
+            check()
+            key = ValidateCompanyProjectionRow(item.name, json.loads(raw), cutoff=projection.cutoff)
+            if key <= previous:
+                raise ValueError("company_projection_duplicate_or_unordered")
+            previous = key
+    return projection
 
 
-__all__ = ["CompanyProjection", "ReadCompanyProjection"]
+__all__ = ["COMPANY_FILES", "CompanyProjection", "ReadCompanyProjection"]

@@ -19,6 +19,7 @@ from trader.download.domain.company_sync import (
     CompanySyncRoundResult,
     CompanySyncStepResult,
 )
+from trader.download.entrypoints.sync_projection import FormatSyncExport
 
 _LABELS = {
     "prepare": "准备资料", "resume": "恢复库存", "financial": "财务", "pledge": "质押", "unlock": "解禁",
@@ -213,12 +214,17 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
     status: str = state
     task = next((item for item in result.tasks if item.task == "company"), None)
     company = task.company if task is not None else None
+    export = FormatSyncExport(result)
     if company is None:
-        heading = f"公司同步：{status}"
-        reason = result.failure or (task.reason if task is not None else None)
-        if reason is None:
-            return heading
-        return f"{heading}\n原因：{_summary_failure(reason)}。"
+        messages = [f"公司同步：{status}"]
+        reason = task.reason if task is not None else None
+        if export is None:
+            reason = result.failure or reason
+        if reason is not None:
+            messages.append(f"原因：{_summary_failure(reason)}。")
+        if export is not None:
+            messages.append(export)
+        return "\n".join(messages)
 
     partial = company.partial_evidence
     if state == "完成" and partial:
@@ -292,6 +298,8 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
         if gaps:
             lines.append("待核原因：" + "。".join(_summary_failure(gap) for gap in gaps) + "。")
     lines.append(_request_totals(company))
+    if export is not None:
+        lines.append(export)
     return "\n".join(lines)
 
 
