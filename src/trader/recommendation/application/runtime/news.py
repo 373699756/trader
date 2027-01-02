@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -46,13 +45,13 @@ class NewsDay:
 class NewsJournal(Protocol):
     def read(self, day: date) -> NewsDay: ...
 
-    def claim(self, slot: GptSlot, event_limit: int) -> bool: ...
+    def claim(self, slot: GptSlot) -> bool: ...
 
     def finish(self, slot: GptSlot, snapshot: HotspotSnapshot | None, failure: str) -> None: ...
 
 
 class NewsSource(Protocol):
-    def retrieve(self, slot: GptSlot, *, as_of: datetime, deadline: float, event_topic: str) -> NewsReply: ...
+    def retrieve(self, slot: GptSlot, *, as_of: datetime, deadline: float) -> NewsReply: ...
 
 
 _EMPTY = HotspotView("unavailable", None, "no_news_today")
@@ -121,52 +120,41 @@ class NewsRunner:
         self._projection.refresh(self.journal, ShanghaiNow(self.now()).date())
         return self.read()
 
-    def tick(self, *, event_id: str = "") -> HotspotView:
+    def tick(self) -> HotspotView:
         """One invocation dispatches at most one slot. Re-evaluate before every send."""
         now = ShanghaiNow(self.now())
-        if self.context is None or not self.enabled or not self.is_primary() or not self.is_trading_day(now.date()):
+        if (
+            now.hour * 60 + now.minute not in self.schedule.news_times
+            or self.context is None or not self.enabled or not self.is_primary() or not self.is_trading_day(now.date())
+        ):
             return self.read()
         try:
             previous = self._projection.refresh(self.journal, now.date())
             if previous is None:
                 return self.read()
-            digest = hashlib.sha256(event_id.encode()).hexdigest() if event_id else ""
             plan = PlanGptDay(
                 now, self.schedule, enabled=self.enabled, is_primary=True, is_trading_day=True,
-                progress=GptProgress(now.date(), previous.attempted), event_digest=digest,
+                progress=GptProgress(now.date(), previous.attempted),
             )
-            task = GptTask.EVENT if event_id else GptTask.NEWS
-            slot = next((item for item in plan.slots if item.task == task), None)
+            slot = next((item for item in plan.slots if item.task == GptTask.NEWS), None)
             if slot is None:
                 return self.read()
-            topic = ""
-            if event_id:
-                try:
-                    topic = next((
-                        item.topic for item in self.context().evidence
-                        if item.event_id == event_id and item.major is True and item.is_original is True
-                        and item.verified_at <= now and ShanghaiNow(item.published_at).date() == now.date()
-                    ), "")
-                except (NewsUnavailable, OSError, ValueError):
-                    return self.read()
-                if not topic:
-                    return self.read()
-            if not self.journal.claim(slot, self.schedule.event_search_limit):
+            if not self.journal.claim(slot):
                 return self.restore()
-            snapshot, reason = self._obtain(slot, topic)
+            snapshot, reason = self._obtain(slot)
             self.journal.finish(slot, snapshot, reason)
         except NewsUnavailable:
             self._projection.mark_unavailable(now.date())
             return self.read()
         return self.restore()
 
-    def _obtain(self, slot: GptSlot, topic: str) -> tuple[HotspotSnapshot | None, str]:
+    def _obtain(self, slot: GptSlot) -> tuple[HotspotSnapshot | None, str]:
         started = ShanghaiNow(self.now())
-        if self.context is None or not self.is_primary() or not slot.scheduled_at <= started < slot.deadline_at:
+        if self.context is None or not self.is_primary() or not slot.can_start(started):
             return None, "window_closed"
         deadline = self.monotonic() + (slot.deadline_at - started).total_seconds()
         try:
-            reply = self.source.retrieve(slot, as_of=started, deadline=deadline, event_topic=topic)
+            reply = self.source.retrieve(slot, as_of=started, deadline=deadline)
             if reply.briefing is None:
                 return None, reply.error or "no_briefing"
             context = self.context()

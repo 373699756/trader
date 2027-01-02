@@ -3,7 +3,7 @@
     "enabled": true,
     "timeout_seconds": 20,
     "prepare_time": "08:00",
-    "news_times": ["09:35", "13:15", "14:20", "14:40"],
+    "news_times": ["10:00", "14:00"],
     "market_scan_time": "14:25",
     "first_review_time": "14:35",
     "final_selection_time": "14:42",
@@ -13,7 +13,6 @@
     "market_batch_size": 100,
     "review_batch_size": 4,
     "review_batch_limit": 12,
-    "event_search_limit": 8,
     "hotspot_stock_limit": 2,
     "top_k": 6
   },

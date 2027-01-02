@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import Enum
 
 from trader.recommendation.application.runtime.schedule import FREEZE_TIME, ShanghaiNow
@@ -35,7 +35,6 @@ class GptDayPolicy:
     publish_time: int
     second_review_time: int
     request_cutoff: int
-    event_search_limit: int
     hotspot_stock_limit: int
 
 
@@ -46,7 +45,6 @@ class GptTask(str, Enum):
     FINAL_TOMORROW = "final_tomorrow"
     FINAL_D25 = "final_d25"
     SECOND_REVIEW = "second_review"
-    EVENT = "event"
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,13 +52,16 @@ class GptSlot:
     task: GptTask
     scheduled_at: datetime
     deadline_at: datetime
-    event_digest: str = ""
+
+    def can_start(self, now: datetime) -> bool:
+        """Only in-flight news requests may use the second minute of the slot."""
+        if not self.scheduled_at <= now < self.deadline_at:
+            return False
+        return self.task != GptTask.NEWS or now < self.scheduled_at + timedelta(minutes=1)
 
     @property
     def task_id(self) -> str:
-        day = self.scheduled_at.strftime("%Y%m%d")
-        key = self.event_digest or self.scheduled_at.strftime("%H%M")
-        return f"{day}.{self.task.value}.{key}"
+        return f"{self.scheduled_at:%Y%m%d}.{self.task.value}.{self.scheduled_at:%H%M}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +92,7 @@ def _fits(seconds: float | None, remaining: float) -> bool:
 
 def PlanGptDay(
     now: datetime, schedule: GptDayPolicy, *, is_trading_day: bool, enabled: bool,
-    is_primary: bool, progress: GptProgress | None = None, event_digest: str = "",
+    is_primary: bool, progress: GptProgress | None = None,
 ) -> GptPlan:
     local = ShanghaiNow(now)
     if progress is None or progress.trade_date != local.date():
@@ -126,15 +127,11 @@ def PlanGptDay(
 
     def offer(task: GptTask, start: int, end: datetime) -> None:
         slot = GptSlot(task, at(start), end)
-        if slot.scheduled_at <= local < end and slot.task_id not in progress.finished:
+        if slot.can_start(local) and slot.task_id not in progress.finished:
             due.append(slot)
 
-    # Consider only the newest due news slot, even when it was already completed.
-    session_end = lunch if local < lunch else cutoff
-    elapsed = tuple(minute for minute in schedule.news_times if at(minute) <= local)
-    if elapsed:
-        next_news = tuple(at(minute) for minute in schedule.news_times if at(minute) > local)
-        offer(GptTask.NEWS, elapsed[-1], min((session_end, *next_news)))
+    for minute in schedule.news_times:
+        offer(GptTask.NEWS, minute, at(minute + 2))
     final = at(schedule.final_selection_time)
     if not progress.scan_complete:
         if _fits(progress.scan_seconds, (final - local).total_seconds()) and _fits(
@@ -148,14 +145,6 @@ def PlanGptDay(
         offer(GptTask.FIRST_REVIEW, schedule.first_review_time, cutoff)
     elif progress.review_changed:
         offer(GptTask.SECOND_REVIEW, schedule.second_review_time, cutoff)
-    if event_digest and schedule.event_search_limit:
-        if len(event_digest) != 64 or any(ch not in "0123456789abcdef" for ch in event_digest):
-            raise ValueError("invalid_event_digest")
-        event = GptSlot(GptTask.EVENT, local, session_end, event_digest)
-        prefix = f"{local:%Y%m%d}.event."
-        count = sum(item.startswith(prefix) for item in progress.finished)
-        if event.task_id not in progress.finished and count < schedule.event_search_limit:
-            due.append(event)
     return plan("read_originals" if local >= publish else "intraday")
 
 

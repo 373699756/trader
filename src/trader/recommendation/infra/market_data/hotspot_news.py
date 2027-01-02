@@ -75,16 +75,16 @@ class TerraNewsSource:
     client: OpenAIClient
     allowed_domains: tuple[str, ...]
 
-    def retrieve(self, slot: GptSlot, *, as_of: datetime, deadline: float, event_topic: str) -> NewsReply:
-        if slot.task not in (GptTask.NEWS, GptTask.EVENT) or not self.allowed_domains:
+    def retrieve(self, slot: GptSlot, *, as_of: datetime, deadline: float) -> NewsReply:
+        if slot.task != GptTask.NEWS or not slot.can_start(as_of) or not self.allowed_domains:
             return NewsReply(None, (), "search_not_permitted")
         request = OpenAIRequest(
             slot.task_id, OpenAIModel.TERRA, _INSTRUCTIONS,
-            json.dumps({"as_of": as_of.isoformat(), "event_topic": event_topic}, ensure_ascii=False),
+            json.dumps({"as_of": as_of.isoformat()}),
             "market_news", _SCHEMA, 1000, search_domains=self.allowed_domains, max_search_calls=1,
-            max_attempts=1 if slot.task == GptTask.EVENT else 3,
+            max_attempts=1,
         )
-        result = self.client.respond(request, deadline=deadline, parse=ParseHotspotBriefing)
+        result = self.client.respond(request, deadline=deadline, parse=ParseHotspotBriefing, can_start=slot.can_start)
         return NewsReply(result.value, result.sources, result.error)
 
 

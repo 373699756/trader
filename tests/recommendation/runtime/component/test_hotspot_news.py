@@ -26,14 +26,14 @@ from trader.recommendation.domain.market.eligibility import HistoricalStEligibil
 from trader.recommendation.infra.market_data.hotspot_news import ParseHotspotBriefing
 from trader.recommendation.infra.persistence.hotspot_journal import SQLiteHotspotJournal
 
-NOW = datetime(2027, 1, 4, 9, 35, tzinfo=SHANGHAI)
+NOW = datetime(2027, 1, 4, 10, 0, tzinfo=SHANGHAI)
 URLS = tuple(f"https://www.sse.com.cn/fixture/{i}" for i in range(4))
 CODES = ("600001", "600002", "600003")
 
 
 def _context(now):
     evidence = tuple(
-        NewsEvidence(f"event-{i}", f"主题{i}", url, NOW - timedelta(minutes=5), NOW, (code,), True, major=True)
+        NewsEvidence(f"event-{i}", f"主题{i}", url, NOW - timedelta(minutes=5), NOW, (code,), True)
         for i, (code, url) in enumerate(zip(CODES, URLS[:3], strict=True))
     )
     quotes = tuple(replace(
@@ -122,8 +122,8 @@ def test_one_news_request_across_profiles_preserves_day_and_detects_stale_data(t
     assert scenario.transport.post.call_count == 1
     body = scenario.transport.post.call_args.kwargs["json"]
     assert body["model"] == "gpt-6.1-terra" and body["max_tool_calls"] == 1
-    assert json.loads(body["input"]) == {"as_of": NOW.isoformat(), "event_topic": ""}
-    scenario.time = NOW.replace(hour=14, minute=36)
+    assert json.loads(body["input"]) == {"as_of": NOW.isoformat()}
+    scenario.time = NOW.replace(hour=14)
     stale = scenario.runner().tick()
     assert stale.status == "stale" and stale.snapshot == view.snapshot and stale.reason == "timeout"
     assert scenario.runner().tick() == stale
@@ -177,7 +177,7 @@ def test_restore_cannot_publish_an_older_commit_after_a_newer_one(tmp_path):
         old = workers.submit(reader.restore)
         try:
             assert old_loaded.wait(3)
-            scenario.time = NOW.replace(hour=13, minute=15)
+            scenario.time = NOW.replace(hour=14)
             second = scenario.runner().tick()
             assert second.snapshot.updated_at > first.snapshot.updated_at
             fresh = workers.submit(restore_new)
@@ -231,28 +231,58 @@ def test_ambiguous_quotes_historical_st_and_hard_exclusions_do_not_enter_hotspot
     assert not _stocks(snapshot)
 
 
-def test_failed_major_event_counts_against_cap_and_never_retries(tmp_path):
+def test_no_retry_or_late_dispatch_after_failure_and_restart(tmp_path):
     scenario = _Scenario(tmp_path, HttpResponse(503, b"unavailable"))
     runner = scenario.runner()
-    runner = replace(runner, schedule=replace(runner.schedule, event_search_limit=1))
-    assert runner.tick(event_id="unverified").status == "unavailable"
-    scenario.transport.post.assert_not_called()
-    assert runner.tick(event_id="event-0").reason == "server_error"
-    assert runner.tick(event_id="event-0").status == "unavailable"
-    assert runner.tick(event_id="event-1").status == "unavailable"
+    assert runner.tick().reason == "server_error"
+    assert scenario.runner().tick().reason == "server_error"
+    for hour, minute in ((10, 1), (11, 0), (13, 15), (14, 1), (14, 20), (14, 40)):
+        scenario.time = NOW.replace(hour=hour, minute=minute)
+        restarted = scenario.runner()
+        assert restarted.restore().reason == "server_error"
+        assert restarted.tick().reason == "server_error"
     assert scenario.transport.post.call_count == 1
 
 
-def test_pending_major_event_admission_is_atomic_across_connections(tmp_path):
+def test_pending_news_admission_is_atomic_across_connections(tmp_path):
     path = tmp_path / "news.sqlite3"
+    slot = GptSlot(GptTask.NEWS, NOW, NOW + timedelta(minutes=2))
 
-    def claim(index):
-        slot = GptSlot(GptTask.EVENT, NOW, NOW + timedelta(minutes=1), str(index) * 64)
-        return SQLiteHotspotJournal(path).claim(slot, event_limit=2)
+    def claim(_index):
+        return SQLiteHotspotJournal(path).claim(slot)
 
     with ThreadPoolExecutor(max_workers=5) as workers:
-        assert sum(workers.map(claim, range(5))) == 2
-    assert len(SQLiteHotspotJournal(path).read(NOW.date()).attempted) == 2
+        assert sum(workers.map(claim, range(5))) == 1
+    assert SQLiteHotspotJournal(path).read(NOW.date()).attempted == {slot.task_id}
+
+
+def test_slow_journal_cannot_start_a_request_after_the_scheduled_minute(tmp_path):
+    scenario = _Scenario(tmp_path)
+    runner = scenario.runner()
+    journal = MagicMock(wraps=runner.journal)
+
+    def delayed_claim(slot):
+        scenario.time = NOW + timedelta(minutes=1)
+        return runner.journal.claim(slot)
+
+    journal.claim.side_effect = delayed_claim
+    assert replace(runner, journal=journal).tick().reason == "window_closed"
+    scenario.transport.post.assert_not_called()
+
+
+def test_budget_wait_cannot_extend_the_dispatch_minute(tmp_path, monkeypatch):
+    scenario = _Scenario(tmp_path)
+    scenario.time = NOW.replace(second=59)
+    reserve = OpenAIBudget.reserve
+
+    def delayed_reserve(*args, **kwargs):
+        reservation = reserve(*args, **kwargs)
+        scenario.time = NOW + timedelta(minutes=1)
+        return reservation
+
+    monkeypatch.setattr(OpenAIBudget, "reserve", delayed_reserve)
+    assert scenario.runner().tick().reason == "outside_window"
+    scenario.transport.post.assert_not_called()
 
 
 def test_disabled_preview_cutoff_and_broken_news_file_do_not_contact_provider(tmp_path):
@@ -268,14 +298,19 @@ def test_disabled_preview_cutoff_and_broken_news_file_do_not_contact_provider(tm
     scenario.transport.post.assert_not_called()
 
 
-def test_late_response_is_not_published_or_repeated_on_restart(tmp_path):
+@pytest.mark.parametrize(("delay", "accepted"), [(1, True), (2, False)])
+def test_in_flight_response_deadline_and_recovery(tmp_path, delay, accepted):
     scenario = _Scenario(tmp_path)
+    scenario.time = NOW.replace(second=59)
 
     def late(*_args, **_kwargs):
-        scenario.time = NOW.replace(hour=11, minute=30)
+        scenario.time = NOW + timedelta(minutes=delay)
         return _response()
 
     scenario.transport.post.side_effect = late
-    assert scenario.runner().tick().reason == "late_response"
-    assert scenario.runner().tick().snapshot is None
+    view = scenario.runner().tick()
+    assert (view.snapshot is not None) == accepted
+    assert view.reason == ("" if accepted else "late_response")
+    restarted = scenario.runner()
+    assert restarted.restore() == restarted.tick() == view
     assert scenario.transport.post.call_count == 1

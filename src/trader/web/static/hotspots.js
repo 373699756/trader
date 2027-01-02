@@ -27,8 +27,10 @@
       stamp.textContent = "";
       stamp.removeAttribute("datetime");
       panel.dataset.status = "unavailable";
-      content.textContent = "今日暂无可靠热点";
-      if (!current) return;
+      content.textContent = current?.reason === "news_context_unavailable"
+        ? "热点分析未启用，尚未接入可核验的新闻来源"
+        : "今日暂无可靠热点";
+      if (!current || current.status === "unavailable") return;
       const rows = document.createElement("dl");
       function row(title, text) {
         const term = document.createElement("dt");
@@ -96,7 +98,7 @@
         }
         if (!response.ok) throw new Error("hotspots unavailable");
         if (payload?.status === "unavailable") {
-          current = null;
+          current = { status: "unavailable", reason: payload.reason };
         } else {
           if (!["current", "stale"].includes(payload?.status)
             || !Array.isArray(payload.themes) || payload.themes.length > 6 || !payload.themes.length

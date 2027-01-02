@@ -398,17 +398,16 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
           <tr><td>5,000 股全市场初筛</td><td><code>gpt-6-luna</code></td><td>12,000 / 1,600</td><td>0</td><td>50</td><td>0.10</td></tr>
           <tr><td>两策略独立终选</td><td><code>gpt-6.3-astra</code></td><td>20,000 / 6,000</td><td>0</td><td>2</td><td>0.80</td></tr>
           <tr><td>八榜两轮复核</td><td><code>gpt-6.1-terra</code></td><td>10,000 / 2,000</td><td>0</td><td>≤ 24</td><td>0.48</td></tr>
-          <tr><td>新闻、热点和代表股</td><td>Terra</td><td>10,000 / 1,000</td><td>1</td><td>4</td><td>0.10</td></tr>
-          <tr><td>重大事件追加检索</td><td>Terra</td><td>10,000 / 1,000</td><td>1</td><td>0–8</td><td>0.20</td></tr>
-          <tr class="accent"><td colspan="4">示例取满两轮和追加检索，不含手动补缺、重试</td><td>88</td><td>1.68</td></tr>
+          <tr><td>新闻、热点和代表股</td><td>Terra</td><td>10,000 / 1,000</td><td>1</td><td>2</td><td>0.05</td></tr>
+          <tr class="accent"><td colspan="4">按两轮全量复核和两次热点分析估算，不含手动补缺、重试</td><td>78</td><td>1.43</td></tr>
         </tbody>
       </table>
     </div>
     <p>每次估算为（输入量 × 输入单价 + 计费输出量 × 输出单价）÷ 1,000,000 + 检索次数 × 0.01。表中输入已包括假定的检索内容，输出包括计费推理量。一次请求可能调用多次工具，须分别计数。实际按回执和账单对账。</p>
-    <p>按表中用量，22 天约 36.96 美元。扣除预留后约余 53.04 美元，可用于重试和手动补缺。<code>company gpt</code> 单轮上限为 2 美元，且不挤占剩余交易日的自动任务。88 次仅为计划样例。关闭额外检索且第二轮无变化时，同样规模只需 68 次。</p>
+    <p>按表中用量，22 个交易日约 31.46 美元。扣除预留后约余 58.54 美元，可用于重试和手动补缺。<code>company gpt</code> 单轮上限为 2 美元，且不挤占剩余交易日的自动任务。78 次仅为计划样例。第二轮复核无变化时，同样规模只需 66 次。</p>
     <div class="calculator" id="calculator" hidden>
       <strong>按自己的账期试算</strong>
-      <p class="note">沿用上表示例单价和用量，按两轮各 12 批复核估算，不含重试。目标流程另含 4 次热点与 8 次事件检索。预留额可供终选和复核使用。输入只在本页计算，不保存、不发送。</p>
+      <p class="note">沿用上表示例单价和用量，按两轮各 12 批复核估算，不含重试。目标流程另含 2 次热点分析，每次检索一次。预留额可供终选和复核使用。输入只在本页计算，不保存、不发送。</p>
       <div class="legend">
         <label>可用余额（美元）<input id="credit" type="number" min="0" step="0.01" value="100"></label>
         <label>剩余交易日<input id="days" type="number" min="1" max="366" step="1" value="22"></label>
@@ -424,8 +423,8 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <h3>扣费与重试如何控制</h3>
     <ul>
       <li><strong>先预占后发送。</strong>主机 CLI、后台、四档共用一个本地事务账本。按输入、最大输出、检索上限预占，记录业务任务、物理尝试、模型、用量、金额和账期。失败和重试也计请求，超时未知费用先保留，不盲目重发。旧供应商的每日 168 次限制不能用来推算 OpenAI 余额。</li>
-      <li><strong>先保尾盘任务。</strong>优先保住两次终选、14:40 新闻与两次复核的额度。初筛开始前检查完整覆盖成本。余额不足先停手动补缺、可选事件和非关键更新。不能保证覆盖就明示缺口，不能冒充完整榜。</li>
-      <li><strong>统一重试。</strong>关闭 SDK 隐式重试。临时限流遵守 <code>Retry-After</code>，网络暂错和 5xx 用指数退避加随机抖动。每任务最多重试 2 次，结构错误最多纠正 1 次且计入这 2 次。认证失败、余额耗尽、永久参数错误、超时窗或预算不足立即停。</li>
+      <li><strong>先保尾盘任务。</strong>优先保住两次终选与两次复核的额度。初筛开始前检查完整覆盖成本。余额不足先停手动补缺和非关键更新。不能保证覆盖就明示缺口，不能冒充完整榜。</li>
+      <li><strong>限制重试。</strong>关闭 SDK 隐式重试。热点分析不重试。其他任务遇临时限流遵守 <code>Retry-After</code>，网络暂错和 5xx 用指数退避加随机抖动。每任务最多重试 2 次，结构错误最多纠正 1 次且计入这 2 次。认证失败、余额耗尽、永久参数错误、超时窗或预算不足立即停。</li>
       <li><strong>只用赠额的约束。</strong>已购余额可能在赠额用尽后继续消耗。拟默认关闭自动充值，核实关联组织没有可自动接续的付费来源，并计入其他用途消耗。无法确认时维持外呼关闭。应用估算不能替代组织账单。</li>
     </ul>
   </section>
@@ -451,27 +450,27 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         <thead><tr><th>上海时间</th><th>任务</th><th>GPT 请求</th><th>输出和截止</th></tr></thead>
         <tbody>
           <tr><td>08:00</td><td>两机各自更新 History，主机更新参考、到期行业和 Company</td><td>0</td><td>盘前核对上一交易日、资料有效期、实际采用批次与主机预算。</td></tr>
-          <tr><td>09:35、13:15、14:20</td><td>开盘、午后、尾盘新闻和热点</td><td>Terra 各 1 次</td><td>每次同时返回市场判断、风险与代表股。</td></tr>
+          <tr><td>10:00、14:00</td><td>市场热点分析</td><td>Terra 各至多 1 次</td><td>分别在 10:02、14:02 前完成核验。输出主题、市场判断、风险和有直接依据的代表股。</td></tr>
           <tr><td>14:25</td><td>独立全市场初筛</td><td>Luna 每百股 1 次</td><td>预留终选时间，14:42 前核对覆盖。</td></tr>
           <tr><td>14:35</td><td>八榜首轮全席位风险复核</td><td>Terra 0–12 次</td><td>最多 48 席，按证券去重，每批最多 4 股。</td></tr>
-          <tr><td>14:40</td><td>最新突发新闻和风险检索</td><td>Terra 1 次</td><td>同时更新热点和 1～2 只相关股票，证据供终选及复核复用。</td></tr>
           <tr><td>14:42</td><td>Tomorrow 与 D25 终选</td><td>Astra 各 1 次</td><td>并发执行，迟到不得替换当日结果。</td></tr>
           <tr class="accent"><td>14:45</td><td>锁定并发布 GPT 双榜</td><td>0</td><td>每榜只发布一次，此后仅更新外围行情和风险提示。</td></tr>
-          <tr><td>14:50</td><td>第二轮，只复核新增股、重大变化及新风险</td><td>Terra 0–12 次</td><td>无变化时零次。可顺带更新热点，不重选。</td></tr>
+          <tr><td>14:50</td><td>第二轮，只复核新增股、重大变化及新风险</td><td>Terra 0–12 次</td><td>无变化时零次。不更新热点，不重选。</td></tr>
           <tr><td>14:57</td><td>停止新盘中外呼和重试</td><td>0</td><td>隔离迟到结果，给收盘核验留出资源。</td></tr>
           <tr class="accent"><td>15:00</td><td>八榜和 GPT 双榜分别正式冻结</td><td>0</td><td>逐榜核收盘证据，首次有效记录不可覆盖。</td></tr>
           <tr><td>15:30 起</td><td>核对已成熟结算与共享差异</td><td>0</td><td>只核对已有结果。目标日正式 History 尚未发布时留待后续追补。</td></tr>
         </tbody>
       </table>
     </div>
-    <p>另给经去重的重大事件预留每日 0–8 次 Terra 检索。四档共用一次任务，网页访问、行情轮询、评分心跳和 SSE 重连均不产生付费请求。非交易日和预览机不自动调用。</p>
+    <p><strong>热点每天最多两次。</strong>四档共用每轮结果。仅在 10:00 和 14:00 各自这一分钟内启动，每轮最多发出一个请求、检索一次。失败不重试，重大事件不追加检索。网页访问、行情轮询、评分心跳和 SSE 重连均不产生付费请求。非交易日和预览机不自动调用。</p>
+    <p class="note">本机尚未接入独立核验的新闻来源，也未取得联网检索授权。上述两轮目前不发请求。独立选股和席位复核可继续使用行情与本地事实。</p>
     <h3><code>config/scheduler.json</code> 日内调度参数</h3>
     <pre aria-label="调度配置片段">{
   "gpt": {
     "enabled": true,
     "timeout_seconds": 20,
     "prepare_time": "08:00",
-    "news_times": ["09:35", "13:15", "14:20", "14:40"],
+    "news_times": ["10:00", "14:00"],
     "market_scan_time": "14:25",
     "first_review_time": "14:35",
     "final_selection_time": "14:42",
@@ -481,7 +480,6 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     "market_batch_size": 100,
     "review_batch_size": 4,
     "review_batch_limit": 12,
-    "event_search_limit": 8,
     "hotspot_stock_limit": 2,
     "top_k": 6
   }
@@ -497,7 +495,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <h3>错过计划时刻怎么办</h3>
     <ul>
       <li><strong>提前或错过 08:00。</strong>提前启动等到准备时点，盘前迟启且时间足够时补做一次。周日预览跨到周一也要重新判定交易日。交易日判断和任务键均使用可注入的 <code>Asia/Shanghai</code> 时钟，耗时与重试截止用单调时钟。</li>
-      <li><strong>盘中启动。</strong>按已完成任务恢复。合并错过的新闻为最近一轮，午休不连续补打。已错过首轮时用最近有效席位做一次基线复核。只有预计能在截止前完成全流程才启动当日选股。</li>
+      <li><strong>盘中启动。</strong>按已完成任务恢复。错过热点分析的启动分钟不补发，例如 10:01 启动就等到 14:00。已错过首轮席位复核时用最近有效席位做一次基线复核。只有预计能在截止前完成全流程才启动当日选股。</li>
       <li><strong>14:45 起启动。</strong>读取原件。缺原件就显示今日未出榜，不能按当前价格回填。八榜仍可执行剩余复核。15:00 后只恢复已存记录、执行合法补冻和成熟结算。</li>
       <li><strong>重启与并发。</strong>以交易日、任务、时点、策略及必要的批次身份持久去重。恢复处理中请求先核对结果和预占。行情更新不能触发同一时点重跑全套。下载、GPT 和冻结分开限流。</li>
     </ul>
@@ -508,7 +506,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <figure>
       <figcaption>界面示例 · 证券名称、代码和业务关联取自上交所披露资料。时间与行情为模拟情景，仅演示排版，不代表今日热点或买入建议。</figcaption>
       <div class="example">
-        <div class="example-title"><strong>GPT 市场热点</strong><small>14:40 更新</small></div>
+        <div class="example-title"><strong>GPT 市场热点</strong><small>14:00 更新</small></div>
         <dl>
           <dt>今日热点</dt><dd><strong>晶圆代工</strong>　<a href="https://star.sse.com.cn/disclosure/listedinfo/announcement/c/new/2026-02-11/688981_20260211_RNPV.pdf#page=3">中芯国际（688981）</a>、<a href="https://static.sse.com.cn/stock/disclosure/announcement/c/202603/688347_20260330_O5PF.pdf#page=43">华虹公司（688347）</a></dd>
           <dt>市场判断</dt><dd>午后晶圆代工板块成交放大，涨势集中在少数个股。</dd>
@@ -517,11 +515,11 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       </div>
     </figure>
     <p>同一次新闻检索给出主题、代表股、判断、提醒和来源。代表股从全市场合格证券中挑选，须有事件直接关联。Python 核对代码、名称、有效报价和公共风险条件。核实一只就显示一只，无可靠标的时只显示主题。来源链接放在对应文字上。</p>
-    <p>共用一份当日快照，切换 Tomorrow、D25 或来源时保持一致。新证据可在 14:45 后更新三行内容。失败时保留当天最近有效值并标明时间与过期状态，跨日无新结果显示“今日暂无可靠热点”。不加筛选、详情页或单独排名。代表股不占席、不单独冻结或结算。</p>
+    <p>共用一份当日快照，切换 Tomorrow、D25 或来源时保持一致。14:00 是当天最后一轮。失败时保留当天最近有效值并标明时间与过期状态，跨日不沿用前一天的热点。不加筛选、详情页或单独排名。代表股不占席、不单独冻结或结算。</p>
   </section>
   <section id="review">
     <h2><span class="num">12</span>八榜风险复核</h2>
-    <p><strong>保留列表中的逐股风险复核。</strong>14:35 首轮覆盖全部当时有效席位，14:40 共用最新新闻，14:50 只复核新增股票、关键事实发生变化或收到新风险的股票。共两轮席位复核，中间一次市场检索。</p>
+    <p><strong>保留列表中的逐股风险复核。</strong>14:35 首轮覆盖全部当时有效席位，14:50 只复核新增股票、关键事实发生变化或收到新风险的股票。两轮复核可以复用已核实的热点证据，不另发市场检索请求。</p>
     <div class="scroll">
       <table class="compact">
         <thead><tr><th>收到的信息</th><th>如何处理</th><th>在列表上看到什么</th></tr></thead>
@@ -641,7 +639,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <article data-task="A">
       <h3><b>A3</b>市场热点与 1～2 只相关股票 <small>依赖 A1，调度接 A2</small></h3>
       <p>同一次新闻请求返回主题、相关股票、一句市场判断和一句风险。逐股保留所属主题、名称、代码及直接关联的来源，按代码去重后整区最多展示两只。</p>
-      <p><strong>验收</strong>　零、一、两只有效标的均可展示。坏代码、同名异股和重复转载被识别，失败保留原时间，代表股零追加外呼。</p>
+      <p><strong>验收</strong>　10:00、14:00 每轮最多请求一次，重启不重复，错过不补发，迟到不采用。零、一、两只有效标的均可展示。坏代码、同名异股和重复转载被识别，失败保留原时间，代表股零追加外呼。</p>
     </article>
     <article data-task="A">
       <h3><b>A4</b>八榜两轮风险复核 <small>依赖 A2、A3</small></h3>
@@ -857,16 +855,17 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     }
     const [credit, days, reserve, universe] = inputs.map(input => input.valueAsNumber);
     const batches = Math.ceil(universe / 100);
-    const daily = batches * 0.002 + 2 * 0.40 + 24 * 0.02 + 12 * 0.025;
+    const localDaily = batches * 0.002 + 2 * 0.40 + 24 * 0.02;
+    const hotspotRequests = 2;
+    const daily = localDaily + hotspotRequests * 0.025;
     const available = Math.max(0, credit - reserve);
     const balance = available - days * daily;
     const money = value => value.toFixed(2) + " 美元";
-    const localDaily = batches * 0.002 + 2 * 0.40 + 24 * 0.02;
     local.textContent = Math.min(universe, batches * 2) > 88
       ? "本机初筛最多覆盖 44 批。当前输入超出已验证范围，不派发初筛。"
       : "本机无检索，全量复核时每日约 " + (batches + 26) + " 次，" + money(localDaily)
         + "，本期预计 " + money(days * localDaily) + "。";
-    result.textContent = "目标流程，日均可安排 " + money(available / days) + "　·　每日约 " + (batches + 38)
+    result.textContent = "目标流程，日均可安排 " + money(available / days) + "　·　每日约 " + (batches + 26 + hotspotRequests)
       + " 次，" + money(daily) + "　·　本期预计 " + money(days * daily)
       + (balance < 0 ? "，还差 " : "，可余 ") + money(Math.abs(balance));
   }

@@ -175,7 +175,7 @@ def _original(record: Mapping[str, object]) -> SelectionOriginal:
 
 def _check_slot(slot: GptSlot) -> None:
     if (
-        slot.task not in (GptTask.MARKET_SCAN, *_TARGETS) or slot.event_digest
+        slot.task not in (GptTask.MARKET_SCAN, *_TARGETS)
         or slot.scheduled_at.date() != slot.deadline_at.date() or slot.scheduled_at >= slot.deadline_at
     ):
         raise SelectionUnavailable("invalid_selection_slot")

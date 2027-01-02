@@ -116,7 +116,6 @@ class GptScheduleSettings:
     market_batch_size: int
     review_batch_size: int
     review_batch_limit: int
-    event_search_limit: int
     hotspot_stock_limit: int
     top_k: int
 

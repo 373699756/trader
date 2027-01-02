@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import TypeVar
 
@@ -57,7 +58,8 @@ class OpenAIClient:
         return not self._stopped(deadline)
 
     def respond(
-        self, request: OpenAIRequest, *, deadline: float, parse: Callable[[object], T]
+        self, request: OpenAIRequest, *, deadline: float, parse: Callable[[object], T],
+        can_start: Callable[[datetime], bool] | None = None,
     ) -> OpenAIResult[T]:
         """Parse must validate domain fields and ranges, raising ValueError on rejection."""
         if not self.settings.enabled:
@@ -88,6 +90,9 @@ class OpenAIClient:
                 )
                 stop = self._stopped(deadline)
                 now = self.budget.clock()
+                # Waiting for the ledger can exhaust the launch window before the response deadline.
+                if not stop and can_start is not None and not can_start(now):
+                    stop = "outside_window"
                 if stop or self.authorize() != grant or not grant.permits(request, now):
                     self.budget.settle(
                         reserved, "unsent", OpenAIUsage(0, 0, 0, 0, 0),

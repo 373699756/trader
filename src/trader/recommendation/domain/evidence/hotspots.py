@@ -27,7 +27,6 @@ class NewsEvidence:
     verified_at: datetime
     subject_codes: tuple[str, ...]
     is_original: bool
-    major: bool = False
 
     def __post_init__(self) -> None:
         if (

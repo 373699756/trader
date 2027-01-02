@@ -33,7 +33,7 @@ def CheckDesktopResearch() -> None:
     history = desktop_dashboard._BrowserHistory()
     history.state = "ready"
     services, _ = desktop_dashboard._browser_services(history)
-    now = datetime.now(SHANGHAI).replace(hour=14, minute=40, second=0, microsecond=0)
+    now = datetime.now(SHANGHAI).replace(hour=14, minute=0, second=0, microsecond=0)
     url = "https://static.sse.com.cn/fixture.pdf"
     theme = HotspotTheme("晶圆代工", url, (
         HotspotStock("688981", "中芯国际", url + "#page=3"),
@@ -167,12 +167,15 @@ def CheckDesktopResearch() -> None:
             check('!panel.hidden && document.querySelector("#stream-status").textContent === "实时"')
             view = HotspotView("stale", snapshot, "timeout")
             primary.events.publish_research("hotspots", now.date())
-            check('panel.innerText.includes("14:40 更新 · 已过期") && panel.querySelectorAll("a").length === 3')
+            check('panel.innerText.includes("14:00 更新 · 已过期") && panel.querySelectorAll("a").length === 3')
             for count in (1, 0):
                 topic = replace(theme, stocks=theme.stocks[:count], name="<img src=x onerror=alert(1)>")
                 view = HotspotView("current", replace(snapshot, themes=(topic,)))
                 click("#refresh-button")
                 check(f'panel.querySelectorAll("a").length === {count + 1} && !panel.querySelector("img")')
+            view = HotspotView("unavailable", None, "news_context_unavailable")
+            click("#refresh-button")
+            check('panel.innerText.includes("热点分析未启用，尚未接入可核验的新闻来源") && !panel.querySelector("a")')
             view = HotspotView("unavailable", None)
             click("#refresh-button")
             check('panel.innerText.includes("今日暂无可靠热点") && !panel.querySelector("a")')

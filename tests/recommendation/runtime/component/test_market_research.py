@@ -111,7 +111,7 @@ class _Session:
         make_client = bootstrap.BuildOpenAIClient
         make_news = bootstrap.BuildNewsRunner
         grant = OpenAIGrant(
-            organization="fixture", project="fixture", starts_at=SCAN - timedelta(hours=1),
+            organization="fixture", project="fixture", starts_at=SCAN - timedelta(hours=5),
             expires_at=SCAN + timedelta(days=2), allowance_nusd=5_000_000_000, protected_nusd=100_000_000,
             request_limit=request_limit, requests_per_minute=rpm,
             models=tuple(OpenAIModel), search_domains=HOTSPOT_SOURCE_DOMAINS,
@@ -141,7 +141,7 @@ class _Session:
     def context(self):
         code = "600000"
         evidence = NewsEvidence(
-            "notice", "原件主题", f"https://www.sse.com.cn/fixture/{self.now.minute}",
+            "notice", "原件主题", f"https://www.sse.com.cn/fixture/{self.now.hour}",
             self.now, self.now, (code,), True,
         )
         return NewsContext(
@@ -246,23 +246,32 @@ def test_invalid_or_unmeasured_timing_is_not_a_dispatch_grant(value):
 def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, monkeypatch):
     session = _Session(tmp_path, monkeypatch)
     jobs = session.jobs
-    session.advance(20)
+    session.now = SCAN.replace(hour=10, minute=0)
     jobs.update_news()
     assert session.client.get(_NEWS).get_json()["themes"][0]["name"] == "原件主题"
+    session.advance(0)
+    jobs.update_news()
+    afternoon = session.client.get(_NEWS).get_json()
+    assert afternoon["themes"][0]["source_url"].endswith("/14")
     session.advance(25)
     replace(jobs, timing=None).select(GptTask.MARKET_SCAN)
-    assert session.sent == ["news"]
+    assert session.sent == ["news", "news"]
     jobs.select(GptTask.MARKET_SCAN)
+    scan = json.loads(session.transport.post.call_args.kwargs["json"]["input"])
+    assert scan["news"]["updated_at"] == afternoon["updated_at"]
     session.advance(36)
     board = replace(BuildWebFreeze(), observed_at=session.now, trade_date=session.now.date())
     assert session.system.systems[0].freeze_index.publish(board, expected_version=None).accepted
     jobs.review()
     session.advance(40)
     jobs.update_news()
+    assert session.client.get(_NEWS).get_json() == afternoon
     session.advance(42)
     for task in (GptTask.FINAL_TOMORROW, GptTask.FINAL_D25):
         jobs.select(task)
         jobs.select(task)
+        final = json.loads(session.transport.post.call_args.kwargs["json"]["input"])
+        assert final["news"]["updated_at"] == afternoon["updated_at"]
     session.advance(44, 59)
     jobs.publish()
     assert not jobs.originals.read().originals
@@ -280,13 +289,19 @@ def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, 
     assert after["publication_id"] == data["publication_id"]
     assert after["items"][0]["quote"]["price"] == 12.8 and after["items"][0]["original_price"] == 12
     session.advance(50)
+    updated = replace(
+        board, observed_at=session.now, sequence=board.sequence + 1,
+        items=(replace(board.items[0], risk_codes=("high_volatility",)),),
+    )
+    assert session.system.systems[0].freeze_index.publish(updated, expected_version=board.version).accepted
     jobs.review()
-    assert session.sent == ["news", "scan", "review", "news", "tomorrow", "d25", "review"]
+    assert session.sent == ["news", "news", "scan", "review", "tomorrow", "d25", "review"]
     hint, = session.client.get(_CURRENT).get_json()["reviews"]
-    assert hint["snapshot"] == board.version and hint["status"] == "pending_verification"
+    assert hint["snapshot"] == updated.version and hint["status"] == "pending_verification"
+    assert hint["source_url"].endswith("/14")
     assert hint["profile"] == "v2" and hint["code"] == "600000" and hint["rank"] == 1
-    changed = replace(board, observed_at=session.now, sequence=board.sequence + 1)
-    assert session.system.systems[0].freeze_index.publish(changed, expected_version=board.version).accepted
+    changed = replace(updated, sequence=updated.sequence + 1)
+    assert session.system.systems[0].freeze_index.publish(changed, expected_version=updated.version).accepted
     assert session.client.get(_CURRENT).get_json()["reviews"] == []
     session.now = SCAN.replace(minute=57)
     jobs.review()

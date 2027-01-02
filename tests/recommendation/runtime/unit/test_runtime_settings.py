@@ -223,6 +223,11 @@ def test_market_sessions_are_required_and_drive_the_same_business_policy(tmp_pat
         "morning_open": "10:00", "morning_close": "12:10",
         "afternoon_open": "13:30", "afternoon_close": "14:45",
     }
+    # This short session cannot accommodate the 14:57 GPT cutoff.
+    raw["gpt"]["enabled"] = True
+    with pytest.raises(ConfigurationError, match="continuous trading sessions"):
+        LoadRuntimeSettings(WriteRuntimeConfig(tmp_path, raw))
+    raw["gpt"]["enabled"] = False
     changed = LoadRuntimeSettings(WriteRuntimeConfig(tmp_path, raw))
     observed = datetime.fromisoformat("2026-11-10T13:20:00+08:00")
     policy = BuildCadencePolicy(changed.pipeline)

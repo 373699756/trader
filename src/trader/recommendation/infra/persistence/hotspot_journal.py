@@ -94,19 +94,11 @@ class SQLiteHotspotJournal:
                 return NewsDay(attempted, HotspotView("current", snapshot))
             return NewsDay(attempted, HotspotView("stale", snapshot, reason))
 
-    def claim(self, slot: GptSlot, event_limit: int) -> bool:
+    def claim(self, slot: GptSlot) -> bool:
         day = slot.scheduled_at.date().isoformat()
-        if slot.task not in (GptTask.NEWS, GptTask.EVENT) or not 0 <= event_limit <= 8:
+        if slot.task != GptTask.NEWS:
             raise NewsUnavailable("invalid_news_slot")
         with self._session(initialize=True) as db:
-            if slot.task == GptTask.EVENT:
-                # Failed and interrupted searches keep their place. Never retry an
-                # orphaned search before independently reconciling the A1 ledger.
-                count = db.run(
-                    "SELECT COUNT(*) FROM news_slots WHERE day=? AND kind=?", (day, GptTask.EVENT.value)
-                ).require_one()[0]
-                if count >= event_limit:
-                    return False
             result = db.run(
                 """INSERT INTO news_slots(task,day,kind,scheduled_at,outcome)
                    VALUES(?,?,?,?,'pending') ON CONFLICT(task) DO NOTHING""",
