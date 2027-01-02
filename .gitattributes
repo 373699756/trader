@@ -1,1 +1,3 @@
 docs/changelog/archive/legacy-through-2026-09-10.md -whitespace
+# Manifest digests cover the exact bytes on every operating system.
+/data/share/** -text

@@ -163,6 +163,7 @@ class _Projection:
         self.read_lock = threading.Lock()
         self.refresh_lock = threading.Lock()
         self.view: SelectionView | None = None
+        self._intraday: tuple[SelectionOriginal, ...] = ()
 
     def read(self, day: date) -> SelectionView:
         with self.read_lock:
@@ -173,8 +174,15 @@ class _Projection:
     def update(self, snapshot: SelectionView) -> SelectionView:
         with self.read_lock:
             if self.view is None or self.view.trade_date <= snapshot.trade_date:
+                if not snapshot.after_close:
+                    self._intraday = snapshot.originals
                 self.view = snapshot
         return snapshot
+
+    def can_close(self, original: SelectionOriginal) -> bool:
+        # Loading a lock from disk after 15:00 must never authorize a new GPT close.
+        with self.read_lock:
+            return original in self._intraday
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,18 +199,24 @@ class SelectionOriginals:
     def read(self) -> SelectionView:
         local = ShanghaiNow(self.now())
         view = self._projection.read(local.date())
-        return view if view.after_close or local.time() < FREEZE_TIME else replace(view, after_close=True)
+        if local.time() < FREEZE_TIME:
+            return view
+        verified = {close.original_digest for close in view.closes}
+        return replace(
+            view, after_close=True, originals=tuple(item for item in view.originals if item.digest in verified),
+        )
 
     def restore(self) -> SelectionView:
         with self._projection.refresh_lock:
-            return self._refresh(ShanghaiNow(self.now()))
+            self._refresh(ShanghaiNow(self.now()))
+            return self.read()
 
     def _refresh(self, local: datetime, failure: tuple[Strategy, str] | None = None) -> SelectionView:
         day = local.date()
         try:
             snapshot = self.journal.read(day)
         except SelectionUnavailable:
-            return self._projection.update(SelectionView(day, errors=tuple(
+            return self._projection.update(SelectionView(day, after_close=local.time() >= FREEZE_TIME, errors=tuple(
                 (target, "journal_unavailable") for target in _TARGETS
             )))
         cutoff = _cut(local, self.schedule.publish_time)
@@ -300,10 +314,14 @@ class SelectionOriginals:
             previous = self._projection.read(local.date())
             if any(item.strategy is strategy for item in previous.closes):
                 return previous
+            if previous.after_close and not any(
+                item.strategy is strategy and self._projection.can_close(item) for item in previous.originals
+            ):
+                return previous
             view = self._refresh(local)
             original = next((item for item in view.originals if item.strategy is strategy), None)
             if (
-                original is None or strategy in view.invalid_closes
+                original is None or not self._projection.can_close(original) or strategy in view.invalid_closes
                 or any(item.strategy is strategy for item in view.closes)
             ):
                 return view

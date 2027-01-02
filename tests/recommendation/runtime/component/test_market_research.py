@@ -81,7 +81,7 @@ def test_production_without_role_or_evidence_never_creates_a_ledger(tmp_path, mo
     resource = primary.market_research
     assert secondary.market_research is None and not resource.start()
     jobs = resource.jobs
-    jobs.restore(lambda: False)
+    jobs.restore()
     jobs.select(GptTask.MARKET_SCAN)
     jobs.update_news()
     assert replace(jobs.news, is_primary=lambda: True, is_trading_day=lambda _: True).tick().snapshot is None
@@ -305,13 +305,13 @@ def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, 
     session.now = SCAN.replace(minute=57)
     jobs.review()
     jobs.update_news()
-    jobs.restore(lambda: False)
+    jobs.restore()
     assert len(jobs.originals.read().originals) == 2
     assert session.client.get(_CURRENT).get_json()["boards"]["d25"]["items"][0]["quote"]["status"] == "stale"
     restarted = bootstrap.BuildProfiledSystem(
         tmp_path / "config/runtime.json", runtime=session.system.settings, profiles=("v2", "v5"),
     )
-    restarted.systems[0].market_research.jobs.restore(lambda: False)
+    restarted.systems[0].market_research.jobs.restore()
     client = restarted.app.test_client()
     restored = client.get(_CURRENT).get_json()
     assert restored["boards"]["tomorrow"]["publication_id"] == data["publication_id"]
@@ -322,6 +322,84 @@ def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, 
     session.now += timedelta(days=1)
     assert session.client.get(_CURRENT).get_json()["boards"]["d25"]["status"] == "missing"
     assert session.client.get(_NEWS).get_json()["status"] == "unavailable" and len(session.sent) == 6
+
+
+def test_after_close_start_is_read_only_and_only_displays_completed_boards(tmp_path, monkeypatch):
+    session = _Session(tmp_path, monkeypatch)
+    jobs = session.jobs
+    session.advance(25)
+    jobs.select(GptTask.MARKET_SCAN)
+    session.advance(42)
+    jobs.select(GptTask.FINAL_TOMORROW)
+    jobs.select(GptTask.FINAL_D25)
+    session.advance(49, 59)
+    session.now = SCAN.replace(minute=50)
+    jobs.publish()
+    live = session.client.get(_CURRENT).get_json()
+    assert not live["after_close"] and all(board["items"] for board in live["boards"].values())
+    sent = tuple(session.sent)
+    session.now = SCAN.replace(hour=15, minute=0)
+    assert all(not row["items"] for row in session.client.get(_CURRENT).get_json()["boards"].values())
+
+    def restart():
+        system = bootstrap.BuildProfiledSystem(
+            tmp_path / "config/runtime.json", runtime=session.system.settings, profiles=("v2", "v5"),
+        )
+        primary = system.systems[0]
+        current = primary.market_research.jobs
+        monkeypatch.setattr(current.rankings, "restore", lambda _: pytest.fail("late startup used intraday locks"))
+        primary.initialize()
+        return current, system.app.test_client()
+
+    cold, client = restart()
+    pending = client.get(_CURRENT).get_json()
+    assert pending["after_close"] and not pending["reviews"]
+    assert all(row == {"status": "missing", "reason": "no_close", "items": []} for row in pending["boards"].values())
+    session.now += timedelta(seconds=5)
+    features = SelectionFeatures(4, session.now)
+    features[0] = replace(features[0], quote=replace(features[0].quote, price=12.21))
+    batch = SelectionBatch(features, session.now)
+    cold.originals.selection.capture.capture(batch, session.now, _POLICY)
+    cold.publish()
+    cold.rerank(GptTask.RERANK_TOMORROW)
+    cold.rerank(GptTask.RERANK_D25)
+    cold.review()
+    cold.update_news()
+    assert not cold.originals.journal.read(session.now.date()).closes
+    assert client.get(_CURRENT).get_json() == pending
+    assert client.get("/api/status?profile=v5").get_json()["research"]["boards"] == {}
+
+    # The process watching the intraday lock may still record that exact list at the close.
+    session.capture.capture(batch, session.now, _POLICY)
+    jobs.originals.close(Strategy.TOMORROW)
+    restored, client = restart()
+    restored.originals.selection.capture.capture(batch, session.now, _POLICY)
+    restored.publish()
+    restored_view = client.get(_CURRENT).get_json()
+    first = restored_view["boards"]["tomorrow"]
+    assert first["close_status"] == "frozen" and first["items"][0]["close_price"] == 12.21
+    assert first["publication_id"] == live["boards"]["tomorrow"]["publication_id"]
+    assert restored_view["boards"]["d25"] == pending["boards"]["d25"]
+    assert len(restored.originals.journal.read(session.now.date()).closes) == 1
+    assert tuple(session.sent) == sent
+    session.now += timedelta(days=1)
+    assert all(not row["items"] for row in client.get(_CURRENT).get_json()["boards"].values())
+
+
+def test_preclose_restart_restores_orders_before_scheduling_and_isolates_read_failure(tmp_path, monkeypatch):
+    session = _Session(tmp_path, monkeypatch)
+    session.advance(59, 59)
+    primary = session.system.systems[0]
+    calls = []
+
+    def restore(day):
+        calls.append(day)
+        raise OSError("fixture")
+
+    monkeypatch.setattr(session.jobs.rankings, "restore", restore)
+    monkeypatch.setattr(primary.supervisor, "initialize", lambda: calls.append("supervisor"))
+    primary.initialize()
+    assert calls == [session.now.date(), "supervisor"] and not session.sent
 
 
 def test_slow_tomorrow_cannot_delay_d25_or_publication_and_stop_is_bounded(tmp_path, monkeypatch):

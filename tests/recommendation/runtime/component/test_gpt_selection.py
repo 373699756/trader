@@ -645,5 +645,8 @@ def test_close_requires_same_day_confirmed_prices_and_binds_the_original_once_pe
     recovered = _originals(scenario, originals.journal.path).close(Strategy.TOMORROW)
     assert recovered.invalid_closes == {Strategy.TOMORROW} and recovered.closes == (both.closes[1],)
     assert recovered.originals == locked.originals
+    visible = _originals(scenario, originals.journal.path).restore()
+    assert visible.after_close and [item.strategy for item in visible.originals] == [Strategy.D25]
+    assert visible.invalid_closes == {Strategy.TOMORROW}
     scenario.now += timedelta(days=1)
     assert not originals.close(Strategy.TOMORROW).closes

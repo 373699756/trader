@@ -71,16 +71,12 @@ def _quote(value: ResearchQuote | None) -> dict[str, object]:
     }
 
 
-def _seat(
-    seat: OriginalSeat, quote: ResearchQuote | None, close: SeatQuote | None, *, after_close: bool,
-) -> dict[str, object]:
+def _seat(seat: OriginalSeat, quote: ResearchQuote | None, close: SeatQuote | None) -> dict[str, object]:
     at_limit = close.at_upper_limit if close is not None else quote is not None and quote.at_upper_limit
     if at_limit:
         action = "paused_upper_limit"
     elif close is not None:
         action = "frozen"
-    elif after_close:
-        action = "awaiting_close"
     elif quote is None or quote.freshness != "current" or quote.quote.is_suspended:
         action = "unavailable"
     else:
@@ -121,15 +117,20 @@ def SerializeResearchCurrent(current: ResearchCurrent) -> dict[str, object]:
         original = next((item for item in view.originals if item.strategy is strategy), None)
         if original is None or original.published_at.date() != view.trade_date:
             reason = errors.get(strategy, "no_original")
+            if view.after_close:
+                if strategy in view.invalid_closes or reason == "journal_unavailable":
+                    reason = "journal_unavailable"
+                else:
+                    reason = "no_close"
             if reason not in {
-                "journal_unavailable", "coverage_not_authorized", "market_incomplete", "scan_incomplete",
+                "journal_unavailable", "coverage_not_authorized", "market_incomplete", "scan_incomplete", "no_close",
                 "wrong_target", "late_selection", "no_candidates", "evidence_unavailable", "no_original",
                 "coverage_incomplete", "selection_unavailable", "outside_final_window", "outside_scan_window",
                 "selection_limits_changed", "duplicate_selection", "outside_selection_input", "unverified_source",
                 "invalid_rank", "invalid_selection_size", "board_limit",
             }:
                 reason = "selection_unavailable"
-            status = "missing" if reason == "no_original" else "unavailable"
+            status = "missing" if reason in {"no_original", "no_close"} else "unavailable"
             boards[strategy.value] = {"status": status, "reason": reason, "items": []}
             continue
         close = next((
@@ -140,22 +141,22 @@ def SerializeResearchCurrent(current: ResearchCurrent) -> dict[str, object]:
             "status": "published", "published_at": original.published_at.isoformat(),
             "publication_id": original.digest, "news_status": original.news_status,
             "frozen_at": close.frozen_at.isoformat() if close else None,
-            "close_status": (
-                "frozen" if close else "unavailable" if strategy in view.invalid_closes
-                else "pending" if view.after_close else "locked"
-            ),
+            "close_status": "frozen" if close else "locked",
             "excluded_at_limit": [item.rank for item in original.excluded_at_limit],
             "coverage": {
                 "total": original.total, "eligible": original.eligible,
                 "covered": original.covered, "batches": original.batch_count,
             },
             "items": [
-                _seat(seat, quotes.get(seat.code), prices.get(seat.code), after_close=view.after_close)
+                _seat(seat, quotes.get(seat.code), prices.get(seat.code))
                 for seat in original.seats
             ],
         }
     reviews = [review for item in current.reviews if (review := _review(item)) is not None]
-    return {"source": "gpt", "trade_date": view.trade_date.isoformat(), "boards": boards, "reviews": reviews}
+    return {
+        "source": "gpt", "trade_date": view.trade_date.isoformat(), "after_close": view.after_close,
+        "boards": boards, "reviews": reviews,
+    }
 
 
 def SerializeResearchStatus(status: ResearchStatus) -> dict[str, object]:

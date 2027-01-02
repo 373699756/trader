@@ -115,13 +115,32 @@ def test_hidden_metadata_container_is_not_discovered_as_an_empty_distribution() 
     assert probe.returncode == 0
 
 
-def test_project_whitelists_only_portable_model_heads() -> None:
+def test_project_whitelists_only_published_share_files() -> None:
     project = Path(__file__).parents[4]
     cases = {
-        "data/train/v2/tomorrow/model.json": False,
-        "data/train/v2/d25/metadata.json": False,
-        "data/train/v3/tomorrow/model.json": False,
-        "data/train/v3/d25/metadata.json": False,
+        "data/share/manifest.json": False,
+        **{f"data/share/meta/{name}": False for name in (
+            "calendar.json", "securities.jsonl", "industry.jsonl", "st.jsonl",
+        )},
+        **{f"data/share/company/{field}.jsonl": False for field in (
+            "coverage", "financial", "pledge", "risks", "unlock",
+        )},
+        **{
+            f"data/share/models/{profile}/{strategy}/{name}.json": False
+            for profile in ("v1", "v2", "v3", "v5")
+            for strategy in ("tomorrow", "d25") for name in ("model", "metadata")
+        },
+        "data/share/company/financial_latest.jsonl": True,
+        "data/share/meta/debug.json": True,
+        "data/share/models/v4/d25/model.json": True,
+        "data/share/models/v5/long/model.json": True,
+        "data/share/models/v2/tomorrow/checkpoint.json": True,
+        "data/share/selection.sqlite3": True,
+        "data/share/.token_key": True,
+        "data/openai_access.json": True,
+        "data/company/financial_latest.jsonl": True,
+        "data/train/v2/tomorrow/model.json": True,
+        "data/train/v2/d25/metadata.json": True,
         "data/train/v3/d25/active-bundle.json": True,
         "data/train/v2/active-profile.json": True,
         "data/train/samples/v2/complete.json": True,
@@ -137,3 +156,8 @@ def test_project_whitelists_only_portable_model_heads() -> None:
             check=False,
         )
         assert result.returncode == int(not ignored), relative
+    published = [path for path, ignored in cases.items() if not ignored]
+    attributes = subprocess.run(
+        ["git", "check-attr", "text", "--", *published], cwd=project, check=True, capture_output=True, text=True,
+    )
+    assert attributes.stdout.splitlines() == [f"{path}: text: unset" for path in published]

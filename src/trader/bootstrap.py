@@ -900,7 +900,6 @@ def BuildProfiledSystem(
         access.scan_seconds, access.tomorrow_seconds, access.d25_seconds, access.timeout_seconds,
     ) if access else None
     jobs = market_research.ResearchJobs(news, originals, review, boards, freeze_events, cancelled, timing, rankings, indexes)
-    primary.input_preloader.register_startup_observer(jobs.restore)
     primary_web = replace(primary.web_services, read_hotspots=news.read, read_research=jobs.read_current, research_status=jobs.read_status)
     systems[0] = replace(
         primary, history_runtimes=(*primary.history_runtimes, history_quotes),

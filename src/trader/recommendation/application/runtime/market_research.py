@@ -16,7 +16,7 @@ from trader.recommendation.application.pipeline.freeze_publish.profile_ranking i
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.runtime.gpt_schedule import GptProgress, GptTask, PlanGptDay
 from trader.recommendation.application.runtime.news import NewsRunner
-from trader.recommendation.application.runtime.schedule import ShanghaiNow
+from trader.recommendation.application.runtime.schedule import FREEZE_TIME, ShanghaiNow
 from trader.recommendation.application.runtime.seat_review import SeatReviewRunner
 from trader.recommendation.application.runtime.selection_originals import SelectionOriginals, SelectionUnavailable
 from trader.recommendation.domain.evidence.seat_review import CurrentBoards, ReviewSeat
@@ -110,6 +110,8 @@ class ResearchJobs:
 
     def read_current(self) -> ResearchCurrent:
         selection = self.originals.read()
+        if selection.after_close:
+            return ResearchCurrent(selection)
         now = ShanghaiNow(self.news.now())
         reviews = self.reviews.read(selection.trade_date)
         if self.rankings:
@@ -135,19 +137,25 @@ class ResearchJobs:
         )
         return replace(current, reviews=reviews)
 
-    def restore(self, cancelled: Callable[[], bool]) -> None:
-        if cancelled() or self.cancelled.is_set():
+    def restore(self) -> None:
+        """Restore before the first scoring cycle. After the close, local recovery owns missing seats."""
+        if self.cancelled.is_set():
             return
-        if self.rankings:
-            self.rankings.restore(ShanghaiNow(self.news.now()).date())
+        local = ShanghaiNow(self.news.now())
+        if self.rankings and local.time() < FREEZE_TIME:
+            try:
+                self.rankings.restore(local.date())
+            except OSError:
+                _LOGGER.warning("profile ranking receipts unavailable day=%s", local.date())
+        previous = self.originals.read()
+        self.originals.restore()
+        if self.originals.read() != previous:
+            self.events.publish_research("current", local.date())
+        if self.cancelled.is_set():
+            return
         before = self.news.read()
         if self.news.restore() != before:
             self.events.publish_research("hotspots", ShanghaiNow(self.news.now()).date())
-        if cancelled() or self.cancelled.is_set():
-            return
-        previous = self.originals.read()
-        if self.originals.restore() != previous:
-            self.events.publish_research("current", ShanghaiNow(self.news.now()).date())
 
     def update_news(self) -> None:
         if not self.active():
@@ -194,7 +202,7 @@ class ResearchJobs:
 
     def publish(self) -> None:
         local = ShanghaiNow(self.news.now())
-        closing = local.hour >= 15
+        closing = local.time() >= FREEZE_TIME
         if not self.active() or not closing and (
             self.timing is None or local.hour * 60 + local.minute != self.news.schedule.publish_time
         ):

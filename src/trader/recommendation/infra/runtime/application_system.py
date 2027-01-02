@@ -112,6 +112,8 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
         )
 
     def initialize(self) -> None:
+        if self.market_research is not None:
+            self.market_research.jobs.restore()
         self.supervisor.initialize()
 
     def start(self) -> bool:
