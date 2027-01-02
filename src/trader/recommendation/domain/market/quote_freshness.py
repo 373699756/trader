@@ -39,14 +39,19 @@ def IsProvisionalClose(quote: MarketQuote, observed_at: datetime) -> bool:
     Only a freshly received row can end this guard. Waiting with the same
     cached row must never promote it to a closing observation.
     """
+    return (
+        not quote.is_suspended and quote.price is not None
+        and IsProvisionalCloseTime(quote.source_time, quote.received_time, observed_at)
+    )
+
+
+def IsProvisionalCloseTime(source_time: datetime, received_time: datetime, observed_at: datetime) -> bool:
     observed = observed_at.astimezone(_SHANGHAI)
     close = _at_minute(observed, 900)
     return (
         observed >= close
-        and not quote.is_suspended
-        and quote.price is not None
-        and 0 <= (quote.source_time - close).total_seconds() < 2
-        and (quote.received_time - close).total_seconds() < 30
+        and 0 <= (source_time - close).total_seconds() < 2
+        and (received_time - close).total_seconds() < 30
     )
 
 
@@ -103,6 +108,7 @@ __all__ = [
     "DEFAULT_QUOTE_SESSION_TIMES",
     "MAX_CANDIDATE_QUOTE_AGE_SECONDS",
     "IsProvisionalClose",
+    "IsProvisionalCloseTime",
     "QuoteFreshnessAgeSeconds",
     "QuoteSessionTimes",
     "QuoteSnapshotTime",

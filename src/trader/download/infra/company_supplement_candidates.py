@@ -1,4 +1,4 @@
-"""Use the manual Terra capability only for bounded, untrusted issuer table coordinates."""
+"""Use the manual Sol capability only for bounded, untrusted issuer table coordinates."""
 
 from __future__ import annotations
 
@@ -239,7 +239,7 @@ class CompanyCandidateReview:
         AtomicWriteJson(self._checkpoint, entries)
         return CompanyLocatorAttempt(
             result(), tuple(reasons), response.attempts,
-            response.usage.cost_nusd(OpenAIModel.TERRA) if response.usage else 0,
+            response.usage.cost_nusd(OpenAIModel.SOL) if response.usage else 0,
             response.attempts > 1 or bool(response.attempts and not response.usage),
             error in _STOP or bool(error and not response.attempts),
         )

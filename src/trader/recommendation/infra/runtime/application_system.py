@@ -31,6 +31,7 @@ from trader.recommendation.application.runtime.supervisor import RuntimeSupervis
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
 from trader.recommendation.infra.deepseek.cache import ReviewCache
+from trader.recommendation.application.ports.selection_financials import SelectionFinancialsPort
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.market_feature_service import MarketFeatureService
 from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
@@ -83,6 +84,7 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
     owns_shared_resources: bool = True
     history_runtimes: tuple[AuxiliaryRuntimeResource, ...] = ()
     market_research: MarketResearch | None = None
+    selection_financials: SelectionFinancialsPort | None = None
 
     @cached_property
     def app(self) -> ApplicationT:

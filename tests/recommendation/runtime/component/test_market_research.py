@@ -54,7 +54,7 @@ def test_approved_host_arms_only_validated_tasks_and_expires_without_rollover(tm
     ledger = OpenAIBudget(settings.data_paths.root / "openai_budget.sqlite3", lambda: clock[0])
     grant = OpenAIGrant(
         organization="organization", project="project", starts_at=SCAN - timedelta(hours=1),
-        expires_at=SCAN + timedelta(days=2), allowance_nusd=100_000_000_000, protected_nusd=10_000_000_000,
+        expires_at=SCAN + timedelta(days=2), allowance_nusd=100_000_000_000, protected_nusd=1_000_000_000, trading_days=(SCAN.date(),),
         request_limit=5208, requests_per_minute=60, models=tuple(OpenAIModel),
         price_verified=True, credit_only_verified=True,
     )
@@ -62,7 +62,7 @@ def test_approved_host_arms_only_validated_tasks_and_expires_without_rollover(tm
     ApproveLocalAccess(LocalAccess(grant, 7897, 10, 11, 12, 9, 20), ledger, "verified-test")
     system = bootstrap.BuildProfiledSystem(config, runtime=settings, profiles=("v2", "v5"))
     jobs = system.systems[0].market_research.jobs
-    assert jobs.active() and jobs.news.context is None
+    assert jobs.active() and jobs.news.context is not None
     assert jobs.timing.scan_seconds(4367, 100) == 900
     assert jobs.timing.final_seconds() == 40
     assert system.app.test_client().get("/api/status?profile=v5").get_json()["research"]["role"] == "primary"
@@ -89,7 +89,7 @@ def test_production_without_role_or_evidence_never_creates_a_ledger(tmp_path, mo
     assert client.get(_NEWS).get_json()["reason"] == "news_context_unavailable"
     status = client.get("/api/status?profile=v5").get_json()["research"]
     assert status["role"] == "preview" and not status["throughput_verified"]
-    assert status["times"]["publish"] == "14:45" and status["hotspots"]["reason"] == "news_context_unavailable"
+    assert status["times"]["publish"] == "14:50" and status["hotspots"]["reason"] == "news_context_unavailable"
     assert client.get(_CURRENT).get_json()["boards"]["tomorrow"]["reason"] == "no_original"
     assert client.get(_CURRENT + "?profile=v2").status_code == 400
     assert client.post(_CURRENT).status_code == 405
@@ -112,7 +112,7 @@ class _Session:
         make_news = bootstrap.BuildNewsRunner
         grant = OpenAIGrant(
             organization="fixture", project="fixture", starts_at=SCAN - timedelta(hours=5),
-            expires_at=SCAN + timedelta(days=2), allowance_nusd=5_000_000_000, protected_nusd=100_000_000,
+            expires_at=SCAN + timedelta(days=2), allowance_nusd=77_000_000_000, protected_nusd=1_000_000_000,
             request_limit=request_limit, requests_per_minute=rpm,
             models=tuple(OpenAIModel), search_domains=HOTSPOT_SOURCE_DOMAINS,
             verified_search_input_limit=80_000, verified_search_call_limit=1, price_verified=True, credit_only_verified=True,
@@ -159,13 +159,12 @@ class _Session:
         payload = kwargs["json"]
         data = json.loads(payload["input"])
         output = []
-        if "tools" in payload:
+        if "disclosures" in data:
             self.sent.append("news")
             url = self.context().evidence[0].source_url
             stock = {"name": self.context().eligible_quotes[0].name, "code": "600000", "source_url": url}
             result = {"themes": [{"name": "提议", "source_url": url, "stocks": [stock]}],
                       "judgment": "行业分化。", "risk": "波动。"}
-            output.append({"type": "web_search_call", "status": "completed", "action": {"sources": [{"url": url}]}})
         elif "issuers" in data:
             self.sent.append("review")
             result = {"findings": [{
@@ -219,7 +218,8 @@ def test_timing_guards_4367_stocks_and_initial_schedule_uses_one_cut(tmp_path, m
     batch = SelectionBatch(SelectionFeatures(4367))
     session.capture.capture(batch, SCAN, _POLICY)
     assert jobs.timing.scan_seconds(4367, 100) == 900
-    assert jobs.timing.scan_seconds(4401, 100) is None
+    assert jobs.timing.scan_seconds(4500, 100) == 920
+    assert jobs.timing.scan_seconds(4501, 100) is None
     assert jobs.timing.final_seconds() == 42.5
     replace(jobs, timing=replace(jobs.timing, scan_batch_seconds=16)).select(GptTask.MARKET_SCAN)
     replace(jobs, timing=replace(jobs.timing, batch_size=99)).select(GptTask.MARKET_SCAN)
@@ -272,34 +272,33 @@ def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, 
         jobs.select(task)
         final = json.loads(session.transport.post.call_args.kwargs["json"]["input"])
         assert final["news"]["updated_at"] == afternoon["updated_at"]
-    session.advance(44, 59)
+    session.advance(49, 59)
     jobs.publish()
     assert not jobs.originals.read().originals
-    session.now = SCAN.replace(minute=45)
+    session.now = SCAN.replace(minute=50)
+    assert not jobs.read_status().throughput_verified
     replace(jobs, timing=None).publish()
     assert not jobs.originals.read().originals
     jobs.publish()
+    assert jobs.read_status().throughput_verified
     original = session.client.get(_CURRENT)
     data = original.get_json()["boards"]["tomorrow"]
     assert data["status"] == "published" and data["coverage"]["covered"] == 4
     assert data["items"][0]["quote"]["unverified_st"] is True
     assert session.client.get(_CURRENT, headers={"If-None-Match": original.headers["ETag"]}).status_code == 304
-    session.advance(46, price=12.8)
+    session.advance(51, price=12.8)
     after = session.client.get(_CURRENT).get_json()["boards"]["tomorrow"]
     assert after["publication_id"] == data["publication_id"]
     assert after["items"][0]["quote"]["price"] == 12.8 and after["items"][0]["original_price"] == 12
-    session.advance(50)
+    session.advance(52)
     updated = replace(
         board, observed_at=session.now, sequence=board.sequence + 1,
         items=(replace(board.items[0], risk_codes=("high_volatility",)),),
     )
     assert session.system.systems[0].freeze_index.publish(updated, expected_version=board.version).accepted
     jobs.review()
-    assert session.sent == ["news", "news", "scan", "review", "tomorrow", "d25", "review"]
-    hint, = session.client.get(_CURRENT).get_json()["reviews"]
-    assert hint["snapshot"] == updated.version and hint["status"] == "pending_verification"
-    assert hint["source_url"].endswith("/14")
-    assert hint["profile"] == "v2" and hint["code"] == "600000" and hint["rank"] == 1
+    assert session.sent == ["news", "news", "scan", "review", "tomorrow", "d25"]
+    assert session.client.get(_CURRENT).get_json()["reviews"] == []
     changed = replace(updated, sequence=updated.sequence + 1)
     assert session.system.systems[0].freeze_index.publish(changed, expected_version=updated.version).accepted
     assert session.client.get(_CURRENT).get_json()["reviews"] == []
@@ -322,7 +321,7 @@ def test_end_to_end_timing_ledger_and_read_only_views_are_independent(tmp_path, 
     assert client.get(_NEWS).get_json()["themes"][0]["name"] == "原件主题"
     session.now += timedelta(days=1)
     assert session.client.get(_CURRENT).get_json()["boards"]["d25"]["status"] == "missing"
-    assert session.client.get(_NEWS).get_json()["status"] == "unavailable" and len(session.sent) == 7
+    assert session.client.get(_NEWS).get_json()["status"] == "unavailable" and len(session.sent) == 6
 
 
 def test_slow_tomorrow_cannot_delay_d25_or_publication_and_stop_is_bounded(tmp_path, monkeypatch):
@@ -342,8 +341,8 @@ def test_slow_tomorrow_cannot_delay_d25_or_publication_and_stop_is_bounded(tmp_p
         while not journal.read(SCAN.date()).final(Strategy.D25) and time.monotonic() < until:
             time.sleep(.02)
         assert journal.read(SCAN.date()).final(Strategy.D25)
-        session.advance(44, 59)
-        session.now = SCAN.replace(minute=45)
+        session.advance(49, 59)
+        session.now = SCAN.replace(minute=50)
         until = time.monotonic() + 4
         while not session.jobs.originals.read().originals and time.monotonic() < until:
             time.sleep(.02)

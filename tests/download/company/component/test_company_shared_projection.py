@@ -37,6 +37,7 @@ from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.infra.sqlite_publication import SqlitePublicationError
+from trader.recommendation.infra.market_data.selection_financials import PublishedSelectionFinancials
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
 _NAMES = {"financial.jsonl", "risks.jsonl", "pledge.jsonl", "unlock.jsonl", "coverage.jsonl"}
@@ -229,6 +230,53 @@ def test_share_preserves_formal_latest_d25_and_exclusion_evidence(tmp_path):
     with pytest.raises(InterruptedError):
         ReadCompanyShare(files, cutoff=FINANCIAL_CUTOFF, event_policy=strategy.events,
                          include_positives=strategy.enabled, cancel_requested=lambda: True)
+
+
+def test_research_supplements_only_the_matching_issuer_receipt_and_preserves_d25(tmp_path):
+    writer, fact, shared = _publication(tmp_path)
+    strategy = LoadStrategySettings(PROJECT_ROOT / "config/strategy.json").company_scoring
+    StageCompanyProjection(writer.path, shared)
+    files = {path.name: path.read_bytes() for path in (shared / "company").iterdir()}
+    finance, other = (json.loads(line) for line in files["financial.jsonl"].splitlines())
+    old, latest, source = finance["reports"]
+    missing = FinancialObservation(eps=None)
+    source["values"]["basic_eps"] = None
+    source["scoring_observation"]["record_sha256"] = missing.record_hash
+    proof = {
+        "fields": ["basic_eps"], "adopted_at": FINANCIAL_CUTOFF, "supplier_sha256": missing.record_hash,
+        "revision_sha256": "a" * 64, "original_sha256": "b" * 64,
+    }
+    codes = (fact.code,)
+
+    def read(*proofs):
+        latest["formal_references"] = list(proofs)
+        content = b"".join(CanonicalJsonBytes(row, ascii_only=False) + b"\n" for row in (finance, other))
+        return ReadCompanyShare(
+            files | {"financial.jsonl": content}, cutoff=FINANCIAL_CUTOFF, event_policy=strategy.events,
+            include_positives=strategy.enabled,
+        )
+
+    reader = read(proof)
+    view = PublishedSelectionFinancials(reader, 550)
+    assert not view.financials(codes, FINANCIAL_CUTOFF - timedelta(microseconds=1))
+    assert not view.financials(codes, FINANCIAL_CUTOFF + timedelta(days=551))
+    row, = view.financials(codes, FINANCIAL_CUTOFF)
+    assert row.basic_eps == 0 and row.supplemented == ("basic_eps",) and row.source == "supplemented"
+    detail, = reader.read_research_financials(codes, as_of=FINANCIAL_CUTOFF)
+    assert detail.supplier_digest == missing.record_hash and detail.adopted_at == FINANCIAL_CUTOFF
+    assert detail.original_digest == "b" * 64 and detail.revision_digest == "a" * 64
+    untouched, = reader.read_financial_scoring_observations(codes, as_of=FINANCIAL_CUTOFF)
+    assert untouched.observation == missing
+    for proofs in ((), (proof | {"supplier_sha256": "0" * 64},), (proof, proof), (proof | {"fields": ["roe_pct"]},)):
+        plain, = read(*proofs).read_research_financials(codes, as_of=FINANCIAL_CUTOFF)
+        assert plain.financial.basic_eps is None and not plain.supplemented
+    latest["values"]["roe_pct"] = 21
+    conflict, = read(proof).read_research_financials(codes, as_of=FINANCIAL_CUTOFF)
+    assert not conflict.supplemented
+    latest["values"]["roe_pct"] = source["values"]["roe_pct"]
+    latest["report_date"] = old["report_date"]
+    earlier, = read(proof).read_research_financials(codes, as_of=FINANCIAL_CUTOFF)
+    assert not earlier.supplemented
 
 
 def test_projection_rejects_changed_seal_and_external_path_escape(tmp_path, monkeypatch):

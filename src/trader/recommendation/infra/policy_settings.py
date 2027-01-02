@@ -36,7 +36,7 @@ def BuildGptDayPolicy(settings: GptScheduleSettings) -> GptDayPolicy:
         prepare_time=settings.prepare_time, news_times=settings.news_times,
         market_scan_time=settings.market_scan_time, first_review_time=settings.first_review_time,
         final_selection_time=settings.final_selection_time, publish_time=settings.publish_time,
-        second_review_time=settings.second_review_time, request_cutoff=settings.request_cutoff,
+        request_cutoff=settings.request_cutoff,
         hotspot_stock_limit=settings.hotspot_stock_limit,
     )
 

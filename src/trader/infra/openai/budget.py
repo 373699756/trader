@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -35,6 +36,9 @@ _SCHEMA = SQLiteSchema((
     )""",
 ))
 _MANUAL_LIMIT_NUSD = 2_000_000_000
+_MANUAL_SESSION_NUSD = 100_000_000
+_SCAN_BATCH_NUSD = 72_000_000
+_REVIEW_AND_FINALS_NUSD = 1_310_000_000
 
 
 class BudgetError(Exception):
@@ -50,6 +54,15 @@ class Reservation:
     amount_nusd: int
 
 
+@dataclass(frozen=True, slots=True)
+class TradingAllowance:
+    remaining_nusd: int
+    sessions: int
+    daily_nusd: int
+    today_spent_nusd: int
+    manual_remaining_nusd: int
+
+
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -59,12 +72,13 @@ def _authorization(grant: OpenAIGrant) -> str:
         grant.organization, grant.project, grant.allowance_nusd, grant.protected_nusd,
         grant.request_limit, grant.requests_per_minute, sorted(item.value for item in grant.models),
         sorted(grant.search_domains), grant.verified_search_input_limit, grant.verified_search_call_limit,
+        tuple(day.isoformat() for day in grant.trading_days),
     )))
 
 
 def _verify_period(db: SQLiteConnection, grant: OpenAIGrant, *, initialize: bool = False) -> None:
     expected = (grant.starts_at.timestamp(), grant.expires_at.timestamp(), _authorization(grant))
-    current = db.run("SELECT starts,expires,authorization FROM periods LIMIT 2").fetchall()
+    current = db.run("SELECT starts,expires,authorization FROM periods ORDER BY starts DESC LIMIT 1").fetchall()
     if initialize and not current:
         db.run("INSERT INTO periods VALUES(?,?,?)", expected)
     elif len(current) != 1 or tuple(current[0]) != expected:
@@ -76,6 +90,22 @@ def _upper_cost(request: OpenAIRequest, input_limit: int) -> int:
     return OpenAIUsage(input_limit, request.max_output_tokens, 0, input_limit, request.max_search_calls).cost_nusd(request.model)
 
 
+def _allowance(db: SQLiteConnection, grant: OpenAIGrant, now: datetime) -> TradingAllowance:
+    spent, today, manual = db.run(
+        """SELECT COALESCE(SUM(COALESCE(cost,reserved)),0),
+                  COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE created>=?),0),
+                  COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE manual_run!=''),0)
+           FROM attempts WHERE starts=?""",
+        (now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp(), grant.starts_at.timestamp()),
+    ).require_one()
+    days = grant.trading_days
+    sessions = len(days) - bisect_left(days, now.date())
+    available = grant.allowance_nusd - spent - grant.protected_nusd
+    daily = max(0, available + today) // sessions if sessions else 0
+    accrued = bisect_right(days, now.date()) * _MANUAL_SESSION_NUSD
+    return TradingAllowance(max(0, available), sessions, daily, today, max(0, min(accrued - manual, available)))
+
+
 def _require_capacity(
     db: SQLiteConnection, grant: OpenAIGrant, now: datetime, *, amount: int, requests: int, run: str, protected: bool,
 ) -> None:
@@ -83,13 +113,13 @@ def _require_capacity(
     spent, count, recent, manual, blocked = db.run(
         """SELECT COALESCE(SUM(COALESCE(cost,reserved)),0),
                   COUNT(*) FILTER(WHERE outcome!='unsent'),
-                  COUNT(*) FILTER(WHERE created>? AND outcome!='unsent'),
+                  (SELECT COUNT(*) FROM attempts WHERE created>? AND outcome!='unsent'),
                   COALESCE(SUM(COALESCE(cost,reserved)) FILTER(WHERE manual_run=?),0),
                   COUNT(*) FILTER(WHERE cost>reserved OR outcome IN (
                       'quota','account_mismatch','invalid_receipt','model_mismatch','usage_exceeded'
                   ))
-           FROM attempts""",
-        (now.timestamp() - 60, run),
+           FROM attempts WHERE starts=?""",
+        (now.timestamp() - 60, run, grant.starts_at.timestamp()),
     ).require_one()
     if blocked:
         raise BudgetError("reconciliation_required")
@@ -100,7 +130,9 @@ def _require_capacity(
     floor = 0 if protected else grant.protected_nusd
     if spent + amount + floor > grant.allowance_nusd:
         raise BudgetError("budget_exhausted")
-    if run and manual + amount > _MANUAL_LIMIT_NUSD:
+    if run and (manual + amount > _MANUAL_LIMIT_NUSD or (
+        grant.trading_days and amount > _allowance(db, grant, now).manual_remaining_nusd
+    )):
         raise BudgetError("manual_limit")
 
 
@@ -115,9 +147,9 @@ class OpenAIBudget:
             with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True, timeout_seconds=1.0)) as db:
                 _verify_period(db, grant)
                 blocked = db.run(
-                    """SELECT COUNT(*) FROM attempts WHERE cost>reserved OR outcome IN (
+                    """SELECT COUNT(*) FROM attempts WHERE starts=? AND (cost>reserved OR outcome IN (
                         'quota','account_mismatch','invalid_receipt','model_mismatch','usage_exceeded'
-                    )"""
+                    ))""", (grant.starts_at.timestamp(),),
                 ).require_one()[0]
                 return isinstance(blocked, int) and blocked == 0
         except (BudgetError, sqlite3.Error, OSError):
@@ -142,6 +174,55 @@ class OpenAIBudget:
         with self._write(initialize=True) as db:
             _verify_period(db, grant, initialize=True)
 
+    @contextmanager
+    def authorize_period(
+        self, grant: OpenAIGrant, *, previous_authorization: str, verified_balance_nusd: int,
+    ) -> Iterator[None]:
+        """Operator-only compare-and-set. Preserve every receipt, reservation and attempt ID."""
+        now = InShanghaiTime(self.clock())
+        if (
+            not grant.price_verified or not grant.credit_only_verified or not grant.trading_days
+            or not grant.starts_at <= now < grant.expires_at
+            or type(verified_balance_nusd) is not int or verified_balance_nusd <= grant.protected_nusd
+            or grant.allowance_nusd > 100_000_000_000 or grant.protected_nusd != 1_000_000_000
+        ):
+            raise BudgetError("authorization_required")
+        with self._write() as db:
+            starts, expires, prior = db.run(
+                "SELECT starts,expires,authorization FROM periods ORDER BY starts DESC LIMIT 1"
+            ).require_one()
+            if prior != previous_authorization:
+                raise BudgetError("period_unverified")
+            settled, blocked = db.run(
+                """SELECT COALESCE(SUM(cost),0), COUNT(*) FILTER(
+                       WHERE cost>reserved OR outcome IN ('pending','quota','account_mismatch',
+                                                         'invalid_receipt','model_mismatch','usage_exceeded'))
+                   FROM attempts WHERE starts=?""", (starts,),
+            ).require_one()
+            if blocked:
+                raise BudgetError("reconciliation_required")
+            if starts == grant.starts_at.timestamp() and expires == grant.expires_at.timestamp():
+                if grant.allowance_nusd != verified_balance_nusd + settled:
+                    raise BudgetError("period_unverified")
+                db.run("UPDATE periods SET authorization=? WHERE starts=?", (_authorization(grant), starts))
+            elif grant.starts_at.timestamp() >= expires and grant.allowance_nusd == verified_balance_nusd:
+                db.run(
+                    "INSERT INTO periods VALUES(?,?,?)",
+                    (grant.starts_at.timestamp(), grant.expires_at.timestamp(), _authorization(grant)),
+                )
+            else:
+                raise BudgetError("period_unverified")
+            yield
+
+    def allowance(self, grant: OpenAIGrant) -> TradingAllowance:
+        """Read today's rolling target and the independently accrued Company allowance."""
+        now = InShanghaiTime(self.clock())
+        if not grant.starts_at <= now < grant.expires_at:
+            raise BudgetError("period_unverified")
+        with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True, timeout_seconds=1.0)) as db:
+            _verify_period(db, grant)
+            return _allowance(db, grant, now)
+
     def require_coverage(
         self, requests: tuple[tuple[OpenAIRequest, int], ...], grant: OpenAIGrant, *, timeout_seconds: float,
     ) -> None:
@@ -163,6 +244,12 @@ class OpenAIBudget:
                 db, grant, now, amount=sum(_upper_cost(request, limit) for request, limit in requests),
                 requests=len(requests), run="", protected=False,
             )
+            if grant.trading_days:
+                # A day's *expected* scan cost must fit, while upper bounds apply to the entire period.
+                budget = _allowance(db, grant, now)
+                plan = len(requests) * _SCAN_BATCH_NUSD + _REVIEW_AND_FINALS_NUSD
+                if now.date() not in grant.trading_days or budget.today_spent_nusd + plan > budget.daily_nusd:
+                    raise BudgetError("budget_exhausted")
 
     def reserve(
         self, request: OpenAIRequest, grant: OpenAIGrant, *, attempt: int, input_limit: int,
@@ -209,4 +296,4 @@ class OpenAIBudget:
             raise BudgetError("reservation_exceeded")
 
 
-__all__ = ["BudgetError", "OpenAIBudget", "Reservation"]
+__all__ = ["BudgetError", "OpenAIBudget", "Reservation", "TradingAllowance"]

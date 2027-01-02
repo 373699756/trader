@@ -111,7 +111,6 @@ class GptScheduleSettings:
     first_review_time: int
     final_selection_time: int
     publish_time: int
-    second_review_time: int
     request_cutoff: int
     market_batch_size: int
     review_batch_size: int

@@ -78,6 +78,7 @@ from trader.recommendation.domain.publication.models import (
 )
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.risk.scored_fusion import (
+    ApplyScoredActions,
     BuildScoredFreezeEpoch,
     FixedScoredSeat,
     FreezeEpoch,
@@ -86,6 +87,9 @@ from trader.recommendation.domain.risk.scored_fusion import (
     ScoredFreezePolicy,
     ScoredFreezeRequest,
     ScoredReviewCandidate,
+    FuseScoredEvaluations,
+    ReviewScoredEvaluations,
+    SelectFixedScoredSeats,
     SelectScoredReviewCandidates,
     ValidateScoredFreezeReviews,
 )
@@ -906,6 +910,33 @@ def _scored_freeze(
     )
 
 
+def ProfileShortlist(
+    projection: ScoredLocalProjection, policy: RecommendationPolicy,
+) -> tuple[FreezeItem, ...]:
+    """Preserve the six local seats, then apply the same risk and model gates to four reserves."""
+    primary = tuple(sorted((item for item in projection.local.items if item.selected), key=lambda item: item.rank))
+    if len(primary) != 6 or not projection.production_authority:
+        return ()
+    source = projection.native_input
+    freeze_policy = BuildScoredFreezePolicy(policy, source.strategy, phase=source.phase)
+    taken = {item.code for item in primary}
+    remaining = tuple(item for item in projection.stages.local_risk.records if item.code not in taken)
+    reserves = SelectFixedScoredSeats(remaining, freeze_policy)[:4]
+    if len(reserves) != 4:
+        return ()
+    reviewed = ReviewScoredEvaluations(reserves, (), source.evaluated_at)
+    fused = FuseScoredEvaluations(reviewed, freeze_policy, source.evaluated_at)
+    target = ParsePredictionTargetIdentity(dict(projection.local.input_versions).get("prediction_target"))
+    diagnostics = dict(projection.model_diagnostics)
+    return primary + tuple(
+        _freeze_item(
+            replace(entry, selected=True, rank=rank, selection_rank=rank),
+            review_eligible=False, model_diagnostics=diagnostics.get(entry.code), target=target,
+        )
+        for rank, entry in enumerate(ApplyScoredActions(fused, freeze_policy), 7)
+    )
+
+
 def _freeze_item(
     entry: ScoredFreezeEntry,
     *,
@@ -943,7 +974,7 @@ def _freeze_item(
         selection_rank=entry.selection_rank,
         name=entry.features.quote.name,
         industry=entry.features.quote.industry,
-        quote=_freeze_quote(entry.features.quote),
+        quote=ProjectFreezeQuote(entry.features.quote),
         setup_type=downside.setup_type,
         downside=FreezeDownside(
             downside.status,
@@ -1035,7 +1066,7 @@ def _official_close_evidence(
     return f"official-close:{native_input.input_version}"
 
 
-def _freeze_quote(quote: MarketQuote) -> FreezeQuote:
+def ProjectFreezeQuote(quote: MarketQuote) -> FreezeQuote:
     if quote.price is None:
         raise ValueError("selected freeze quote price is unavailable")
     return FreezeQuote(
@@ -1083,6 +1114,8 @@ def _review_manifest_matches(review: DeepSeekReview, expected: str | None, obser
 
 
 __all__ = [
+    "ProfileShortlist",
+    "ProjectFreezeQuote",
     "ScoredLocalProjection",
     "ScoredReviewDraft",
     "BuildScoredHybrid",

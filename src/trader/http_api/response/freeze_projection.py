@@ -579,6 +579,7 @@ def _serialize_overlay_quote(quote: FreezeQuote) -> dict[str, object]:
         "source": quote.source,
         "source_time": _time(quote.source_time),
         "quote_status": "live",
+        "at_upper_limit": quote.at_upper_limit,
     }
 
 

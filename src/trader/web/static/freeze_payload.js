@@ -100,5 +100,20 @@
     };
   }
 
-  window.TraderFreezePayload = Object.freeze({ normalizeFreezePayload });
+  function applyLiveQuote(item, quote) {
+    if (!quote) return item;
+    const anchor = Number(item.anchor_price);
+    const current = Number(quote.price);
+    const anchorToNow = Number.isFinite(anchor) && anchor > 0 && Number.isFinite(current)
+      ? ((current / anchor) - 1) * 100 : null;
+    return {
+      ...item,
+      ...quote,
+      ...(quote.at_upper_limit ? { action: "observe", tier: "watch", action_reason: "upper_price_limit" } : {}),
+      quote_status: quote.quote_status || quote.status || item.quote_status,
+      anchor_to_now_pct: anchorToNow,
+    };
+  }
+
+  window.TraderFreezePayload = Object.freeze({ normalizeFreezePayload, applyLiveQuote });
 })();

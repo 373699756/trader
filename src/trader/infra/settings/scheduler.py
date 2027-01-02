@@ -19,7 +19,7 @@ def ParseMinute(value: object, label: str) -> int:
 def ParseGptSchedule(raw: Mapping[str, object], sessions: MarketSessionSettings) -> GptScheduleSettings:
     RequireExactKeys(raw, {
         "enabled", "timeout_seconds", "prepare_time", "news_times", "market_scan_time", "first_review_time",
-        "final_selection_time", "publish_time", "second_review_time", "request_cutoff", "market_batch_size",
+        "final_selection_time", "publish_time", "request_cutoff", "market_batch_size",
         "review_batch_size", "review_batch_limit", "hotspot_stock_limit", "top_k",
     }, "gpt")
     news = raw["news_times"]
@@ -34,7 +34,7 @@ def ParseGptSchedule(raw: Mapping[str, object], sessions: MarketSessionSettings)
         news_times=tuple(ParseMinute(item, "gpt.news_times") for item in news),
         market_scan_time=minute("market_scan_time"), first_review_time=minute("first_review_time"),
         final_selection_time=minute("final_selection_time"), publish_time=minute("publish_time"),
-        second_review_time=minute("second_review_time"), request_cutoff=minute("request_cutoff"),
+        request_cutoff=minute("request_cutoff"),
         market_batch_size=Integer(raw, "market_batch_size", minimum=1, maximum=100),
         review_batch_size=Integer(raw, "review_batch_size", minimum=1, maximum=4),
         review_batch_limit=Integer(raw, "review_batch_limit", minimum=1, maximum=12),
@@ -45,10 +45,10 @@ def ParseGptSchedule(raw: Mapping[str, object], sessions: MarketSessionSettings)
     if not (
         policy.prepare_time < sessions.morning_open and policy.prepare_time < morning < afternoon
         < policy.market_scan_time < policy.first_review_time < policy.final_selection_time
-        < policy.publish_time == 14 * 60 + 45
-        and policy.publish_time < policy.second_review_time < policy.request_cutoff <= 14 * 60 + 57
+        < policy.publish_time == 14 * 60 + 50
+        and policy.publish_time < policy.request_cutoff <= 14 * 60 + 57
     ):
-        raise ConfigurationError("gpt slots must be ordered around the fixed 14:45 publication and 14:57 cutoff")
+        raise ConfigurationError("gpt slots must be ordered around the fixed 14:50 publication and 14:57 cutoff")
     # A disabled GPT schedule cannot invalidate a custom local-only market session.
     if Boolean(raw, "enabled") and not (
         sessions.morning_open <= morning < sessions.morning_close

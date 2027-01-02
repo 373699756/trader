@@ -28,6 +28,17 @@ class OriginalSeat:
 
 
 @dataclass(frozen=True, slots=True)
+class SeatQuote:
+    rank: int
+    code: str
+    price: float
+    source_time: datetime
+    received_time: datetime
+    quote_source: str
+    at_upper_limit: bool
+
+
+@dataclass(frozen=True, slots=True)
 class SelectionOriginal:
     strategy: Strategy
     published_at: datetime
@@ -43,6 +54,7 @@ class SelectionOriginal:
     scan_digest: str
     final_digest: str
     seats: tuple[OriginalSeat, ...]
+    excluded_at_limit: tuple[SeatQuote, ...] = ()
 
     @property
     def digest(self) -> str:
@@ -50,7 +62,19 @@ class SelectionOriginal:
 
 
 @dataclass(frozen=True, slots=True)
+class SelectionClose:
+    strategy: Strategy
+    original_digest: str
+    frozen_at: datetime
+    observed_at: datetime
+    seats: tuple[SeatQuote, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SelectionView:
     trade_date: date
     originals: tuple[SelectionOriginal, ...] = ()
     errors: tuple[tuple[Strategy, str], ...] = ()
+    closes: tuple[SelectionClose, ...] = ()
+    invalid_closes: frozenset[Strategy] = frozenset()
+    after_close: bool = False

@@ -9,6 +9,7 @@ from trader.recommendation.domain.evidence.hotspots import HOTSPOT_SOURCE_DOMAIN
 from trader.recommendation.domain.evidence.seat_review import SeatReview
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.current import ResearchCurrent, ResearchQuote, ResearchStatus
+from trader.recommendation.domain.selection.originals import OriginalSeat, SeatQuote
 
 _ORIGINAL = re.compile(
     r"https://(?:[A-Za-z0-9-]+\.)*(?:" + "|".join(map(re.escape, HOTSPOT_SOURCE_DOMAINS))
@@ -66,6 +67,34 @@ def _quote(value: ResearchQuote | None) -> dict[str, object]:
         "price": quote.price, "pct_change": _finite(quote.pct_change), "amount": _finite(quote.amount),
         "turnover_rate": _finite(quote.turnover_rate), "market_cap": _finite(quote.market_cap),
         "industry": quote.industry, "unverified_st": value.unverified_st,
+        "at_upper_limit": value.at_upper_limit,
+    }
+
+
+def _seat(
+    seat: OriginalSeat, quote: ResearchQuote | None, close: SeatQuote | None, *, after_close: bool,
+) -> dict[str, object]:
+    at_limit = close.at_upper_limit if close is not None else quote is not None and quote.at_upper_limit
+    if at_limit:
+        action = "paused_upper_limit"
+    elif close is not None:
+        action = "frozen"
+    elif after_close:
+        action = "awaiting_close"
+    elif quote is None or quote.freshness != "current" or quote.quote.is_suspended:
+        action = "unavailable"
+    else:
+        action = "selected"
+    return {
+        "rank": seat.rank, "code": seat.code, "name": seat.name, "board": seat.board.value,
+        "reason": seat.reason, "risk": seat.risk, "action": action,
+        "unverified_st": seat.unverified_st,
+        "source_url": seat.source if _trusted_link(seat.source) else None,
+        "original_price": seat.price, "original_time": seat.source_time.isoformat(),
+        "original_source": seat.quote_source, "quote": _quote(quote),
+        "close_price": close.price if close is not None else None,
+        "close_time": close.source_time.isoformat() if close is not None else None,
+        "close_source": close.quote_source if close is not None else None,
     }
 
 
@@ -103,21 +132,27 @@ def SerializeResearchCurrent(current: ResearchCurrent) -> dict[str, object]:
             status = "missing" if reason == "no_original" else "unavailable"
             boards[strategy.value] = {"status": status, "reason": reason, "items": []}
             continue
+        close = next((
+            item for item in view.closes if item.strategy is strategy and item.original_digest == original.digest
+        ), None)
+        prices = {item.code: item for item in close.seats} if close else {}
         boards[strategy.value] = {
             "status": "published", "published_at": original.published_at.isoformat(),
             "publication_id": original.digest, "news_status": original.news_status,
+            "frozen_at": close.frozen_at.isoformat() if close else None,
+            "close_status": (
+                "frozen" if close else "unavailable" if strategy in view.invalid_closes
+                else "pending" if view.after_close else "locked"
+            ),
+            "excluded_at_limit": [item.rank for item in original.excluded_at_limit],
             "coverage": {
                 "total": original.total, "eligible": original.eligible,
                 "covered": original.covered, "batches": original.batch_count,
             },
-            "items": [{
-                "rank": seat.rank, "code": seat.code, "name": seat.name, "board": seat.board.value,
-                "reason": seat.reason, "risk": seat.risk,
-                "unverified_st": seat.unverified_st,
-                "source_url": seat.source if _trusted_link(seat.source) else None,
-                "original_price": seat.price, "original_time": seat.source_time.isoformat(),
-                "original_source": seat.quote_source, "quote": _quote(quotes.get(seat.code)),
-            } for seat in original.seats],
+            "items": [
+                _seat(seat, quotes.get(seat.code), prices.get(seat.code), after_close=view.after_close)
+                for seat in original.seats
+            ],
         }
     reviews = [review for item in current.reviews if (review := _review(item)) is not None]
     return {"source": "gpt", "trade_date": view.trade_date.isoformat(), "boards": boards, "reviews": reviews}
@@ -144,6 +179,9 @@ def SerializeResearchStatus(status: ResearchStatus) -> dict[str, object]:
         "boards": {
             item.strategy.value: {
                 "published_at": item.published_at.isoformat(), "publication_id": item.digest,
+                "frozen_at": next((
+                    close.frozen_at.isoformat() for close in status.selection.closes if close.original_digest == item.digest
+                ), None),
                 "total": item.total, "eligible": item.eligible, "covered": item.covered,
             } for item in status.selection.originals
         },

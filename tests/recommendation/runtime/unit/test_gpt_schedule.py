@@ -97,12 +97,12 @@ def test_finals_require_same_day_coverage_and_time_until_publication(schedule):
     assert [slot.task for slot in tasks] == [GptTask.FINAL_TOMORROW, GptTask.FINAL_D25]
     restart = replace(progress, finished=frozenset({tasks[0].task_id}))
     assert [slot.task for slot in _plan(schedule, 14, 44, restart).slots] == [GptTask.FINAL_D25]
-    assert not _plan(schedule, 14, 44, restart, second=59).slots
+    assert not _plan(schedule, 14, 49, restart, second=59).slots
     yesterday = replace(progress, trade_date=DAY.date() - timedelta(days=1))
     assert [i.task for i in _plan(schedule, 14, 42, yesterday).slots] == [GptTask.FIRST_REVIEW]
-    late = _plan(schedule, 14, 46)
-    assert late.state == "read_originals" and [i.task for i in late.slots] == [GptTask.FIRST_REVIEW]
-    assert _plan(schedule, 14, 45, restart).state == "read_originals"
-    assert not _plan(schedule, 14, 50, restart).slots
-    changed = replace(restart, review_changed=True)
-    assert [i.task for i in _plan(schedule, 14, 50, changed).slots] == [GptTask.SECOND_REVIEW]
+    assert _plan(schedule, 14, 45, restart).state == "intraday"
+    late = _plan(schedule, 14, 50)
+    assert late.state == "read_originals"
+    assert [slot.task for slot in late.slots] == [GptTask.RERANK_TOMORROW, GptTask.RERANK_D25]
+    assert all(slot.deadline_at == DAY.replace(hour=14, minute=51) for slot in late.slots)
+    assert not _plan(schedule, 14, 51, restart).slots

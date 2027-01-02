@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import random
 import threading
 import time
@@ -101,6 +100,7 @@ from trader.recommendation.application.pipeline.freeze_publish.draft_index impor
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
+from trader.recommendation.application.pipeline.freeze_publish.profile_ranking import ProfileRankings
 from trader.recommendation.application.pipeline.freeze_publish.publication_io import PublicationIoTracker
 from trader.recommendation.application.pipeline.freeze_publish.runtime_adapters import DeepSeekAdapter, FreezeAdapter
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
@@ -134,10 +134,12 @@ from trader.recommendation.infra.market_data import gpt_selection, market_featur
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache, QuoteCacheDependencies
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
-from trader.recommendation.infra.market_data.hotspot_news import TerraNewsSource
+from trader.recommendation.infra.market_data.hotspot_news import LiveNewsContext, SolNewsSource
 from trader.recommendation.infra.market_data.intraday_loader import IntradayLoader
 from trader.recommendation.infra.market_data.long_review import LongReviewSource
 from trader.recommendation.infra.market_data.market_data_health import MarketDataHealth, MarketDataHealthDependencies
+from trader.recommendation.infra.market_data.profile_ranking import AstraRanking
+from trader.recommendation.infra.market_data.selection_financials import PublishedSelectionFinancials
 from trader.recommendation.infra.market_data.market_task_runner import MarketTaskRunner
 from trader.recommendation.infra.market_data.providers.eastmoney import EastmoneyClient
 from trader.recommendation.infra.market_data.providers.sina import SinaClient
@@ -152,6 +154,7 @@ from trader.recommendation.infra.persistence.freeze_records import ReportSettlem
 from trader.recommendation.infra.persistence.freeze_trace_index import ResearchTraceLimits, SQLiteFreezeTraceIndex
 from trader.recommendation.infra.persistence.hotspot_journal import SQLiteHotspotJournal
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.recommendation.infra.persistence.profile_ranking import SQLiteProfileRankings
 from trader.recommendation.infra.persistence.selection_journal import SQLiteSelectionJournal
 from trader.recommendation.infra.runtime import composition_inputs, startup_readiness
 from trader.recommendation.infra.runtime.application_system import ApplicationSystem, RuntimeWorkerResources
@@ -182,7 +185,6 @@ if TYPE_CHECKING:
     from trader.download.application.company_supplement import CompanySupplementResult
     from trader.training.application.research_commands import ResearchEvidenceCommand, ResearchEvidenceResult
     from trader.training.entrypoints.report_output import TrainingReportOutput
-    from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel
 
 _QUOTE_HTTP_FACTORY = partial(RequestsHttpTransport, prefer_ipv4=True)
 
@@ -224,7 +226,7 @@ def BuildNewsRunner(
     return NewsRunner(
         policy_settings.BuildGptDayPolicy(settings.gpt_schedule),
         SQLiteHotspotJournal(settings.data_paths.root / "hotspots.sqlite3"),
-        TerraNewsSource(client, HOTSPOT_SOURCE_DOMAINS),
+        SolNewsSource(client, HOTSPOT_SOURCE_DOMAINS),
         context, ShanghaiClock(now).now, time.monotonic, is_trading_day,
         is_primary=client.active, enabled=settings.gpt.enabled,
     )
@@ -693,6 +695,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     freeze_events: UnifiedFreezeEventStream | None = None,
     configuration: composition_inputs.RecommendationConfiguration | None = None,
     gpt_market: market_selection.GptMarketCapture | None = None,
+    rankings: ProfileRankings | None = None,
 ) -> ApplicationSystem[SQLiteFreezeTraceIndex, SQLiteOutcomeEvidenceIndex, UnifiedWebServices, Flask]:
     settings = configuration.runtime if configuration is not None else LoadRuntimeSettings(config_path)
     sqlite_policy = BuildSQLitePolicy(settings)
@@ -709,19 +712,9 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     tomorrow_target = targets.for_profile(profile_id, Strategy.TOMORROW)
     d25_target = targets.for_profile(profile_id, Strategy.D25)
     paths = settings.data_paths
-    from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
     from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
-    tomorrow_predictor: LoadedTomorrowProbabilityModel | None = None
-    try:
-        tomorrow_predictor = LoadTomorrowProbabilityModel(
-            paths.shared_models, profile_id, tomorrow_target, project_root=settings.project_root,
-        )
-    except (OSError, ValueError, RuntimeError) as exc:
-        logging.getLogger(__name__).warning(
-            "tomorrow_probability_model_unavailable profile=%s target=%s category=%s",
-            profile_id, tomorrow_target.identity, type(exc).__name__,
-        )
+    tomorrow_predictor = startup_readiness.LoadTomorrowForStartup(paths, profile_id, tomorrow_target, settings.project_root)
     watchlist = configuration.watchlist if configuration is not None else strategy_settings.LoadLongWatchlist(settings.long_watchlist_path)
     now = _utc_now
     latency = LatencyWaterfall()
@@ -790,7 +783,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     scheduler = _build_scheduler(
         context, market, scoring, persistence, publication, reviewer, publication_io=publication_io,
         authorized_strategies=authorized_strategies, recommendation_rounds=recommendation_rounds, cadence_planner=cadence_planner,
-        gpt_market=gpt_market,
+        gpt_market=gpt_market, rankings=rankings,
     )
     input_preloader = RegisterProfileInputs(
         context, market, shared_inputs,
@@ -849,9 +842,12 @@ def BuildProfiledSystem(
         round_timeout_seconds=settings.pipeline.round_timeout_seconds,
         publish_batch_event=freeze_events.publish_batch,
     )
+    cancelled = threading.Event()
+    client = BuildOpenAIClient(settings, cancelled.is_set)
+    rankings = ProfileRankings(AstraRanking(client), SQLiteProfileRankings(settings.data_paths.root / "profile_orders.sqlite3"))
     build_profile = partial(
         BuildSystem,
-        config_path,
+        config_path, rankings=rankings if settings.gpt.enabled else None,
         recommendation_rounds=rounds,
         publication_lock=publication_lock,
         freeze_events=freeze_events,
@@ -886,9 +882,8 @@ def BuildProfiledSystem(
         for runtime_resource in system.history_runtimes:
             if isinstance(runtime_resource, history_views.HistoryReadViews):
                 runtime_resource.bind_board_observer(history_quotes.prioritize)
-    cancelled = threading.Event()
-    client = BuildOpenAIClient(settings, cancelled.is_set)
-    news = BuildNewsRunner(settings, None, calendar.is_trading_day, cancelled.is_set, now=_utc_now, client=client)
+    context = LiveNewsContext(capture, client) if client.active() else None
+    news = BuildNewsRunner(settings, context, calendar.is_trading_day, cancelled.is_set, now=_utc_now, client=client)
     indexes = tuple((system.profile_id, system.freeze_index) for system in systems)
     boards = partial(market_research.CurrentReviewBoards, indexes, news.now)
     review = seat_review.BuildSeatReviewRunner(client, boards, settings.gpt_schedule, news.now, time.monotonic)
@@ -896,14 +891,15 @@ def BuildProfiledSystem(
         news.schedule, SQLiteSelectionJournal(settings.data_paths.root / "selection.sqlite3"),
         market_selection.GptMarketSelection(
             capture, gpt_selection.OpenAISelectionSource(client), news.now, time.monotonic,
-            market_batch_size=settings.gpt_schedule.market_batch_size, top_k=settings.gpt_schedule.top_k),
+            financials=primary.selection_financials, market_batch_size=settings.gpt_schedule.market_batch_size,
+            top_k=settings.gpt_schedule.top_k),
         news.now, news.is_trading_day, news.is_primary, news.enabled,
     )
     access = client.local_access
     timing = market_research.SelectionTiming(
         access.scan_seconds, access.tomorrow_seconds, access.d25_seconds, access.timeout_seconds,
     ) if access else None
-    jobs = market_research.ResearchJobs(news, originals, review, boards, freeze_events, cancelled, timing)
+    jobs = market_research.ResearchJobs(news, originals, review, boards, freeze_events, cancelled, timing, rankings, indexes)
     primary.input_preloader.register_startup_observer(jobs.restore)
     primary_web = replace(primary.web_services, read_hotspots=news.read, read_research=jobs.read_current, research_status=jobs.read_status)
     systems[0] = replace(
@@ -974,7 +970,8 @@ def _build_market_inputs(
         training_settings=training_settings,
         shared_market=shared_inputs.market if shared_inputs else None, sqlite_policy=sqlite_policy, verification_cache=file_verification,
     )
-    return composition_inputs.RuntimeMarketInputs(calendar, run_scope, eligibility, market_data)
+    financials = PublishedSelectionFinancials(source, strategy.long_research.financial_max_age_days)
+    return composition_inputs.RuntimeMarketInputs(calendar, run_scope, eligibility, market_data, financials)
 
 
 def _build_scheduler(
@@ -983,7 +980,7 @@ def _build_scheduler(
     publication: composition_inputs.RuntimePublicationContext, reviewer: DeepSeekReviewer, *,
     publication_io: PublicationIoTracker, authorized_strategies: frozenset[Strategy],
     recommendation_rounds: RecommendationRounds | None, cadence_planner: CadencePlanner,
-    gpt_market: market_selection.GptMarketCapture | None,
+    gpt_market: market_selection.GptMarketCapture | None, rankings: ProfileRankings | None,
 ) -> SchedulerRuntime:
     settings, profile_id = context.settings, context.strategy.scoring_profile
     market_data, calendar, run_scope = market.market_data, market.calendar, market.run_scope
@@ -1021,6 +1018,7 @@ def _build_scheduler(
             loaded_models=scoring.forecasts,
             model_adopted_at=publication.freeze_index.model_adopted_at,
             open_dates=calendar.open_dates,
+            project_order=partial(rankings.project, profile_id) if rankings else None,
             next_sequence=lambda: run_scope.next_sequence(
                 lambda: persistence.sequence.allocate(width=2, minimum=publication.freeze_index.next_scored_sequence)
             ),

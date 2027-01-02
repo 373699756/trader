@@ -96,14 +96,3 @@ def CaptureReviewSeats(boards: CurrentBoards, news: HotspotView, as_of: datetime
         ReviewSubject(code, tuple(sorted(facts)), tuple(sorted(events[code], key=lambda item: (item.source_url, item.topic))))
         for code, facts in sorted(risks.items())
     ))
-
-
-def ReviewChanges(capture: ReviewCapture, previous: ReviewCapture | None) -> tuple[ReviewSubject, ...]:
-    if previous is None:
-        return capture.subjects
-    baseline = {item.code: item for item in previous.subjects}
-    return tuple(
-        item for item in capture.subjects
-        if (prior := baseline.get(item.code)) is None or item.risks != prior.risks
-        or set(item.news).difference(prior.news)
-    )

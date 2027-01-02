@@ -33,7 +33,7 @@ def SelectionFeatures(count: int, now: datetime = SCAN) -> list[FeatureSnapshot]
     for index in range(count):
         code = f"{prefixes[index // 1000]}{index % 1000:03d}"
         quote = replace(
-            BuildMarketQuote(code), board=BoardForCode(code), source_time=now, received_time=now,
+            BuildMarketQuote(code), board=BoardForCode(code), previous_close=11.65, source_time=now, received_time=now,
         )
         result.append(FeatureSnapshot(quote, {"amount_median_20d": 90e6}, now, history_days=20))
     return result
@@ -58,7 +58,7 @@ def SelectionProbe(
     """Construct one synthetic contract probe. No client, credentials, I/O or trading task IDs."""
     if target not in (None, Strategy.TOMORROW, Strategy.D25):
         raise ValueError("invalid_probe_target")
-    count = 100 if target is None else 88
+    count = 100 if target is None else 92
     at = SCAN if target is None else SCAN.replace(minute=42)
     stocks: list[SelectionStock] = []
     nominations: list[SelectionChoice] = []
@@ -69,6 +69,7 @@ def SelectionProbe(
             "synthetic", at, at, 12.0 + index, round((index % 13 - 6) / 2, 2),
             300_000_000.0 + index * 1_000_000.0, 2.0 + index % 9, 1.0 + index % 3,
             30_000_000_000.0 + index * 10_000_000.0, 0.0, None, (), (),
+            1.5, 3.4, 2.9, -4.7, 150_000_000, 62.0, 0.3,
         )
         stocks.append(stock)
         if target is not None:

@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import KW_ONLY, dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Generic, TypeVar
+
+from trader.infra.clock.shanghai import InShanghaiTime
 
 T = TypeVar("T")
 
 
 class OpenAIModel(Enum):
-    LUNA = "gpt-6-luna"
-    TERRA = "gpt-6.1-terra"
+    SOL = "gpt-6.1-sol"
     ASTRA = "gpt-6.3-astra"
 
 
@@ -77,6 +78,7 @@ class OpenAIGrant:
     request_limit: int
     requests_per_minute: int
     models: tuple[OpenAIModel, ...]
+    trading_days: tuple[date, ...] = ()
     search_domains: tuple[str, ...] = ()
     # An independently verified upper bound for total billable input, including
     # all retrieved content. No such bound is inferred from a search count.
@@ -98,6 +100,13 @@ class OpenAIGrant:
             or self.protected_nusd > self.allowance_nusd
             or not isinstance(self.models, tuple)
             or not all(isinstance(model, OpenAIModel) for model in self.models)
+            or not isinstance(self.trading_days, tuple)
+            or any(
+                type(day) is not date
+                or not InShanghaiTime(self.starts_at).date() <= day < InShanghaiTime(self.expires_at).date()
+                for day in self.trading_days
+            )
+            or self.trading_days != tuple(sorted(set(self.trading_days)))
             or not isinstance(self.search_domains, tuple)
             or self.verified_search_input_limit is not None and (
                 type(self.verified_search_input_limit) is not int
@@ -115,6 +124,7 @@ class OpenAIGrant:
             self.credit_only_verified is True
             and self.price_verified is True
             and self.starts_at <= now < self.expires_at
+            and (not self.trading_days or bool(request.manual_run) or InShanghaiTime(now).date() in self.trading_days)
             and request.model in self.models
             and (not request.max_search_calls or self.verified_search_input_limit is not None)
             and request.max_search_calls <= self.verified_search_call_limit
@@ -152,7 +162,7 @@ class OpenAIUsage:
         )
 
 
-_PRICES = {OpenAIModel.LUNA: (100, 10), OpenAIModel.TERRA: (1_000, 50), OpenAIModel.ASTRA: (8_000, 400)}
+_PRICES = {OpenAIModel.SOL: (2_000, 100), OpenAIModel.ASTRA: (8_000, 400)}
 
 
 @dataclass(frozen=True, slots=True)

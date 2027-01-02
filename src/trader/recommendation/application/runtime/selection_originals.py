@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Protocol
 
@@ -18,12 +18,19 @@ from trader.recommendation.application.runtime.market_selection import (
     SelectionInput,
     SelectionViolation,
 )
-from trader.recommendation.application.runtime.schedule import ShanghaiNow
+from trader.recommendation.application.runtime.schedule import FREEZE_TIME, ShanghaiNow
 from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.evidence.hotspots import HotspotView
-from trader.recommendation.domain.market.quote_freshness import MAX_CANDIDATE_QUOTE_AGE_SECONDS
+from trader.recommendation.domain.market.price_limit import AtUpperLimit
+from trader.recommendation.domain.market.quote_freshness import MAX_CANDIDATE_QUOTE_AGE_SECONDS, IsProvisionalCloseTime
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.selection.originals import OriginalSeat, SelectionOriginal, SelectionView
+from trader.recommendation.domain.selection.originals import (
+    OriginalSeat,
+    SeatQuote,
+    SelectionClose,
+    SelectionOriginal,
+    SelectionView,
+)
 
 _TARGETS = (Strategy.TOMORROW, Strategy.D25)
 
@@ -39,6 +46,8 @@ class SelectionDay:
     finals: tuple[FinalSelection, ...] = ()
     originals: tuple[SelectionOriginal, ...] = ()
     invalid_originals: frozenset[Strategy] = frozenset()
+    closes: tuple[SelectionClose, ...] = ()
+    invalid_closes: frozenset[Strategy] = frozenset()
 
     def final(self, strategy: Strategy) -> FinalSelection | None:
         return next((item for item in self.finals if item.strategy is strategy), None)
@@ -52,6 +61,8 @@ class SelectionJournal(Protocol):
     def finish(self, slot: GptSlot, result: MarketScan | FinalSelection) -> None: ...
 
     def save(self, original: SelectionOriginal) -> bool: ...
+
+    def save_close(self, close: SelectionClose) -> bool: ...
 
 
 def _cut(local: datetime, minute: int) -> datetime:
@@ -81,6 +92,14 @@ def _eligible_final(scan: MarketScan, final: FinalSelection, cutoff: datetime) -
     )
 
 
+def _valid_price(seat: OriginalSeat | SeatQuote, observed_at: datetime) -> bool:
+    return (
+        bool(seat.quote_source.strip()) and math.isfinite(seat.price) and seat.price > 0
+        and seat.source_time.utcoffset() is not None and seat.received_time.utcoffset() is not None
+        and seat.source_time <= seat.received_time <= observed_at
+    )
+
+
 def VerifyOriginal(original: SelectionOriginal, scan: MarketScan, final: FinalSelection) -> bool:
     """Enforce the same proposal and evidence bindings on both creation and recovery."""
     if (
@@ -91,22 +110,52 @@ def VerifyOriginal(original: SelectionOriginal, scan: MarketScan, final: FinalSe
         or original.scan_model != scan.batches[0].reply.model or original.final_model != final.reply.model
         or original.total != scan.market.total or original.eligible != len(scan.market.eligible)
         or original.covered != len(scan.covered_codes) or original.batch_count != len(scan.batches)
-        or len(original.seats) != len(final.stocks)
+        or len(original.seats) + len(original.excluded_at_limit) != len(final.stocks)
     ):
         return False
-    for seat, stock, choice in zip(original.seats, final.stocks, final.reply.choices, strict=True):
+    retained = iter(original.seats)
+    excluded = iter(original.excluded_at_limit)
+    removed = next(excluded, None)
+    for stock, choice in zip(final.stocks, final.reply.choices, strict=True):
+        if removed is not None and removed.rank == choice.rank:
+            if (
+                not removed.at_upper_limit or removed.code != stock.code
+                or not _valid_price(removed, original.published_at)
+                or (original.published_at - removed.source_time).total_seconds() > MAX_CANDIDATE_QUOTE_AGE_SECONDS
+            ):
+                return False
+            removed = next(excluded, None)
+            continue
+        seat = next(retained, None)
         if (
-            seat.rank != choice.rank or seat.code != stock.code or seat.name != stock.name
+            seat is None or seat.rank != choice.rank or seat.code != stock.code or seat.name != stock.name
             or seat.board is not stock.board or seat.board is not BoardForCode(seat.code)
             or seat.unverified_st is not stock.unverified_st
             or seat.reason != choice.reason or seat.risk != choice.risk or seat.source != choice.source
-            or not seat.quote_source.strip() or not math.isfinite(seat.price) or seat.price <= 0
-            or not seat.source_time <= seat.received_time <= original.published_at
+            or not _valid_price(seat, original.published_at)
             or (original.published_at - seat.source_time).total_seconds() > MAX_CANDIDATE_QUOTE_AGE_SECONDS
             or seat.evidence_digest != CanonicalDigest((choice, stock))
         ):
             return False
     return True
+
+
+def VerifyClose(close: SelectionClose, original: SelectionOriginal) -> bool:
+    """A close binds the exact ranks from one committed lock, including any gaps."""
+    cutoff = datetime.combine(original.published_at.date(), FREEZE_TIME, original.published_at.tzinfo)
+    return (
+        close.strategy is original.strategy and close.original_digest == original.digest
+        and close.frozen_at.utcoffset() is not None and close.observed_at.utcoffset() is not None
+        and original.published_at < cutoff <= close.observed_at <= close.frozen_at
+        and ShanghaiNow(close.frozen_at).date() == cutoff.date()
+        and len(close.seats) == len(original.seats)
+        and all(
+            item.rank == seat.rank and item.code == seat.code and _valid_price(item, close.observed_at)
+            and item.source_time >= cutoff
+            and not IsProvisionalCloseTime(item.source_time, item.received_time, close.observed_at)
+            for item, seat in zip(close.seats, original.seats, strict=True)
+        )
+    )
 
 
 class _Projection:
@@ -140,7 +189,9 @@ class SelectionOriginals:
     _projection: _Projection = field(default_factory=_Projection, repr=False)
 
     def read(self) -> SelectionView:
-        return self._projection.read(ShanghaiNow(self.now()).date())
+        local = ShanghaiNow(self.now())
+        view = self._projection.read(local.date())
+        return view if view.after_close or local.time() < FREEZE_TIME else replace(view, after_close=True)
 
     def restore(self) -> SelectionView:
         with self._projection.refresh_lock:
@@ -173,7 +224,13 @@ class SelectionOriginals:
             if failure is not None and target is failure[0]:
                 reason = failure[1]
             errors.append((target, reason or "no_original"))
-        return self._projection.update(SelectionView(day, valid, tuple(errors)))
+        closes = tuple(
+            item for item in snapshot.closes if item.frozen_at <= local
+            and any(item.original_digest == original.digest for original in valid)
+        )
+        return self._projection.update(SelectionView(
+            day, valid, tuple(errors), closes, snapshot.invalid_closes, local.time() >= FREEZE_TIME,
+        ))
 
     def publish(self, strategy: Strategy) -> SelectionView:
         if strategy not in _TARGETS:
@@ -208,8 +265,16 @@ class SelectionOriginals:
         if market is None or not market.complete or scan.market is None or market.reference != scan.market.reference:
             return None
         quotes = {item.code: item for item in market.eligible}
+        limits = {item.code: item for item in market.limit_quotes}
         seats: list[OriginalSeat] = []
+        removed: list[SeatQuote] = []
         for choice, stock in zip(final.reply.choices, final.stocks, strict=True):
+            limit = limits.get(choice.code)
+            if limit is not None and limit.name == stock.name and limit.board is stock.board:
+                removed.append(SeatQuote(
+                    choice.rank, limit.code, limit.price, limit.source_time, limit.received_time, limit.source, True,
+                ))
+                continue
             current = quotes.get(choice.code)
             if current is None or current.name != stock.name or current.board is not stock.board:
                 return None
@@ -221,6 +286,50 @@ class SelectionOriginals:
         original = SelectionOriginal(
             final.strategy, cutoff, scan.batches[0].reply.model, final.reply.model, final.news_status,
             scan.market.total, len(scan.market.eligible), len(scan.covered_codes), len(scan.batches),
-            scan.market.digest, final.input_digest, final.scan_digest, CanonicalDigest(final), tuple(seats),
+            scan.market.digest, final.input_digest, final.scan_digest, CanonicalDigest(final), tuple(seats), tuple(removed),
         )
         return original if VerifyOriginal(original, scan, final) else None
+
+    def close(self, strategy: Strategy) -> SelectionView:
+        if strategy not in _TARGETS:
+            raise ValueError("invalid_selection_target")
+        with self._projection.refresh_lock:
+            local = ShanghaiNow(self.now())
+            if not self.enabled or not self.is_primary() or local.time() < FREEZE_TIME or not self.is_trading_day(local.date()):
+                return self._refresh(local)
+            previous = self._projection.read(local.date())
+            if any(item.strategy is strategy for item in previous.closes):
+                return previous
+            view = self._refresh(local)
+            original = next((item for item in view.originals if item.strategy is strategy), None)
+            if (
+                original is None or strategy in view.invalid_closes
+                or any(item.strategy is strategy for item in view.closes)
+            ):
+                return view
+            close = self._closing_prices(original, local)
+            if close is None or not self.is_primary() or ShanghaiNow(self.now()).date() != local.date():
+                return view
+            try:
+                self.journal.save_close(close)
+            except SelectionUnavailable:
+                return self._projection.update(replace(view, invalid_closes=view.invalid_closes | {strategy}))
+            return self._refresh(local)
+
+    def _closing_prices(self, original: SelectionOriginal, local: datetime) -> SelectionClose | None:
+        cut = self.selection.capture.read(as_of=local)
+        if cut is None or not cut.valid_source or cut.observed_at < datetime.combine(local.date(), FREEZE_TIME, local.tzinfo):
+            return None
+        rows: list[SeatQuote] = []
+        for seat in original.seats:
+            matches = [item for item in cut.batch.raw_quotes if item.code == seat.code]
+            if len(matches) != 1:
+                return None
+            quote = matches[0]
+            if quote.price is None or quote.name != seat.name or quote.board is not seat.board or quote.is_suspended:
+                return None
+            rows.append(SeatQuote(
+                seat.rank, seat.code, quote.price, quote.source_time, quote.received_time, quote.source, AtUpperLimit(quote),
+            ))
+        close = SelectionClose(original.strategy, original.digest, local, cut.observed_at, tuple(rows))
+        return close if VerifyClose(close, original) else None

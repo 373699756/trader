@@ -22,6 +22,7 @@ from trader.recommendation.domain.candidate.filters import (
     LevelTwoFilterRules as _LevelTwoFilterRules,
 )
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.price_limit import AtUpperLimit
 
 
 def HardFilter(snapshot, now, *, max_age_seconds, policy=None):
@@ -54,6 +55,22 @@ def LevelTwoFilterRules(*, max_age_seconds, policy=None):
 )
 def test_board_for_code(code, expected) -> None:
     assert BoardForCode(code) is expected
+
+
+@pytest.mark.parametrize(("base", "price", "rate", "blocked"), [
+    (10.05, 11.05, 10, False), (10.05, 11.06, 10, True), (10.05, 11.06, 20, False),
+    (10.05, 12.06, 20, True), (0.04, 0.04, 10, False), (0.04, 0.05, 10, True),
+])
+def test_actual_upper_limit_is_independent_of_vendor_change(feature_factory, observed_at, base, price, rate, blocked):
+    snapshot = feature_factory(code="600001")
+    quote = replace(
+        snapshot.quote, previous_close=base, price=price, exchange_limit_pct=rate, has_price_limit=True,
+        pct_change=1, high=price, low=base, open_price=base,
+    )
+    assert AtUpperLimit(quote) == blocked
+    assert not AtUpperLimit(replace(quote, has_price_limit=False))
+    result = HardFilter(replace(snapshot, quote=quote), observed_at, max_age_seconds=20)
+    assert ("upper_price_limit" in {item.filter_code for item in result.reasons}) == blocked
 
 
 def test_explicit_board_metadata_cannot_make_an_illegal_code_supported(feature_factory, observed_at) -> None:

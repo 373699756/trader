@@ -15,7 +15,6 @@ from trader.recommendation.domain.evidence.seat_review import (
     CaptureReviewSeats,
     CurrentBoards,
     ReviewCapture,
-    ReviewChanges,
     ReviewFinding,
     ReviewSubject,
     SeatReview,
@@ -54,7 +53,6 @@ class SeatReviewRunner:
         self._size = batch_size
         self._limit = batch_limit
         self._day: date | None = None
-        self._capture: ReviewCapture | None = None
         self._finished: frozenset[str] = frozenset()
         self._results: tuple[SeatReview, ...] = ()
         self._sync = threading.Lock()
@@ -64,38 +62,25 @@ class SeatReviewRunner:
         with self._sync:
             return self._results if day == self._day else ()
 
-    def progress(self, day: date, news: HotspotView) -> GptProgress:
+    def progress(self, day: date) -> GptProgress:
         with self._sync:
-            if day != self._day or self._capture is None:
+            if day != self._day:
                 return GptProgress(day)
-            baseline, finished = self._capture, self._finished
-        changed = False
-        if len(finished) == 1:
-            now = ShanghaiNow(self._now())
-            if now.date() == day:
-                active = CaptureReviewSeats(self._current(), news, now)
-                changed = bool(ReviewChanges(active, baseline))
-        return GptProgress(day, finished, baseline_complete=True, review_changed=changed)
+            return GptProgress(day, self._finished, baseline_complete=True)
 
     def review(self, slot: GptSlot, news: HotspotView) -> bool:
-        if slot.task not in (GptTask.FIRST_REVIEW, GptTask.SECOND_REVIEW) or not self._running.acquire(False):
+        if slot.task is not GptTask.FIRST_REVIEW or not self._running.acquire(False):
             return False
         try:
             start = ShanghaiNow(self._now())
             if start.date() != slot.scheduled_at.date() or not slot.scheduled_at <= start < slot.deadline_at:
                 return False
             with self._sync:
-                same_day = self._day == start.date()
-                prior = self._capture if same_day else None
-                finished = self._finished if same_day else frozenset()
-            if (
-                slot.task_id in finished or len(finished) >= 2
-                or (slot.task == GptTask.FIRST_REVIEW) != (prior is None)
-            ):
-                return False
+                if self._day == start.date():
+                    return False
             deadline = self._monotonic() + (slot.deadline_at - start).total_seconds()
             capture = CaptureReviewSeats(self._current(), news, start)
-            subjects = ReviewChanges(capture, prior)
+            subjects = capture.subjects
             if not subjects or len(subjects) > self._size * self._limit:
                 return False
             results: list[SeatReview] = []
@@ -112,13 +97,9 @@ class SeatReviewRunner:
                     return False
                 results.extend(_advisories(capture, batch, reply, at))
             with self._sync:
-                # A partial second round must not wipe out other seats in this same capture.
-                by_seat = {item.seat: item for item in self._results} if same_day else {}
-                by_seat.update((item.seat, item) for item in results)
                 self._day = start.date()
-                self._finished = finished | {slot.task_id}
-                self._capture = capture
-                self._results = tuple(by_seat[seat] for seat in capture.seats if seat in by_seat)
+                self._finished = frozenset((slot.task_id,))
+                self._results = tuple(results)
             return True
         finally:
             self._running.release()

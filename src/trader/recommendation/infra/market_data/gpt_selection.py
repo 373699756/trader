@@ -17,7 +17,20 @@ _TARGETS = {
 }
 _COMMON = (
     "仅从输入中的证券代码选择。每只写简短的理由和风险，source 必须照抄该股的 quote_id 或 news_sources 中的原件网址。"
-    "不推测缺失信息，不编造达标概率，不输出下单指令。"
+    "结合量价、不同周期趋势、换手和成交额相对20日中位数、行业强度、波动回撤及已披露财报；成交额不能证明资金净流入。"
+    "仅用 news_sources 关联热点。新闻、财报或数值缺失时不推测，不编造达标概率，不输出下单指令。"
+    "净亏损或每股净资产非正时，正ROE不得视为盈利信号。"
+    "每股 metrics 和 report 分别按 metric_fields 和 report_fields 的列序解读。"
+)
+_METRIC_FIELDS = (
+    "price", "pct_change", "change_5m", "turnover_rate", "volume_ratio", "amount_million",
+    "amount_median_20d_million", "market_cap_million", "return_5d", "return_20d",
+    "volatility_20d", "max_drawdown_20d", "industry_strength", "report_loss", "financial_deterioration",
+)
+_REPORT_FIELDS = (
+    "report_date", "available_at", "source", "supplemented", "basic_eps", "book_value_per_share",
+    "revenue_growth_pct", "net_profit_growth_pct", "core_profit_growth_pct", "roe_pct",
+    "parent_net_profit_million", "core_net_profit_million",
 )
 
 
@@ -42,16 +55,34 @@ def _schema(top_k: int | None) -> str:
 _SCAN_SCHEMA = _schema(None)
 
 
+def _million(value: float | None) -> float | None:
+    return None if value is None else round(value / 1_000_000, 3)
+
+
 def _stock(item: SelectionStock) -> dict[str, object]:
-    return {
+    metrics = (
+        item.price, item.pct_change, item.change_5m, item.turnover_rate, item.volume_ratio, _million(item.amount),
+        _million(item.amount_median_20d), _million(item.market_cap), item.return_5d, item.return_20d,
+        item.volatility_20d, item.max_drawdown_20d, item.industry_strength, item.report_loss, item.financial_deterioration,
+    )
+    stock: dict[str, object] = {
         "code": item.code, "name": item.name, "industry": item.industry, "board": item.board.value,
         "unverified_st": item.unverified_st, "source": item.source, "quote_id": item.quote_id,
-        "source_time": item.source_time.isoformat(), "received_time": item.received_time.isoformat(),
-        "price": item.price, "pct_change": item.pct_change, "amount": item.amount, "turnover_rate": item.turnover_rate,
-        "volume_ratio": item.volume_ratio, "market_cap": item.market_cap, "report_loss": item.report_loss,
-        "financial_deterioration": item.financial_deterioration, "risk_flags": item.risk_flags,
-        "news_sources": item.news_sources,
+        "source_time": item.source_time.isoformat(),
+        "metrics": [round(value, 4) if value is not None else None for value in metrics],
     }
+    if item.risk_flags:
+        stock["risk_flags"] = item.risk_flags
+    if item.news_sources:
+        stock["news_sources"] = item.news_sources
+    report = item.financials
+    if report is not None:
+        stock["report"] = (
+            report.report_date.isoformat(), report.available_at.isoformat(), report.source, report.supplemented,
+            report.basic_eps, report.book_value_per_share, report.revenue_growth_pct, report.net_profit_growth_pct,
+            report.core_profit_growth_pct, report.roe_pct, _million(report.parent_net_profit), _million(report.core_net_profit),
+        )
+    return stock
 
 
 def _request(batch: SelectionInput) -> OpenAIRequest:
@@ -59,6 +90,7 @@ def _request(batch: SelectionInput) -> OpenAIRequest:
     news = batch.news
     data: dict[str, object] = {
         "as_of": batch.as_of.isoformat(), "stocks": [_stock(stock) for stock in batch.stocks],
+        "metric_fields": _METRIC_FIELDS, "report_fields": _REPORT_FIELDS,
         "news_status": "unavailable" if news is None else "current",
     }
     if news is not None:
@@ -78,13 +110,14 @@ def _request(batch: SelectionInput) -> OpenAIRequest:
     text = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     if target is None:
         return OpenAIRequest(
-            batch.task_id, OpenAIModel.LUNA, _COMMON + "两个目标分别独立提名，每个目标最多两只，同一目标不得重复。",
-            text, "market_nominations", _SCAN_SCHEMA, 1200,
+            batch.task_id, OpenAIModel.SOL, _COMMON + "两个目标分别独立提名，每个目标最多两只，同一目标不得重复。",
+            text, "market_nominations", _SCAN_SCHEMA, 1200, max_attempts=1,
         )
     return OpenAIRequest(
         batch.task_id, OpenAIModel.ASTRA,
-        _COMMON + f"只为指定目标终选，按 rank 从1连续排序，最多{batch.top_k}席，每板最多{min(4, batch.top_k)}席，代码不得重复。",
-        text, "market_final", _schema(batch.top_k), 1800, use_protected=True,
+        _COMMON + "提名仅供参考，按最新行情独立复核，只为指定目标终选。"
+        f"按 rank 从1连续排序，最多{batch.top_k}席，每板最多{min(4, batch.top_k)}席，代码不得重复。",
+        text, "market_final", _schema(batch.top_k), 1800, use_protected=True, max_attempts=1,
     )
 
 

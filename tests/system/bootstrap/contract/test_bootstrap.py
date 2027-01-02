@@ -230,7 +230,7 @@ def test_openai_bootstrap_requires_independent_authorization(tmp_path, monkeypat
     monkeypatch.setattr("trader.bootstrap.OpenExternalHttp", lambda: pytest.fail("Unexpected outbound request"))
     settings = LoadRuntimeSettings(path)
     client = BuildOpenAIClient(settings, lambda: False)
-    request = OpenAIRequest("test", OpenAIModel.TERRA, "instructions", "input", "test", "{}", 128)
+    request = OpenAIRequest("test", OpenAIModel.SOL, "instructions", "input", "test", "{}", 128)
     result = client.respond(request, deadline=client.monotonic() + 1, parse=lambda value: value)
     assert result.attempts == 0 and result.error == failure
     assert not client.budget.path.exists()

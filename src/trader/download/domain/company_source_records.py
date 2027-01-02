@@ -135,6 +135,19 @@ class CompanyFinancialScoringObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyResearchFinancial:
+    """Read-only research view. The supplier hash always identifies the untouched input."""
+
+    financial: CompanyFinancial
+    available_at: datetime
+    supplier_digest: str
+    supplemented: tuple[CompanyFinancialField, ...] = ()
+    adopted_at: datetime | None = None
+    original_digest: str | None = None
+    revision_digest: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyFinancialRowFailure:
     """One identifiable report rejected independently of the page order."""
 
@@ -280,6 +293,7 @@ __all__ = [
     "CompanyFinancialSourceRecordHash",
     "CompanyFinancialSourceObservation",
     "CompanyFinancialScoringObservation",
+    "CompanyResearchFinancial",
     "CompanyFinancialRowFailure",
     "CompanyFinancialSourcePage",
     "CompanyFinancialOrderIncreases",

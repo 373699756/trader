@@ -51,7 +51,7 @@ class NewsJournal(Protocol):
 
 
 class NewsSource(Protocol):
-    def retrieve(self, slot: GptSlot, *, as_of: datetime, deadline: float) -> NewsReply: ...
+    def retrieve(self, slot: GptSlot, context: NewsContext, *, as_of: datetime, deadline: float) -> NewsReply: ...
 
 
 _EMPTY = HotspotView("unavailable", None, "no_news_today")
@@ -154,10 +154,13 @@ class NewsRunner:
             return None, "window_closed"
         deadline = self.monotonic() + (slot.deadline_at - started).total_seconds()
         try:
-            reply = self.source.retrieve(slot, as_of=started, deadline=deadline)
+            context = self.context()
+            ready = ShanghaiNow(self.now())
+            if not started <= ready or not slot.can_start(ready) or self.monotonic() >= deadline:
+                return None, "window_closed"
+            reply = self.source.retrieve(slot, context, as_of=ready, deadline=deadline)
             if reply.briefing is None:
                 return None, reply.error or "no_briefing"
-            context = self.context()
             observed = ShanghaiNow(self.now())
             if not started <= observed < slot.deadline_at or self.monotonic() >= deadline:
                 return None, "late_response"

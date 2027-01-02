@@ -11,6 +11,7 @@ from werkzeug.serving import make_server
 
 from scripts.recommendation.web.browser_session import ChromeSession
 from tests.helpers.recommendation import desktop_dashboard
+from tests.helpers.recommendation.market_data import BuildMarketQuote
 from tests.helpers.shared.web_contract import BuildWebFreeze
 from trader.bootstrap import OpenExternalHttp
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
@@ -21,8 +22,14 @@ from trader.recommendation.domain.evidence.hotspots import HotspotSnapshot, Hots
 from trader.recommendation.domain.evidence.seat_review import ReviewSeat, SeatReview
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.selection.current import ResearchCurrent
-from trader.recommendation.domain.selection.originals import OriginalSeat, SelectionOriginal, SelectionView
+from trader.recommendation.domain.selection.current import ResearchCurrent, ResearchQuote
+from trader.recommendation.domain.selection.originals import (
+    OriginalSeat,
+    SeatQuote,
+    SelectionClose,
+    SelectionOriginal,
+    SelectionView,
+)
 from trader.web import CreateApp
 
 
@@ -45,14 +52,27 @@ def CheckDesktopResearch() -> None:
     hold = threading.Event()
     held = threading.Event()
     release = threading.Event()
+    locked = now.replace(minute=50)
     seat = OriginalSeat(
-        1, "688981", "中芯国际", Board.STAR, "测试原榜 <img src=x>", "注意披露时点", url, 50, now, now, "fixture",
+        2, "688981", "中芯国际", Board.STAR, "测试原榜 <img src=x>", "注意披露时点", url, 50, locked, locked, "fixture",
         "a" * 64, True,
     )
     original = SelectionOriginal(
-        Strategy.TOMORROW, now.replace(minute=45), "scan", "final", "current", 5, 4, 4, 1,
+        Strategy.TOMORROW, locked, "scan", "final", "current", 5, 4, 4, 1,
         "b" * 64, "c" * 64, "d" * 64, "e" * 64, (seat,),
+        (SeatQuote(1, "600002", 11, locked, locked, "fixture", True),),
     )
+    after_lock = locked.replace(minute=51)
+    close_at = now.replace(hour=15, second=3)
+    quote = replace(
+        BuildMarketQuote(seat.code), name=seat.name, board=seat.board, price=60, previous_close=50,
+        source_time=after_lock, received_time=after_lock,
+    )
+    closing = SelectionClose(Strategy.TOMORROW, original.digest, close_at, close_at, (
+        SeatQuote(seat.rank, seat.code, 59.20, close_at, close_at, "fixture", False),
+    ))
+    quotes: tuple[ResearchQuote, ...] = ()
+    closes: tuple[SelectionClose, ...] = ()
     local = replace(BuildWebFreeze(), trade_date=now.date(), observed_at=now)
     local = replace(local, items=(replace(local.items[0], risk_codes=("high_volatility",)),))
     index = UnifiedFreezeIndex()
@@ -74,8 +94,8 @@ def CheckDesktopResearch() -> None:
             return ResearchCurrent(SelectionView(now.date()))
         if unavailable:
             raise ValueError("fixture-private")
-        selection = SelectionView(now.date(), (original,), ((Strategy.D25, "scan_incomplete"),))
-        return ResearchCurrent(selection, reviews=(advisory,))
+        selection = SelectionView(now.date(), (original,), ((Strategy.D25, "scan_incomplete"),), closes)
+        return ResearchCurrent(selection, quotes=quotes, reviews=(advisory,))
 
     primary = services.profiles["v2"]
     services = replace(services, profiles={
@@ -134,13 +154,25 @@ def CheckDesktopResearch() -> None:
             check('["summary-band","input-quality-status","six-seat-status","publication-status","date-control",'
                   '"strategy-description","funnel-meta"].every(id => document.getElementById(id).getClientRects().length)')
             check('document.querySelector("#six-seat-status").innerText === "1 / 6 只"')
-            check('document.querySelector("#publication-status").innerText === "当日原榜已发布"')
+            check('document.querySelector("#publication-status").innerText === "当日原榜已锁定"')
+            check('document.querySelector("#funnel-meta").innerText.includes("锁榜前涨停剔除 1")')
+            check('document.querySelector("#research-current tbody td").innerText === "2"')
             check('document.querySelector("#date-picker-button").disabled && document.querySelector("#date-picker-label").hidden')
             check('document.querySelector("#research-current").innerText.includes("独立选股")')
             check('document.querySelector("#research-current").innerText.includes("曾 ST 状态未核实")')
             check('!document.querySelector("#research-current img")')
             click("#research-current tr[data-code]")
             check('document.querySelector("#drawer-content").innerText.includes("注意披露时点")')
+            quotes = (ResearchQuote(quote, "current", True),)
+            primary.events.publish_research("current", now.date())
+            check('document.querySelector("#research-current").innerText.includes("涨停，暂停推荐")')
+            check('document.querySelector("#drawer-content").innerText.includes("暂停推荐")')
+            quotes = ()
+            closes = (closing,)
+            primary.events.publish_research("current", now.date())
+            check('document.querySelector("#publication-status").innerText === "收盘价已冻结"')
+            check('document.querySelector("#research-current [data-field=price]").innerText.includes("59.20")')
+            check('document.querySelector("#drawer-content").innerText.includes("冻结收盘价 59.20")')
             click("#drawer-close")
             click("[data-strategy=d25]")
             check('document.querySelector("#research-current").innerText.includes("全市场初筛未完成")')

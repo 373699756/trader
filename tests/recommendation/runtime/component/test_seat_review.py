@@ -16,7 +16,6 @@ from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFIL
 from trader.recommendation.infra.market_data.seat_review import BuildSeatReviewRunner
 
 FIRST = GptSlot(GptTask.FIRST_REVIEW, NOW.replace(minute=35), NOW.replace(minute=57))
-SECOND = GptSlot(GptTask.SECOND_REVIEW, NOW.replace(minute=50), FIRST.deadline_at)
 EMPTY = HotspotView("unavailable", None)
 
 
@@ -46,7 +45,7 @@ class _Scenario:
         )
 
     def respond(self, request, *, deadline, parse):
-        assert request.model == OpenAIModel.TERRA
+        assert request.model == OpenAIModel.SOL
         assert request.use_protected and not request.search_domains and request.max_search_calls == 0
         assert deadline > 0
         stocks = json.loads(request.input_text)["issuers"]
@@ -76,14 +75,14 @@ def test_full_board_review_never_creates_actions_or_uses_another_issuers_sources
     assert sum(item.status == "pending_verification" for item in rows) == 8
     assert all(item.failure == "review_source_unverified" for item in rows if item.seat.rank > 1)
     assert [board.version for _, board in scenario.boards] == versions
-    assert not scenario.runner.progress(NOW.date(), EMPTY).review_changed
-    scenario.now = SECOND.scheduled_at
-    assert not scenario.runner.review(SECOND, EMPTY)
+    assert scenario.runner.progress(NOW.date()).baseline_complete
+    scenario.now = NOW.replace(minute=50)
+    assert not scenario.runner.review(FIRST, EMPTY)
     assert scenario.client.respond.call_count == 12
     assert not scenario.runner.read(NOW.date() + timedelta(days=1))
 
 
-def test_duplicate_seats_share_one_request_per_code_and_only_new_event_is_checked():
+def test_duplicate_seats_share_one_request_and_new_events_do_not_trigger_a_second_sol_review():
     scenario = _Scenario(duplicate=True)
     assert scenario.runner.review(FIRST, EMPTY)
     assert len(scenario.runner.read(NOW.date())) == 48
@@ -91,18 +90,9 @@ def test_duplicate_seats_share_one_request_per_code_and_only_new_event_is_checke
     url = "https://www.sse.com.cn/fixture"
     theme = HotspotTheme("公告", url, (HotspotStock("600001", "样例", url),))
     news = HotspotView("current", HotspotSnapshot(NOW, (theme,), "判断", "提醒"))
-    scenario.now = SECOND.scheduled_at
-    assert scenario.runner.progress(NOW.date(), news).review_changed
-    assert scenario.runner.review(SECOND, news)
-    assert not scenario.runner.review(SECOND, news)
-    assert scenario.client.respond.call_count == 3
-    last = json.loads(scenario.client.respond.call_args.args[0].input_text)
-    assert last["issuers"][0]["news"] == [{"topic": "公告", "source_url": url}]
-    rows = scenario.runner.read(NOW.date())
-    assert len(rows) == 48
-    updated = tuple(item for item in rows if item.observed_at == scenario.now)
-    assert len(updated) == 8 and {item.seat.code for item in updated} == {"600001"}
-    assert all(item.observed_at == NOW for item in rows if item.seat.code != "600001")
+    scenario.now = NOW.replace(minute=50)
+    assert not scenario.runner.review(FIRST, news)
+    assert scenario.client.respond.call_count == 2
 
 
 @pytest.mark.parametrize("failure", ["late", "unavailable", "duplicate", "authentication", "temporary_limit"])

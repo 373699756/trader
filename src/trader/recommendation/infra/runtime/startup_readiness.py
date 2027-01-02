@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings.data_paths import DataPaths
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.model_use import LoadedForecastModel
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.model_publication import ModelPublicationIdentity
@@ -17,6 +19,21 @@ if TYPE_CHECKING:
     from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def LoadTomorrowForStartup(
+    paths: DataPaths, profile: ScoringProfileId, target: PredictionTarget, project_root: Path,
+) -> LoadedTomorrowProbabilityModel | None:
+    from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
+
+    try:
+        return LoadTomorrowProbabilityModel(paths.shared_models, profile, target, project_root=project_root)
+    except (OSError, ValueError, RuntimeError) as exc:
+        _LOGGER.warning(
+            "tomorrow_probability_model_unavailable profile=%s target=%s category=%s",
+            profile, target.identity, type(exc).__name__,
+        )
+        return None
 
 
 def ProfileModelIdentity(

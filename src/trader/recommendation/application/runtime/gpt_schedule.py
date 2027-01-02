@@ -33,7 +33,6 @@ class GptDayPolicy:
     first_review_time: int
     final_selection_time: int
     publish_time: int
-    second_review_time: int
     request_cutoff: int
     hotspot_stock_limit: int
 
@@ -44,7 +43,8 @@ class GptTask(str, Enum):
     FIRST_REVIEW = "first_review"
     FINAL_TOMORROW = "final_tomorrow"
     FINAL_D25 = "final_d25"
-    SECOND_REVIEW = "second_review"
+    RERANK_TOMORROW = "rerank_tomorrow"
+    RERANK_D25 = "rerank_d25"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +72,6 @@ class GptProgress:
     finished: frozenset[str] = frozenset()
     scan_complete: bool = False
     baseline_complete: bool = False
-    review_changed: bool = False
     scan_seconds: float | None = None
     final_seconds: float | None = None
 
@@ -142,9 +141,9 @@ def PlanGptDay(
         for task in (GptTask.FINAL_TOMORROW, GptTask.FINAL_D25):
             offer(task, schedule.final_selection_time, publish)
     if not progress.baseline_complete:
-        offer(GptTask.FIRST_REVIEW, schedule.first_review_time, cutoff)
-    elif progress.review_changed:
-        offer(GptTask.SECOND_REVIEW, schedule.second_review_time, cutoff)
+        offer(GptTask.FIRST_REVIEW, schedule.first_review_time, publish)
+    for task in (GptTask.RERANK_TOMORROW, GptTask.RERANK_D25):
+        offer(task, schedule.publish_time, at(schedule.publish_time + 1))
     return plan("read_originals" if local >= publish else "intraday")
 
 

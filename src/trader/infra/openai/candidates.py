@@ -46,7 +46,7 @@ class ManualCandidateExtractor:
             return OpenAIResult(error="invalid_request")
         try:
             request = OpenAIRequest(
-                f"manual.{task}", OpenAIModel.TERRA, instructions, input_text, schema_name, schema_json,
+                f"manual.{task}", OpenAIModel.SOL, instructions, input_text, schema_name, schema_json,
                 max_output_tokens=2_000, manual_run=manual_run, search_domains=search_domains,
                 max_search_calls=1 if search_domains else 0,
             )

@@ -57,10 +57,14 @@
       dom.drawerTitle.textContent = item.name + " · GPT 独立选股";
       dom.drawerCode.textContent = item.code + " · " + render.formatDateTime(board.published_at);
       const section = node("section", "", "research-detail");
+      if (item.action === "paused_upper_limit") section.append(node("p", "涨停，暂停推荐。保留原名次，不补位。"));
+      if (item.close_price != null) {
+        section.append(node("p", "冻结收盘价 " + render.number(item.close_price, 2) + " · " + render.formatTime(item.close_time)));
+      }
       section.append(
         node("h3", "入选依据"), node("p", item.reason),
         node("h3", "原榜风险提示"), node("p", item.risk),
-        node("p", "原榜价格 " + render.number(item.original_price, 2) + " · " + render.formatTime(item.original_time)),
+        node("p", "锁榜价格 " + render.number(item.original_price, 2) + " · " + render.formatTime(item.original_time)),
       );
       const link = hotspots?.source("查看原件", item.source_url);
       if (link) section.append(link);
@@ -94,12 +98,25 @@
       row.dataset.publication = board.publication_id;
       const quote = item.quote;
       const freshness = failed && quote.status !== "missing" ? "stale" : quote.status;
-      const badge = node("td", freshness === "missing" ? "缺价" : freshness === "stale" ? "过期" : "入选");
-      badge.dataset.status = freshness;
+      const paused = item.action === "paused_upper_limit";
+      const frozen = board.close_status === "frozen";
+      const label = paused ? "暂停" : frozen ? "冻结" : item.action === "awaiting_close" ? "待收盘价"
+        : freshness === "missing" ? "缺价" : freshness === "stale" ? "过期" : item.action === "selected" ? "入选" : "暂停";
+      const badge = node("td", label);
+      badge.dataset.status = paused ? "paused" : frozen ? "frozen" : freshness;
       row.append(node("td", String(item.rank)), badge);
       const market = { ...quote, code: item.code, name: item.name, board: item.board };
-      row.insertAdjacentHTML("beforeend", render.marketCells(market, "", quote.source, render.formatTime(quote.source_time)));
-      const score = node("td", "独立选股");
+      if (frozen) {
+        if (quote.price !== item.close_price) market.pct_change = null;
+        market.price = item.close_price;
+        market.source = item.close_source;
+        market.source_time = item.close_time;
+      }
+      row.insertAdjacentHTML("beforeend", render.marketCells(
+        market, frozen ? "冻结收盘价" : "", market.source, render.formatTime(market.source_time),
+      ));
+      const score = node("td", paused ? "涨停，暂停推荐" : frozen ? "按收盘价冻结" : "独立选股");
+      if (paused) score.dataset.status = "paused";
       if (item.unverified_st || quote.unverified_st) score.append(node("span", "曾 ST 状态未核实", "stock-code"));
       const reason = node("td", "", "research-reason");
       reason.append(node("span", item.reason), node("span", "风险 · " + item.risk));
@@ -112,6 +129,9 @@
       const board = latest?.boards[target];
       const published = board?.status === "published";
       const items = published ? board.items : [];
+      const frozen = board?.close_status === "frozen";
+      const excluded = board?.excluded_at_limit?.length || 0;
+      const paused = items.filter(item => item.action === "paused_upper_limit").length;
       const missing = items.filter(item => item.quote.status === "missing").length;
       const stale = items.filter(item => item.quote.status !== "missing" && (failed || item.quote.status === "stale")).length;
       const quote = items.map(item => item.quote).filter(item => item.status !== "missing" && item.source_time)
@@ -126,20 +146,23 @@
       dom.quoteTime.dateTime = quote?.source_time || "";
       dom.quoteFreshness.dataset.quoteStatus = failed || quote?.status === "stale" ? "retained" : "";
       window.TraderStatusView.updateQuoteAge(dom);
-      dom.inputQualityScoreTime.textContent = published ? render.formatTime(board.published_at) + " 原榜" : message;
+      dom.inputQualityScoreTime.textContent = published ? render.formatTime(board.published_at) + " 锁榜" : message;
       dom.funnelMeta.textContent = published
         ? `全市场 ${coverage.total} · 已覆盖合格股 ${coverage.covered} / ${coverage.eligible} · 入选 ${items.length}`
+          + (excluded ? ` · 锁榜前涨停剔除 ${excluded}` : "") + (paused ? ` · 暂停 ${paused}` : "")
         : "等待当日选股结果";
       dom.inputQualityStatus.textContent = !published ? "等待原榜" : failed ? "刷新失败" : missing || stale ? "部分行情不可用" : "行情已更新";
       dom.inputQualityMeta.textContent = published ? `当前 ${items.length - missing - stale} · 过期 ${stale} · 缺价 ${missing}` : message;
       dom.sixSeatStatus.textContent = published ? `${items.length} / 6 只` : "待选股";
       dom.sixSeatMeta.textContent = published
         ? "GPT 独立选股 · " + (board.news_status === "current" ? "已参考新闻" : "选股时无可靠新闻") : "GPT · " + label;
-      dom.publicationStatus.textContent = published ? failed ? "保留上次原榜" : "当日原榜已发布" : message;
+      dom.publicationStatus.textContent = !published ? message : failed ? "保留上次原榜" : frozen ? "收盘价已冻结"
+        : board.close_status === "unavailable" ? "收盘记录不可用" : board.close_status === "pending" ? "等待收盘价" : "当日原榜已锁定";
       dom.publicationStatus.title = dom.publicationStatus.textContent;
       dom.publicationMeta.className = "";
       dom.publicationMeta.title = "";
-      dom.publicationMeta.textContent = published ? render.formatDateTime(board.published_at) + " · 未冻结" : day;
+      dom.publicationMeta.textContent = published
+        ? render.formatTime(board.published_at) + " 锁榜 · " + (frozen ? render.formatTime(board.frozen_at) + " 冻结" : "未冻结") : day;
       return message;
     }
 
@@ -151,9 +174,9 @@
       panel.querySelector("thead").innerHTML = definition.head;
       panel.querySelectorAll("th")[9].textContent = "评分 / 概率";
       const message = showStatus();
-      if (board?.status !== "published") {
+      if (board?.status !== "published" || !board.items.length) {
         const row = node("tr", "");
-        const cell = node("td", message, "table-state");
+        const cell = node("td", board?.status === "published" ? "终选股票均已涨停，今日无可推荐席位" : message, "table-state");
         cell.colSpan = 11;
         row.append(cell);
         table.replaceChildren(row);
@@ -209,9 +232,17 @@
     function validBoard(board) {
       if (!Array.isArray(board?.items)) return false;
       if (board.status !== "published") return ["unavailable", "missing"].includes(board.status) && !board.items.length;
+      if (!Array.isArray(board.excluded_at_limit)
+          || !["locked", "pending", "unavailable", "frozen"].includes(board.close_status)) return false;
+      const ranks = [...board.excluded_at_limit, ...board.items.map(item => item.rank)].sort((a, b) => a - b);
+      const frozen = board.close_status === "frozen";
       return board.published_at?.startsWith(day + "T") && board.publication_id && board.coverage
-        && board.items.length <= 6 && new Set(board.items.map(item => item.code)).size === board.items.length
-        && board.items.every((item, index) => item.rank === index + 1 && /^\d{6}$/.test(item.code)
+        && (!frozen || board.frozen_at?.startsWith(day + "T"))
+        && ranks.length >= 1 && ranks.length <= 6 && ranks.every((rank, index) => rank === index + 1)
+        && new Set(board.items.map(item => item.code)).size === board.items.length
+        && board.items.every((item, index) => (!index || item.rank > board.items[index - 1].rank) && /^\d{6}$/.test(item.code)
+          && ["selected", "paused_upper_limit", "unavailable", "awaiting_close", "frozen"].includes(item.action)
+          && (!frozen || (Number.isFinite(item.close_price) && item.close_price > 0 && item.close_time?.startsWith(day + "T")))
           && ["current", "missing", "stale"].includes(item.quote?.status));
     }
 

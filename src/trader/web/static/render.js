@@ -20,6 +20,7 @@
   };
 
   const ACTION_REASON_LABELS = {
+    upper_price_limit: "涨停，暂停推荐", locked_risk: "锁榜后风险变化，暂停推荐", locked_quote_missing: "行情待核，暂停推荐",
     long_watch_only: "长期观察池",
     fixed_long_watchlist: "固定长期观察名单",
     risk_veto: "风险事实触发限制",
@@ -200,6 +201,7 @@
     permanent_structured_negative_risk: "已确认长期负面风险", dynamic_structured_negative_risk: "已确认当前负面风险",
     unsupported_code: "不属于支持的沪深股票范围", suspended: "停牌",
     insufficient_liquidity: "成交活跃度不足", one_price_limit: "一字涨跌停",
+    upper_price_limit: "涨停，暂停推荐",
     new_listing_session: "新股上市交易日不足", relisted_first_session: "重新上市首个交易日",
     delisting_period_first_session: "退市整理期首个交易日", major_regulatory_risk: "重大监管风险",
     main_board_too_hot: "主板涨幅超过限制", chinext_board_too_hot: "创业板涨幅超过限制",
@@ -1031,6 +1033,7 @@
 
   function reviewStatus(item) {
     const outcome = item.review_outcome;
+    if (outcome === "astra") return "Astra 已复核";
     if (outcome) return ({ applied: "已复核", abstain: "已弃权", late: "已迟到", rejected: "未通过" })[outcome] || "结果未知";
     if (item.research_coverage && item.research_coverage.review_eligible === false) return "未入复核";
     return item.research_coverage && item.research_coverage.review_eligible === true ? "无结果" : "无记录";
@@ -1043,6 +1046,7 @@
     const unreviewed = tomorrowProbability || learnedRank ? preserved : "最终评分为本地分";
     const outcome = item.review_outcome;
     if (outcome) return ({
+      astra: "Astra 已复核全部候选并确定六席及排名，保留各项本地评分",
       applied: `结构化风险复核已完成；${preserved}`,
       abstain: `风险复核弃权；${preserved}`,
       late: "风险复核结果迟到，未参与本次决策",

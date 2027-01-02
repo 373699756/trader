@@ -3010,6 +3010,16 @@ assert.strictEqual(
 assert.strictEqual(sandbox.window.TraderRender.fusionModeLabel("local_degraded"), "本地评分模式");
 assert.strictEqual(sandbox.window.TraderRender.actionReason("industry_limit"), "超过行业集中度上限");
 assert.strictEqual(sandbox.window.TraderRender.actionReason("top_k_limit"), "位于正式候选池名额之外");
+const pausedSeat = sandbox.window.TraderFreezePayload.applyLiveQuote(
+  { action: "executable", rank: 2, code: "600001", tier: "recommend" },
+  { price: 11, at_upper_limit: true, quote_status: "live" },
+);
+assert.strictEqual(pausedSeat.rank, 2);
+assert.strictEqual(pausedSeat.code, "600001");
+assert.strictEqual(pausedSeat.action, "observe");
+assert.strictEqual(pausedSeat.tier, "watch");
+assert.strictEqual(pausedSeat.action_reason, "upper_price_limit");
+assert.strictEqual(sandbox.window.TraderRender.actionReason(pausedSeat.action_reason), "涨停，暂停推荐");
 const runtimeDiagnostics = [];
 sandbox.window.TraderRender.rememberDiagnostic(runtimeDiagnostics, "raw_runtime_code");
 sandbox.window.TraderRender.rememberDiagnostic(runtimeDiagnostics, "raw_runtime_code");

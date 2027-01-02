@@ -70,7 +70,7 @@ def _parse(value: object, batch: ReviewBatch) -> tuple[ReviewFinding, ...]:
 
 
 @dataclass(frozen=True, slots=True)
-class TerraSeatReview:
+class SolSeatReview:
     client: OpenAIClient
 
     def check(self, batch: ReviewBatch, deadline: float) -> ReviewReply:
@@ -85,7 +85,8 @@ class TerraSeatReview:
             ],
         }, ensure_ascii=False)
         request = OpenAIRequest(
-            batch.task_id, OpenAIModel.TERRA, _INSTRUCTIONS, body, "seat_risk", _schema(batch), 2000, use_protected=True,
+            batch.task_id, OpenAIModel.SOL, _INSTRUCTIONS, body, "seat_risk", _schema(batch), 2000,
+            use_protected=True, max_attempts=1,
         )
         result = self.client.respond(request, deadline=deadline, parse=lambda value: _parse(value, batch))
         return ReviewReply(result.value or (), result.attempts, result.error)
@@ -96,6 +97,6 @@ def BuildSeatReviewRunner(
     now: Callable[[], datetime], monotonic: Callable[[], float],
 ) -> SeatReviewRunner:
     return SeatReviewRunner(
-        current, TerraSeatReview(client), now, monotonic,
+        current, SolSeatReview(client), now, monotonic,
         batch_size=settings.review_batch_size, batch_limit=settings.review_batch_limit,
     )

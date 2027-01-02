@@ -11,11 +11,13 @@ LONG_RUNTIME = ROOT / "src" / "trader" / "recommendation" / "application" / "lon
 def test_production_composition_installs_long_without_legacy_snapshot_publication() -> None:
     source = BOOTSTRAP.read_text(encoding="utf-8")
     runtime_source = LONG_RUNTIME.read_text(encoding="utf-8")
+    assert "return composition_inputs.ProfileApplication(" in source
+    assembly = (BOOTSTRAP.parent / "recommendation/infra/runtime/composition_inputs.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     imports = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
 
     assert "trader.recommendation.application.long_runtime" in imports
-    assert "long_runtime=publication.long_runtime" in source
+    assert "long_runtime=publication.long_runtime" in assembly
     assert "FreezeBuildDependencies(" in source
     assert "publication.long_runtime," in source
     for forbidden in (

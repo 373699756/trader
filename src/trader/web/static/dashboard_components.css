@@ -79,6 +79,7 @@
 #research-current .research-reason span { display: block; }
 #research-current .research-reason span + span,
 #research-current [data-status="stale"],
+#research-current [data-status="paused"],
 #research-current [data-status="missing"],
 .research-hint { color: var(--amber); }
 .research-hint { max-width: 100%; font-size: 12px; overflow-wrap: anywhere; }

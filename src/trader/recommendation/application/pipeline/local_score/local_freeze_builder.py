@@ -89,6 +89,9 @@ class FreezeBuildDependencies:
     loaded_models: tuple[LoadedForecastModel, ...] = field(default=(), kw_only=True)
     model_adopted_at: Callable[[Strategy, str], datetime | None] = field(default=lambda strategy, model_hash: None, kw_only=True)
     open_dates: Callable[[], tuple[date, ...]] | None = field(default=None, kw_only=True)
+    project_order: Callable[[ScoredFreeze, ScoredLocalProjection, RecommendationPolicy], ScoredFreeze] | None = field(
+        default=None, kw_only=True,
+    )
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,7 @@ class LocalFreezeBuilder(FreezeBuilderPort):
         self._publications = {item.strategy: item for item in dependencies.loaded_models}
         self._model_adopted_at = dependencies.model_adopted_at
         self._open_dates = dependencies.open_dates
+        self._project_order = dependencies.project_order
 
     def has_local_draft(self, strategy: Strategy, trade_date: date) -> bool:
         draft = self._draft_index.snapshot(strategy)
@@ -249,6 +253,12 @@ class LocalFreezeBuilder(FreezeBuilderPort):
             ),
         )
         freeze = replace(projection.local, pipeline=quality_status.pipeline)
+        if review_draft is not None and self._project_order is not None:
+            freeze = self._project_order(freeze, projection, self._policy)
+            if "astra_order" in dict(freeze.input_versions):
+                # The local review draft and replay only describe the score-based six.
+                review_draft = replace(review_draft, review_candidates=())
+                build_audit = None
         with SessionGuard(request.session), self._lock:
             accepted = self._inputs.replace_quality(
                 batch.quality_identity,

@@ -839,6 +839,7 @@ def _scored_item(
     components = dict(item.score_components)
     model = item.model_diagnostics
     display_quote = quote if historical else quote or item.quote
+    paused = not historical and display_quote is not None and display_quote.at_upper_limit
     return FreezeItemView(
         item.code,
         item.name,
@@ -848,8 +849,8 @@ def _scored_item(
         item.selected,
         item.rank,
         item.selection_rank,
-        item.action.value,
-        item.reason,
+        "observe" if paused else item.action.value,
+        "upper_price_limit" if paused else item.reason,
         "scored",
         item.candidate_score,
         item.local_score,

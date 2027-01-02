@@ -14,7 +14,7 @@ from trader.download.domain.company_document_links import CompanyDocumentLinkSna
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_exclusions import CompanyExclusion
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_source_records import CompanyFinancialScoringObservation
+from trader.download.domain.company_source_records import CompanyFinancialScoringObservation, CompanyResearchFinancial
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.infra.company_share_reader import CompanyShareReader, ReadCompanyShare
 from trader.download.infra.reference_shared_projection import ReferenceSnapshot, ValidateReferenceProjection
@@ -162,6 +162,12 @@ class PublishedShareInputs:
         if current is None:
             return ()
         return current.company.read_financial_scoring_observations(codes, as_of=as_of, cancel_requested=cancel_requested)
+
+    def read_research_financials(
+        self, codes: tuple[str, ...], *, as_of: datetime,
+    ) -> tuple[CompanyResearchFinancial, ...]:
+        current = self._publication()
+        return current.company.read_research_financials(codes, as_of=as_of) if current else ()
 
 
 def _merge(

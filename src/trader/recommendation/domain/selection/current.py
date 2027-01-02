@@ -11,6 +11,7 @@ from typing import Literal
 from trader.recommendation.domain.evidence.hotspots import HotspotView
 from trader.recommendation.domain.evidence.seat_review import SeatReview
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.price_limit import AtUpperLimit
 from trader.recommendation.domain.selection.originals import SelectionView
 
 
@@ -19,6 +20,10 @@ class ResearchQuote:
     quote: MarketQuote
     freshness: Literal["current", "stale"]
     unverified_st: bool
+
+    @property
+    def at_upper_limit(self) -> bool:
+        return AtUpperLimit(self.quote)
 
 
 @dataclass(frozen=True, slots=True)

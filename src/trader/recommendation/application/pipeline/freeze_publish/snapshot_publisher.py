@@ -582,6 +582,10 @@ def _identity_rejection(
     if candidate.trade_date < current.trade_date:
         return "stale_trade_date"
     if candidate.trade_date == current.trade_date:
+        if isinstance(current, ScoredFreeze) and isinstance(candidate, ScoredFreeze):
+            order = dict(current.input_versions).get("astra_order")
+            if order is not None and order != dict(candidate.input_versions).get("astra_order"):
+                return "locked_seats"
         if candidate.sequence < current.sequence:
             return "stale_sequence"
         if candidate.sequence == current.sequence and candidate != current:

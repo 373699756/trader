@@ -51,6 +51,7 @@ from trader.download.domain.company_source_records import (
     CompanyFinancialScoringObservation,
     CompanyFinancialSourceObservation,
     CompanyFinancialSourceValues,
+    CompanyResearchFinancial,
 )
 from trader.download.infra.company_facts_protocol import (
     POSITIVE_TYPES,
@@ -78,6 +79,7 @@ class CompanyShareReader:
     exclusions: tuple[CompanyExclusion, ...]
     _facts: Mapping[str, CompanyFacts]
     _scoring: Mapping[str, CompanyFinancialScoringObservation]
+    _supplements: Mapping[str, CompanyResearchFinancial]
     _documents: CompanyDocumentLinkSnapshot
 
     def publication_version(self) -> str:
@@ -120,6 +122,68 @@ class CompanyShareReader:
         )
         _check(cancel_requested)
         return result
+
+    def read_research_financials(
+        self, codes: tuple[str, ...], *, as_of: datetime,
+    ) -> tuple[CompanyResearchFinancial, ...]:
+        """Keep the supplier series intact and join issuer receipts only for independent research."""
+        if as_of.utcoffset() is None:
+            raise ValueError("company_financial_research_cutoff_invalid")
+        if self.published_at > as_of:
+            return ()
+        result: list[CompanyResearchFinancial] = []
+        for scoring in self.read_financial_scoring_observations(codes, as_of=as_of):
+            source = scoring.observation
+            report = source.financial
+            facts = self._facts[report.code]
+            if any(item.scope == "financial" and item.reason_code == "revision_pending" for item in facts.review_reasons):
+                continue
+            if facts.latest_financial is not None and facts.latest_financial.report_date > report.report_date:
+                continue
+            supplement = self._supplements.get(report.code)
+            if supplement is not None and supplement.available_at <= as_of:
+                result.append(supplement)
+            else:
+                result.append(CompanyResearchFinancial(report, scoring.available_at, source.record_hash))
+        return tuple(result)
+
+
+def _research_supplement(
+    row: _Row, scoring: CompanyFinancialScoringObservation, latest: CompanyFinancial,
+) -> CompanyResearchFinancial | None:
+    source = scoring.observation
+    supplier = source.financial
+    if (not source.missing_fields or supplier.report_date != latest.report_date
+        or supplier.published_at != latest.published_at or latest.published_at > source.observed_at):
+        return None
+    report = next(item for item in cast(list[_Row], row["reports"]) if "latest_financial" in cast(list[str], item["uses"]))
+    references = cast(list[_Row], report["formal_references"])
+    if len(references) != 1 or references[0]["supplier_sha256"] != source.record_hash:
+        return None
+    proof = references[0]
+    adopted = _stamp(proof, "adopted_at")
+    if adopted < latest.published_at:
+        return None
+    verified = cast(list[str], proof["fields"])
+    values: list[float | None] = []
+    supplemented = []
+    for (field, observed), (_, formal) in zip(
+        CompanyFinancialSourceValues(supplier), CompanyFinancialSourceValues(latest), strict=True,
+    ):
+        if observed is not None and formal is not None and observed != formal:
+            return None
+        if observed is None and formal is not None and field in verified:
+            supplemented.append(field)
+            values.append(formal)
+        else:
+            values.append(observed)
+    if not supplemented:
+        return None
+    combined = CompanyFinancial(supplier.code, supplier.report_date, supplier.published_at, *values)
+    return CompanyResearchFinancial(
+        combined, max(scoring.available_at, adopted), source.record_hash, tuple(supplemented),
+        adopted, str(proof["original_sha256"]), str(proof["revision_sha256"]),
+    )
 
 
 def _rows(
@@ -322,6 +386,7 @@ def ReadCompanyShare(
         unlocks[str(row["code"])].append(_ratio(row))
     facts: dict[str, CompanyFacts] = {}
     scoring: dict[str, CompanyFinancialScoringObservation] = {}
+    supplements: dict[str, CompanyResearchFinancial] = {}
     links: list[CompanyPublishedEvidenceLink] = []
     financial = _rows(files, "financial.jsonl", published, cancel_requested)
     pledges = _rows(files, "pledge.jsonl", published, cancel_requested)
@@ -334,6 +399,11 @@ def ReadCompanyShare(
         facts[code] = _issuer(
             code, item, finance, pledge, unlocks.get(code, ()), risks.get(code, ()), positives.get(code, ()), scoring,
         )
+        latest = facts[code].latest_financial
+        if latest is not None and code in scoring:
+            supplement = _research_supplement(finance, scoring[code], latest)
+            if supplement is not None:
+                supplements[code] = supplement
         links.extend(_links(code, item))
     if not (risks.keys() | positives.keys() | unlocks.keys()) <= facts.keys():
         raise ValueError("company_share_orphan_row")
@@ -352,7 +422,7 @@ def ReadCompanyShare(
     _check(cancel_requested)
     return CompanyShareReader(
         published, tuple(sorted(exclusions, key=lambda x: (x.code, x.reason, x.source, x.source_key))),
-        MappingProxyType(facts), MappingProxyType(scoring), links_snapshot,
+        MappingProxyType(facts), MappingProxyType(scoring), MappingProxyType(supplements), links_snapshot,
     )
 
 

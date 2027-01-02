@@ -1,4 +1,4 @@
-"""Offline end-to-end checks of slot recovery, authorized searches and evidence binding."""
+"""Offline end-to-end checks of slot recovery, public originals and evidence binding."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests.helpers.recommendation.config_documents import RuntimeDocument, WriteRuntimeConfig
+from tests.helpers.recommendation.gpt_selection import SelectionBatch, SelectionFeatures
 from tests.helpers.recommendation.market_data import BuildMarketQuote
 from trader.bootstrap import BuildNewsRunner
 from trader.infra.http_contracts import HttpResponse, HttpTimeout
@@ -20,10 +21,12 @@ from trader.infra.openai.contracts import OpenAIGrant, OpenAIModel
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.models import GptSettings
 from trader.recommendation.application.runtime.gpt_schedule import GptSlot, GptTask
+from trader.recommendation.application.runtime.market_selection import GptMarketCapture
 from trader.recommendation.application.runtime.schedule import SHANGHAI
+from trader.recommendation.domain.candidate.filters import HardFilterPolicy
 from trader.recommendation.domain.evidence.hotspots import NewsContext, NewsEvidence, VerifyHotspots
 from trader.recommendation.domain.market.eligibility import HistoricalStEligibilitySnapshot
-from trader.recommendation.infra.market_data.hotspot_news import ParseHotspotBriefing
+from trader.recommendation.infra.market_data.hotspot_news import LiveNewsContext, ParseHotspotBriefing
 from trader.recommendation.infra.persistence.hotspot_journal import SQLiteHotspotJournal
 
 NOW = datetime(2027, 1, 4, 10, 0, tzinfo=SHANGHAI)
@@ -56,13 +59,10 @@ def _document():
 
 def _response():
     data = {
-        "model": "gpt-6.1-terra", "status": "completed",
+        "model": "gpt-6.1-sol", "status": "completed",
         "usage": {"input_tokens": 3000, "output_tokens": 500,
                   "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0}},
         "output": [
-            {"type": "web_search_call", "status": "completed", "action": {
-                "sources": [{"url": url} for url in URLS],
-            }},
             {"type": "message", "role": "assistant", "status": "completed",
              "content": [{"type": "output_text", "text": json.dumps(_document())}]},
         ],
@@ -83,8 +83,7 @@ class _Scenario:
         self.grant = OpenAIGrant(
             organization="fixture", project="fixture", starts_at=NOW - timedelta(hours=1),
             expires_at=NOW + timedelta(days=7), allowance_nusd=5_000_000_000, protected_nusd=100_000_000,
-            request_limit=20, requests_per_minute=10, models=(OpenAIModel.TERRA,),
-            search_domains=("sse.com.cn",), verified_search_input_limit=80_000, verified_search_call_limit=1,
+            request_limit=20, requests_per_minute=10, models=(OpenAIModel.SOL,),
             price_verified=True, credit_only_verified=True,
         )
         self.budget = OpenAIBudget(tmp_path / "budget.sqlite3", lambda: self.time)
@@ -107,6 +106,49 @@ def _stocks(snapshot):
     return tuple(stock.code for theme in snapshot.themes for stock in theme.stocks)
 
 
+def test_cninfo_directory_only_accepts_same_day_matching_attachments_and_filtered_market(tmp_path):
+    row = {
+        "announcementTime": int(NOW.timestamp() * 1000), "announcementId": "1225756220",
+        "secCode": "600000", "announcementTitle": "正式公告", "adjunctUrl": "finalpage/2027-01-04/1225756220.PDF",
+    }
+    sample = [
+        row, {**row, "announcementTime": row["announcementTime"] + 1000},
+        {**row, "adjunctUrl": "https://other.invalid/file.pdf"},
+        {**row, "announcementId": "1225756221"}, {**row, "announcementTime": 1},
+    ]
+    scenario = _Scenario(
+        tmp_path, HttpResponse(200, json.dumps({"announcements": sample}).encode()), HttpTimeout("fixture"),
+    )
+    runner = scenario.runner()
+    capture = GptMarketCapture()
+    capture.capture(
+        SelectionBatch(SelectionFeatures(4, NOW), NOW), NOW,
+        HardFilterPolicy(frozenset({"600001"}), {"financial_fraud_history": 0.0}),
+    )
+    authorization = MagicMock()
+    authorization.active.return_value = True
+    source = LiveNewsContext(capture, replace(runner.source.client, local_access=authorization))
+    context = source()
+    assert len(context.evidence) == 1 and context.evidence[0].subject_codes == ("600000",)
+    assert context.historical_st.unknown_codes == ("600000",)
+    assert {q.code for q in context.eligible_quotes} == {"600000", "600002", "600003"}
+    assert scenario.transport.post.call_count == 2
+    for call in scenario.transport.post.call_args_list:
+        assert call.args == ("https://www.cninfo.com.cn/new/hisAnnouncement/query",)
+        assert "Authorization" not in call.kwargs["headers"]
+        assert call.kwargs["data"]["seDate"] == "2027-01-04~2027-01-04"
+
+
+def test_untrusted_or_empty_evidence_does_not_spend_a_model_request(tmp_path):
+    scenario = _Scenario(tmp_path)
+    runner = scenario.runner()
+    context = _context(NOW)
+    untrusted = replace(context.evidence[0], source_url="https://sse.com.cn.evil.invalid/notice")
+    view = replace(runner, context=lambda: replace(context, evidence=(untrusted,))).tick()
+    assert view.reason == "unverified_evidence"
+    scenario.transport.post.assert_not_called()
+
+
 def test_one_news_request_across_profiles_preserves_day_and_detects_stale_data(tmp_path):
     scenario = _Scenario(tmp_path, _response(), HttpTimeout("fixture"))
     runner = scenario.runner()
@@ -121,8 +163,10 @@ def test_one_news_request_across_profiles_preserves_day_and_detects_stale_data(t
         assert scenario.runner().tick() == view
     assert scenario.transport.post.call_count == 1
     body = scenario.transport.post.call_args.kwargs["json"]
-    assert body["model"] == "gpt-6.1-terra" and body["max_tool_calls"] == 1
-    assert json.loads(body["input"]) == {"as_of": NOW.isoformat()}
+    assert body["model"] == "gpt-6.1-sol" and "tools" not in body
+    payload = json.loads(body["input"])
+    assert payload["as_of"] == NOW.isoformat()
+    assert [item["source_url"] for item in payload["disclosures"]] == list(URLS[:3])
     scenario.time = NOW.replace(hour=14)
     stale = scenario.runner().tick()
     assert stale.status == "stale" and stale.snapshot == view.snapshot and stale.reason == "timeout"

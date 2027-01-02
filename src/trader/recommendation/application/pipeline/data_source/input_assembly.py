@@ -17,6 +17,7 @@ from trader.recommendation.application.ports.runtime import (
 from trader.recommendation.application.runtime.cadence import PipelineTask, TaskExecutionBudgetSeconds
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.price_limit import AtUpperLimit
 from trader.recommendation.domain.publication.freeze_identity import FreezeQuote
 from trader.recommendation.domain.publication.models import Strategy
 
@@ -72,6 +73,7 @@ def MergeOverlayQuote(quotes: dict[str, FreezeQuote], feature: FeatureSnapshot, 
         source=quote.source,
         source_time=source_time,
         data_version=quote.data_version,
+        at_upper_limit=AtUpperLimit(quote),
     )
     existing = quotes.get(quote.code)
     if existing is not None and (candidate.source_time, candidate.data_version) < (

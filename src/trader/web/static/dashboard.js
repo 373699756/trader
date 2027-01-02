@@ -50,7 +50,7 @@
     return { cache: "no-store", signal: controller ? AbortSignal.any([controller.signal, timeout]) : timeout };
   }
   const selection = window.TraderSelection;
-  const { normalizeFreezePayload } = window.TraderFreezePayload;
+  const { normalizeFreezePayload, applyLiveQuote } = window.TraderFreezePayload;
   const longGroups = window.TraderLongGroups;
   const formatters = window.TraderDashboardFormatters;
   const statusView = window.TraderStatusView;
@@ -1340,20 +1340,12 @@
     }
     const previous = state.payload;
     const quotes = new Map((patch.quotes || []).map((quote) => [quote.code, quote]));
-    const updateQuotedItem = (item) => {
-      const quote = quotes.get(item.code);
-      if (!quote) return item;
-      const anchor = Number(item.anchor_price);
-      const current = Number(quote.price);
-      const anchorToNow = Number.isFinite(anchor) && anchor > 0 && Number.isFinite(current)
-        ? ((current / anchor) - 1) * 100 : null;
-      return {
-        ...item,
-        ...quote,
-        quote_status: quote.quote_status || quote.status || item.quote_status,
-        anchor_to_now_pct: anchorToNow,
-      };
-    };
+    const updateQuotedItem = (item) => applyLiveQuote(item, quotes.get(item.code));
+    if ((state.payload.items || []).some((item) => item.action_reason === "upper_price_limit"
+        && quotes.get(item.code)?.at_upper_limit === false)) {
+      requestRecommendationResync("price_limit_reopened");
+      return false;
+    }
     const nextPayload = {
       ...state.payload,
       projection_version: patch.projection_version,
@@ -1383,7 +1375,8 @@
     );
     for (const item of after) {
       const prior = beforeByCode.get(item.code);
-      if (!prior || prior.action !== item.action || prior.selected !== item.selected || prior.rank !== item.rank) return false;
+      if (!prior || (prior.action !== item.action && !item.at_upper_limit)
+          || prior.selected !== item.selected || prior.rank !== item.rank) return false;
       if (!changedCodes.has(item.code)) continue;
       const currentRow = recommendationRows.get(item.code);
       if (!currentRow) continue;

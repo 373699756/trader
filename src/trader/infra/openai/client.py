@@ -10,7 +10,7 @@ from email.utils import parsedate_to_datetime
 from typing import TypeVar
 
 from trader.infra.http_contracts import HttpCancelled, HttpConnectionError, HttpError, HttpTimeout, HttpTransport
-from trader.infra.openai.access import LocalAccess
+from trader.infra.openai.access import LoadLocalAccess, LocalAccess
 from trader.infra.openai.budget import BudgetError, OpenAIBudget
 from trader.infra.openai.contracts import OpenAIGrant, OpenAIRequest, OpenAIResult, OpenAIUsage
 from trader.infra.openai.responses import BuildResponsesPayload, ReadReceipt, Receipt, ResponsesPayload
@@ -36,6 +36,15 @@ class OpenAIClient:
     def active(self) -> bool:
         return self.local_access is not None and self.local_access.active(self.budget.clock())
 
+    def _current_grant(self) -> OpenAIGrant | None:
+        grant = self.authorize()
+        if self.local_access is not None and (
+            grant != self.local_access.grant
+            or LoadLocalAccess(self.budget, self.settings.api_key, self.settings.timeout_seconds) != self.local_access
+        ):
+            return None
+        return grant
+
     def can_cover(self, requests: tuple[OpenAIRequest, ...], *, deadline: float) -> bool:
         """Preflight a complete scan. Every physical send still reserves its own budget."""
         if (
@@ -43,7 +52,7 @@ class OpenAIClient:
             or not math.isfinite(deadline) or self._stopped(deadline)
         ):
             return False
-        grant = self.authorize()
+        grant = self._current_grant()
         if grant is None:
             return False
         try:
@@ -74,7 +83,7 @@ class OpenAIClient:
             stop = self._stopped(deadline)
             if stop:
                 return OpenAIResult(error=stop, attempts=attempts)
-            grant = self.authorize()
+            grant = self._current_grant()
             if grant is None or not grant.permits(request, self.budget.clock()):
                 return OpenAIResult(error="authorization_required", attempts=attempts)
             try:
@@ -88,12 +97,13 @@ class OpenAIClient:
                     request, grant, attempt=attempts + 1, input_limit=payload.input_limit,
                     timeout_seconds=max(0.0, deadline - self.monotonic()),
                 )
+                current = self._current_grant()
                 stop = self._stopped(deadline)
                 now = self.budget.clock()
                 # Waiting for the ledger can exhaust the launch window before the response deadline.
                 if not stop and can_start is not None and not can_start(now):
                     stop = "outside_window"
-                if stop or self.authorize() != grant or not grant.permits(request, now):
+                if stop or current != grant or not grant.permits(request, now):
                     self.budget.settle(
                         reserved, "unsent", OpenAIUsage(0, 0, 0, 0, 0),
                         timeout_seconds=max(0.0, deadline - self.monotonic()),

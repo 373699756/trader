@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 from datetime import datetime
 from typing import Protocol
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.application.ports.market_data import FullMarketFeatureBatch
+from trader.recommendation.application.ports.selection_financials import SelectionFinancialsPort
 from trader.recommendation.application.runtime.gpt_schedule import GptSlot, GptTask, StopGptBatches
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.domain.candidate.filters import HardFilterPolicy
@@ -19,6 +21,8 @@ from trader.recommendation.domain.evidence.pipeline import SourceHealthState
 from trader.recommendation.domain.market.quote_freshness import MAX_CANDIDATE_QUOTE_AGE_SECONDS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.gpt_market import ProjectSelectionMarket, SelectionMarket, SelectionStock
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _check_limits(market_batch_size: int, top_k: int) -> None:
@@ -35,21 +39,43 @@ class MarketObservation:
     observed_at: datetime
     policy: HardFilterPolicy
 
+    @property
+    def valid_source(self) -> bool:
+        return (
+            not self.batch.used_fallback
+            and self.batch.static_stages[0].source_health.state is SourceHealthState.READY
+        )
+
+    def project(self, as_of: datetime, news: HotspotView) -> SelectionMarket:
+        batch = self.batch
+        return ProjectSelectionMarket(
+            batch.issuer_eligibility, batch.features, batch.raw_quotes, observed_at=self.observed_at, as_of=as_of,
+            news=news, policy=self.policy, max_age_seconds=MAX_CANDIDATE_QUOTE_AGE_SECONDS,
+            declared_count=batch.static_stages[0].input_count, issuer_exclusions=batch.issuer_exclusions,
+            valid_cut=self.valid_source,
+        )
+
 
 class GptMarketCapture:
-    """Hold a single immutable cut. The market refresh never waits on model inference."""
+    """Keep the latest observation and the cut immediately preceding this minute."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._latest: MarketObservation | None = None
+        self._previous: MarketObservation | None = None
 
     def capture(self, batch: FullMarketFeatureBatch, observed_at: datetime, policy: HardFilterPolicy) -> None:
         with self._lock:
             if self._latest is None or observed_at > self._latest.observed_at:
+                minute = observed_at.replace(second=0, microsecond=0)
+                if self._latest is not None and self._latest.observed_at <= minute:
+                    self._previous = self._latest if self._latest.observed_at.date() == minute.date() else None
                 self._latest = MarketObservation(batch, observed_at, policy)
 
-    def read(self) -> MarketObservation | None:
+    def read(self, *, as_of: datetime | None = None) -> MarketObservation | None:
         with self._lock:
+            if as_of is not None and self._latest is not None and self._latest.observed_at > as_of:
+                return self._previous if self._previous is not None and self._previous.observed_at <= as_of else None
             return self._latest
 
 
@@ -197,21 +223,31 @@ class GptMarketSelection:
     _: KW_ONLY
     market_batch_size: int
     top_k: int
+    financials: SelectionFinancialsPort | None = None
 
     def __post_init__(self) -> None:
         _check_limits(self.market_batch_size, self.top_k)
 
+    def _with_financials(self, stocks: tuple[SelectionStock, ...], as_of: datetime) -> tuple[SelectionStock, ...]:
+        if self.financials is None:
+            return stocks
+        try:
+            rows = self.financials.financials(tuple(stock.code for stock in stocks), as_of)
+        except (OSError, ValueError) as exc:
+            # Optional reports never authorize excluding an issuer or bypassing a hard filter.
+            _LOGGER.warning("Independent selection financials unavailable: %s", type(exc).__name__)
+            return stocks
+        counts = Counter(row.code for row in rows)
+        by_code = {
+            row.code: replace(row, available_at=ShanghaiNow(row.available_at)) for row in rows
+            if counts[row.code] == 1 and row.available_at.utcoffset() is not None
+            and row.report_date <= row.available_at.astimezone(as_of.tzinfo).date() and row.available_at <= as_of
+        }
+        return tuple(replace(stock, financials=by_code.get(stock.code)) for stock in stocks)
+
     def project(self, as_of: datetime, news: HotspotView) -> SelectionMarket | None:
-        cut = self.capture.read()
-        if cut is None:
-            return None
-        batch = cut.batch
-        return ProjectSelectionMarket(
-            batch.issuer_eligibility, batch.features, batch.raw_quotes, observed_at=cut.observed_at, as_of=as_of,
-            news=news, policy=cut.policy, max_age_seconds=MAX_CANDIDATE_QUOTE_AGE_SECONDS,
-            declared_count=batch.static_stages[0].input_count, issuer_exclusions=batch.issuer_exclusions,
-            valid_cut=not batch.used_fallback and batch.static_stages[0].source_health.state is SourceHealthState.READY,
-        )
+        cut = self.capture.read(as_of=as_of)
+        return cut.project(as_of, news) if cut is not None else None
 
     def _select(self, request: SelectionInput, slot: GptSlot, deadline: float) -> SelectionReply:
         if self.monotonic() >= deadline or not slot.scheduled_at <= ShanghaiNow(self.now()) < slot.deadline_at:
@@ -245,9 +281,10 @@ class GptMarketSelection:
         if not coverage.complete:
             return MarketScan(coverage, (), "market_incomplete")
         size = self.market_batch_size
+        stocks = self._with_financials(market.eligible, market.as_of)
         requests = tuple(
             SelectionInput(
-                f"{slot.task_id}.{offset // size + 1:03d}", market.as_of, market.eligible[offset:offset + size],
+                f"{slot.task_id}.{offset // size + 1:03d}", market.as_of, stocks[offset:offset + size],
                 market.news, self.top_k,
             ) for offset in range(0, len(market.eligible), size)
         )
@@ -299,6 +336,7 @@ class GptMarketSelection:
             return failed("no_candidates")
         if max_candidates is not None and len(stocks) > max_candidates:
             return failed("coverage_not_authorized")
+        stocks = self._with_financials(stocks, now)
         candidates = {stock.code: stock for stock in stocks}
         request = SelectionInput(
             slot.task_id, now, stocks, market.news, self.top_k, strategy,

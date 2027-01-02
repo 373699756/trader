@@ -12,6 +12,7 @@ from typing import Literal
 from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.market.eligibility import HistoricalStEligibilitySnapshot, QuoteStReasons
 from trader.recommendation.domain.market.models import Board, MarketQuote
+from trader.recommendation.domain.market.price_limit import AtUpperLimit
 
 HOTSPOT_SOURCE_DOMAINS = ("sse.com.cn", "szse.cn", "cninfo.com.cn", "csrc.gov.cn")
 
@@ -95,7 +96,7 @@ def _eligible(quote: MarketQuote, context: NewsContext, now: datetime) -> bool:
         quote.code.isascii() and BoardForCode(quote.code) is not Board.UNSUPPORTED
         and context.historical_st.eligible(quote.code) and quote.code not in context.hard_exclusions
         and not QuoteStReasons(quote) and not quote.is_suspended and not quote.is_blacklisted
-        and not quote.is_one_price_limit and not quote.has_major_regulatory_risk
+        and not quote.is_one_price_limit and not AtUpperLimit(quote) and not quote.has_major_regulatory_risk
         and not quote.execution_restrictions and quote.cross_source_verified
         and quote.price is not None and math.isfinite(quote.price) and quote.price > 0
         and quote.amount is not None and math.isfinite(quote.amount) and quote.amount > 0

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from trader.infra.http_contracts import HttpConnectionError, HttpResponse, HttpTimeout
-from trader.infra.openai.access import ApproveLocalAccess, LoadLocalAccess, LocalAccess
+from trader.infra.openai.access import ApproveLocalAccess, LoadLocalAccess, LocalAccess, RenewLocalAccess
 from trader.infra.openai.budget import BudgetError, OpenAIBudget
 from trader.infra.openai.candidates import ManualCandidateExtractor
 from trader.infra.openai.client import OpenAIClient
@@ -28,7 +28,7 @@ GRANT = OpenAIGrant(
     price_verified=True, credit_only_verified=True,
 )
 TASK = OpenAIRequest(
-    "20270104.1435.batch02", OpenAIModel.TERRA, "fixture-instructions", "fixture-input",
+    "20270104.1435.batch02", OpenAIModel.SOL, "fixture-instructions", "fixture-input",
     "count", '{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}',
     500,
 )
@@ -86,7 +86,7 @@ class _Scenario:
 
 
 def test_verified_host_access_requires_matching_ledger_credential_period_and_measured_timeout(tmp_path):
-    grant = replace(GRANT, search_domains=(), verified_search_call_limit=0)
+    grant = replace(GRANT, search_domains=(), verified_search_call_limit=0, trading_days=(NOW.date(),))
     clock = [NOW]
     budget = OpenAIBudget(tmp_path / "openai_budget.sqlite3", lambda: clock[0])
     access = LocalAccess(grant, 7897, 10, 11, 12, 9, 20)
@@ -122,7 +122,7 @@ def test_response_uses_fixed_endpoint_strict_schema_and_cache_receipt(tmp_path, 
     assert result.usage == OpenAIUsage(3000, 150, 800, 1200, 0)
     row, = scenario.rows()
     assert row["model"] == TASK.model.value
-    assert row["cost"] == 1_000_000 + 40_000 + 1_500_000 + 750_000
+    assert row["cost"] == 2_000_000 + 80_000 + 3_000_000 + 1_500_000
     assert row["reserved"] > row["cost"] and row["outcome"] == "completed"
     args, options = scenario.transport.post.call_args
     assert args == ("https://api.openai.com/v1/responses",)
@@ -141,12 +141,80 @@ def test_response_uses_fixed_endpoint_strict_schema_and_cache_receipt(tmp_path, 
         assert secret.encode() not in scenario.budget.path.read_bytes()
 
 
+def test_reconcile_verified_balance_retains_unknown_cost_and_renews_only_on_explicit_approval(tmp_path):
+    days = (NOW.date(), NOW.date() + timedelta(days=1))
+    grant = replace(GRANT, search_domains=(), trading_days=days)
+    scenario = _Scenario(tmp_path / "ledger", _response(), HttpTimeout("fixture"), grant=grant)
+    access = LocalAccess(grant, 7897, 10, 11, 12, 9, 20)
+    ApproveLocalAccess(access, scenario.budget, "fixture")
+    assert scenario.run().value == 3
+    assert scenario.run(replace(TASK, task="unsettled")).error == "timeout"
+    before = scenario.rows()
+    with SQLiteSession(scenario.budget.path) as db:
+        prior = db.run("SELECT authorization FROM periods").require_one()[0]
+    balance = 4_000_000_000
+    current = replace(grant, allowance_nusd=balance + before[0]["cost"], protected_nusd=1_000_000_000)
+    update = replace(access, grant=current)
+    for identity, amount in (("mismatch", balance), (prior, balance + 1)):
+        with pytest.raises(BudgetError, match="period_unverified"):
+            RenewLocalAccess(
+                update, scenario.budget, "fixture", previous_authorization=identity, verified_balance_nusd=amount,
+            )
+        assert LoadLocalAccess(scenario.budget, "fixture", 20) == access
+    RenewLocalAccess(
+        update, scenario.budget, "fixture", previous_authorization=prior, verified_balance_nusd=balance,
+    )
+    assert scenario.rows() == before and LoadLocalAccess(scenario.budget, "fixture", 20) == update
+    assert not scenario.budget.matches(grant)
+    allowance = scenario.budget.allowance(current)
+    assert allowance.remaining_nusd == balance - 1_000_000_000 - before[1]["reserved"]
+    assert allowance.sessions == 2 and allowance.daily_nusd == (current.allowance_nusd - 1_000_000_000) // 2
+    scenario.elapsed += 86400
+    assert scenario.budget.allowance(current).daily_nusd == allowance.remaining_nusd
+    scenario.elapsed += 86400
+    assert LoadLocalAccess(scenario.budget, "fixture", 20) is None
+    with SQLiteSession(scenario.budget.path) as db:
+        prior = db.run("SELECT authorization FROM periods").require_one()[0]
+    renewed = replace(
+        current, starts_at=current.expires_at, expires_at=current.expires_at + timedelta(days=30),
+        trading_days=(current.expires_at.date(),), allowance_nusd=100_000_000_000,
+    )
+    RenewLocalAccess(
+        replace(access, grant=renewed), scenario.budget, "fixture",
+        previous_authorization=prior, verified_balance_nusd=renewed.allowance_nusd,
+    )
+    assert not scenario.budget.matches(current) and scenario.rows() == before
+    assert scenario.budget.allowance(renewed).remaining_nusd == 99_000_000_000
+
+
+def test_trading_day_average_uses_projected_scan_cost_and_shared_manual_accrual(tmp_path):
+    grant = replace(
+        GRANT, allowance_nusd=5_000_000_000, protected_nusd=1_000_000_000,
+        trading_days=(NOW.date(), NOW.date() + timedelta(days=1)),
+    )
+    scenario = _Scenario(tmp_path / "ledger", grant=grant)
+    requests = tuple((replace(TASK, task=f"scan.{index}"), 100_000) for index in range(10))
+    # Nine upper bounds exceed the daily mean but the expected scan plus finals fits.
+    scenario.budget.require_coverage(requests[:9], grant, timeout_seconds=1)
+    with pytest.raises(BudgetError, match="budget_exhausted"):
+        scenario.budget.require_coverage(requests, grant, timeout_seconds=1)
+    manual = replace(TASK, manual_run="run.1")
+    row = scenario.budget.reserve(manual, grant, attempt=1, input_limit=35_000)
+    assert row.amount_nusd == 92_500_000
+    second = replace(manual, task="other", manual_run="run.2")
+    with pytest.raises(BudgetError, match="manual_limit"):
+        scenario.budget.reserve(second, grant, attempt=1, input_limit=35_000)
+    scenario.elapsed += 86400
+    assert scenario.budget.reserve(second, grant, attempt=1, input_limit=35_000)
+    assert scenario.budget.allowance(grant).manual_remaining_nusd == 15_000_000
+
+
 @pytest.mark.parametrize(("model", "estimate"), [
-    (OpenAIModel.LUNA, 2_000_000), (OpenAIModel.TERRA, 15_000_000), (OpenAIModel.ASTRA, 400_000_000),
+    (OpenAIModel.SOL, 30_000_000), (OpenAIModel.ASTRA, 400_000_000),
 ])
 def test_short_context_rate_card(model, estimate):
     inputs, outputs = {
-        OpenAIModel.LUNA: (12_000, 1_600), OpenAIModel.TERRA: (10_000, 1_000),
+        OpenAIModel.SOL: (10_000, 1_000),
         OpenAIModel.ASTRA: (20_000, 6_000),
     }[model]
     assert OpenAIUsage(inputs, outputs, 0, 0, 0).cost_nusd(model) == estimate
@@ -163,8 +231,8 @@ def test_search_requires_verified_bound_and_accounts_each_call_and_input(tmp_pat
     result = scenario.run(task)
     assert result.sources == (url,) and result.usage.search_calls == 2
     row, = scenario.rows()
-    assert row["cost"] == 23_290_000
-    assert row["reserved"] == 300_000 * 2500 + 500 * 7500 + 20_000_000
+    assert row["cost"] == 26_580_000
+    assert row["reserved"] == 300_000 * 5000 + 500 * 15000 + 20_000_000
     body = scenario.transport.post.call_args.kwargs["json"]
     assert body["max_tool_calls"] == 2
     assert body["tools"] == [{"type": "web_search", "filters": {"allowed_domains": ["sse.com.cn"]}}]
@@ -196,14 +264,14 @@ def test_5xx_and_schema_repair_share_two_retries(tmp_path):
     assert result.value == 2 and result.attempts == 3
     calls = scenario.transport.post.call_args_list
     assert calls[0].kwargs["json"]["instructions"] != calls[2].kwargs["json"]["instructions"]
-    assert scenario.rows()[1]["cost"] == 3_290_000
+    assert scenario.rows()[1]["cost"] == 6_580_000
 
 
 def test_invalid_json_and_duplicate_fields_only_repaired_once(tmp_path):
     scenario = _Scenario(tmp_path / "ledger", _response("{"), _response('{"n":1,"n":2}'))
     result = scenario.run()
     assert result.error == "schema_error" and result.attempts == 2
-    assert all(row["cost"] == 3_290_000 for row in scenario.rows())
+    assert all(row["cost"] == 6_580_000 for row in scenario.rows())
 
 
 @pytest.mark.parametrize(("response", "failure"), [
@@ -236,7 +304,7 @@ def test_permanent_failure_timeout_or_unknown_usage_never_retries(tmp_path, resp
     ({"credit_only_verified": False}, "authorization_required"),
     ({"price_verified": False}, "authorization_required"),
     ({"organization": "other"}, "period_unverified"),
-    ({"models": (OpenAIModel.LUNA,)}, "authorization_required"),
+    ({"models": (OpenAIModel.ASTRA,)}, "authorization_required"),
     ({"expires_at": NOW}, "authorization_required"),
     ({"request_limit": 0}, "request_limit"),
     ({"requests_per_minute": 0}, "rate_limit"),
@@ -300,7 +368,7 @@ def test_only_matching_receipt_can_settle_once(tmp_path):
     scenario.budget.settle(reservation, "completed", usage)
     with pytest.raises(BudgetError, match="reservation_mismatch"):
         scenario.budget.settle(reservation, "completed", usage)
-    assert scenario.rows()[0]["cost"] == 4_500_000
+    assert scenario.rows()[0]["cost"] == 9_000_000
 
 
 def test_late_receipt_is_charged_but_not_returned(tmp_path):
@@ -313,7 +381,7 @@ def test_late_receipt_is_charged_but_not_returned(tmp_path):
     scenario.transport.post.side_effect = late
     result = scenario.run(deadline=2)
     assert result.error == "deadline" and result.value is None and result.attempts == 1
-    assert scenario.rows()[0]["cost"] == 3_290_000
+    assert scenario.rows()[0]["cost"] == 6_580_000
 
 
 def test_manual_extractor_restricts_run_model_tools_and_billing_bucket(tmp_path):
@@ -335,7 +403,7 @@ def test_manual_extractor_restricts_run_model_tools_and_billing_bucket(tmp_path)
     scenario.transport.post.assert_not_called()
     assert extractor.extract(**options, search_domains=("sse.com.cn",)).value == 3
     payload = scenario.transport.post.call_args.kwargs["json"]
-    assert payload["model"] == "gpt-6.1-terra" and payload["max_tool_calls"] == 1
+    assert payload["model"] == "gpt-6.1-sol" and payload["max_tool_calls"] == 1
     assert scenario.rows()[0]["manual_run"]
     limited = _Scenario(tmp_path / "limited", grant=replace(GRANT, allowance_nusd=GRANT.protected_nusd))
     local_only = ManualCandidateExtractor(limited.client, "run1")
@@ -360,6 +428,57 @@ def test_revoked_grant_after_reservation_never_sends(tmp_path):
     assert scenario.run().error == "authorization_required"
     assert scenario.rows()[0]["outcome"] == "unsent"
     scenario.transport.post.assert_not_called()
+
+
+def test_approved_host_rechecks_credential_binding_after_reservation(tmp_path, monkeypatch):
+    grant = replace(GRANT, search_domains=(), trading_days=(NOW.date(),))
+    scenario = _Scenario(tmp_path / "ledger", grant=grant)
+    access = LocalAccess(grant, 7897, 10, 11, 12, 9, 20)
+    ApproveLocalAccess(access, scenario.budget, scenario.client.settings.api_key)
+    scenario.client = replace(scenario.client, local_access=access)
+    reserve = OpenAIBudget.reserve
+
+    def revoke(*args, **kwargs):
+        row = reserve(*args, **kwargs)
+        (tmp_path / "openai_access.json").write_text("{}")
+        return row
+
+    monkeypatch.setattr(OpenAIBudget, "reserve", revoke)
+    assert scenario.run().error == "authorization_required"
+    assert scenario.rows()[0]["outcome"] == "unsent"
+    assert scenario.budget.allowance(grant).today_spent_nusd == 0
+    scenario.transport.post.assert_not_called()
+
+
+def test_new_period_keeps_last_minute_and_restarts_cannot_repeat_ten_to_six(tmp_path):
+    grant = replace(
+        GRANT, expires_at=NOW + timedelta(hours=9, minutes=25), protected_nusd=1_000_000_000,
+        requests_per_minute=1, search_domains=(), trading_days=(NOW.date(),),
+    )
+    scenario = _Scenario(tmp_path / "ledger", HttpTimeout("fixture"), grant=grant)
+    access = LocalAccess(grant, 7897, 10, 11, 12, 9, 20)
+    ApproveLocalAccess(access, scenario.budget, scenario.client.settings.api_key)
+    request = replace(TASK, model=OpenAIModel.ASTRA, task="20270104.rerank_tomorrow.1450", max_attempts=1, use_protected=True)
+    scenario.elapsed = (grant.expires_at - NOW).total_seconds() - 15
+    assert scenario.run(request, deadline=scenario.elapsed + 10).error == "timeout"
+    restarted = OpenAIBudget(scenario.budget.path, scenario.budget.clock)
+    with pytest.raises(BudgetError, match="duplicate_task"):
+        restarted.reserve(request, grant, attempt=1, input_limit=1000)
+    with SQLiteSession(restarted.path) as db:
+        prior = db.run("SELECT authorization FROM periods").require_one()[0]
+    scenario.elapsed += 15
+    renewed = replace(
+        grant, starts_at=grant.expires_at, expires_at=grant.expires_at + timedelta(days=30),
+        trading_days=(grant.expires_at.date(),),
+    )
+    RenewLocalAccess(
+        replace(access, grant=renewed), restarted, scenario.client.settings.api_key,
+        previous_authorization=prior, verified_balance_nusd=renewed.allowance_nusd,
+    )
+    with pytest.raises(BudgetError, match="rate_limit"):
+        restarted.reserve(TASK, renewed, attempt=1, input_limit=1000)
+    scenario.elapsed += 60
+    assert restarted.reserve(TASK, renewed, attempt=1, input_limit=1000)
 
 
 @pytest.mark.parametrize(("manual", "duplicate", "admitted"), [(False, False, 2), (True, False, 1), (False, True, 1)])

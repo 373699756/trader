@@ -167,7 +167,7 @@ def test_manual_command_uses_the_normal_publisher_then_installs_the_verified_exp
     locator = _Locator()
 
     def respond(_client, request, *, deadline, parse):
-        assert request.manual_run and request.model is OpenAIModel.TERRA and not request.use_protected
+        assert request.manual_run and request.model is OpenAIModel.SOL and not request.use_protected
         assert not request.search_domains and request.task.startswith("manual.company.")
         return locator.extract(input_text=request.input_text, parse=parse)
 
@@ -352,7 +352,7 @@ def test_candidate_coordinates_cannot_change_amount_and_original_receipt_remains
     locator = _Locator()
     result = run(locator, publish=True)
     assert result.python_resolved == 7
-    assert result.requests == locator.calls == 1 and result.cost_nusd == 150000
+    assert result.requests == locator.calls == 1 and result.cost_nusd == 300000
     assert result.pending == 0 and result.published == 8
     facts, = reader.read(("600001",))
     assert facts.latest_financial.book_value_per_share == 9.0 and facts.published_at == _ADOPTED
@@ -398,7 +398,7 @@ def test_budget_stop_retry_cooldown_and_revalidation_resume_without_rebilling(tm
     blocked = run(delayed)
     assert blocked.requests == 0 and blocked.pending == 8 and dict(blocked.reasons)["budget_exhausted"] == 2
     first = run(delayed)
-    assert first.python_resolved == 6 and first.requests == 2 and first.cost_nusd == 150000
+    assert first.python_resolved == 6 and first.requests == 2 and first.cost_nusd == 300000
     assert dict(first.reasons)["usage_unconfirmed"] == 1 and dict(first.reasons)["timeout"] == 2
     assert dict(run(delayed).reasons)["retry_cooldown"] == 2
     later = _ADOPTED + timedelta(minutes=6)

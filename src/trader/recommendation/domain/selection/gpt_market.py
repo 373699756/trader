@@ -22,7 +22,9 @@ from trader.recommendation.domain.market.eligibility import (
     QuoteStReasons,
 )
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, MarketQuote
+from trader.recommendation.domain.market.price_limit import AtUpperLimit
 from trader.recommendation.domain.market.static import NormalizeStaticIssuer
+from trader.recommendation.domain.selection.financials import SelectionFinancials
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,10 +47,29 @@ class SelectionStock:
     financial_deterioration: float | None
     risk_flags: tuple[str, ...]
     news_sources: tuple[str, ...]
+    return_5d: float | None
+    return_20d: float | None
+    volatility_20d: float | None
+    max_drawdown_20d: float | None
+    amount_median_20d: float | None
+    industry_strength: float | None
+    change_5m: float | None
+    financials: SelectionFinancials | None = None
 
     @property
     def quote_id(self) -> str:
         return "quote:" + CanonicalDigest((self.code, self.price, self.source, self.source_time, self.received_time))
+
+
+@dataclass(frozen=True, slots=True)
+class LimitQuote:
+    code: str
+    name: str
+    board: Board
+    price: float
+    source_time: datetime
+    received_time: datetime
+    source: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +82,7 @@ class SelectionMarket:
     gaps: tuple[tuple[str, str], ...]
     news_status: str
     news: HotspotSnapshot | None
+    limit_quotes: tuple[LimitQuote, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -125,6 +147,7 @@ def ProjectSelectionMarket(
     exclusions.update(population.exclusions)
     candidates: list[SelectionStock] = []
     excluded: list[tuple[str, str]] = []
+    limit_quotes: list[LimitQuote] = []
     briefing = _valid_news(news, as_of)
     rules = DefaultFilterRules(max_age_seconds=max_age_seconds, policy=policy)
     for issuer in sorted(records, key=lambda record: record.code):
@@ -176,6 +199,14 @@ def ProjectSelectionMarket(
         result = ApplyFilters(feature, rules, now=as_of)
         if result.reasons:
             excluded.append((code, result.reasons[0].filter_code))
+            if (
+                quote.price is not None and AtUpperLimit(quote)
+                and issuer.board is quote.board and quote.board is BoardForCode(code)
+                and (as_of - quote.source_time).total_seconds() <= max_age_seconds
+            ):
+                limit_quotes.append(LimitQuote(
+                    code, quote.name, quote.board, quote.price, quote.source_time, quote.received_time, quote.source,
+                ))
             continue
         if result.deferred:
             gaps.append((code, result.deferred[0].filter_code))
@@ -196,8 +227,12 @@ def ProjectSelectionMarket(
             _finite(quote.turnover_rate), _finite(quote.volume_ratio), _finite(quote.market_cap),
             _finite(feature.values.get("latest_disclosed_report_loss")), _finite(feature.values.get("financial_deterioration")),
             tuple(flag.filter_code for flag in result.optional_flags), news_sources,
+            _finite(feature.values.get("return_5d")), _finite(feature.values.get("return_20d")),
+            _finite(feature.values.get("volatility_20d")), _finite(feature.values.get("max_drawdown_20d")),
+            _finite(feature.values.get("amount_median_20d")), _finite(feature.values.get("industry_strength")),
+            _finite(quote.change_5m),
         ))
     return SelectionMarket(
         as_of, reference.data_version, declared_count, tuple(candidates), tuple(excluded), tuple(gaps),
-        "current" if briefing is not None else "unavailable", briefing,
+        "current" if briefing is not None else "unavailable", briefing, tuple(limit_quotes),
     )

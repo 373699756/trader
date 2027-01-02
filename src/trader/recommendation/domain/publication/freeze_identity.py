@@ -65,6 +65,7 @@ class FreezeQuote:
     source: str
     source_time: datetime
     data_version: str
+    at_upper_limit: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
         _require_code(self.code)
@@ -347,6 +348,13 @@ class ScoredFreeze:
         ):
             raise ValueError("shadow identity cannot grant production authority or executable actions")
         model_versions = dict(versions)
+        locked = model_versions.get("astra_order")
+        if locked is not None and (
+            len(selected) != 6 or locked != ".".join(item.code for item in selected)
+            or not re.fullmatch(r"[0-9a-f]{64}", model_versions.get("astra_evidence", ""))
+            or model_versions.get("production_authority") != "true" or self.preview_context is not None
+        ):
+            raise ValueError("invalid Astra seat order or evidence")
         target_identity = model_versions.get("prediction_target")
         target = ParsePredictionTargetIdentity(target_identity)
         if target_identity is not None and (target is None or target.strategy is not self.strategy):
@@ -368,7 +376,7 @@ class ScoredFreeze:
                 for item in selected
             ):
                 raise ValueError("Tomorrow ranking requires matching seat probabilities and scores")
-            if selected != sorted(selected, key=lambda item: item.seat_order(by_probability=True)):
+            if locked is None and selected != sorted(selected, key=lambda item: item.seat_order(by_probability=True)):
                 raise ValueError("Tomorrow seats must preserve probability order")
         score_model_id = model_versions.get("score_model_id")
         profile = next((key for key, value in D25_MODEL_IDS.items() if value == score_model_id), None)
@@ -757,7 +765,7 @@ def _scored_payload(
         "config_version": freeze.config_version,
         "strategy_version": freeze.strategy_version,
 
-        "items": [_freeze_item_payload(item) for item in items],
+        "items": [FreezeItemPayload(item) for item in items],
         "filter_aggregates": [[reason, count] for reason, count in aggregates],
         "degraded_reasons": list(reasons),
     }
@@ -955,7 +963,7 @@ def CommittedRecordIdentityPayload(record: CommittedFreezeRecord) -> dict[str, _
     }
 
 
-def _freeze_item_payload(item: FreezeItem) -> dict[str, _Json]:
+def FreezeItemPayload(item: FreezeItem) -> dict[str, _Json]:
     payload: dict[str, _Json] = {
         "code": item.code,
         "action": item.action.value,
@@ -1190,6 +1198,7 @@ def _validate_coverage_counts(population_count: int | None, rejected_count: int 
 
 __all__ = [
     "RETIRED_V5_D25_MODEL_ID",
+    "FreezeItemPayload",
     "IsShadowFreeze",
     "IsPreviewFreeze",
 

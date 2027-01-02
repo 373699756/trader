@@ -34,12 +34,14 @@ from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.selection_originals import (
     SelectionDay,
     SelectionUnavailable,
+    VerifyClose,
     VerifyOriginal,
 )
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.selection.financials import SelectionFinancials
 from trader.recommendation.domain.selection.gpt_market import SelectionStock
-from trader.recommendation.domain.selection.originals import OriginalSeat, SelectionOriginal
+from trader.recommendation.domain.selection.originals import OriginalSeat, SeatQuote, SelectionClose, SelectionOriginal
 
 _SCHEMA = SQLiteSchema((
     """CREATE TABLE selection_slots(
@@ -50,6 +52,11 @@ _SCHEMA = SQLiteSchema((
     """CREATE TABLE selection_originals(
         day TEXT NOT NULL, strategy TEXT NOT NULL, content TEXT NOT NULL, digest TEXT NOT NULL,
         PRIMARY KEY(day,strategy)
+    )""",
+    """CREATE TABLE selection_closes(
+        day TEXT NOT NULL, strategy TEXT NOT NULL, content TEXT NOT NULL, digest TEXT NOT NULL,
+        PRIMARY KEY(day,strategy),
+        FOREIGN KEY(day,strategy) REFERENCES selection_originals(day,strategy)
     )""",
 ))
 _TARGETS = {GptTask.FINAL_TOMORROW: Strategy.TOMORROW, GptTask.FINAL_D25: Strategy.D25}
@@ -113,6 +120,23 @@ def _boolean(raw: object) -> bool:
     return raw
 
 
+def _financials(raw: object) -> SelectionFinancials | None:
+    if raw is None:
+        return None
+    item = _object(raw)
+    source = _text(item["source"])
+    if source != "supplier" and source != "supplemented":
+        raise ValueError("invalid_financial_source")
+    return SelectionFinancials(
+        _text(item["code"]), date.fromisoformat(_text(item["report_date"])), _time(item["available_at"]),
+        "supplier" if source == "supplier" else "supplemented", _texts(item["supplemented"]),
+        _optional(item["basic_eps"]), _optional(item["book_value_per_share"]),
+        _optional(item["revenue_growth_pct"]), _optional(item["net_profit_growth_pct"]),
+        _optional(item["core_profit_growth_pct"]), _optional(item["roe_pct"]),
+        _optional(item["parent_net_profit"]), _optional(item["core_net_profit"]),
+    )
+
+
 def _stock(item: Mapping[str, object]) -> SelectionStock:
     return SelectionStock(
         _text(item["code"]), _text(item["name"]), Board(item["board"]), _text(item["industry"]),
@@ -121,6 +145,9 @@ def _stock(item: Mapping[str, object]) -> SelectionStock:
         _number(item["pct_change"]), _number(item["amount"]), _optional(item["turnover_rate"]),
         _optional(item["volume_ratio"]), _optional(item["market_cap"]), _optional(item["report_loss"]),
         _optional(item["financial_deterioration"]), _texts(item["risk_flags"]), _texts(item["news_sources"]),
+        _optional(item["return_5d"]), _optional(item["return_20d"]), _optional(item["volatility_20d"]),
+        _optional(item["max_drawdown_20d"]), _optional(item["amount_median_20d"]),
+        _optional(item["industry_strength"]), _optional(item["change_5m"]), _financials(item["financials"]),
     )
 
 
@@ -157,6 +184,13 @@ def _result(kind: GptTask, record: Mapping[str, object]) -> MarketScan | FinalSe
     return MarketScan(coverage, batches, _text(record["error"]), completed)
 
 
+def _seat_quotes(raw: object) -> tuple[SeatQuote, ...]:
+    return tuple(SeatQuote(
+        _integer(item["rank"]), _text(item["code"]), _number(item["price"]), _time(item["source_time"]),
+        _time(item["received_time"]), _text(item["quote_source"]), _boolean(item["at_upper_limit"]),
+    ) for item in _items(raw))
+
+
 def _original(record: Mapping[str, object]) -> SelectionOriginal:
     return SelectionOriginal(
         Strategy(record["strategy"]), _time(record["published_at"]), _text(record["scan_model"]),
@@ -170,6 +204,14 @@ def _original(record: Mapping[str, object]) -> SelectionOriginal:
             _time(item["source_time"]), _time(item["received_time"]), _text(item["quote_source"]),
             _text(item["evidence_digest"]), _boolean(item["unverified_st"]),
         ) for item in _items(record["seats"])),
+        _seat_quotes(record["excluded_at_limit"]),
+    )
+
+
+def _close(record: Mapping[str, object]) -> SelectionClose:
+    return SelectionClose(
+        Strategy(record["strategy"]), _text(record["original_digest"]), _time(record["frozen_at"]),
+        _time(record["observed_at"]), _seat_quotes(record["seats"]),
     )
 
 
@@ -189,7 +231,7 @@ def _check_result(slot: GptSlot, result: MarketScan | FinalSelection) -> None:
             or not IsSha256Text(result.market.digest) or not result.market.reference
             or any(
                 batch.task_id != f"{slot.task_id}.{index:03d}" or not IsSha256Text(batch.input_digest)
-                or batch.reply.model != OpenAIModel.LUNA.value or not 1 <= batch.reply.attempts <= 3
+                or batch.reply.model != OpenAIModel.SOL.value or batch.reply.attempts != 1
                 for index, batch in enumerate(result.batches, 1)
             )
         ):
@@ -197,7 +239,7 @@ def _check_result(slot: GptSlot, result: MarketScan | FinalSelection) -> None:
     elif result.task_id != slot.task_id or result.strategy is not _TARGETS.get(slot.task) or not result.reply.error and (
         result.completed_at is None or not slot.scheduled_at <= result.completed_at < slot.deadline_at
         or not IsSha256Text(result.input_digest) or not IsSha256Text(result.scan_digest)
-        or result.reply.model != OpenAIModel.ASTRA.value or not 1 <= result.reply.attempts <= 3
+        or result.reply.model != OpenAIModel.ASTRA.value or result.reply.attempts != 1
     ):
         raise SelectionUnavailable("invalid_final")
 
@@ -244,7 +286,28 @@ def _read(db: SQLiteConnection, day: date) -> SelectionDay:
                 originals.append(original)
         except (TypeError, ValueError, KeyError, RecursionError, OverflowError):
             invalid.add(target)
-    return SelectionDay(frozenset(attempted), scan, tuple(finals), tuple(originals), frozenset(invalid))
+    closes: list[SelectionClose] = []
+    invalid_closes: set[Strategy] = set()
+    for strategy, content, digest in db.run(
+        "SELECT strategy,content,digest FROM selection_closes WHERE day=? ORDER BY strategy DESC", (day.isoformat(),)
+    ):
+        target = Strategy(strategy)
+        try:
+            close = _close(_object(json.loads(content)))
+            locked = next((item for item in originals if item.strategy is target), None)
+            if (
+                locked is None or digest != CanonicalDigest(close) or content != CanonicalText(close)
+                or not VerifyClose(close, locked)
+            ):
+                invalid_closes.add(target)
+            else:
+                closes.append(close)
+        except (TypeError, ValueError, KeyError, RecursionError, OverflowError):
+            invalid_closes.add(target)
+    return SelectionDay(
+        frozenset(attempted), scan, tuple(finals), tuple(originals), frozenset(invalid),
+        tuple(closes), frozenset(invalid_closes),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,4 +365,17 @@ class SQLiteSelectionJournal:
                 """INSERT INTO selection_originals(day,strategy,content,digest) VALUES(?,?,?,?)
                    ON CONFLICT(day,strategy) DO NOTHING""",
                 (day.isoformat(), original.strategy.value, CanonicalText(original), original.digest),
+            ).rowcount == 1
+
+    def save_close(self, close: SelectionClose) -> bool:
+        day = close.frozen_at.date()
+        with self._session() as db:
+            snapshot = _read(db, day)
+            locked = next((item for item in snapshot.originals if item.strategy is close.strategy), None)
+            if locked is None or not VerifyClose(close, locked):
+                raise SelectionUnavailable("selection_close_mismatch")
+            return db.run(
+                """INSERT INTO selection_closes(day,strategy,content,digest) VALUES(?,?,?,?)
+                   ON CONFLICT(day,strategy) DO NOTHING""",
+                (day.isoformat(), close.strategy.value, CanonicalText(close), CanonicalDigest(close)),
             ).rowcount == 1

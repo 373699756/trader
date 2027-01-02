@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
@@ -22,6 +21,7 @@ from trader.infra.openai.contracts import OpenAIGrant, OpenAIModel
 from trader.infra.openai.responses import BuildResponsesPayload
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.models import GptSettings
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.application.pipeline.data_source.source_router import (
     InputRefreshDependencies,
     MarketInputCoordinator,
@@ -35,12 +35,15 @@ from trader.recommendation.domain.candidate.filters import HardFilterPolicy
 from trader.recommendation.domain.evidence.hotspots import HotspotSnapshot, HotspotStock, HotspotTheme, HotspotView
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.selection.current import AttachResearchQuotes
+from trader.recommendation.domain.selection.financials import SelectionFinancials
 from trader.recommendation.infra.market_data.gpt_selection import OpenAISelectionSource
 from trader.recommendation.infra.persistence.selection_journal import SQLiteSelectionJournal
 from trader.recommendation.infra.policy_settings import BuildGptDayPolicy
 
 FINAL = SCAN.replace(minute=42)
-CUTOFF = SCAN.replace(minute=45)
+CUTOFF = SCAN.replace(minute=50)
+CLOSE = CUTOFF.replace(hour=15, minute=0)
 SCREEN = GptSlot(GptTask.MARKET_SCAN, SCAN, FINAL)
 TOMORROW = GptSlot(GptTask.FINAL_TOMORROW, FINAL, CUTOFF)
 D25 = GptSlot(GptTask.FINAL_D25, FINAL, CUTOFF)
@@ -49,7 +52,7 @@ POLICY = HardFilterPolicy(frozenset(), {"financial_fraud_history": 0.0})
 GRANT = OpenAIGrant(
     organization="fixture", project="fixture", starts_at=SCAN - timedelta(hours=1),
     expires_at=SCAN + timedelta(days=1), allowance_nusd=50_000_000_000, protected_nusd=1_000_000_000,
-    request_limit=100, requests_per_minute=100, models=(OpenAIModel.LUNA, OpenAIModel.ASTRA),
+    request_limit=100, requests_per_minute=100, models=(OpenAIModel.SOL, OpenAIModel.ASTRA),
     price_verified=True, credit_only_verified=True,
 )
 
@@ -74,9 +77,9 @@ def test_synthetic_probe_uses_the_real_strict_contract_without_sending(target):
     body = payload.body
     assert not body["store"] and "tools" not in body
     data = json.loads(body["input"])
-    assert len(data["stocks"]) == (88 if target else 100)
+    assert len(data["stocks"]) == (92 if target else 100)
     assert all(stock["source"] == "synthetic" and "模拟" in stock["name"] for stock in data["stocks"])
-    assert len(data.get("nominations", [])) == (88 if target else 0)
+    assert len(data.get("nominations", [])) == (92 if target else 0)
     output = _respond(data)
     spec = body["text"]["format"]
     assert spec["type"] == "json_schema" and spec["strict"] is True
@@ -118,7 +121,7 @@ class _Scenario:
         data = json.loads(payload["input"])
         self.inputs.append(data)
         assert "tools" not in payload
-        assert payload["model"] == (OpenAIModel.ASTRA if "target" in data else OpenAIModel.LUNA).value
+        assert payload["model"] == (OpenAIModel.ASTRA if "target" in data else OpenAIModel.SOL).value
         result = self.respond(data)
         if isinstance(result, HttpResponse):
             return result
@@ -303,7 +306,7 @@ def test_failed_batch_never_counts_toward_coverage(tmp_path, reason, respond):
     (HttpResponse(400, b"{}"), "request_rejected", 1),
     (HttpResponse(401, b"{}"), "authentication", 1),
     (HttpResponse(429, b"{}"), "quota", 1),
-    (HttpResponse(429, b'{"error":{"code":"rate_limit_exceeded"}}'), "temporary_limit", 3),
+    (HttpResponse(429, b'{"error":{"code":"rate_limit_exceeded"}}'), "temporary_limit", 1),
 ])
 def test_request_rejections_stop_future_batches_and_both_finals(tmp_path, response, reason, attempts):
     def answer(data):
@@ -355,6 +358,38 @@ def test_only_verified_news_matches_can_extend_target_nominations(tmp_path):
     assert {item["code"] for item in scenario.inputs[-1]["stocks"]} == {"600000", "600001", "600002"}
 
 
+def test_reports_trends_and_amount_are_point_in_time_and_do_not_reorder_the_scan(tmp_path):
+    scenario = _Scenario(tmp_path)
+    reports = MagicMock()
+    report = SelectionFinancials(
+        "600000", SCAN.date() - timedelta(days=30), SCAN, "supplemented", ("basic_eps",),
+        0.08, 13.5, 12.9, 7.1, -2.3, 4.6, 50e6, 30e6,
+    )
+    reports.financials.return_value = (report, replace(report, code="600001", available_at=FINAL))
+    scenario.selection = replace(scenario.selection, financials=reports)
+    features = _features(3)
+    features[0] = replace(features[0], values={**features[0].values, "return_5d": 3.4, "industry_strength": 44.0})
+    scan = scenario.scan(_batch(features))
+    reports.financials.assert_called_once_with(scan.covered_codes, SCAN)
+    first = scenario.inputs[0]
+    stock, future, absent = first["stocks"]
+    assert "report" not in future and "report" not in absent
+    financials = dict(zip(first["report_fields"], stock["report"], strict=True))
+    assert financials["basic_eps"] == 0.08 and financials["supplemented"] == ["basic_eps"]
+    assert financials["core_net_profit_million"] == 30
+    metrics = dict(zip(first["metric_fields"], stock["metrics"], strict=True))
+    assert metrics["amount_median_20d_million"] == 90 and metrics["return_5d"] == 3.4
+    assert metrics["return_20d"] is None and metrics["industry_strength"] == 44
+    scenario.update(3)
+    final = scenario.selection.finalize(TOMORROW, scan, NO_NEWS)
+    reports.financials.assert_called_with(("600000", "600001"), FINAL)
+    assert not final.reply.error and final.stocks[0].financials == report
+    journal = SQLiteSelectionJournal(tmp_path / "selections.sqlite3")
+    assert journal.claim(TOMORROW)
+    journal.finish(TOMORROW, final)
+    assert journal.read(SCAN.date()).final(Strategy.TOMORROW) == final
+
+
 def test_final_uses_current_eligibility_and_separates_late_reply_from_charge(tmp_path):
     scenario = _Scenario(tmp_path)
     scan = scenario.scan(_batch(_features(3)))
@@ -377,7 +412,7 @@ def test_final_uses_current_eligibility_and_separates_late_reply_from_charge(tmp
 
 
 def test_preflight_sums_both_request_costs_above_the_protected_reserve(tmp_path):
-    grant = replace(GRANT, allowance_nusd=GRANT.protected_nusd + 13_000_000)
+    grant = replace(GRANT, allowance_nusd=GRANT.protected_nusd + 150_000_000)
     single = _Scenario(tmp_path / "single", grant=grant)
     assert single.scan(_batch(_features(100))).complete
     double = _Scenario(tmp_path / "double", grant=grant)
@@ -404,8 +439,8 @@ def _originals(scenario, path):
     )
 
 
-def _prepare_originals(tmp_path, *, both=True):
-    scenario = _Scenario(tmp_path)
+def _prepare_originals(tmp_path, *, both=True, respond=_respond):
+    scenario = _Scenario(tmp_path, respond=respond)
     journal = SQLiteSelectionJournal(tmp_path / "selections.sqlite3")
     assert journal.claim(SCREEN)
     scan = scenario.scan(_batch(_features(5)))
@@ -436,7 +471,7 @@ def test_originals_commit_once_recover_independently_and_do_not_include_later_qu
     assert len(first.originals) == 1 and dict(first.errors) == {Strategy.D25: "no_original"}
     original = first.originals[0]
     assert original.published_at == CUTOFF and len(original.digest) == 64
-    assert original.scan_model == OpenAIModel.LUNA.value and original.final_model == OpenAIModel.ASTRA.value
+    assert original.scan_model == OpenAIModel.SOL.value and original.final_model == OpenAIModel.ASTRA.value
     assert original.total == original.eligible == original.covered == 5 and original.batch_count == 1
     assert original.seats[0].price == 12.1 and original.seats[0].code == "600000"
     assert original.seats[0].unverified_st is True
@@ -497,9 +532,9 @@ def test_competing_writers_only_expose_committed_original_and_recovery_checks_di
         views = tuple(pool.map(lambda runner: runner.publish(Strategy.TOMORROW), (originals, other)))
     assert views[0] == views[1] and len(views[0].originals) == 1
     committed = originals.publish(Strategy.D25)
-    with sqlite3.connect(originals.journal.path) as db:
-        assert db.execute("SELECT COUNT(*) FROM selection_originals").fetchone() == (2,)
-        db.execute("UPDATE selection_originals SET digest='changed' WHERE strategy='tomorrow'")
+    with SQLiteSession(originals.journal.path) as db, SQLiteTransaction(db, immediate=True):
+        assert db.run("SELECT COUNT(*) FROM selection_originals").require_one()[0] == 2
+        db.run("UPDATE selection_originals SET digest='changed' WHERE strategy='tomorrow'")
     assert originals.read() == committed
     restored = _originals(scenario, originals.journal.path).restore()
     assert restored.originals == (committed.originals[1],)
@@ -517,3 +552,98 @@ def test_storage_failure_cannot_expose_a_provisional_original(tmp_path, monkeypa
     view = originals.publish(Strategy.TOMORROW)
     assert not view.originals and dict(view.errors)[Strategy.TOMORROW] == "journal_unavailable"
     assert not originals.journal.read(SCAN.date()).originals and len(scenario.inputs) == 2
+
+
+def _at_limit(feature):
+    return replace(feature, quote=replace(feature.quote, price=12.82, high=12.82, pct_change=10.04))
+
+
+def test_upper_limits_are_excluded_at_scan_and_again_before_the_final(tmp_path):
+    scenario = _Scenario(tmp_path)
+    features = _features(4)
+    features[3] = _at_limit(features[3])
+    scan = scenario.scan(_batch(features))
+    assert scan.market.excluded == (("600003", "upper_price_limit"),)
+    assert scan.covered_codes == ("600000", "600001", "600002")
+    scenario.now = FINAL
+    features = _features(4, FINAL)
+    features[0] = _at_limit(features[0])
+    scenario.capture.capture(_batch(features, FINAL), FINAL, POLICY)
+    final = scenario.selection.finalize(TOMORROW, scan, NO_NEWS)
+    assert not final.reply.error and [item["code"] for item in scenario.inputs[-1]["stocks"]] == ["600001"]
+
+
+def test_upper_limit_at_lock_preserves_rank_gap_and_later_limit_only_suspends(tmp_path):
+    def two(data):
+        if data.get("target") != "tomorrow":
+            return _respond(data)
+        return {"target": "tomorrow", "selected": [_pick(item, rank=i) for i, item in enumerate(data["stocks"], 1)]}
+
+    scenario, originals = _prepare_originals(tmp_path, respond=two)
+    features = _features(5, CUTOFF)
+    features[0] = _at_limit(features[0])
+    scenario.capture.capture(_batch(features, CUTOFF), CUTOFF, POLICY)
+    for second in (1, 2):
+        scenario.now = CUTOFF + timedelta(seconds=second)
+        latest = _features(5, scenario.now)
+        latest[1] = _at_limit(latest[1])
+        scenario.capture.capture(_batch(latest, scenario.now), scenario.now, POLICY)
+    view = originals.publish(Strategy.TOMORROW)
+    locked = view.originals[0]
+    assert [(seat.rank, seat.code) for seat in locked.seats] == [(2, "600001")]
+    assert [(seat.rank, seat.code) for seat in locked.excluded_at_limit] == [(1, "600000")]
+    with pytest.raises(SelectionUnavailable, match="evidence_mismatch"):
+        originals.journal.save(replace(locked, excluded_at_limit=()))
+    current = AttachResearchQuotes(
+        view, scenario.capture.read().batch.raw_quotes, now=scenario.now, observed_at=scenario.now,
+        unverified_st=frozenset(), max_age_seconds=30, fallback=False,
+    )
+    assert len(current.quotes) == 1 and current.quotes[0].at_upper_limit
+    assert originals.restore() == view and len(scenario.inputs) == 3
+    scenario.now = CLOSE + timedelta(seconds=3)
+    scenario.capture.capture(_batch(_features(5, scenario.now), scenario.now), scenario.now, POLICY)
+    closed = originals.close(Strategy.TOMORROW)
+    assert [(item.rank, item.code) for item in closed.closes[0].seats] == [(2, "600001")]
+
+
+def test_close_requires_same_day_confirmed_prices_and_binds_the_original_once_per_strategy(tmp_path):
+    scenario, originals = _prepare_originals(tmp_path)
+    originals.publish(Strategy.TOMORROW)
+    locked = originals.publish(Strategy.D25)
+    assert not originals.close(Strategy.TOMORROW).closes
+    for second in (-1, 0, 1):
+        at = CLOSE + timedelta(seconds=second)
+        scenario.now = max(CLOSE, at)
+        scenario.capture.capture(_batch(_features(5, at), at), at, POLICY)
+        assert not originals.close(Strategy.TOMORROW).closes
+    scenario.now = CLOSE + timedelta(seconds=33)
+    assert not originals.close(Strategy.TOMORROW).closes
+    at = scenario.now
+    features = _features(5, at)
+    features[0] = _at_limit(features[0])
+    batch = _batch(features, at)
+    scenario.capture.capture(replace(batch, raw_quotes=batch.raw_quotes[:-1]), at, POLICY)
+    assert not replace(originals, is_primary=lambda: False).close(Strategy.TOMORROW).closes
+    partial = originals.close(Strategy.TOMORROW)
+    assert partial.originals == locked.originals
+    close = partial.closes[0]
+    assert close.original_digest == locked.originals[0].digest and close.observed_at == close.frozen_at == at
+    assert close.seats[0].price == 12.82 and close.seats[0].at_upper_limit
+    assert originals.close(Strategy.D25) == partial
+    assert not originals.journal.save_close(close)
+    for invalid in (replace(close, original_digest="a" * 64), replace(close, seats=()),
+                    replace(close, seats=(replace(close.seats[0], code="600004"),))):
+        with pytest.raises(SelectionUnavailable, match="close_mismatch"):
+            originals.journal.save_close(invalid)
+    scenario.now += timedelta(seconds=2)
+    scenario.capture.capture(_batch(_features(5, scenario.now), scenario.now), scenario.now, POLICY)
+    both = originals.close(Strategy.D25)
+    assert both.closes[0] == close and both.closes[1].seats[0].code == "600004"
+    assert _originals(scenario, originals.journal.path).restore() == both and len(scenario.inputs) == 3
+    with SQLiteSession(originals.journal.path) as db, SQLiteTransaction(db, immediate=True):
+        db.run("UPDATE selection_closes SET digest='changed' WHERE strategy='tomorrow'")
+    recovered = _originals(scenario, originals.journal.path).close(Strategy.TOMORROW)
+    assert recovered.invalid_closes == {Strategy.TOMORROW} and recovered.closes == (both.closes[1],)
+    assert recovered.originals == locked.originals
+    scenario.now += timedelta(days=1)
+    assert not originals.close(Strategy.TOMORROW).closes

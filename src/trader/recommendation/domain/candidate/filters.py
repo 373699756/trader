@@ -15,6 +15,7 @@ from trader.recommendation.domain.market.models import (
     Board,
     FeatureSnapshot,
 )
+from trader.recommendation.domain.market.price_limit import AtUpperLimit
 from trader.recommendation.domain.market.quote_freshness import (
     DEFAULT_QUOTE_SESSION_TIMES,
     QuoteFreshnessAgeSeconds,
@@ -397,6 +398,8 @@ class _DefaultFilterRules:
 
     def price_heat_limit(self, snapshot: FeatureSnapshot, _now: datetime) -> FilterAudit | None:
         board = BoardForSnapshot(snapshot)
+        if AtUpperLimit(snapshot.quote):
+            return _make_audit(snapshot, "upper_price_limit", "false", True)
         pct_change = snapshot.quote.pct_change
         if pct_change is None or not math.isfinite(pct_change):
             return None

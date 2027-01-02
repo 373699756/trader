@@ -358,7 +358,7 @@ class MarketInputCoordinator(DataRefreshPort):
         data_version = self._versions.features("market", features)
         completed_at = max(_refresh_completed_at(request, features), market_batch.dynamic_stage.snapshot.as_of)
         apply_model_eligibility = request.task is not PipelineTask.CLOSE_QUOTES
-        if self._gpt_market is not None and request.preview_context is None and request.task is not PipelineTask.CLOSE_QUOTES:
+        if self._gpt_market is not None and request.preview_context is None:
             with SessionGuard(request.session):
                 self._gpt_market.capture(market_batch, completed_at, self._policy.hard_filter)
         candidate_pipeline = self._candidate_filtering.plan_observed(

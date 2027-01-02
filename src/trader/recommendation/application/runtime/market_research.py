@@ -12,6 +12,7 @@ from functools import partial
 
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
+from trader.recommendation.application.pipeline.freeze_publish.profile_ranking import ProfileRankings
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.runtime.gpt_schedule import GptProgress, GptTask, PlanGptDay
 from trader.recommendation.application.runtime.news import NewsRunner
@@ -27,19 +28,19 @@ from trader.recommendation.domain.selection.current import AttachResearchQuotes,
 
 _LOGGER = logging.getLogger(__name__)
 _FINALS = (GptTask.FINAL_TOMORROW, GptTask.FINAL_D25)
-_REVIEWS = (GptTask.FIRST_REVIEW, GptTask.SECOND_REVIEW)
+_RERANK = (GptTask.RERANK_TOMORROW, GptTask.RERANK_D25)
 
 
 @dataclass(frozen=True, slots=True)
 class SelectionTiming:
-    """Observed upper samples for one full batch and both full finals, supplied by the host."""
+    """Use historical durations for scheduling, with the full HTTP timeout as a floor."""
 
     scan_batch_seconds: float
     tomorrow_seconds: float
     d25_seconds: float
     timeout_seconds: float
     batch_size: int = 100
-    final_size: int = 88
+    final_size: int = 92
 
     def __post_init__(self) -> None:
         durations = (self.scan_batch_seconds, self.tomorrow_seconds, self.d25_seconds, self.timeout_seconds)
@@ -59,7 +60,7 @@ class SelectionTiming:
             return None
         batches = (eligible + batch_size - 1) // batch_size
         # Each batch may nominate two per strategy. Extra news entrants are checked before each final.
-        if min(eligible, batches * 2) > self.final_size:
+        if batches > 45 or min(eligible, batches * 2) > self.final_size:
             return None
         return self._estimate(self.scan_batch_seconds, batches)
 
@@ -91,15 +92,19 @@ class ResearchJobs:
     events: UnifiedFreezeEventStream
     cancelled: threading.Event
     timing: SelectionTiming | None = None
+    rankings: ProfileRankings | None = None
+    indexes: tuple[tuple[ScoringProfileId, UnifiedFreezeIndex], ...] = ()
 
     def active(self) -> bool:
         return not self.cancelled.is_set() and self.news.enabled and self.news.is_primary()
 
     def read_status(self) -> ResearchStatus:
         policy = self.news.schedule
+        selection = self.originals.read()
+        covered = {entry.strategy for entry in selection.originals if entry.covered == entry.eligible > 0}
         return ResearchStatus(
-            self.news.enabled, self.news.is_primary(), self.timing is not None,
-            self.news.read(), self.originals.read(), policy.market_scan_time, policy.final_selection_time,
+            self.news.enabled, self.news.is_primary(), covered == {Strategy.TOMORROW, Strategy.D25},
+            self.news.read(), selection, policy.market_scan_time, policy.final_selection_time,
             policy.publish_time, policy.request_cutoff,
         )
 
@@ -107,6 +112,8 @@ class ResearchJobs:
         selection = self.originals.read()
         now = ShanghaiNow(self.news.now())
         reviews = self.reviews.read(selection.trade_date)
+        if self.rankings:
+            reviews = self.rankings.hints(self.current_boards(), reviews)
         if reviews:
             seats = {
                 ReviewSeat(profile, board.strategy, board.version, item.rank, item.code): item.risk_codes
@@ -131,6 +138,8 @@ class ResearchJobs:
     def restore(self, cancelled: Callable[[], bool]) -> None:
         if cancelled() or self.cancelled.is_set():
             return
+        if self.rankings:
+            self.rankings.restore(ShanghaiNow(self.news.now()).date())
         before = self.news.read()
         if self.news.restore() != before:
             self.events.publish_research("hotspots", ShanghaiNow(self.news.now()).date())
@@ -151,29 +160,54 @@ class ResearchJobs:
         local = ShanghaiNow(self.news.now())
         policy = self.news.schedule
         minute = local.hour * 60 + local.minute
-        if not self.active() or not policy.first_review_time <= minute < policy.request_cutoff:
+        if not self.active() or not policy.first_review_time <= minute < policy.publish_time:
             return
         if not self.news.is_trading_day(local.date()):
             return
         view = self.news.read()
         plan = PlanGptDay(
             local, policy, enabled=True, is_primary=True, is_trading_day=True,
-            progress=self.reviews.progress(local.date(), view),
+            progress=self.reviews.progress(local.date()),
         )
         for slot in plan.slots:
-            if slot.task in _REVIEWS and self.active() and self.reviews.review(slot, view):
+            if slot.task is GptTask.FIRST_REVIEW and self.active() and self.reviews.review(slot, view):
                 self.events.publish_research("current", local.date())
+
+    def rerank(self, task: GptTask) -> None:
+        now = ShanghaiNow(self.news.now())
+        schedule = self.news.schedule
+        if (
+            self.rankings is None or not self.active() or now.hour * 60 + now.minute != schedule.publish_time
+            or not self.news.is_trading_day(now.date())
+        ):
+            return
+        plan = PlanGptDay(now, schedule, enabled=True, is_primary=True, is_trading_day=True)
+        for slot in plan.slots:
+            if slot.task != task:
+                continue
+            locks = self.rankings.rank(
+                slot, self.originals.selection, self.current_boards, self.news.read(), self.reviews.read(now.date()),
+            )
+            if locks:
+                self.rankings.publish(locks, dict(self.indexes), self.originals.selection, self.events)
+                self.events.publish_research("current", now.date())
 
     def publish(self) -> None:
         local = ShanghaiNow(self.news.now())
-        if self.timing is None or not self.active() or local.hour * 60 + local.minute != self.news.schedule.publish_time:
+        closing = local.hour >= 15
+        if not self.active() or not closing and (
+            self.timing is None or local.hour * 60 + local.minute != self.news.schedule.publish_time
+        ):
             return
         if not self.news.is_trading_day(local.date()):
             return
         before = self.originals.read()
         for target in (Strategy.TOMORROW, Strategy.D25):
             if self.active():
-                self.originals.publish(target)
+                if closing:
+                    self.originals.close(target)
+                else:
+                    self.originals.publish(target)
         if self.originals.read() != before:
             self.events.publish_research("current", local.date())
 
@@ -245,25 +279,30 @@ class MarketResearch:
             tasks: list[tuple[str, Callable[[], None]]] = [("review", self.jobs.review)]
             if self.jobs.news.context is not None:
                 tasks.append(("news", self.jobs.update_news))
+            tasks.append(("publish", self.jobs.publish))
+            if self.jobs.rankings is not None:
+                for ranking_task in _RERANK:
+                    tasks.append((ranking_task.value, partial(self.jobs.rerank, ranking_task)))
             if self.jobs.timing is not None:
-                tasks.append(("publish", self.jobs.publish))
                 for selection_task in (GptTask.MARKET_SCAN, *_FINALS):
                     tasks.append((selection_task.value, partial(self.jobs.select, selection_task)))
             for name, task in tasks:
                 worker = threading.Thread(
-                    target=self._run, args=(task,), name=f"research-{name}", daemon=True,
+                    target=self._run, args=(task, name in {item.value for item in _RERANK}),
+                    name=f"research-{name}", daemon=True,
                 )
                 worker.start()
                 self._workers.append(worker)
             return True
 
-    def _run(self, task: Callable[[], None]) -> None:
+    def _run(self, task: Callable[[], None], ranking: bool = False) -> None:
         last: datetime | None = None
         while not self.jobs.cancelled.is_set():
             try:
                 now = ShanghaiNow(self.jobs.news.now())
                 minute = now.replace(second=0, microsecond=0)
-                if minute != last:
+                ranking_due = ranking and now.hour * 60 + now.minute == self.jobs.news.schedule.publish_time
+                if minute != last or ranking_due or (task == self.jobs.publish and (now.hour, now.minute) == (15, 0)):
                     last = minute
                     task()
             except (SelectionUnavailable, OSError, RuntimeError, ValueError) as exc:
