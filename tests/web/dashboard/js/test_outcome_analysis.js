@@ -52,7 +52,11 @@ function payload(strategy, profile, threshold = 500) {
     rise_count: 0, rise_rate_pct: null,
     decline_count: 0, decline_rate_pct: null, drop_5_count: 0, drop_5_rate_pct: null,
   };
-  return { strategy, scoring_profile: profile, outcome_summaries: [empty, { ...row, tier: "selected" }] };
+  return {
+    strategy, scoring_profile: profile, outcome_summaries: [empty, { ...row, tier: "selected" }],
+    previous_trade_date: "2027-01-04",
+    previous_selected: { ...empty, tier: "selected", freeze_dates: ["2027-01-04"] },
+  };
 }
 
 const sync = (strategy, profile, releaseMismatch = false) => window.TraderOutcomeAnalysis.sync(
@@ -86,6 +90,14 @@ async function run() {
   await settled();
   assert.equal(timer.ms, 30000);
   assert.equal(results.children.length, 2);
+  const [, previous, selected, recommended] = results.children[0].children;
+  assert.match(previous.textContent, /昨日分析 2027-01-04 · 1 席 已结算 \/ 未结算 0 \/ 1 命中率 —/);
+  assert.match(selected.textContent, /^全部入选 4 席/);
+  assert.match(recommended.textContent, /^其中可执行/);
+  assert.equal(previous.children.length, 9);
+  assert.deepEqual(previous.children.slice(1).map(cell => cell.children[0].textContent),
+    selected.children.slice(1).map(cell => cell.children[0].textContent));
+  assert.doesNotMatch(results.children[1].textContent, /昨日分析/);
   assert.match(results.textContent, /T\+2 至 T\+5 可比收盘平均涨幅 ≥ 1%/);
   assert.match(results.textContent, /≥ 2.5%/);
   assert.match(results.textContent, /2026-12-31 至 2027-01-04/);
@@ -97,13 +109,24 @@ async function run() {
   assert.match(results.textContent, /最差涨跌幅 -5.00%/);
   assert.match(results.textContent, /其中可执行.*命中率 —/);
   assert.doesNotMatch(results.textContent, /0\/0/);
+  timer.callback();
+  requests.at(-1).finish({ ...multi, previous_trade_date: "2027-01-05", previous_selected: null });
+  await settled();
+  assert.match(results.textContent, /昨日分析 2027-01-05 · 无正式荐股 已结算 \/ 未结算 —/);
+  assert.match(results.textContent, /全部入选 4 席/);
+  timer.callback();
+  requests.at(-1).finish({ ...multi, previous_trade_date: null, previous_selected: null });
+  await settled();
+  assert.match(results.textContent, /昨日分析 交易日历暂不可用/);
+  assert.match(results.textContent, /全部入选 4 席/);
   sync("d25", "v1");
   assert.doesNotMatch(results.textContent, /33.33%/);
-  requests[3].finish(multi);
+  requests.at(-1).finish(multi);
   await settled();
   assert.match(results.textContent, /暂时无法核实/);
   timer.callback();
-  requests[4].finish({ strategy: "d25", scoring_profile: "v1", outcome_summaries: [] });
+  requests.at(-1).finish({ strategy: "d25", scoring_profile: "v1", outcome_summaries: [],
+    previous_trade_date: "2027-01-04", previous_selected: null });
   await settled();
   assert.match(results.textContent, /没有带达标目标/);
   document.visibilityState = "hidden";
@@ -113,10 +136,10 @@ async function run() {
   document.listeners.visibilitychange();
   panel.open = false;
   panel.listeners.toggle();
-  assert.equal(requests[5].signal.aborted, true);
+  assert.equal(requests.at(-1).signal.aborted, true);
   sync("long", "v1");
   assert.equal(panel.hidden, true);
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 8);
   sync("tomorrow", "v1", true);
   assert.equal(panel.hidden, true);
 }

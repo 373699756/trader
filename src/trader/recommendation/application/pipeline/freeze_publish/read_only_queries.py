@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
@@ -23,6 +24,7 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
 )
 from trader.recommendation.application.ports.clock import ClockPort
 from trader.recommendation.application.ports.freeze_records import FreezeRecordError, FreezeRecordUnavailableError
+from trader.recommendation.application.ports.runtime import TradingCalendarUnavailableError
 from trader.recommendation.application.runtime.cadence import PipelineTask
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
@@ -146,6 +148,14 @@ class OutcomeTierSummary:
     drop_5_count: int = 0
     mean_return_pct: float | None = None
     worst_return_pct: float | None = None
+    daily_selected: tuple[OutcomeTierSummary, ...] = ()
+
+
+@dataclass(frozen=True)
+class OutcomeAnalysis:
+    summaries: tuple[OutcomeTierSummary, ...]
+    previous_trade_date: date | None
+    previous_selected: OutcomeTierSummary | None
 
 
 @dataclass(frozen=True)
@@ -179,6 +189,7 @@ class FreezeQuerySources:
     outcome_summaries: OutcomeSummaryReaderPort | None = None
     industry_classifications: _IndustryClassificationReaderPort | None = None
     company_documents: CompanyDocumentLinkReaderPort | None = None
+    open_dates: Callable[[], tuple[date, ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -319,6 +330,7 @@ class UnifiedFreezeQueries:
         self._history_quotes = sources.history_quotes if sources is not None else None
         self._price_path: _PricePath | None = None
         self._outcome_summaries = sources.outcome_summaries if sources is not None else None
+        self._open_dates = sources.open_dates if sources is not None else None
         self._industry_classifications = sources.industry_classifications if sources is not None else None
         self._company_documents = sources.company_documents if sources is not None else None
 
@@ -414,6 +426,22 @@ class UnifiedFreezeQueries:
             if summary.prediction_target is not None:
                 RequireOutcomeTarget(strategy, summary.prediction_target)
         return summaries
+
+    def outcome_analysis(self, strategy: Strategy) -> OutcomeAnalysis:
+        summaries = self.outcome_summaries(strategy)
+        today = self._clock.now().astimezone(SHANGHAI).date()
+        try:
+            dates = self._open_dates() if self._open_dates is not None else ()
+        except TradingCalendarUnavailableError:
+            return OutcomeAnalysis(summaries, None, None)
+        index = bisect_left(dates, today)
+        if not 0 < index < len(dates):
+            return OutcomeAnalysis(summaries, None, None)
+        previous = dates[index - 1]
+        selected = next((
+            day for summary in summaries for day in summary.daily_selected if day.freeze_dates == (previous,)
+        ), None)
+        return OutcomeAnalysis(summaries, previous, selected)
 
     def history(self, strategy: Strategy, trade_date: date, *, include_summary: bool = True) -> FreezeView:
         now = self._clock.now()
@@ -936,6 +964,7 @@ __all__ = [
     "FreezeItemView",
     "FreezeView",
     "HistoryPendingError",
+    "OutcomeAnalysis",
     "OutcomeSummaryReaderPort",
     "OutcomeTierSummary",
     "PublicTaskName",

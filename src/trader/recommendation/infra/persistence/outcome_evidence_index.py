@@ -154,23 +154,16 @@ class SQLiteOutcomeEvidenceIndex:
                     sample_count = sample_counts.get(key, 0)
                     if target is not None:
                         settled = tuple(value for value in values if isinstance(value, _SettledTarget))
-                        priced = tuple(value.return_pct for value in settled if value.return_pct is not None)
-                        days = {value.freeze_date for value in settled}
-                        summaries.append(
-                            OutcomeTierSummary(
-                                tier, horizon, sample_count, len(settled), None, None,
-                                prediction_target=target,
-                                hit_count=sum(value.hit for value in settled),
-                                freeze_dates=freeze_dates,
-                                settled_dates=tuple(day for day in freeze_dates if day in days),
-                                priced_count=len(priced),
-                                rise_count=sum(change > 0 for change in priced),
-                                decline_count=sum(change < 0 for change in priced),
-                                drop_5_count=sum(change <= -5 for change in priced),
-                                mean_return_pct=math.fsum(priced) / len(priced) if priced else None,
-                                worst_return_pct=min(priced, default=None),
+                        daily: tuple[OutcomeTierSummary, ...] = ()
+                        if tier == "selected":
+                            by_date: dict[date, list[_SettledTarget]] = {}
+                            for value in settled:
+                                by_date.setdefault(value.freeze_date, []).append(value)
+                            daily = tuple(
+                                _target_summary(tier, horizon, target, (day,), samples.selected_counts[day], by_date.get(day, ()))
+                                for day in freeze_dates
                             )
-                        )
+                        summaries.append(_target_summary(tier, horizon, target, freeze_dates, sample_count, settled, daily))
                         continue
                     returns = tuple(value for value in values if isinstance(value, float))
                     summaries.append(
@@ -553,6 +546,7 @@ class _SummarySamples:
     hashes: tuple[tuple[date, bytes], ...]
     identities: _SummaryIdentities
     counts: dict[_SummaryKey, int]
+    selected_counts: dict[date, int]
     windows: tuple[tuple[str | None, tuple[date, ...]], ...]
 
 
@@ -574,6 +568,7 @@ def _summary_samples(
 ) -> _SummarySamples:
     identities: _SummaryIdentities = {}
     sample_counts: dict[_SummaryKey, int] = {}
+    selected_counts: dict[date, int] = {}
     dates_by_target: dict[str | None, list[date]] = {}
     for trade_date, digest in hashes:
         record = freezes.load_history(strategy, trade_date)
@@ -583,6 +578,7 @@ def _summary_samples(
         if target is not None:
             RequireOutcomeTarget(strategy, target)
         dates_by_target.setdefault(target, []).append(trade_date)
+        selected_counts[trade_date] = 0
         for item in record.freeze.items:
             if not item.selected or item.quote is None:
                 continue
@@ -592,13 +588,14 @@ def _summary_samples(
                 tiers = ("recommend",) if recommended else ("watch",)
             else:
                 tiers = ("recommend", "selected") if recommended else ("selected",)
+                selected_counts[trade_date] += 1
             identities[(record.version, item.code)] = _SummarySeat(tiers, target, item.quote.price, _prediction_dates(record))
             for tier in tiers:
                 for horizon in _summary_horizons(strategy, target):
                     key = (tier, horizon, target)
                     sample_counts[key] = sample_counts.get(key, 0) + 1
     windows = tuple((target, tuple(days)) for target, days in dates_by_target.items())
-    return _SummarySamples(hashes, identities, sample_counts, windows or ((None, ()),))
+    return _SummarySamples(hashes, identities, sample_counts, selected_counts, windows or ((None, ()),))
 
 
 @dataclass(frozen=True, slots=True)
@@ -606,6 +603,26 @@ class _SettledTarget:
     freeze_date: date
     hit: bool
     return_pct: float | None
+
+
+def _target_summary(
+    tier: _SummaryTier, horizon: int, target: str, freeze_dates: tuple[date, ...],
+    sample_count: int, settled: Sequence[_SettledTarget], daily: tuple[OutcomeTierSummary, ...] = (),
+) -> OutcomeTierSummary:
+    priced = tuple(value.return_pct for value in settled if value.return_pct is not None)
+    days = {value.freeze_date for value in settled}
+    return OutcomeTierSummary(
+        tier, horizon, sample_count, len(settled), None, None,
+        prediction_target=target, hit_count=sum(value.hit for value in settled),
+        freeze_dates=freeze_dates, settled_dates=tuple(day for day in freeze_dates if day in days),
+        priced_count=len(priced),
+        rise_count=sum(change > 0 for change in priced),
+        decline_count=sum(change < 0 for change in priced),
+        drop_5_count=sum(change <= -5 for change in priced),
+        mean_return_pct=math.fsum(priced) / len(priced) if priced else None,
+        worst_return_pct=min(priced, default=None),
+        daily_selected=daily,
+    )
 
 
 def _summary_returns(

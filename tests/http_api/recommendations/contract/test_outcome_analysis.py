@@ -30,6 +30,7 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
     UnifiedFreezeQueries,
 )
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.application.ports.runtime import TradingCalendarUnavailableError
 from trader.recommendation.domain.outcomes.models import (
     OutcomeTarget,
     TomorrowCloseEvidence,
@@ -142,6 +143,73 @@ def test_effects_use_only_settled_labels_and_priced_changes_in_the_requested_lan
     assert other["outcome_summaries"][1]["rise_rate_pct"] == 0
     assert multi["strategy"] == "d25" and multi["outcome_summaries"][1]["mean_return_pct"] == -2
     assert multi["outcome_summaries"][1]["rise_rate_pct"] == 50
+
+
+def test_previous_session_selects_one_formal_day_even_when_today_is_frozen(tmp_path: Path) -> None:
+    friday = date(2026, 12, 18)
+    monday, tuesday, wednesday = (friday + timedelta(days=i) for i in (3, 4, 5))
+    tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
+    pending = (TargetOutcome.PENDING,) * 2
+    thursday = friday - timedelta(days=1)
+    WriteBaselineFreeze(tmp_path, "v2", tomorrow, thursday, outcomes=(TargetOutcome.MISS,) * 2)
+    WriteBaselineFreeze(tmp_path, "v2", tomorrow, friday)
+    record = WriteBaselineFreeze(tmp_path, "v2", tomorrow, monday, target=PredictionTarget(tomorrow, 800), outcomes=pending)
+    WriteBaselineFreeze(tmp_path, "v2", d25, friday, outcomes=pending)
+    paths = DataPaths(tmp_path)
+    policy = SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(paths.recommendation("v2") / "freeze.sqlite3", sqlite_policy=policy)
+    outcomes = SQLiteOutcomeEvidenceIndex(
+        paths.research("v2"), records, sqlite_policy=policy, tomorrow_database=tmp_path / "research/tomorrow/outcomes.sqlite3",
+    )
+    clock = FixedClock(record.committed_at)
+    sessions = (thursday, friday, monday, tuesday, wednesday)
+
+    def calendar() -> tuple[date, ...]:
+        if not sessions:
+            raise TradingCalendarUnavailableError("unavailable")
+        return sessions
+
+    views = HistoryReadViews(records, outcomes, monotonic=clock.monotonic)
+    queries = UnifiedFreezeQueries(
+        UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), views, clock,
+        FreezeQuerySources(outcome_summaries=views, open_dates=calendar),
+    )
+    client = CreateApp(services=UnifiedWebServices(queries, UnifiedFreezeEventStream(), lambda: {})).test_client()
+    url = "/api/freezes/tomorrow/outcomes"
+    activity = SQLiteObservation()
+    assert views.start()
+    try:
+        with activity.bind():
+            first = _read(client, url).get_json()
+            multiple = _read(client, "/api/freezes/d25/outcomes").get_json()
+            clock.current += timedelta(days=1)
+            second = _read(client, url).get_json()
+            clock.current += timedelta(days=1)
+            missing = _read(client, url).get_json()
+            sessions = ()
+            unavailable = _read(client, url).get_json()
+    finally:
+        assert views.stop().completed
+    assert activity.snapshot() == SQLiteActivity()
+    assert first["previous_trade_date"] == friday.isoformat()
+    selected = first["previous_selected"]
+    assert selected["tier"] == "selected" and selected["freeze_dates"] == [friday.isoformat()]
+    assert selected["sample_count"] == 2 and selected["complete_count"] == 2
+    assert selected["hit_rate_pct"] == selected["rise_rate_pct"] == selected["decline_rate_pct"] == 50
+    assert selected["mean_return_pct"] == 0 and selected["worst_return_pct"] == -5
+    window = next(row for row in first["outcome_summaries"] if row["tier"] == "selected"
+                  and row["prediction_target"] == selected["prediction_target"])
+    assert window["sample_count"] == 4 and window["rise_rate_pct"] == 25
+    assert "daily_selected" not in window
+    assert multiple["previous_selected"]["pending_count"] == 2
+    assert multiple["previous_selected"]["rise_rate_pct"] is None
+    assert second["previous_trade_date"] == monday.isoformat()
+    assert second["previous_selected"]["target"]["threshold_bps"] == 800
+    assert second["previous_selected"]["pending_count"] == 2 and second["previous_selected"]["hit_rate_pct"] is None
+    assert missing["previous_trade_date"] == tuesday.isoformat() and missing["previous_selected"] is None
+    assert unavailable["previous_trade_date"] is None and unavailable["previous_selected"] is None
+    for response in (second, missing, unavailable):
+        assert response["outcome_summaries"] == first["outcome_summaries"]
 
 
 def test_flat_is_priced_and_a_gain_below_the_target_is_still_a_rise(tmp_path: Path) -> None:

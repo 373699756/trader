@@ -223,7 +223,7 @@ def _outcomes(services: WebServices | None, strategy_name: str) -> RouteResponse
         return _not_ready()
     profile_id, lane = selected
     try:
-        summaries = lane.queries.outcome_summaries(strategy)
+        analysis = lane.queries.outcome_analysis(strategy)
     except HistoryPendingError:
         return _error("outcome_summary_pending", "Recent outcomes are not ready.", 503)
     except (OSError, RuntimeError, ValueError):
@@ -231,8 +231,10 @@ def _outcomes(services: WebServices | None, strategy_name: str) -> RouteResponse
     response = jsonify({
         "strategy": strategy.value,
         "scoring_profile": profile_id,
+        "previous_trade_date": analysis.previous_trade_date.isoformat() if analysis.previous_trade_date else None,
+        "previous_selected": SerializeOutcomeSummary(analysis.previous_selected) if analysis.previous_selected else None,
         "outcome_summaries": [
-            SerializeOutcomeSummary(item) for item in summaries if item.prediction_target is not None
+            SerializeOutcomeSummary(item) for item in analysis.summaries if item.prediction_target is not None
         ],
     })
     return response

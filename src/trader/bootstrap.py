@@ -1323,7 +1323,8 @@ def _build_publication(
     )
     clock = ShanghaiClock(context.now)
     views = history_views.HistoryReadViews(records, dependencies.outcomes)
-    query_sources = read_only_queries.FreezeQuerySources(None, views, market_data.references, market_data.research)
+    query_sources = read_only_queries.FreezeQuerySources(None, views, market_data.references, market_data.research,
+                                                        open_dates=market_data.history.projection_calendar)
     freeze_queries = read_only_queries.UnifiedFreezeQueries(freeze_index, freeze_drafts, views, clock, query_sources)
     research_trace = SQLiteFreezeTraceIndex(
         settings.data_paths.research(context.strategy.scoring_profile),

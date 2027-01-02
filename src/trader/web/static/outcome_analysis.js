@@ -38,25 +38,23 @@
     metric(list, label, percent(value), total ? `${count}/${total}` : "");
   }
 
-  function tierMetrics(row) {
+  function tierMetrics(row, name, coverage) {
     const list = document.createElement("dl");
-    const name = row.tier === "selected" ? "全部入选" : "其中可执行";
-    const coverage = `${row.sample_count} 席 · ${row.settled_dates.length} 日有结算`;
-    const tier = metric(list, name, coverage);
+    const tier = metric(list, name, coverage ?? `${row.sample_count} 席 · ${row.settled_dates.length} 日有结算`);
     tier.className = "outcome-tier";
-    tier.title = row.settled_dates.join("、");
-    metric(list, "已结算 / 未结算", `${row.complete_count} / ${row.pending_count}`);
-    rate(list, "命中率", row.hit_rate_pct, row.hit_count, row.complete_count);
-    metric(list, "已结有价 / 缺价", `${row.priced_count} / ${row.unpriced_count}`);
-    change(list, "平均涨跌幅", row.mean_return_pct);
-    change(list, "最差涨跌幅", row.worst_return_pct);
-    rate(list, "上涨比例", row.rise_rate_pct, row.rise_count, row.priced_count);
-    rate(list, "下跌比例", row.decline_rate_pct, row.decline_count, row.priced_count);
-    rate(list, "大跌比例", row.drop_5_rate_pct, row.drop_5_count, row.priced_count);
+    tier.title = coverage ?? row.settled_dates.join("、");
+    metric(list, "已结算 / 未结算", row ? `${row.complete_count} / ${row.pending_count}` : "—");
+    rate(list, "命中率", row?.hit_rate_pct ?? null, row?.hit_count, row?.complete_count);
+    metric(list, "已结有价 / 缺价", row ? `${row.priced_count} / ${row.unpriced_count}` : "—");
+    change(list, "平均涨跌幅", row?.mean_return_pct ?? null);
+    change(list, "最差涨跌幅", row?.worst_return_pct ?? null);
+    rate(list, "上涨比例", row?.rise_rate_pct ?? null, row?.rise_count, row?.priced_count);
+    rate(list, "下跌比例", row?.decline_rate_pct ?? null, row?.decline_count, row?.priced_count);
+    rate(list, "大跌比例", row?.drop_5_rate_pct ?? null, row?.drop_5_count, row?.priced_count);
     return list;
   }
 
-  function renderRows(rows, strategy) {
+  function renderRows(rows, strategy, previousDate, previous) {
     const groups = new Map();
     for (const row of rows) {
       const identity = row.prediction_target;
@@ -67,6 +65,12 @@
       const group = groups.get(identity);
       if (group.has(row.tier)) throw new Error("duplicate outcome tier");
       group.set(row.tier, row);
+    }
+    if (previous !== null && (!previousDate || previous.tier !== "selected"
+      || previous.freeze_dates.length !== 1 || previous.freeze_dates[0] !== previousDate
+      || previous.target.strategy !== strategy || previous.target.identity !== previous.prediction_target
+      || !groups.get(previous.prediction_target)?.get("selected")?.freeze_dates.includes(previousDate))) {
+      throw new Error("invalid previous outcome");
     }
     const sections = [];
     for (const [identity, group] of groups) {
@@ -81,7 +85,13 @@
       dates.title = days.join("、");
       heading.append(dates);
       const section = document.createElement("section");
-      section.append(heading, tierMetrics(selected), tierMetrics(recommended));
+      section.append(heading);
+      if (previous?.prediction_target === identity || (!previous && !sections.length)) {
+        const coverage = previous ? `${previousDate} · ${previous.sample_count} 席`
+          : previousDate ? `${previousDate} · 无正式荐股` : "交易日历暂不可用";
+        section.append(tierMetrics(previous, "昨日分析", coverage));
+      }
+      section.append(tierMetrics(selected, "全部入选"), tierMetrics(recommended, "其中可执行"));
       sections.push(section);
     }
     results.replaceChildren(...sections);
@@ -106,8 +116,8 @@
       pending = response.status === 503 && body.error?.code === "outcome_summary_pending";
       if (!response.ok || body.scoring_profile !== profile || body.strategy !== strategy
         || !Array.isArray(body.outcome_summaries)) throw new Error("outcomes unavailable");
-      const current = JSON.stringify(body.outcome_summaries);
-      if (current !== signature) renderRows(body.outcome_summaries, strategy);
+      const current = JSON.stringify([body.outcome_summaries, body.previous_trade_date, body.previous_selected]);
+      if (current !== signature) renderRows(body.outcome_summaries, strategy, body.previous_trade_date, body.previous_selected);
       signature = current;
     } catch {
       if (request !== controller || !visible()) return;
