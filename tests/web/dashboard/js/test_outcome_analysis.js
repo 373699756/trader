@@ -54,6 +54,9 @@ function payload(strategy, profile, threshold = 500) {
   };
   return {
     strategy, scoring_profile: profile, outcome_summaries: [empty, { ...row, tier: "selected" }],
+    comparison_status: "ready",
+    return_leaders: [{ scope: "selected", prediction_target: identity, profiles: ["v1", "v3"],
+      mean_return_pct: -0.07545, freeze_dates: ["2026-12-31"] }],
     previous_trade_date: "2027-01-04",
     previous_selected: { ...empty, tier: "selected", freeze_dates: ["2027-01-04"] },
   };
@@ -102,13 +105,28 @@ async function run() {
   assert.match(results.textContent, /≥ 2.5%/);
   assert.match(results.textContent, /2026-12-31 至 2027-01-04/);
   assert.match(results.textContent, /33.33% 1\/3/);
-  assert.match(results.textContent, /上涨比例 50.00% 1\/2 下跌比例/);
-  assert.match(results.textContent, /其中可执行.*上涨比例 — 下跌比例/);
+  assert.match(selected.textContent, /上涨比例 50.00% 1\/2 收益最佳算法 V1、V3 -0\.08%/);
+  assert.match(previous.textContent, /收益最佳算法 —/);
+  assert.match(recommended.textContent, /收益最佳算法 —/);
+  assert.doesNotMatch(results.children[1].textContent, /V1、V3/);
+  assert.doesNotMatch(results.textContent, /下跌比例/);
   assert.match(results.textContent, /大跌比例 50.00% 1\/2/);
   assert.match(results.textContent, /平均涨跌幅 0.00%/);
   assert.match(results.textContent, /最差涨跌幅 -5.00%/);
   assert.match(results.textContent, /其中可执行.*命中率 —/);
   assert.doesNotMatch(results.textContent, /0\/0/);
+  timer.callback();
+  requests.at(-1).finish({ ...multi, comparison_status: "pending", return_leaders: [] });
+  await settled();
+  assert.match(results.textContent, /全部入选.*收益最佳算法 汇总中/);
+  assert.equal(timer.ms, 1000);
+  timer.callback();
+  requests.at(-1).finish({ ...multi, return_leaders: [
+    { ...multi.return_leaders[0], profiles: ["v5"], mean_return_pct: 2 },
+  ] });
+  await settled();
+  assert.match(results.textContent, /收益最佳算法 V5 \+2.00%/);
+  assert.equal(timer.ms, 30000);
   timer.callback();
   requests.at(-1).finish({ ...multi, previous_trade_date: "2027-01-05", previous_selected: null });
   await settled();
@@ -126,7 +144,7 @@ async function run() {
   assert.match(results.textContent, /暂时无法核实/);
   timer.callback();
   requests.at(-1).finish({ strategy: "d25", scoring_profile: "v1", outcome_summaries: [],
-    previous_trade_date: "2027-01-04", previous_selected: null });
+    previous_trade_date: "2027-01-04", previous_selected: null, comparison_status: "ready", return_leaders: [] });
   await settled();
   assert.match(results.textContent, /没有带达标目标/);
   document.visibilityState = "hidden";
@@ -139,7 +157,7 @@ async function run() {
   assert.equal(requests.at(-1).signal.aborted, true);
   sync("long", "v1");
   assert.equal(panel.hidden, true);
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 10);
   sync("tomorrow", "v1", true);
   assert.equal(panel.hidden, true);
 }

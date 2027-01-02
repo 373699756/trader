@@ -38,8 +38,30 @@
     metric(list, label, percent(value), total ? `${count}/${total}` : "");
   }
 
-  function tierMetrics(row, name, coverage) {
+  function bestAlgorithm(list, row, scope, analysis) {
+    const label = "收益最佳算法";
+    if (row?.priced_count && analysis.comparison_status !== "ready") {
+      const pending = analysis.comparison_status === "pending";
+      metric(list, label, pending ? "汇总中" : "—").title = pending ? "正在汇总其他档位" : "四档数据暂不可用";
+      return;
+    }
+    const leader = row?.priced_count && analysis.return_leaders.find(item =>
+      item.prediction_target === row.prediction_target && item.scope === scope);
+    if (!leader) {
+      metric(list, label, "—").title = "四档暂无共同的已结有价样本";
+      return;
+    }
+    const profiles = leader.profiles.map(profile => profile.toUpperCase()).join("、");
+    const value = leader.mean_return_pct;
+    const gain = (value > 0 ? "+" : "") + percent(value);
+    const style = value < 0 ? "outcome-negative" : value > 0 ? "outcome-positive" : "";
+    const cell = metric(list, label, `${profiles} ${gain}`, "", style);
+    cell.title = `四档共同有价的 ${leader.freeze_dates.length} 个荐股日 · ${leader.freeze_dates.join("、")}`;
+  }
+
+  function tierMetrics(row, scope, analysis, coverage) {
     const list = document.createElement("dl");
+    const name = { previous: "昨日分析", selected: "全部入选", recommend: "其中可执行" }[scope];
     const tier = metric(list, name, coverage ?? `${row.sample_count} 席 · ${row.settled_dates.length} 日有结算`);
     tier.className = "outcome-tier";
     tier.title = coverage ?? row.settled_dates.join("、");
@@ -49,12 +71,13 @@
     change(list, "平均涨跌幅", row?.mean_return_pct ?? null);
     change(list, "最差涨跌幅", row?.worst_return_pct ?? null);
     rate(list, "上涨比例", row?.rise_rate_pct ?? null, row?.rise_count, row?.priced_count);
-    rate(list, "下跌比例", row?.decline_rate_pct ?? null, row?.decline_count, row?.priced_count);
+    bestAlgorithm(list, row, scope, analysis);
     rate(list, "大跌比例", row?.drop_5_rate_pct ?? null, row?.drop_5_count, row?.priced_count);
     return list;
   }
 
-  function renderRows(rows, strategy, previousDate, previous) {
+  function renderRows(analysis) {
+    const { outcome_summaries: rows, strategy, previous_trade_date: previousDate, previous_selected: previous } = analysis;
     const groups = new Map();
     for (const row of rows) {
       const identity = row.prediction_target;
@@ -89,9 +112,9 @@
       if (previous?.prediction_target === identity || (!previous && !sections.length)) {
         const coverage = previous ? `${previousDate} · ${previous.sample_count} 席`
           : previousDate ? `${previousDate} · 无正式荐股` : "交易日历暂不可用";
-        section.append(tierMetrics(previous, "昨日分析", coverage));
+        section.append(tierMetrics(previous, "previous", analysis, coverage));
       }
-      section.append(tierMetrics(selected, "全部入选"), tierMetrics(recommended, "其中可执行"));
+      section.append(tierMetrics(selected, "selected", analysis), tierMetrics(recommended, "recommend", analysis));
       sections.push(section);
     }
     results.replaceChildren(...sections);
@@ -115,10 +138,12 @@
       if (request !== controller || !visible()) return;
       pending = response.status === 503 && body.error?.code === "outcome_summary_pending";
       if (!response.ok || body.scoring_profile !== profile || body.strategy !== strategy
-        || !Array.isArray(body.outcome_summaries)) throw new Error("outcomes unavailable");
-      const current = JSON.stringify([body.outcome_summaries, body.previous_trade_date, body.previous_selected]);
-      if (current !== signature) renderRows(body.outcome_summaries, strategy, body.previous_trade_date, body.previous_selected);
+        || !Array.isArray(body.outcome_summaries) || !Array.isArray(body.return_leaders)
+        || !["ready", "pending", "unavailable"].includes(body.comparison_status)) throw new Error("outcomes unavailable");
+      const current = JSON.stringify(body);
+      if (current !== signature) renderRows(body);
       signature = current;
+      pending = body.comparison_status === "pending";
     } catch {
       if (request !== controller || !visible()) return;
       signature = "";

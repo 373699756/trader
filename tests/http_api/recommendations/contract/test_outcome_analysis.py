@@ -40,7 +40,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
@@ -116,6 +116,7 @@ def test_effects_use_only_settled_labels_and_priced_changes_in_the_requested_lan
     assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
     body = result.get_json()
     assert body["scoring_profile"] == "v2" and body["strategy"] == "tomorrow"
+    assert body["comparison_status"] == "unavailable" and body["return_leaders"] == []
     rows = {(row["target"]["threshold_bps"], row["tier"]): row for row in body["outcome_summaries"]}
     assert len(rows) == 4
     all_seats = rows[500, "selected"]
@@ -200,7 +201,7 @@ def test_previous_session_selects_one_formal_day_even_when_today_is_frozen(tmp_p
     window = next(row for row in first["outcome_summaries"] if row["tier"] == "selected"
                   and row["prediction_target"] == selected["prediction_target"])
     assert window["sample_count"] == 4 and window["rise_rate_pct"] == 25
-    assert "daily_selected" not in window
+    assert "daily" not in window
     assert multiple["previous_selected"]["pending_count"] == 2
     assert multiple["previous_selected"]["rise_rate_pct"] is None
     assert second["previous_trade_date"] == monday.isoformat()
@@ -210,6 +211,81 @@ def test_previous_session_selects_one_formal_day_even_when_today_is_frozen(tmp_p
     assert unavailable["previous_trade_date"] is None and unavailable["previous_selected"] is None
     for response in (second, missing, unavailable):
         assert response["outcome_summaries"] == first["outcome_summaries"]
+
+
+def test_return_leaders_separate_strategy_tier_date_and_target(tmp_path: Path) -> None:
+    first, yesterday, today = (date(2026, 12, day) for day in (21, 22, 23))
+    hit, miss, pending = TargetOutcome.HIT, TargetOutcome.MISS, TargetOutcome.PENDING
+    tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
+    policy = SQLitePolicyFixture()
+    paths = DataPaths(tmp_path)
+    lanes = {}
+    readers = []
+    for profile in SCORING_PROFILE_IDS:
+        pair = {
+            "v1": ((hit, hit), (miss, pending)),
+            "v2": ((hit, miss), (miss, hit)),
+            "v3": ((miss, miss), (hit, pending)),
+            "v5": ((miss, miss), (miss, miss)),
+        }[profile]
+        WriteBaselineFreeze(tmp_path, profile, tomorrow, first, outcomes=pair[0])
+        record = WriteBaselineFreeze(tmp_path, profile, tomorrow, yesterday, outcomes=pair[1])
+        # An extra date with a different V1 target must not contribute to any comparison.
+        WriteBaselineFreeze(tmp_path, profile, tomorrow, first - timedelta(days=3),
+                            target=PredictionTarget(tomorrow, 800 if profile == "v1" else 500),
+                            outcomes=(hit, hit))
+        WriteBaselineFreeze(tmp_path, profile, d25, first,
+                            outcomes=(hit, miss) if profile in ("v2", "v5") else (miss, miss))
+        clock = FixedClock(record.committed_at + timedelta(days=1))
+        records = SQLiteFreezeRecords(paths.recommendation(profile) / "freeze.sqlite3", sqlite_policy=policy)
+        evidence = SQLiteOutcomeEvidenceIndex(
+            paths.research(profile), records, sqlite_policy=policy,
+            tomorrow_database=tmp_path / "research/tomorrow/outcomes.sqlite3",
+        )
+        views = HistoryReadViews(records, evidence, monotonic=clock.monotonic)
+        readers.append(views)
+        queries = UnifiedFreezeQueries(
+            UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), views, clock,
+            FreezeQuerySources(outcome_summaries=views, open_dates=lambda: (first, yesterday, today)),
+        )
+        lanes[profile] = UnifiedWebServices(queries, UnifiedFreezeEventStream(), lambda: {}, profile_id=profile)
+    client = CreateApp(services=ProfiledWebServices(lanes, "v2")).test_client()
+
+    def read(strategy: str, profile: str) -> dict[str, dict[str, object]]:
+        for _ in range(40):
+            data = _read(client, f"/api/freezes/{strategy}/outcomes?profile={profile}").get_json()
+            if data["comparison_status"] == "ready":
+                return {item["scope"]: item for item in data["return_leaders"]}
+        pytest.fail("comparison did not finish")
+
+    activity = SQLiteObservation()
+    try:
+        for reader in readers[:-1]:
+            assert reader.start()
+        with activity.bind():
+            cold = _read(client, "/api/freezes/tomorrow/outcomes").get_json()
+            assert cold["comparison_status"] == "pending" and cold["return_leaders"] == []
+            assert cold["outcome_summaries"]
+        assert readers[-1].start()
+        with activity.bind():
+            next_day = read("tomorrow", "v2")
+            assert read("tomorrow", "v5") == next_day
+            later = read("d25", "v2")
+    finally:
+        for reader in readers:
+            assert reader.stop().completed
+    assert activity.snapshot() == SQLiteActivity()
+    assert next_day["selected"]["profiles"] == ["v1"]
+    assert next_day["selected"]["mean_return_pct"] == pytest.approx(5 / 3)
+    assert next_day["selected"]["freeze_dates"] == [yesterday.isoformat(), first.isoformat()]
+    assert next_day["previous"]["profiles"] == ["v3"]
+    assert next_day["previous"]["mean_return_pct"] == 5
+    assert next_day["recommend"]["profiles"] == ["v1", "v2", "v3"]
+    assert next_day["recommend"]["mean_return_pct"] == 0
+    assert "previous" not in later
+    assert later["selected"]["profiles"] == ["v2", "v5"]
+    assert later["selected"]["mean_return_pct"] == -2
+    assert later["recommend"]["mean_return_pct"] == 1
 
 
 def test_flat_is_priced_and_a_gain_below_the_target_is_still_a_rise(tmp_path: Path) -> None:

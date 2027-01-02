@@ -3943,7 +3943,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <tr>
 <td><code>GET /api/freezes/&lt;strategy&gt;/outcomes?profile=v2</code></td>
 <td>上一交易日及最近 31 个正式冻结日的荐股效果</td>
-<td>仅 Tomorrow、D25。按原始目标分组，统计未备好或读取失败返回 503。禁止缓存</td>
+<td>仅 Tomorrow、D25。按原始目标分组，返回当前档结果和四档收益比较。当前档统计未备好或读取失败返回 503。禁止缓存</td>
 </tr>
 <tr>
 <td><code>/api/freezes/&lt;strategy&gt;/history?date=YYYY-MM-DD</code></td>
@@ -3981,7 +3981,9 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <h4 id="b-跨日统计">查询历史榜和跨日统计</h4>
 <p><strong>历史接口中的跨日统计。</strong> <code>date</code> 定位单日原榜。默认附带的 <code>outcome_summaries</code> 从查询时该档、该策略最近 31 个正式冻结日按目标分组。<code>freeze_dates</code> 由近到远列出该组实际覆盖的冻结日，含尚未结算和没有该层席位的日期，可能晚于所查日期。相同目标可跨模型和历史共享身份，不能用于证明当时可见的胜率或某一模型的收益。</p>
 <p>有目标的统计用 <code>hit_count</code>、<code>complete_count</code> 核已结命中。<code>selected</code> 含全部入选席位，<code>recommend</code> 仅含其中可执行席位，两组不能相加。没有净超额结算时，<code>positive_count</code> 和 <code>average_net_excess_pct</code> 均为 <code>null</code>。无目标的历史净超额分组仍返回实际正数计数，零次与未计算应分别处理。Web 查看单日时请求 <code>include_summary=0</code>。</p>
-<p><strong>荐股效果分析。</strong> 在 Tomorrow、D25 展开面板后，按所选档位只读后台已汇总的正式目标结果，每 30 秒刷新。切档、切策略或隐藏页面时取消旧请求，收起或切到 Long 时停止。发现未知目标或目标与策略不符时，整窗统计返回 503。单日历史保留原榜与原始身份，标明结算不可用。每个有效的原始目标分别展示全部入选和可执行子集。对应目标的“全部入选”上方显示一行“昨日分析”，各列口径相同。专用接口按上海日期和已加载的交易日历确定上一交易日 <code>previous_trade_date</code>，<code>previous_selected</code> 只统计当日正式入选席位，未结算的继续列为未结算。日历不可用时日期为空，缺少当日目标记录时单日统计为空，不以更早的榜单替代。<code>settled_dates</code> 列出至少一席已结的冻结日。<code>hit_rate_pct</code> 按已结席位算，<code>pending_count</code> 不进入分母。上涨比例、下跌比例、大跌比例、均值及最差涨幅只统计有可比价格的已结席位，按席等权。<code>rise_count</code> 只计涨跌幅大于零的席位，<code>rise_rate_pct</code> 为其占已结有价席位的百分比。平盘计入分母，不计入上涨或下跌。恰好跌 5% 计入大跌。确认停牌且无价的已结席位计入 <code>unpriced_count</code>。无分母时留空。这里不合入<a href="#c-fallback-predictions">补冻预测诊断</a>，也不计算交易成本。</p>
+<p><strong>荐股效果分析。</strong> 在 Tomorrow、D25 展开面板后，按所选档位只读后台已汇总的正式目标结果，每 30 秒刷新。切档、切策略或隐藏页面时取消旧请求，收起或切到 Long 时停止。当前档发现未知目标或目标与策略不符时，整窗统计返回 503。单日历史保留原榜与原始身份，标明结算不可用。每个有效的原始目标分别展示全部入选和可执行子集。对应目标的“全部入选”上方显示一行“昨日分析”，各列口径相同。专用接口按上海日期和已加载的交易日历确定上一交易日 <code>previous_trade_date</code>，<code>previous_selected</code> 只统计当日正式入选席位，未结算的继续列为未结算。日历不可用时日期为空，缺少当日目标记录时单日统计为空，不以更早的榜单替代。<code>settled_dates</code> 列出至少一席已结的冻结日。<code>hit_rate_pct</code> 按已结席位算，<code>pending_count</code> 不进入分母。上涨比例、大跌比例、均值及最差涨幅只统计有可比价格的已结席位，按席等权。<code>rise_count</code> 只计涨跌幅大于零的席位，<code>rise_rate_pct</code> 为其占已结有价席位的百分比。平盘计入分母，不计入上涨或下跌。恰好跌 5% 计入大跌。确认停牌且无价的已结席位计入 <code>unpriced_count</code>。无分母时留空。这里不合入<a href="#c-fallback-predictions">补冻预测诊断</a>，也不计算交易成本。</p>
+<p><strong>收益最佳算法。</strong> 这一列替换页面的下跌比例。明天使用次日可比收盘涨跌幅，D25 使用 T+2 至 T+5 的可比收盘平均涨跌幅，两种策略分开统计。昨日分析只比较上一交易日的入选席位。全部入选、其中可执行各自在原始目标相同且 V1、V2、V3、V5 都有已结有价席位的共同荐股日中比较。各档按有价席位等权计算均值，取未舍入均值最高者，并列时列出全部。负值仍显示负号。悬停可查看比较日期。该列的样本日期可能少于当前档均值所用日期，结果不代表扣费后收益或未来表现。</p>
+<p>专用接口按目标和行返回 <code>return_leaders</code>，每项列出档位、平均涨跌幅和共同日期。<code>comparison_status</code> 为 <code>pending</code> 时保留当前档结果并重试，其他档位缺失或读取失败时标为 <code>unavailable</code>。没有共同有价日或无法比较时显示“—”。</p>
 <p>日期目录的<code>year</code>与<code>month</code>必须成对且取值有效；月查询只返回该评分档位、策略和自然月下已提交的冻结日期。普通无年月调用保留最近31条结果供现有调用方使用，Web日历使用月查询遍历更早历史；日期缺席表示当前冻结库没有对应记录，不会触发补算或写入。</p>
 <h4 id="b-进度和资料">通过状态接口查看本轮进度与资料故障</h4>
 <p><code>/api/status</code> 的 <code>scheduler.recommendation_round</code> 展示进行中的荐股轮，空闲时展示最近结束轮。<code>scheduler.last_finished_recommendation_round</code> 单独保留本次服务启动以来最近一个完成清理的轮次，第一轮结束前为 <code>null</code>。两者在同一轮次锁下读取，字段相同。监控可按 <code>sequence</code> 去重，从结束轮读取最终 <code>outcome</code>、总耗时 <code>elapsed_ms</code> 和撤销后的清理耗时 <code>cleanup_ms</code>。</p>

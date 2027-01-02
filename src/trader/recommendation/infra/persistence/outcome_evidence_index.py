@@ -154,15 +154,15 @@ class SQLiteOutcomeEvidenceIndex:
                     sample_count = sample_counts.get(key, 0)
                     if target is not None:
                         settled = tuple(value for value in values if isinstance(value, _SettledTarget))
-                        daily: tuple[OutcomeTierSummary, ...] = ()
-                        if tier == "selected":
-                            by_date: dict[date, list[_SettledTarget]] = {}
-                            for value in settled:
-                                by_date.setdefault(value.freeze_date, []).append(value)
-                            daily = tuple(
-                                _target_summary(tier, horizon, target, (day,), samples.selected_counts[day], by_date.get(day, ()))
-                                for day in freeze_dates
+                        by_date: dict[date, list[_SettledTarget]] = {}
+                        for value in settled:
+                            by_date.setdefault(value.freeze_date, []).append(value)
+                        daily = tuple(
+                            _target_summary(
+                                tier, horizon, target, (day,), samples.daily_counts.get((day, tier), 0), by_date.get(day, ()),
                             )
+                            for day in freeze_dates
+                        )
                         summaries.append(_target_summary(tier, horizon, target, freeze_dates, sample_count, settled, daily))
                         continue
                     returns = tuple(value for value in values if isinstance(value, float))
@@ -546,7 +546,7 @@ class _SummarySamples:
     hashes: tuple[tuple[date, bytes], ...]
     identities: _SummaryIdentities
     counts: dict[_SummaryKey, int]
-    selected_counts: dict[date, int]
+    daily_counts: dict[tuple[date, _SummaryTier], int]
     windows: tuple[tuple[str | None, tuple[date, ...]], ...]
 
 
@@ -568,7 +568,7 @@ def _summary_samples(
 ) -> _SummarySamples:
     identities: _SummaryIdentities = {}
     sample_counts: dict[_SummaryKey, int] = {}
-    selected_counts: dict[date, int] = {}
+    daily_counts: dict[tuple[date, _SummaryTier], int] = {}
     dates_by_target: dict[str | None, list[date]] = {}
     for trade_date, digest in hashes:
         record = freezes.load_history(strategy, trade_date)
@@ -578,7 +578,6 @@ def _summary_samples(
         if target is not None:
             RequireOutcomeTarget(strategy, target)
         dates_by_target.setdefault(target, []).append(trade_date)
-        selected_counts[trade_date] = 0
         for item in record.freeze.items:
             if not item.selected or item.quote is None:
                 continue
@@ -588,14 +587,15 @@ def _summary_samples(
                 tiers = ("recommend",) if recommended else ("watch",)
             else:
                 tiers = ("recommend", "selected") if recommended else ("selected",)
-                selected_counts[trade_date] += 1
             identities[(record.version, item.code)] = _SummarySeat(tiers, target, item.quote.price, _prediction_dates(record))
             for tier in tiers:
+                if target is not None:
+                    daily_counts[trade_date, tier] = daily_counts.get((trade_date, tier), 0) + 1
                 for horizon in _summary_horizons(strategy, target):
                     key = (tier, horizon, target)
                     sample_counts[key] = sample_counts.get(key, 0) + 1
     windows = tuple((target, tuple(days)) for target, days in dates_by_target.items())
-    return _SummarySamples(hashes, identities, sample_counts, selected_counts, windows or ((None, ()),))
+    return _SummarySamples(hashes, identities, sample_counts, daily_counts, windows or ((None, ()),))
 
 
 @dataclass(frozen=True, slots=True)
@@ -621,7 +621,7 @@ def _target_summary(
         drop_5_count=sum(change <= -5 for change in priced),
         mean_return_pct=math.fsum(priced) / len(priced) if priced else None,
         worst_return_pct=min(priced, default=None),
-        daily_selected=daily,
+        daily=daily,
     )
 
 

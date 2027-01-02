@@ -54,6 +54,7 @@ from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 
 FreezeViewStatus = Literal["ready", "not_ready", "not_applicable"]
 _PricePath = Callable[[date, str, float | None, datetime, MarketQuote | None], FrozenPerformance]
@@ -148,7 +149,16 @@ class OutcomeTierSummary:
     drop_5_count: int = 0
     mean_return_pct: float | None = None
     worst_return_pct: float | None = None
-    daily_selected: tuple[OutcomeTierSummary, ...] = ()
+    daily: tuple[OutcomeTierSummary, ...] = ()
+
+
+@dataclass(frozen=True)
+class OutcomeLeader:
+    prediction_target: str
+    scope: Literal["previous", "selected", "recommend"]
+    profiles: tuple[ScoringProfileId, ...]
+    mean_return_pct: float
+    freeze_dates: tuple[date, ...]
 
 
 @dataclass(frozen=True)
@@ -156,6 +166,8 @@ class OutcomeAnalysis:
     summaries: tuple[OutcomeTierSummary, ...]
     previous_trade_date: date | None
     previous_selected: OutcomeTierSummary | None
+    comparison_status: Literal["ready", "pending", "unavailable"]
+    leaders: tuple[OutcomeLeader, ...]
 
 
 @dataclass(frozen=True)
@@ -427,21 +439,41 @@ class UnifiedFreezeQueries:
                 RequireOutcomeTarget(strategy, summary.prediction_target)
         return summaries
 
-    def outcome_analysis(self, strategy: Strategy) -> OutcomeAnalysis:
-        summaries = self.outcome_summaries(strategy)
+    def _previous_session(self) -> date | None:
         today = self._clock.now().astimezone(SHANGHAI).date()
         try:
             dates = self._open_dates() if self._open_dates is not None else ()
         except TradingCalendarUnavailableError:
-            return OutcomeAnalysis(summaries, None, None)
+            return None
         index = bisect_left(dates, today)
-        if not 0 < index < len(dates):
-            return OutcomeAnalysis(summaries, None, None)
-        previous = dates[index - 1]
+        return dates[index - 1] if 0 < index < len(dates) else None
+
+    def outcome_analysis(
+        self, strategy: Strategy, profiles: tuple[tuple[str, UnifiedFreezeQueries], ...],
+    ) -> OutcomeAnalysis:
+        summaries = self.outcome_summaries(strategy)
+        previous = self._previous_session()
         selected = next((
-            day for summary in summaries for day in summary.daily_selected if day.freeze_dates == (previous,)
+            day for summary in summaries if summary.tier == "selected"
+            for day in summary.daily if day.freeze_dates == (previous,)
         ), None)
-        return OutcomeAnalysis(summaries, previous, selected)
+        lanes = dict(profiles)
+        if set(lanes) != set(SCORING_PROFILE_IDS):
+            return OutcomeAnalysis(summaries, previous, selected, "unavailable", ())
+        # Let all cold background readers start, even when an earlier one is pending.
+        reports: list[tuple[ScoringProfileId, tuple[OutcomeTierSummary, ...]]] = []
+        status: Literal["ready", "pending", "unavailable"] = "ready"
+        for profile in SCORING_PROFILE_IDS:
+            lane = lanes[profile]
+            try:
+                reports.append((profile, summaries if lane is self else lane.outcome_summaries(strategy)))
+            except HistoryPendingError:
+                if status == "ready":
+                    status = "pending"
+            except (OSError, RuntimeError, ValueError):
+                status = "unavailable"
+        leaders = _outcome_leaders(tuple(reports), previous) if status == "ready" else ()
+        return OutcomeAnalysis(summaries, previous, selected, status, leaders)
 
     def history(self, strategy: Strategy, trade_date: date, *, include_summary: bool = True) -> FreezeView:
         now = self._clock.now()
@@ -605,6 +637,53 @@ class UnifiedFreezeQueries:
             raise
         except (FreezeRecordError, OSError):
             return None
+
+
+@dataclass(frozen=True, slots=True)
+class _PricedDay:
+    mean_return_pct: float
+    seats: int
+
+
+def _best_return(
+    target: str, scope: Literal["previous", "selected", "recommend"], dates: tuple[date, ...],
+    samples: Mapping[ScoringProfileId, Mapping[date, _PricedDay]],
+) -> OutcomeLeader:
+    means: list[tuple[ScoringProfileId, float]] = []
+    for profile, prices in samples.items():
+        days = tuple(prices[day] for day in dates)
+        total = math.fsum(day.mean_return_pct * day.seats for day in days)
+        means.append((profile, total / sum(day.seats for day in days)))
+    best = max(value for _, value in means)
+    winners = tuple(profile for profile, value in means if value == best)
+    return OutcomeLeader(target, scope, winners, best, dates)
+
+
+def _outcome_leaders(
+    reports: tuple[tuple[ScoringProfileId, tuple[OutcomeTierSummary, ...]], ...], previous: date | None,
+) -> tuple[OutcomeLeader, ...]:
+    """Compare priced seats on common freeze dates, within one strategy and original target."""
+    leaders: list[OutcomeLeader] = []
+    for row in reports[0][1]:
+        target = row.prediction_target
+        if target is None or row.tier == "watch":
+            continue
+        samples = {
+            profile: {
+                day.freeze_dates[0]: _PricedDay(day.mean_return_pct, day.priced_count)
+                for summary in summaries
+                if summary.prediction_target == target and summary.tier == row.tier and summary.horizon == row.horizon
+                for day in summary.daily if day.priced_count and day.mean_return_pct is not None
+            }
+            for profile, summaries in reports
+        }
+        common = tuple(day for day in row.freeze_dates if all(day in days for days in samples.values()))
+        if not common:
+            continue
+        leaders.append(_best_return(target, row.tier, common, samples))
+        if row.tier == "selected" and previous is not None and previous in common:
+            leaders.append(_best_return(target, "previous", (previous,), samples))
+    return tuple(leaders)
 
 
 def _close_identity(point: FrozenClose) -> tuple[str, float | None, float | None]:
@@ -965,6 +1044,7 @@ __all__ = [
     "FreezeView",
     "HistoryPendingError",
     "OutcomeAnalysis",
+    "OutcomeLeader",
     "OutcomeSummaryReaderPort",
     "OutcomeTierSummary",
     "PublicTaskName",

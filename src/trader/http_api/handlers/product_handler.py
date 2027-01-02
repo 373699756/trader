@@ -152,15 +152,16 @@ def _history_watch(services: WebServices | None, viewer: str) -> RouteResponse:
     return jsonify({"accepted": True, "error": error, "viewers": viewers, "quotes": quotes}), 202
 
 
+def _profile_queries(services: WebServices) -> tuple[tuple[str, UnifiedFreezeQueries], ...]:
+    if isinstance(services, ProfiledWebServices):
+        return tuple((profile, lane.queries) for profile, lane in services.profiles.items())
+    return ((services.profile_id, services.queries),)
+
+
 def _current_batch(services: WebServices | None) -> RouteResponse:
     if services is None:
         return _not_ready()
-    profiles = (
-        tuple((profile, lane.queries) for profile, lane in services.profiles.items())
-        if isinstance(services, ProfiledWebServices)
-        else ((services.profile_id, services.queries),)
-    )
-    batch = UnifiedFreezeQueries.current_batch(profiles)
+    batch = UnifiedFreezeQueries.current_batch(_profile_queries(services))
     response = jsonify({
 
         "profiles": {
@@ -219,11 +220,11 @@ def _outcomes(services: WebServices | None, strategy_name: str) -> RouteResponse
     if set(request.args) - {"profile"}:
         return _error("invalid_outcome_query", "only profile is supported for recent outcomes", 400)
     selected = _select_services(services, strategy=strategy)
-    if selected is None:
+    if selected is None or services is None:
         return _not_ready()
     profile_id, lane = selected
     try:
-        analysis = lane.queries.outcome_analysis(strategy)
+        analysis = lane.queries.outcome_analysis(strategy, _profile_queries(services))
     except HistoryPendingError:
         return _error("outcome_summary_pending", "Recent outcomes are not ready.", 503)
     except (OSError, RuntimeError, ValueError):
@@ -233,6 +234,17 @@ def _outcomes(services: WebServices | None, strategy_name: str) -> RouteResponse
         "scoring_profile": profile_id,
         "previous_trade_date": analysis.previous_trade_date.isoformat() if analysis.previous_trade_date else None,
         "previous_selected": SerializeOutcomeSummary(analysis.previous_selected) if analysis.previous_selected else None,
+        "comparison_status": analysis.comparison_status,
+        "return_leaders": [
+            {
+                "prediction_target": leader.prediction_target,
+                "scope": leader.scope,
+                "profiles": leader.profiles,
+                "mean_return_pct": leader.mean_return_pct,
+                "freeze_dates": [day.isoformat() for day in leader.freeze_dates],
+            }
+            for leader in analysis.leaders
+        ],
         "outcome_summaries": [
             SerializeOutcomeSummary(item) for item in analysis.summaries if item.prediction_target is not None
         ],
