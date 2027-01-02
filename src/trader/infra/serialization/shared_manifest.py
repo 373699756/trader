@@ -18,7 +18,7 @@ def SharedManifestDocument(
     cutoff: datetime, files: tuple[ManifestEntry, ...], reference: Mapping[str, object] | None,
 ) -> dict[str, object]:
     return {
-        "cutoff": cutoff.isoformat(), "reference": reference,
+        "cutoff": cutoff.isoformat(), "meta": reference,
         "files": [
             {"path": item.path, "sha256": item.sha256, "bytes": item.size, "rows": item.rows,
              "dependencies": item.dependencies}

@@ -132,7 +132,7 @@ def _verify_batch(
     if len(manifest) > _MANIFEST_LIMIT:
         raise ValueError("projection_manifest_too_large")
     check()
-    calendar = next(item for item in files if item.name == "reference/calendar.json")
+    calendar = next(item for item in files if item.name == "meta/calendar.json")
     try:
         document = json.loads(manifest)
         metadata = json.loads(calendar.contents)
@@ -140,12 +140,12 @@ def _verify_batch(
         raise ValueError("projection_manifest_invalid") from exc
     if not isinstance(document, dict) or not isinstance(document.get("cutoff"), str):
         raise ValueError("projection_manifest_invalid")
-    if not isinstance(metadata, dict) or not isinstance(metadata.get("reference"), dict):
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("meta"), dict):
         raise ValueError("projection_reference_mismatch")
     cutoff = datetime.fromisoformat(document["cutoff"])
     if cutoff.utcoffset() != timedelta(hours=8):
         raise ValueError("projection_cutoff_invalid")
-    if DownloadManifest(files, cutoff, metadata["reference"]).contents != manifest:
+    if DownloadManifest(files, cutoff, metadata["meta"]).contents != manifest:
         raise ValueError("projection_manifest_mismatch")
     check()
     return cutoff
@@ -156,7 +156,7 @@ def DownloadProjectionFiles(
     reference: tuple[SharedProjectionFile, ...],
 ) -> tuple[SharedProjectionFile, ...]:
     """Bind the exact Company and reference groups to their relative manifest paths."""
-    groups = (("company", company, COMPANY_FILES), ("reference", reference, REFERENCE_FILES))
+    groups = (("company", company, COMPANY_FILES), ("meta", reference, REFERENCE_FILES))
     for _, group, expected in groups:
         if len(group) != len(expected) or {item.name for item in group} != set(expected):
             raise ValueError("projection_incomplete_group")
@@ -183,9 +183,9 @@ def StageDownloadProjection(
     existing = existing and next(root.iterdir(), None) is not None
     changed = (*files, manifest)
     if existing:
-        _require_entries(root, ("company", "reference", _MANIFEST))
+        _require_entries(root, ("company", "meta", _MANIFEST))
         _require_entries(root / "company", COMPANY_FILES)
-        _require_entries(root / "reference", REFERENCE_FILES)
+        _require_entries(root / "meta", REFERENCE_FILES)
         previous_manifest = _read(root / _MANIFEST)
         previous = []
         for item in files:

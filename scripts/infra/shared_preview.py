@@ -111,7 +111,7 @@ class _FileState:
 
 
 def _inventory(root: Path) -> tuple[_FileState, ...]:
-    groups = {"company", "models", "reference"}
+    groups = {"company", "models", "meta"}
     names = _entries(root, len(groups) + 1)
     if names - groups - {_MANIFEST} or not names.intersection(groups):
         raise SharedPreviewError("unexpected_shared_layout")
@@ -120,10 +120,10 @@ def _inventory(root: Path) -> tuple[_FileState, ...]:
         if _entries(root / "company", len(COMPANY_FILES)) != set(COMPANY_FILES):
             raise SharedPreviewError("incomplete_company_group")
         paths.extend(f"company/{name}" for name in COMPANY_FILES)
-    if "reference" in names:
-        if _entries(root / "reference", len(REFERENCE_FILES)) != set(REFERENCE_FILES):
+    if "meta" in names:
+        if _entries(root / "meta", len(REFERENCE_FILES)) != set(REFERENCE_FILES):
             raise SharedPreviewError("incomplete_reference_group")
-        paths.extend(f"reference/{name}" for name in REFERENCE_FILES)
+        paths.extend(f"meta/{name}" for name in REFERENCE_FILES)
     if "models" in names:
         # VerifySharedModels owns the full model contract and catches unexpected entries.
         for parent in sorted({parent for name in _MODELS for parent in (root / name).parents[:3]}):
@@ -187,9 +187,9 @@ def _reference_files(
                 SharedRow(ValidateReferenceProjectionRow(name, _json_object(row), cutoff=cutoff), row)
                 for row in raw.splitlines()
             ) if name.endswith(".jsonl") else ()
-            dependencies = ProjectionDependencies(f"reference/{name}")
+            dependencies = ProjectionDependencies(f"meta/{name}")
             files.append(SharedFile(
-                f"reference/{name}", hashlib.sha256(raw).hexdigest(), len(raw),
+                f"meta/{name}", hashlib.sha256(raw).hexdigest(), len(raw),
                 len(records) if name.endswith(".jsonl") else 1, dependencies, records,
             ))
     except (ValueError, OverflowError, RecursionError) as exc:
@@ -214,8 +214,8 @@ def _snapshot(root: Path, cutoff: datetime | None, *, build: bool) -> SharedSnap
         document = _json_object(previous)
         stored = document.get("cutoff")
         if (
-            set(document) != {"files", "cutoff", "reference"}
-            or document["reference"] is not None and not isinstance(document["reference"], dict)
+            set(document) != {"files", "cutoff", "meta"}
+            or document["meta"] is not None and not isinstance(document["meta"], dict)
             or not isinstance(stored, str) or not isinstance(document["files"], list)
         ):
             raise SharedPreviewError("invalid_shared_manifest")
@@ -231,8 +231,8 @@ def _snapshot(root: Path, cutoff: datetime | None, *, build: bool) -> SharedSnap
     files = [_company_file(root / item.path, cutoff) for item in inventory if item.path.startswith("company/")]
     _check_company_keys(files)
     reference = None
-    if any(item.path.startswith("reference/") for item in inventory):
-        reference = _reference_files(root / "reference", cutoff, files)
+    if any(item.path.startswith("meta/") for item in inventory):
+        reference = _reference_files(root / "meta", cutoff, files)
     models = None
     if any(item.path.startswith("models/") for item in inventory):
         models = VerifySharedModels(root)

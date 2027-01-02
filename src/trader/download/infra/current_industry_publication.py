@@ -412,9 +412,11 @@ class CurrentIndustryCache:
         query = self.latest(observed_at)
         return _query_observations(query, as_of=observed_at) if query is not None else ()
 
-    def read_fresh_snapshot(self, observed_at: datetime) -> CurrentIndustrySnapshot:
+    def read_fresh_snapshot(
+        self, observed_at: datetime, *, cancel_requested: Callable[[], bool] = lambda: False,
+    ) -> CurrentIndustrySnapshot:
         """Read the latest complete publication, refusing stale or damaged evidence without refresh I/O."""
-        snapshot, _rows = self._validated_publication(observed_at, lambda: False)
+        snapshot, _rows = self._validated_publication(observed_at, cancel_requested)
         return snapshot
 
     def valid_rows(

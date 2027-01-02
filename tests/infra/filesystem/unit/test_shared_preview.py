@@ -66,17 +66,19 @@ def test_preview_binds_reference_metadata_and_revalidates_the_completed_group(tm
         reference, reference.st_evidence, completion_clock=lambda: _CUTOFF,
     )
     projection = ReadReferenceProjection(source, cutoff=_CUTOFF, sqlite_policy=policy, cancel_requested=lambda: False)
-    folder = root / "reference"
+    folder = root / "meta"
     folder.mkdir()
     for item in projection.files:
         (folder / item.name).write_bytes(item.contents)
     built = BuildSharedManifest(root, cutoff=_CUTOFF)
-    assert len(built.files) == 8 and PreviewSharedChanges(ReadSharedSnapshot(root), built) == ()
+    assert len(built.files) == 9 and PreviewSharedChanges(ReadSharedSnapshot(root), built) == ()
     manifest = root / "manifest.json"
     document = json.loads(manifest.read_bytes())
-    assert document["reference"]["publication"] == reference.identity
-    assert not document["reference"]["industry_included"]
-    document["reference"]["securities"] += 1
+    assert document["meta"]["publication"] == reference.identity
+    assert not document["meta"]["industry_included"]
+    dependencies = {item["path"]: item["dependencies"] for item in document["files"]}
+    assert dependencies["meta/industry.jsonl"] == dependencies["meta/st.jsonl"] == ["meta/securities.jsonl"]
+    document["meta"]["securities"] += 1
     manifest.write_bytes(CanonicalJsonBytes(document, ascii_only=False))
     with pytest.raises(SharedPreviewError, match="shared_manifest_mismatch"):
         ReadSharedSnapshot(root)
@@ -160,7 +162,7 @@ def test_reader_recomputes_the_manifest_including_path_and_dependencies(
     assert manifest.read_bytes() == damaged
 
 
-@pytest.mark.parametrize("bad", ["extra", "missing", "link", "hardlink", "fields", "duplicate", "reference"])
+@pytest.mark.parametrize("bad", ["extra", "missing", "link", "hardlink", "fields", "duplicate", "meta", "reference"])
 def test_no_manifest_or_sensitive_output_for_bad_material(
     tmp_path: Path, bad: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -183,7 +185,7 @@ def test_no_manifest_or_sensitive_output_for_bad_material(
         coverage = root / "company/coverage.jsonl"
         coverage.write_bytes(coverage.read_bytes() * 2)
     else:
-        (root / "reference").mkdir()
+        (root / bad).mkdir()
     monkeypatch.setattr(sys, "argv", [
         "preview", "--shared-root", str(root), "--build-manifest", "--cutoff", _CUTOFF.isoformat(),
     ])

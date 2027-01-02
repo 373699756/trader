@@ -45,7 +45,7 @@ def test_sync_reports_local_export_separately_from_the_download(monkeypatch, cap
         latest = CompanyLatestSnapshot(cutoff, 1, 1, 0, None, None, True, False)
         company = replace(company, latest=latest, inputs_settled=False)
     task = SyncTaskResult("company", "pending" if pending else "completed", reason=company.retry_reason, company=company)
-    files = ("company/financial.jsonl", "reference/calendar.json", "manifest.json")
+    files = ("company/financial.jsonl", "meta/calendar.json", "manifest.json")
     export = DownloadExport(
         files=files,
         changed=files[:1],

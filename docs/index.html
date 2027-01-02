@@ -1490,7 +1490,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <h2 id="a-3-下载要达到的效果">3. 下载要达到的效果</h2>
 <p>日常下载准备荐股和训练共用的非实时资料。按这次要更新的内容选择命令。</p>
 <ul>
-<li><strong>完整同步。</strong> <code>./run.sh sync</code> 依次准备参考、历史和公司资料。公司任务收尾时核验正式发布并导出到 <a href="#d-共享投影"><code>data/shared/</code></a>。</li>
+<li><strong>完整同步。</strong> <code>./run.sh sync</code> 依次准备参考、历史和公司资料。公司任务收尾时核验正式发布，在 <a href="#d-共享投影"><code>data/shared/</code></a> 下生成 <code>company/</code>、<code>meta/</code> 和清单。</li>
 <li><strong>只更新历史。</strong> <code>./run.sh sync history</code> 更新历史行情。</li>
 <li><strong>只更新公司资料。</strong> <code>./run.sh sync company</code> 获取最新资料。</li>
 <li><strong>补采年度公告。</strong> 使用 <code>./run.sh sync company fill</code>。</li>
@@ -1655,7 +1655,7 @@ body:has(.flow dialog[open]) {overflow:hidden}
 <h3 id="b-同步后生效">手动同步后何时采用新资料？</h3>
 <ul>
 <li><strong>同步数据。</strong><code>./run.sh sync</code> 先准备公共参考，再依次更新历史和公司资料。单项更新用 <code>./run.sh sync history</code> 或 <code>./run.sh sync company</code>。</li>
-<li><strong>确认本机导出。</strong>全量同步的终端 JSON 在导出成功时附带 <code>export</code>，分别列出相对资料根的 <code>root</code>、全部文件 <code>files</code>、本次变动 <code>changed</code>、公司发布时间 <code>company_published_at</code>、参考完成时间 <code>reference_completed_at</code> 和两者较晚的 <code>cutoff</code>。单项公司同步显示中文摘要。<a href="#d-共享投影">导出文件</a>与同步状态分别核对，服务仍从本机正式库读取。</li>
+<li><strong>确认本机导出。</strong>全量同步的终端 JSON 在导出成功时附带 <code>export</code>，分别列出相对资料根的 <code>root</code>、全部文件 <code>files</code>、本次变动 <code>changed</code>、公司发布时间 <code>company_published_at</code>、参考完成时间 <code>reference_completed_at</code> 和两者较晚的 <code>cutoff</code>。单项公司同步显示中文摘要。清单的 <code>meta</code> 字段记录证券、ST、日历及行业来源，逐股行业划分见 <code>meta/industry.jsonl</code>。<a href="#d-共享投影">导出文件</a>与同步状态分别核对，服务仍从本机正式库读取。</li>
 <li><strong>公司资料。</strong>日常公司字段使用<code>sync company</code>更新至本次截止，较早年度公告仅由显式的<code>sync company fill</code>沿原材料及断点补采。单项公司同步读取本地行业发布，不触发全市场行业刷新。</li>
 <li><strong>训练入口。</strong>Shell与PowerShell启动器使用相同的精简命令范围，训练支持<code>train [档位列表] [tomorrow|d25]</code>。训练JSON／诊断文件参数在环境准备前拒绝，独立<code>trader-cli</code>继续提供这两项能力。</li>
 <li><strong>补缺范围。</strong>历史／行情手动补缺、定向范围及专属辅助字段扫描已从启动器、CLI、组合根及业务执行链删除。普通同步的自动缺价处理、断点和有界停牌复核保留。完成条件及限制以d第1章为准。</li>
@@ -12233,11 +12233,11 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <h3 id="d-112-company检查及不同副作用">11.2 company检查及不同副作用</h3>
 <p>库存、正式字段及凭据检查使用固定本地读视图。目录、分页及失败PDF诊断可按具名动作有界联网；恢复、OCR和流水线对照需要隔离输出。正文容量恢复诊断从最近50条失败中选当前版本未核正文，最多2篇。真实流水线对照最多12篇。报告区分操作成功、材料恢复、字段发布与完整覆盖；浏览器示例账本归荐股展示。</p>
 <h4 id="d-共享投影">同步后在哪里查看公司和参考资料</h4>
-<p><strong>普通同步自动导出。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务返回后，核对同一正式发布的封签、内容摘要与提取规则，再按上海时间读取本轮已完成的参考观测并核对身份。默认生成 <code>data/shared/company/</code> 五份 JSONL、<code>data/shared/reference/</code> 两份 JSONL 和一份日历 JSON，最后写 <code>data/shared/manifest.json</code>。自定义资料根时使用该目录下的 <code>shared/</code>。仅本机生成，不上传、不调用 GPT。</p>
+<p><strong>普通同步自动导出。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务返回后，核对同一正式发布的封签、内容摘要与提取规则，再按上海时间读取本轮已完成的参考观测并核对身份。默认生成 <code>data/shared/company/</code> 五份 JSONL、<code>data/shared/meta/</code> 三份 JSONL 和一份日历 JSON，最后写 <code>data/shared/manifest.json</code>。自定义资料根时使用该目录下的 <code>shared/</code>。仅本机生成，不上传、不调用 GPT。</p>
 <p><strong>怎样看日期和状态。</strong> 公司仍在续传时，可导出已核验的正式记录，原有待补或失败状态保留。清单截止取公司发布时间与参考完成时间的较晚值，不能用它推断所有财报已更新到当天。<code>sync history</code> 和只读的 <code>sync company gpt</code> 不刷新这些文件。公司任务没有返回正式发布摘要、已取消或已耗尽轮次预算时不导出。</p>
-<p><strong>写入与失败。</strong> 导出复用公司写锁，独立限时 180 秒。先验证现有清单及八份文件，临时写入变动内容并读回，未变文件不改写。安装时先换业务文件，最后换清单，普通写入错误或取消会尝试回滚。目录不完整、含额外文件、清单不符、发布身份变化或写入失败时，报告 <code>shared_export_failed</code> 并保留数据库和下载断点。请勿把其他文件放入此目录。读取或复制前应核对整份清单，不能将进程中断后的部分文件当成完整一批。</p>
+<p><strong>写入与失败。</strong> 导出复用公司写锁，独立限时 180 秒。先验证现有清单及九份文件，临时写入变动内容并读回，未变文件不改写。安装时先换业务文件，最后换清单，普通写入错误或取消会尝试回滚。目录不完整、含额外文件、清单不符、发布身份变化或写入失败时，报告 <code>shared_export_failed</code> 并保留数据库和下载断点。若本机仍有旧版 <code>shared/</code>，先将旧批整体移到其他目录留存，再同步生成新批。仅改目录名无法更新清单和行业文件，原始数据库无需重下。请勿把其他文件放入此目录。读取或复制前应核对整份清单，不能将进程中断后的部分文件当成完整一批。</p>
 <p><strong>隔离副本复查。</strong> 以下命令只用于单独检查封存副本，日常同步无需另跑。</p>
-<p>两条 <code>project</code> 命令只读仓库外的数据库副本。输入文件和已有的 <code>--shared-root</code> 使用互不包含的绝对路径，避开项目、活动资料和运行目录，不使用软链接。将示例时间换成实际上海业务截止。公司库保留配套 <code>.sha256</code> 及封存时的非空 WAL，使用正式库自身的发布时间。参考库按指定截止选取当天最后完成的正式观测。</p>
+<p>两条 <code>project</code> 命令只读仓库外的数据库副本。输入文件和已有的 <code>--shared-root</code> 使用互不包含的绝对路径，避开项目、活动资料和运行目录，不使用软链接。将示例时间换成实际上海业务截止。公司库保留配套 <code>.sha256</code> 及封存时的非空 WAL，使用正式库自身的发布时间。参考库按指定截止选取当天最后完成的正式观测。若观测已绑定行业，须将对应的 <code>industry.sqlite3</code> 副本和 <code>company_st.sqlite3</code> 放在同一目录。</p>
 <pre><code>.venv/bin/python3 scripts/tools.py download company project -- --company-database /var/tmp/frozen/company_published.sqlite3 --shared-root /var/tmp/shared
 .venv/bin/python3 scripts/tools.py download reference project -- --reference-database /var/tmp/frozen/company_st.sqlite3 --shared-root /var/tmp/shared --cutoff 2027-01-01T12:00:00+08:00</code></pre>
 <p><code>company/</code> 以正式库留存的全部证券和事件为范围，可能比当前日更名单更广。每行一个 JSON 对象，按证券代码及对应的事件键或业务日期稳定排序。相同内容不重写。报告列出文件、行数、字节数、摘要和是否变更。公告正文、PDF、运行时间和访问凭据不进入文件。</p>
@@ -12250,7 +12250,9 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <tr><td><code>unlock.jsonl</code></td><td>按股和解禁日记录已有日程、比例及凭据摘要。没有日程行时仍须查覆盖记录。</td></tr>
 <tr><td><code>coverage.jsonl</code></td><td>按股保留公告与解禁的核对时刻、覆盖区间、状态和缺证原因。只投影已有状态，不推断未核事件。</td></tr>
 </tbody></table></div>
-<p><code>reference/securities.jsonl</code> 和 <code>reference/st.jsonl</code> 按代码对齐，分别保留证券身份与上市状态、当前名称的 ST 标记和历史核对状态。曾 ST 保留原核对日，<code>unknown</code> 仍为未核。<code>reference/calendar.json</code> 为单个对象，含交易日和共同观测的核对时刻、完成时刻与原发布摘要。未发布的下次核验时刻留空。行业查询标识仅用于核对原发布身份，未生成行业映射文件。</p>
+<p><code>meta/securities.jsonl</code> 和 <code>meta/st.jsonl</code> 按代码对齐，分别保留证券身份与上市状态、当前名称的 ST 标记和历史核对状态。曾 ST 保留原核对日，<code>unknown</code> 仍为未核。</p>
+<p><code>meta/industry.jsonl</code> 与证券文件按代码逐行对齐。行业库须与参考观测绑定的查询摘要相符，且在观测完成时有效。逐份校验原件回执后写入行业标识、名称与生效日。缺分类时这三项留空，<code>reason</code> 保留缺失原因。该股不在行业发布中时记为 <code>current_industry_not_published</code>，整批观测未绑定行业时记为 <code>reference_industry_unbound</code>。已有绑定但行业库缺失、错批或过期时拒绝替换整批文件。</p>
+<p><code>meta/calendar.json</code> 保存交易日。它与清单共用 <code>meta</code> 字段，记录核对时刻、完成时刻与原发布摘要。未发布的下次核验时刻留空。<code>meta.industry</code> 单列行业来源、分类标准、观察及刷新时间。按完整证券名单复核行业映射和缺失原因的摘要，另验逐股生效日。</p>
 <p>两组文件先各自复核，之后才可执行下列清单命令。清单截止不得早于文件中的实际观测、核验和采用时刻。省略 <code>--build-manifest</code> 时只读核验已有清单。需要比较上批时再传入 <code>--previous-root</code>。整个过程不上传、不导入活动库，也不切换荐股读取来源。</p>
 <pre><code>.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /var/tmp/shared --build-manifest --cutoff 2027-01-01T12:00:00+08:00
 .venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /var/tmp/shared</code></pre>
@@ -14317,7 +14319,7 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 <pre><code>.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/shared --build-manifest --cutoff 2027-01-04T09:00:00+08:00
 .venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/shared
 .venv/bin/python3 scripts/tools.py infra shared preview --report /external/reader.json -- --shared-root /external/staging/shared --previous-root /external/previous/shared --read-rounds 20</code></pre>
-<p>模型导出后，按<a href="gpt.html#sharing">共享资料范围</a>备齐所选组。可单独核验八组模型，也可加入完整的 Company 五文件、证券与 ST 及交易日历三文件。第一条命令按上海时间的业务截止核验后生成或更新 <code>manifest.json</code>，清单相同就不重写。第二条默认只读，复核目录、权限、依赖、记录数、大小、摘要和业务截止，模型仍由独立进程试算。工具不导入活动库，不切换服务输入。</p>
+<p>模型导出后，按<a href="gpt.html#sharing">共享资料范围</a>备齐所选组。可单独核验八组模型，也可加入完整的 Company 五文件、<code>meta/</code> 下的证券、ST、行业与交易日历四文件。第一条命令按上海时间的业务截止核验后生成或更新 <code>manifest.json</code>，清单相同就不重写。第二条默认只读，复核目录、权限、依赖、记录数、大小、摘要和业务截止，模型仍由独立进程试算。工具不导入活动库，不切换服务输入。</p>
 <p>第三条要求已有清单，报告另存到输入目录外的新文件。省略 <code>--previous-root</code> 看首批，指定后按业务键比较两份已核验副本，分别统计增、改、删。重复输入应为零差异。单股、密集财报或模型变化分别与同一基线比较，换模时须使用另一组通过核验的成对原件。</p>
 <p><code>--read-rounds</code> 取 1 至 100，不能与 <code>--build-manifest</code> 同用。报告分列本批核验含模型推断、JSONL 内存建索引、逐轮按键读取并复核摘要、上批核验和差异计算耗时。轮读期间不再打开业务文件。随后逐文件复核字节并估算 gzip 6 级压缩体积，业务文件与清单分列。资源采样截至压缩估算前，系统页缓存未清空。此处测量的是隔离读取器，不能据此推断生产服务整轮延迟、冷盘读取或跨机传输量。</p>
 <h2 id="e-8-质量和收益的边界">8. 质量和收益的边界</h2>

@@ -1,4 +1,4 @@
-"""Stage the published securities, ST evidence and trading calendar without activating a batch."""
+"""Stage securities, ST evidence, industry classifications and calendar without activating a batch."""
 
 from __future__ import annotations
 
@@ -38,23 +38,28 @@ def StageReferenceProjection(database: Path, shared_root: Path, *, cutoff: datet
         source, cutoff=cutoff, sqlite_policy=BuildSQLitePolicy(runtime),
         cancel_requested=lambda: time.monotonic() >= deadline,
     )
-    changed = StageProjectionGroup(shared / "reference", projection.files, deadline)
+    changed = StageProjectionGroup(shared / "meta", projection.files, deadline)
     return StagedReferenceProjection(projection, changed)
 
 
 def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
     if action_identity != "reference-projection":
         raise ValueError("unknown_reference_projection_action")
-    parser = argparse.ArgumentParser(description="从仓库外参考库副本导出已发布的证券、ST 和日历样本。", allow_abbrev=False)
-    parser.add_argument("--reference-database", required=True, type=Path, help="只读隔离副本 company_st.sqlite3")
+    parser = argparse.ArgumentParser(
+        description="从仓库外参考库副本导出已发布的证券、ST、行业划分和日历样本。", allow_abbrev=False,
+    )
+    parser.add_argument(
+        "--reference-database", required=True, type=Path,
+        help="只读隔离副本 company_st.sqlite3，已绑定的行业库副本 industry.sqlite3 须与其同目录。",
+    )
     parser.add_argument("--shared-root", required=True, type=Path, help="仓库外已有的 shared 暂存目录")
     parser.add_argument("--cutoff", required=True, type=datetime.fromisoformat, help="带 +08:00 的同日观测截止")
     args = parser.parse_args(arguments)
     staged = StageReferenceProjection(args.reference_database, args.shared_root, cutoff=args.cutoff)
     snapshot = staged.projection.snapshot
     return ToolOutcome(0, {
-        "status": "passed", "reference": ReferenceManifestMetadata(snapshot),
+        "status": "passed", "meta": ReferenceManifestMetadata(snapshot),
         "st": dict(Counter(item.status for item in snapshot.source_evidence)),
-        "files": [{"path": "reference/" + item.name, "rows": item.rows, "bytes": len(item.contents),
+        "files": [{"path": "meta/" + item.name, "rows": item.rows, "bytes": len(item.contents),
                    "sha256": item.sha256, "changed": item.name in staged.changed} for item in staged.projection.files],
     })

@@ -14,8 +14,8 @@ from trader.infra.serialization.shared_manifest import ManifestEntry, SharedMani
 def ProjectionDependencies(path: str) -> tuple[str, ...]:
     if path in ("company/risks.jsonl", "company/unlock.jsonl"):
         return ("company/coverage.jsonl",)
-    if path == "reference/st.jsonl":
-        return ("reference/securities.jsonl",)
+    if path in ("meta/st.jsonl", "meta/industry.jsonl"):
+        return ("meta/securities.jsonl",)
     return ()
 
 

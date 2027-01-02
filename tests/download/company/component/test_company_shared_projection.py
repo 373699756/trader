@@ -115,8 +115,8 @@ def test_sync_exports_only_committed_groups_and_preserves_pending_status(tmp_pat
     assert result.exit_code == 0 and result.export is not None
     assert result.export.company_published_at == head.published_at
     assert result.export.reference_completed_at == result.export.cutoff == completed
-    assert result.export.files == result.export.changed and len(result.export.files) == 9
-    assert len(ReadSharedSnapshot(shared).files) == 8
+    assert result.export.files == result.export.changed and len(result.export.files) == 10
+    assert len(ReadSharedSnapshot(shared).files) == 9
     before = {name: (shared / name).stat().st_mtime_ns for name in result.export.files}
     company = replace(company, inputs_settled=False)
     pending = sync()
@@ -149,7 +149,7 @@ def test_sync_exports_only_committed_groups_and_preserves_pending_status(tmp_pat
         failed = sync()
     assert failed.failure == "shared_export_failed" and failed.export is None
     assert attempted == ["calendar.json", "manifest.json"] and ReadSharedSnapshot(shared) == previous
-    assert sync().export.changed == ("reference/calendar.json", "manifest.json")
+    assert sync().export.changed == ("meta/calendar.json", "manifest.json")
     damaged = shared / "company/financial.jsonl"
     damaged.write_bytes(b"{}\n")
     assert sync().failure == "shared_export_failed" and damaged.read_bytes() == b"{}\n"

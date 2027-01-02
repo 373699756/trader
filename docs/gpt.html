@@ -258,13 +258,13 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
         <tbody>
           <tr><td>Company</td><td>原件约 5.55 GiB，来源库 221.27 MiB，同步库 27.15 MiB，正式库 20.76 MiB</td><td>原件、核验、修订和续传记录保留在本机。按正式库提炼的五份 JSONL 共 8,436,259 字节，约 8.05 MiB。</td></tr>
           <tr><td>Research</td><td>约 763 MiB</td><td>按日和档位留存的特征、候选、研究快照及回放材料。只另取正式结算，研究库留本机。</td></tr>
-          <tr><td>行业与 ST</td><td>约 110 + 48 MiB</td><td>来自来源记录、历史核验、索引与过程数据。行业和 ST 最终分类投影分别约 19、15 KiB，按压缩样本估算。</td></tr>
+          <tr><td>行业与证券参考</td><td>行业库 152.74 MiB，证券、ST 及日历库 43.49 MiB</td><td>1 月 2 日本机 <code>meta/</code> 四文件共 2,050,914 字节。行业和 ST 各 5,226 行，原文分别为 763,437 和 432,738 字节，单独按 gzip 6 级压缩后分别为 36,320 和 18,285 字节。</td></tr>
           <tr><td>History</td><td>本机 800 个交易日约 2.15 GiB</td><td>各机独立下载，不随 Company 传输。旧长窗的冲突和容量不能套用到当前窗口。</td></tr>
           <tr><td>模型与冻结</td><td>八组模型文件约 26.95 MiB，冻结目录约 4.9 MiB</td><td>模型压缩样本约 6.34 MiB。15 个日期共 119 个既有榜单记录，保留原有缺榜，不能补造第 120 个。</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">Company 和 History 按本机文件字节统计。其余项目保留前次估算。未压缩文本大小、Git 增量传输和读取耗时须分别核算。</p>
+    <p class="note">Company、History 和行业与证券参考按本机文件字节统计。其余项目保留前次估算。未压缩文本大小、Git 增量传输和读取耗时须分别核算。</p>
   </section>
   <section id="company">
     <h2><span class="num">03</span>Company 日常更新</h2>
@@ -333,7 +333,7 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
     <p><strong>本地用 SQLite 做查询和事务，Git 只交换稳定的最终结果。</strong>逐股或逐事件数据用 JSONL，一行一条记录。小型整体对象和模型用 JSON。只按功能和变化频率分文件，四千多股无需再按代码拆成 00、01 等目录。</p>
     <h3>Company 固定五个文件</h3>
     <p class="note">路径相对拟议的私有数据仓库。以下表格描述目标字段。本机样本只提炼已存在的正式证据，尚无独立确认时刻或完整覆盖的项目不能补造。实际范围见<a href="g_施工进度.md#g-gpt-execution">施工进度</a>。</p>
-    <p><strong>日常文件在 <code>data/shared/</code>。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务收尾时自动核验并导出五份公司资料、三份参考资料和清单。按证券或事件排序，每行写一个 JSON 对象。续传期间须分别看公司正式发布时间和参考完成时间。只读 <code>sync company gpt</code> 仅向终端输出缺口报告。具体条件及隔离复查方法见<a href="index.html#d-共享投影">下载设计</a>。</p>
+    <p><strong>日常文件在 <code>data/shared/</code>。</strong> <code>sync</code>、<code>sync company</code> 和 <code>sync company fill</code> 在公司任务收尾时自动核验并导出<code>company/</code> 五份公司资料、<code>meta/</code> 四份参考资料和清单。JSONL 按证券或事件排序，每行写一个 JSON 对象。续传期间须分别看公司正式发布时间和参考完成时间。只读 <code>sync company gpt</code> 仅向终端输出缺口报告。具体条件及隔离复查方法见<a href="index.html#d-共享投影">下载设计</a>。</p>
     <p>本机样本的财务、质押和覆盖各 4,405 行。风险 213 行由 179 条风险事件和 34 条手动排除凭据组成，解禁 20 行。读入时按记录类型和来源区分风险事件、配置黑名单和独立的 ST 证据。</p>
     <div class="scroll">
       <table class="compact">
@@ -354,9 +354,9 @@ footer {margin-top:32px;border-top:1px solid var(--line);padding-top:17px}
       <table class="compact">
         <thead><tr><th>共享路径</th><th>内容与最小改动范围</th></tr></thead>
         <tbody>
-          <tr><td><code>shared/reference/industry.jsonl</code></td><td>每股只存一个最终结果，已有行业时写标识、名称及有效期，缺行业时写具体原因。按分类标准、映射与缺口原因共同核对摘要。</td></tr>
-          <tr><td><code>shared/reference/st.jsonl</code></td><td>最终 ST、曾 ST、退市结论及有效时间。未知保留未核实身份，不把未知序列化为已排除或已清白。</td></tr>
-          <tr><td><code>shared/reference/securities.jsonl</code><br><code>shared/reference/calendar.json</code></td><td>参与准入的市场、板块、证券身份与上市状态，以及选股和结算使用的交易日。只在有效结果变化时输出。</td></tr>
+          <tr><td><code>shared/meta/industry.jsonl</code></td><td>每股只存一个最终结果，已有行业时写标识、名称和生效日，缺行业时写具体原因。按分类标准、映射与缺口原因共同核对摘要，另验生效日。行业观察和刷新时间见清单的 <code>meta.industry</code>。</td></tr>
+          <tr><td><code>shared/meta/st.jsonl</code></td><td>保留当前名称的 ST 标记、历史核对结论和曾 ST 核对日。退市日见证券文件。未知保留未核实身份，不把未知序列化为已排除或已清白。</td></tr>
+          <tr><td><code>shared/meta/securities.jsonl</code><br><code>shared/meta/calendar.json</code></td><td>参与准入的市场、板块、证券身份与上市状态，以及选股和结算使用的交易日。只在有效结果变化时输出。</td></tr>
           <tr><td><code>shared/models/{v1,v2,v3,v5}/{tomorrow,d25}/</code></td><td>每组 <code>model.json</code> 与 <code>metadata.json</code> 成对核验，保持工件原始字节和摘要。只更新真正发布的组合。</td></tr>
           <tr><td><code>shared/freezes/YYYY-MM.jsonl</code></td><td>按信号月保存八榜和 GPT 双榜正式冻结。GPT 记录带 14:45 原件及 15:00 收盘证据。保留原有历史身份。</td></tr>
           <tr><td><code>shared/outcomes/YYYY-MM.jsonl</code></td><td>按信号月追加各席位正式结算，跨月成熟仍关联原榜。键含冻结身份、策略、来源、席位和目标日。</td></tr>

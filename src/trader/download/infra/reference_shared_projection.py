@@ -1,29 +1,38 @@
-"""Project one completed reference observation and recheck the three staged files together."""
+"""Project one completed reference observation and verify the four meta files together."""
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from os.path import samestat
 from pathlib import Path
 from typing import Literal, cast
 
+from trader.download.domain.current_industry import (
+    CurrentIndustryGap,
+    CurrentIndustryMember,
+    CurrentIndustryReference,
+    CurrentIndustrySnapshot,
+    IndustryRefreshSchedule,
+)
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.prepared_reference import PreparedReference, PreparedReferenceObservation
 from trader.download.domain.security_eligibility import IsStSecurityName
 from trader.download.domain.security_master import LISTING_BOARDS, ListedSecurity, ListingBoard
+from trader.download.infra.current_industry_publication import CurrentIndustryCache
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.shared_projection_file import BuildProjectionFile, SharedProjectionFile
 from trader.infra.serialization.canonical import CanonicalJsonBytes, ContentHash
 from trader.infra.serialization.fields import IsSha256Text
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
-REFERENCE_FILES = ("calendar.json", "securities.jsonl", "st.jsonl")
+REFERENCE_FILES = ("calendar.json", "securities.jsonl", "st.jsonl", "industry.jsonl")
 _SECURITY_SOURCE = "exchange_security_master"
 _ST_SOURCE = "sina_company_name_history"
+_UNBOUND = "reference_industry_unbound"
 _OFFSET = timedelta(hours=8)
 
 
@@ -31,6 +40,7 @@ _OFFSET = timedelta(hours=8)
 class ReferenceSnapshot:
     observation: PreparedReferenceObservation
     source_evidence: tuple[HistoryStEvidence, ...]
+    industry: CurrentIndustrySnapshot | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +52,7 @@ class ReferenceProjection:
 def ReferenceManifestMetadata(snapshot: ReferenceSnapshot) -> dict[str, object]:
     """Keep common observation dates out of the per-security rows."""
     reference = snapshot.observation.reference
+    industry = snapshot.industry
     return {
         "publication": reference.identity,
         "checked_at": reference.checked_at.isoformat(),
@@ -55,9 +66,18 @@ def ReferenceManifestMetadata(snapshot: ReferenceSnapshot) -> dict[str, object]:
         "calendar_end": reference.open_dates[-1].isoformat(),
         "sessions": len(reference.open_dates),
         "securities": len(reference.official_universe),
-        # This opaque query identity belongs to the formal publication hash. No industry claims are exported.
         "industry_version": reference.industry_version,
-        "industry_included": False,
+        "industry_included": industry is not None,
+        "industry": None if industry is None else {
+            "source": industry.source,
+            "classification": industry.classification,
+            "observed_at": industry.observed_at.isoformat(),
+            "refresh_after": industry.refresh_after.isoformat(),
+            "content_hash": industry.content_hash,
+            "effective_dates_sha256": ContentHash(tuple(
+                (item.code, item.reference.effective_date) for item in industry.members
+            )),
+        },
     }
 
 
@@ -83,6 +103,24 @@ def _status(security: ListedSecurity, evidence: HistoryStEvidence) -> dict[str, 
         "code": security.code, "current_st": IsStSecurityName(security.name), "status": evidence.status,
         "ever_st_checked_on": evidence.checked_on if evidence.status == "ever_st" else None,
     }
+
+
+def _industry_rows(snapshot: ReferenceSnapshot) -> Iterator[Mapping[str, object]]:
+    industry = snapshot.industry
+    gaps = {gap.code: gap.reason for gap in industry.gaps} if industry is not None else {}
+    for security in snapshot.observation.reference.official_universe:
+        code = security.code
+        member = industry.member(code) if industry is not None else None
+        if member is None:
+            yield {
+                "code": code, "industry_id": None, "name": None, "effective_date": None,
+                "reason": _UNBOUND if industry is None else gaps[code],
+            }
+        else:
+            yield {
+                "code": code, "industry_id": member.reference.industry_id, "name": member.name,
+                "effective_date": member.reference.effective_date, "reason": None,
+            }
 
 
 def _require(ok: bool) -> None:
@@ -111,21 +149,34 @@ def _stamp(value: object, cutoff: datetime | None) -> datetime:
 def _calendar(
     value: Mapping[str, object], cutoff: datetime | None,
 ) -> tuple[Mapping[str, object], tuple[date, ...], datetime, datetime]:
-    _require(set(value) == {"open_dates", "reference"})
-    meta, dates = value["reference"], value["open_dates"]
+    _require(set(value) == {"open_dates", "meta"})
+    meta, dates = value["meta"], value["open_dates"]
     if not isinstance(meta, dict) or not isinstance(dates, list):
         raise ValueError("invalid_reference_calendar")
     _require(set(meta) == {
         "publication", "checked_at", "completed_at", "next_check_at", "security_source", "st_source",
         "st_evidence_sha256", "calendar_source", "calendar_start", "calendar_end", "sessions", "securities",
-        "industry_version", "industry_included",
+        "industry_version", "industry_included", "industry",
     })
     checked, completed = _stamp(meta["checked_at"], cutoff), _stamp(meta["completed_at"], cutoff)
     _require(checked <= completed and checked.date() == completed.date() and meta["next_check_at"] is None)
     _require(meta["security_source"] == _SECURITY_SOURCE and meta["st_source"] == _ST_SOURCE
-             and meta["calendar_source"] == "reference_publication" and meta["industry_included"] is False)
-    industry = meta["industry_version"]
-    _require(industry is None or isinstance(industry, str) and re.fullmatch("industry-query:[0-9a-f]{64}", industry) is not None)
+             and meta["calendar_source"] == "reference_publication")
+    version, industry = meta["industry_version"], meta["industry"]
+    _require(meta["industry_included"] is (version is not None))
+    if version is None:
+        _require(industry is None)
+    else:
+        _require(isinstance(version, str) and re.fullmatch("industry-query:[0-9a-f]{64}", version) is not None)
+        if not isinstance(industry, dict) or set(industry) != {
+            "classification", "source", "observed_at", "refresh_after", "content_hash", "effective_dates_sha256",
+        }:
+            raise ValueError("invalid_industry_metadata")
+        _require(industry["source"] == "cninfo_industry" and isinstance(industry["classification"], str))
+        _require(IsSha256Text(industry["content_hash"]) and IsSha256Text(industry["effective_dates_sha256"]))
+        observed = _stamp(industry["observed_at"], checked)
+        refresh = _stamp(industry["refresh_after"], None)
+        _require(completed < refresh == IndustryRefreshSchedule(refresh.day).next_refresh(observed))
     _require(IsSha256Text(meta["publication"]) and IsSha256Text(meta["st_evidence_sha256"]))
     _require(type(meta["securities"]) is int and 1 <= meta["securities"] <= 12000)
     _require(type(meta["sessions"]) is int and 1 <= meta["sessions"] == len(dates) <= 20000)
@@ -167,6 +218,23 @@ def _st(value: Mapping[str, object], cutoff: datetime | None) -> date | None:
     return day
 
 
+def _industry_day(value: Mapping[str, object], cutoff: datetime | None) -> date | None:
+    _require(set(value) == {"code", "industry_id", "name", "effective_date", "reason"})
+    reason, name, identifier = value["reason"], value["name"], value["industry_id"]
+    if reason is not None:
+        _require(reason in (
+            "current_standard_absent", "current_latest_record_absent", "industry_records_empty",
+            "current_industry_not_published", _UNBOUND,
+        ))
+        _require(name is None and identifier is None and value["effective_date"] is None)
+        return None
+    _require(isinstance(name, str) and name.isprintable() and 1 <= len(name) <= 128
+             and isinstance(identifier, str) and re.fullmatch("capco:[A-S][0-9]{2}" + re.escape(name), identifier) is not None)
+    day = _day(value["effective_date"])
+    _require(cutoff is None or day <= cutoff.date())
+    return day
+
+
 def ValidateReferenceProjectionRow(
     name: str, value: Mapping[str, object], *, cutoff: datetime | None = None,
 ) -> tuple[str, ...]:
@@ -180,6 +248,9 @@ def ValidateReferenceProjectionRow(
         return (_security(value).code,)
     if name == "st.jsonl":
         _st(value, cutoff)
+        return (_code(value),)
+    if name == "industry.jsonl":
+        _industry_day(value, cutoff)
         return (_code(value),)
     raise ValueError("unexpected_reference_projection_file")
 
@@ -197,7 +268,7 @@ def _object(raw: bytes) -> Mapping[str, object]:
 def ValidateReferenceProjection(
     files: Mapping[str, bytes], metadata: Mapping[str, object] | None = None, *, cutoff: datetime,
 ) -> ReferenceSnapshot:
-    """Rebuild the published identity from canonical bytes and verify source dates, ST and listing status."""
+    """Rebuild the published identities, checking each security against its ST and industry rows."""
     _require(set(files) == set(REFERENCE_FILES) and cutoff.utcoffset() == _OFFSET)
     _require(all(isinstance(data, bytes) and 0 < len(data) <= 16 * 1024**2 for data in files.values()))
     meta, days, checked, completed = _calendar(_object(files["calendar.json"]), cutoff)
@@ -205,20 +276,44 @@ def ValidateReferenceProjection(
         _require(CanonicalJsonBytes(meta) == CanonicalJsonBytes(metadata))
     securities = files["securities.jsonl"]
     statuses = files["st.jsonl"]
-    _require(securities.count(b"\n") == statuses.count(b"\n") == meta["securities"])
+    classifications = files["industry.jsonl"]
+    _require(securities.count(b"\n") == statuses.count(b"\n") == classifications.count(b"\n") == meta["securities"])
+    industry = cast(Mapping[str, str] | None, meta["industry"])
+    version = cast(str | None, meta["industry_version"])
+    observed = _stamp(industry["observed_at"], checked) if industry is not None else None
+    members = []
+    gaps = []
     universe = []
     sources = []
-    for security_line, st_line in zip(securities.splitlines(True), statuses.splitlines(True), strict=True):
-        item, st = _object(security_line), _object(st_line)
+    for security_line, st_line, industry_line in zip(
+        securities.splitlines(True), statuses.splitlines(True), classifications.splitlines(True), strict=True,
+    ):
+        item, st, row = _object(security_line), _object(st_line), _object(industry_line)
         security = _security(item)
         _require(_listing(security, checked.date()) == item["listing_status"])
         _require(_code(st) == security.code and IsStSecurityName(security.name) == st.get("current_st"))
         source_day = _st(st, checked) or checked.date()
         sources.append(HistoryStEvidence(security.code, source_day, cast(Literal["ever_st", "clear", "unknown"], st["status"])))
         universe.append(security)
+        _require(_code(row) == security.code)
+        effective = _industry_day(row, observed)
+        _require((row["reason"] == _UNBOUND) == (industry is None))
+        if effective is None:
+            gaps.append(CurrentIndustryGap(security.code, cast(str, row["reason"])))
+        elif industry is not None and version is not None:
+            binding = CurrentIndustryReference(
+                cast(str, row["industry_id"]), industry["classification"], effective, industry["source"], version,
+            )
+            members.append(CurrentIndustryMember(security.code, binding, cast(str, row["name"])))
     evidence = tuple(replace(item, checked_on=checked.date()) for item in sources)
-    reference = PreparedReference(tuple(universe), evidence, checked, days, cast(str | None, meta["industry_version"]))
-    snapshot = ReferenceSnapshot(PreparedReferenceObservation(reference, completed), tuple(sources))
+    reference = PreparedReference(tuple(universe), evidence, checked, days, version)
+    grouping = None
+    if industry is not None and version is not None and observed is not None:
+        grouping = CurrentIndustrySnapshot(
+            tuple(members), tuple(gaps), observed, _stamp(industry["refresh_after"], None),
+            industry["source"], industry["classification"], version.removeprefix("industry-query:"),
+        )
+    snapshot = ReferenceSnapshot(PreparedReferenceObservation(reference, completed), tuple(sources), grouping)
     _require(ReferenceManifestMetadata(snapshot) == meta)
     return snapshot
 
@@ -238,11 +333,25 @@ def ReadReferenceProjection(
     publication = index.read_completed(cutoff, cancel_requested=cancel_requested)
     if publication is None:
         raise ValueError("reference_observation_missing")
-    snapshot = ReferenceSnapshot(*publication)
-    reference = snapshot.observation.reference
+    observation, evidence = publication
+    reference = observation.reference
+    industry = None
+    if reference.industry_version is not None:
+        path = database.with_name("industry.sqlite3")
+        if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError("reference_industry_database_invalid")
+        original = path.stat()
+        current = CurrentIndustryCache(path, sqlite_policy=sqlite_policy).read_fresh_snapshot(
+            observation.completed_at, cancel_requested=cancel_requested,
+        )
+        check()
+        if reference.industry_version != "industry-query:" + current.publication_hash or not samestat(original, path.stat()):
+            raise ValueError("reference_industry_mismatch")
+        industry = current.project(tuple(item.code for item in reference.official_universe))
+    snapshot = ReferenceSnapshot(observation, evidence, industry)
     files = (
         BuildProjectionFile("calendar.json", ({
-            "open_dates": reference.open_dates, "reference": ReferenceManifestMetadata(snapshot),
+            "open_dates": reference.open_dates, "meta": ReferenceManifestMetadata(snapshot),
         },), check),
         BuildProjectionFile("securities.jsonl", (
             _issue(item, reference.checked_at.date()) for item in reference.official_universe
@@ -250,6 +359,7 @@ def ReadReferenceProjection(
         BuildProjectionFile("st.jsonl", (
             _status(item, evidence) for item, evidence in zip(reference.official_universe, snapshot.source_evidence, strict=True)
         ), check),
+        BuildProjectionFile("industry.jsonl", _industry_rows(snapshot), check),
     )
     if ValidateReferenceProjection({item.name: item.contents for item in files}, cutoff=cutoff) != snapshot:
         raise ValueError("reference_projection_replay_mismatch")

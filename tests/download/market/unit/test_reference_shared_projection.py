@@ -53,7 +53,7 @@ def _publication(tmp_path):
 
 
 def _files(shared):
-    return {item.name: item.read_bytes() for item in (shared / "reference").iterdir()}
+    return {item.name: item.read_bytes() for item in (shared / "meta").iterdir()}
 
 
 def _rows(contents):
@@ -65,7 +65,7 @@ def test_completed_holiday_publication_keeps_source_st_dates_and_unknown_status(
     assert index.read_as_of(_COMPLETED) is None
     with pytest.raises(ValueError, match="observation_missing"):
         StageReferenceProjection(index.path, shared, cutoff=_DAY)
-    assert not (shared / "reference").exists()
+    assert not (shared / "meta").exists()
     before = index.path.read_bytes()
     staged = StageReferenceProjection(index.path, shared, cutoff=_COMPLETED)
     assert staged.changed == REFERENCE_FILES and before == index.path.read_bytes()
@@ -82,15 +82,20 @@ def test_completed_holiday_publication_keeps_source_st_dates_and_unknown_status(
     assert reference.open_dates == snapshot.observation.reference.open_dates
     assert _DAY.date() not in snapshot.observation.reference.open_dates
     st, securities = _rows(files["st.jsonl"]), _rows(files["securities.jsonl"])
+    assert metadata["industry"] is None and snapshot.industry is None
+    assert _rows(files["industry.jsonl"]) == [
+        {"code": item["code"], "industry_id": None, "name": None, "effective_date": None,
+         "reason": "reference_industry_unbound"} for item in securities
+    ]
     assert st[0]["status"] == "unknown" and not st[0]["current_st"]
     assert st[1]["status"] == "unknown" and st[1]["current_st"]
     assert st[3]["status"] == "ever_st" and st[3]["ever_st_checked_on"] == "2021-01-01"
     assert securities[2]["listing_status"] == "delisted" and securities[4]["listing_status"] == "not_listed"
     assert [s["code"] for s, evidence in zip(securities, st, strict=True)
             if s["listing_status"] == "listed" and not evidence["current_st"] and evidence["status"] != "ever_st"] == ["000001"]
-    stamps = {item.name: item.stat().st_mtime_ns for item in (shared / "reference").iterdir()}
+    stamps = {item.name: item.stat().st_mtime_ns for item in (shared / "meta").iterdir()}
     assert not StageReferenceProjection(index.path, shared, cutoff=_COMPLETED).changed
-    assert stamps == {item.name: item.stat().st_mtime_ns for item in (shared / "reference").iterdir()}
+    assert stamps == {item.name: item.stat().st_mtime_ns for item in (shared / "meta").iterdir()}
     later = _COMPLETED + timedelta(minutes=3)
     updated = (replace(source[0], status="clear"), *source[1:])
     second = replace(reference, checked_at=later, st_evidence=tuple(replace(row, checked_on=_DAY.date()) for row in updated))
@@ -106,7 +111,7 @@ def test_snapshot_rejects_late_or_inconsistent_metadata_and_rewritten_qualificat
     index, _, _, shared = _publication(tmp_path)
     StageReferenceProjection(index.path, shared, cutoff=_COMPLETED)
     files = _files(shared)
-    metadata = json.loads(files["calendar.json"])["reference"]
+    metadata = json.loads(files["calendar.json"])["meta"]
     with pytest.raises(ValueError, match="after_cutoff"):
         ValidateReferenceProjection(files, cutoff=_DAY)
     with pytest.raises(ValueError):
@@ -115,6 +120,8 @@ def test_snapshot_rejects_late_or_inconsistent_metadata_and_rewritten_qualificat
         ("st.jsonl", {"status": "clear"}), ("st.jsonl", {"current_st": True}),
         ("st.jsonl", {"body": "not-exported"}), ("securities.jsonl", {"listing_status": "delisted"}),
         ("securities.jsonl", {"market": "SSE"}), ("securities.jsonl", {"name": "篡改名称"}),
+        ("industry.jsonl", {"code": "000002"}), ("industry.jsonl", {"reason": "industry_records_empty"}),
+        ("industry.jsonl", {"name": "未发布分类"}), ("industry.jsonl", {"extra": "invalid"}),
     ):
         rows = _rows(files[name])
         rows[0].update(changes)

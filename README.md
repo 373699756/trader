@@ -63,7 +63,7 @@ Shell与PowerShell使用相同的精简命令和参数范围，Windows可将上�
 
 普通 `./run.sh sync company` 持续下载公告目录、正文和结构化公司资料，直到本轮工作处理完毕。默认无半小时、调度步数或累计请求次数限制。终端显示下载页数、正式字段覆盖、累计和未确认请求数。人工中断后重跑同一命令，程序沿原请求账本和游标续传。来源尚未披露、证据不足和无法解析的内容会标出原因。历史与行情沿用各自的缺价及停牌复核流程。[下载恢复说明](docs/index.html#d-1-两个模块下载什么)
 
-**同步后在哪里找 JSON 文件？** `./run.sh sync`、`./run.sh sync company` 和 `./run.sh sync company fill` 在公司任务收尾核验正式发布和本轮参考资料，默认写入 `data/shared/`。其中 `company/` 有财务、风险、质押、解禁和覆盖五份 JSONL，`reference/` 有证券、ST 和交易日历，`manifest.json` 列出八份文件的摘要和行数。清单相同就不改写。详见[文件名和导出条件](docs/index.html#d-共享投影)。
+**同步后在哪里找 JSON 文件？** `./run.sh sync`、`./run.sh sync company` 和 `./run.sh sync company fill` 在公司任务收尾核验正式发布和本轮参考资料，默认写入 `data/shared/`。其中 `company/` 有财务、风险、质押、解禁和覆盖五份 JSONL，`meta/` 有证券、ST、行业划分和交易日历。逐股分类见 `meta/industry.jsonl`，缺分类的股票保留原因。`manifest.json` 列出九份文件的摘要和行数。清单相同就不改写。详见[文件名和导出条件](docs/index.html#d-共享投影)。
 
 续传时已发布的资料可能早于今天。请对照摘要中的公司正式发布时间、参考完成时间和同步状态。只有历史任务或只读缺口核对时不会生成这组文件。导出不调用 GPT，不上传文件，不改变荐股使用的数据库。
 

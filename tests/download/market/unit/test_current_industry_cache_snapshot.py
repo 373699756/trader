@@ -8,13 +8,17 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from scripts.download.market.reference_projection import StageReferenceProjection
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
+from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.download.infra.reference_shared_projection import ValidateReferenceProjection
 from trader.infra.http_contracts import HttpResponse
 from trader.infra.http_transport import RequestsHttpTransport
+from trader.infra.serialization.canonical import CanonicalJsonBytes
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _AT = datetime(2026, 11, 6, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -65,6 +69,61 @@ def _cache(source):
 
 def _index(source):
     return SQLiteIndustryQueryIndex(source.path, "cninfo_industry_queries", sqlite_policy=source.sqlite_policy)
+
+
+def test_meta_projects_verified_industry_and_gaps_only_for_the_bound_publication(publication, tmp_path):
+    source, universe, _now, calls = publication
+    calls.clear()
+    current = _cache(source).read_fresh_snapshot(_AT)
+    securities = tuple(replace(item, source_version="exchange_security_master") for item in universe)
+    reference = PreparedFixture(
+        _AT, (*securities, replace(securities[0], code="600003")), industry_version="industry-query:" + current.publication_hash,
+    )
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=source.sqlite_policy)
+    index.publish(reference, reference.st_evidence, completion_clock=lambda: _AT)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    before = source.path.read_bytes()
+    staged = StageReferenceProjection(index.path, shared, cutoff=_AT)
+    files = {item.name: item.read_bytes() for item in (shared / "meta").iterdir()}
+    restored = ValidateReferenceProjection(files, cutoff=_AT)
+    assert restored == staged.projection.snapshot
+    assert restored.industry == current.project(("600001", "600002", "600003"))
+    rows = [json.loads(row) for row in files["industry.jsonl"].splitlines()]
+    assert rows[0] == {
+        "code": "600001", "industry_id": "capco:J66货币金融服务", "name": "货币金融服务",
+        "effective_date": "2024-09-30", "reason": None,
+    }
+    assert [row["reason"] for row in rows[1:]] == ["industry_records_empty", "current_industry_not_published"]
+    for change in (
+        {"industry_id": "capco:J67资本市场服务", "name": "资本市场服务"},
+        {"effective_date": "2024-09-29"}, {"effective_date": "2026-11-07"}, {"reason": "reference_industry_unbound"},
+    ):
+        changed = [rows[0] | change, *rows[1:]]
+        data = b"".join(CanonicalJsonBytes(row, ascii_only=False) + b"\n" for row in changed)
+        with pytest.raises(ValueError):
+            ValidateReferenceProjection(files | {"industry.jsonl": data}, cutoff=_AT)
+    later = _AT + timedelta(minutes=1)
+    calendar = json.loads(files["calendar.json"])
+    calendar["meta"]["completed_at"] = later.isoformat()
+    calendar["meta"]["industry"]["observed_at"] = later.isoformat()
+    with pytest.raises(ValueError, match="after_cutoff"):
+        ValidateReferenceProjection(
+            files | {"calendar.json": CanonicalJsonBytes(calendar, ascii_only=False) + b"\n"}, cutoff=later,
+        )
+    wrong = replace(reference, industry_version="industry-query:" + "0" * 64)
+    index.publish(wrong, wrong.st_evidence, completion_clock=lambda: later)
+    with pytest.raises(ValueError, match="reference_industry_mismatch"):
+        StageReferenceProjection(index.path, shared, cutoff=later)
+    assert before == source.path.read_bytes() and calls == []
+    original = source.path.rename(tmp_path / "isolated.sqlite3")
+    with pytest.raises(ValueError, match="reference_industry_database_invalid"):
+        StageReferenceProjection(index.path, shared, cutoff=_AT)
+    assert not source.path.exists()
+    source.path.symlink_to(original)
+    with pytest.raises(ValueError, match="reference_industry_database_invalid"):
+        StageReferenceProjection(index.path, shared, cutoff=_AT)
+    assert files == {item.name: item.read_bytes() for item in (shared / "meta").iterdir()}
 
 
 def test_snapshot_uses_publication_time_native_name_and_verified_gap_without_network(publication):
