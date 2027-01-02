@@ -159,21 +159,26 @@ def _positive(event: CompanyPositiveEvent) -> dict[str, object]:
 def _events(
     connection: SQLiteConnection, facts: tuple[CompanyFacts, ...], include_positives: bool,
     receipts: tuple[CompanyRiskReceipt, ...], reviews: CompanyReviewInputs, review_cutoff: datetime,
-    links: Mapping[str, list[CompanyPublishedEvidenceLink]],
+    identity: CompanyPublicationIdentity,
 ) -> Iterable[dict[str, object]]:
     entries: list[tuple[str, str, dict[str, object]]] = []
     confirmed = {(item.code, item.event_id): item.confirmed_at for item in receipts}
     codes = {item.code for item in facts}
     recent = list(reviews.notices)
-    for fact in facts:
-        for evidence in links.get(fact.code, ()):
-            link = evidence.link
-            if (not link.body_checked and evidence.source == "cninfo" and link.evidence_id.isdigit()
-                    and link.published_at <= fact.published_at and CompanyDocumentRiskRelevant(link.title)
-                    and link.title.isprintable() and 0 < len(link.title) <= 200):
-                recent.append(NoticeReview(
-                    fact.code, link.published_at.date(), fact.published_at, evidence.record_hash, link.evidence_id, link.title,
-                ))
+    # Updating another field of this issuer does not re-observe an older notice.
+    links = connection.run("""
+        SELECT d.code,d.published_at,r.published_at,d.record_hash,d.evidence_id,d.title
+        FROM company_document_link d JOIN company_input_receipt r
+          ON r.code=d.code AND r.source=d.source AND r.source_key=d.evidence_id AND r.record_hash=d.record_hash
+        WHERE d.source='cninfo' AND d.body_checked=0 AND r.extraction_hash=?
+          AND r.outcome IN ('valid','directory_observed') AND d.published_at<=r.published_at AND r.published_at<=?
+        ORDER BY d.code,d.evidence_id
+        """, (identity.extraction_hash, EncodeCompanyTime(identity.published_at)))
+    for code, disclosed, seen, digest, key, title in links:
+        if key.isdigit() and title.isprintable() and 0 < len(title) <= 200 and CompanyDocumentRiskRelevant(title):
+            recent.append(NoticeReview(
+                code, RequireCompanyTime(disclosed).date(), RequireCompanyTime(seen), digest, key, title,
+            ))
     newest = {(row.code, row.evidence_id): row for row in sorted(recent, key=lambda row: row.observed_at)}
     for notice in newest.values():
         days = 120 if "业绩预告" in notice.title or "业绩快报" in notice.title else 7
@@ -311,7 +316,7 @@ def _project(
         BuildProjectionFile("financial.jsonl", (_financial(item, scoring.get(item.code), item.code in conflicts, references, reviews)
                                    for item in facts), check),
         BuildProjectionFile("risks.jsonl",
-                            _events(connection, facts, include_positives, receipts, reviews, review_cutoff, links), check),
+                            _events(connection, facts, include_positives, receipts, reviews, review_cutoff, identity), check),
         BuildProjectionFile("pledge.jsonl", ({
             "code": item.code, "state": item.pledge_state.value, "reasons": _reasons(item, "pledge"),
             "day": item.pledge.day if item.pledge else None, "ratio_pct": item.pledge.ratio_pct if item.pledge else None,

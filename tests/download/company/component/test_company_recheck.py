@@ -110,6 +110,16 @@ def test_notice_refresh_publishes_directory_link_and_hint_without_promoting_a_ri
     assert (hint.category, hint.summary, hint.observed_at) == ("notice", _NOTICE.title, _CHECKED)
     assert not shared.read_review_hints(_CODES, as_of=_CHECKED + timedelta(days=8))
 
+    later = _CHECKED + timedelta(minutes=1)
+    next_export = replace(exporter, clock=lambda: later)
+    second = replace(_NOTICE, identity="987654323", url=_NOTICE.url.replace("987654321", "987654323"))
+    monkeypatch.setattr(company_recheck, "FetchCompanyReviewDisclosures", lambda *args, **kwargs: (second,))
+    subsequent = _worker(next_export)
+    subsequent.notice(_CODES, later)
+    subsequent.refresh()
+    hints = _shared(next_export).read_review_hints(_CODES, as_of=later)
+    assert sorted(item.observed_at for item in hints) == [_CHECKED, later]
+
 
 def test_failed_check_remains_on_disk_until_explicit_retry(published, monkeypatch):
     exporter, reader = published
