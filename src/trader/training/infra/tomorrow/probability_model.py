@@ -39,6 +39,7 @@ from trader.training.infra.model_bundles.profile_publication import (
     PublishStrategyModelFiles,
     RecoverStrategyPublication,
 )
+from trader.training.infra.model_bundles.shared_models import IsSharedModels, ReadSharedModel
 from trader.training.infra.probability_calibration import (
     CalibratedOutcomes,
     DecodeProbabilityCalibration,
@@ -296,6 +297,19 @@ def LoadTomorrowProbabilityModel(
     return _decode_model(model_text, metadata_text, profile, project_root, target)
 
 
+def CaptureTomorrowPublication(
+    model_root: Path, profile: ScoringProfileId, target: PredictionTarget, expected_identity: str, *, project_root: Path,
+) -> tuple[bytes, bytes, datetime]:
+    """Reopen the training receipt and return only the exactly verified generation."""
+    pair = _read_documents(model_root, profile, include_model=True)
+    if pair is None or pair[0] is None:
+        raise FileNotFoundError("tomorrow_share_publication_missing")
+    loaded = _decode_model(pair[0], pair[1], profile, project_root, target)
+    if loaded is None or loaded.identity != expected_identity:
+        raise ValueError("tomorrow_share_publication_changed")
+    return pair[0], pair[1], loaded.model.trained_at
+
+
 def _decode_model(
     model_text: bytes,
     metadata_text: bytes,
@@ -463,6 +477,10 @@ def _read_documents(
     include_model: bool,
     cancel_requested: Callable[[], bool] | None = None,
 ) -> tuple[bytes | None, bytes] | None:
+    if IsSharedModels(model_root):
+        return ReadSharedModel(
+            model_root, profile, Strategy.TOMORROW, include_model=include_model, cancel_requested=cancel_requested,
+        )
     profile_root = model_root / profile
     if not profile_root.exists() and not profile_root.is_symlink():
         return None
@@ -578,6 +596,7 @@ def _diagnostic(value: object) -> TomorrowDiagnosticAssessment:
 
 
 __all__ = [
+    "CaptureTomorrowPublication",
     "DecodeTomorrowCheckpoints",
     "LoadedTomorrowProbabilityModel",
     "LoadTomorrowProbabilityModel",

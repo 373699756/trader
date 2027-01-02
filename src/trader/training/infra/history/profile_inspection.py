@@ -15,6 +15,7 @@ from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationBusyError,
     ProfilePublicationLock,
 )
+from trader.training.infra.model_bundles.shared_models import IsSharedModels
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +49,7 @@ class StartupProfileInspections:
         self._locks = {"v2": threading.Lock(), "v3": threading.Lock()}
 
     def inspect(self, root: Path, profile: TrainedProfileContract) -> tuple[D25Publication, ...]:
-        if (os.name != "posix" or profile.profile_id not in self._locks
+        if (IsSharedModels(root.parent) or os.name != "posix" or profile.profile_id not in self._locks
                 or tuple(head.directory_name for head in profile.heads) != ("d25",)):
             return InspectD25Publication(root, profile)
         if not root.parent.is_dir():

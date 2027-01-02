@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import json
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink, CompanyRiskReceipt
 from trader.download.domain.company_events import (
     CompanyEventPolicy,
     CompanyPositiveEvent,
@@ -19,17 +20,23 @@ from trader.download.domain.company_events import (
 from trader.download.domain.company_evidence import CompanyFinancial
 from trader.download.domain.company_exclusions import CompanyExclusion, CompanyExclusionReason, CompanyExclusionSource
 from trader.download.domain.company_facts import CompanyFacts
-from trader.download.domain.company_source_records import CompanyFinancialScoringObservation, CompanyFinancialSourceValues
+from trader.download.domain.company_source_records import (
+    CompanyFinancialScoringObservation,
+    CompanyFinancialSourceValues,
+)
+from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
+from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import CompanyExtractionHash, EncodeCompanyTime, RequireCompanyTime
+from trader.download.infra.company_facts_reader import ReadCompanyRiskReceipts
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
 from trader.download.infra.company_financial_observations import ReadCompanyFinancialScoringSelection
 from trader.download.infra.company_financial_publication import (
     CompanyPublishedFinancialReference,
     ReadPublishedFinancialReferences,
 )
-from trader.download.infra.company_projection_validation import ValidateCompanyProjectionRow
+from trader.download.infra.company_share_reader import ReadCompanyShare
 from trader.download.infra.shared_projection_file import BuildProjectionFile, SharedProjectionFile
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.sqlite_connection import (
@@ -41,8 +48,6 @@ from trader.infra.sqlite_connection import (
 )
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import VerifySQLiteFile
-
-COMPANY_FILES = ("coverage.jsonl", "financial.jsonl", "pledge.jsonl", "risks.jsonl", "unlock.jsonl")
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +85,7 @@ def _financial(
             } for ref in references.get(report, ())],
             "scoring_observation": {
                 "record_sha256": observed.record_hash, "notice_at": observed.source_notice_at,
+                "security_identity": observed.source_security_identity, "currency": observed.currency,
                 "updated_at": observed.source_updated_at, "observed_at": observed.observed_at,
                 "available_at": scoring.available_at,
             } if observed is not None and scoring is not None else None,
@@ -91,13 +97,14 @@ def _financial(
     }
 
 
-def _risk(event: CompanyRiskEvent) -> dict[str, object]:
+def _risk(event: CompanyRiskEvent, confirmed_at: datetime | None) -> dict[str, object]:
     plan = event.reduction_plan
     return {
+        "event_id": event.event_id, "case_id": event.case_id, "confirmed_at": confirmed_at,
         "type": event.risk_type.value, "level": event.risk_level, "subject": event.subject_type.value,
         "first_disclosed_at": event.first_disclosed_at, "last_disclosed_at": event.last_disclosed_at,
         "status": event.status.value, "effective_at": event.effective_at, "expires_at": event.expires_at,
-        "resolved_at": event.resolved_at, "evidence_keys": sorted(ContentHash(key) for key in event.evidence_ids),
+        "resolved_at": event.resolved_at, "evidence_ids": event.evidence_ids,
         "reduction": {
             "start_date": plan.planned_start_date, "end_date": plan.planned_end_date,
             "planned_pct": plan.planned_ratio_pct, "completed_at": plan.completion_disclosed_at,
@@ -120,35 +127,44 @@ def _positive(event: CompanyPositiveEvent) -> dict[str, object]:
         if isinstance(data, RepurchaseMeasurements):
             measures["purpose"] = data.purpose.value
     return {
+        "event_id": event.event_id, "not_eligible_reason": event.not_eligible_reason,
         "type": event.event_type.value, "level": event.positive_level, "subject": event.subject_type.value,
         "first_disclosed_at": event.first_disclosed_at, "last_disclosed_at": event.last_disclosed_at,
         "cancelled_at": event.cancelled_at, "status": event.status.value, "measurements": measures,
-        "evidence_keys": sorted(ContentHash(key) for key in event.evidence_ids),
+        "evidence_ids": event.evidence_ids,
         "milestones": [{"level": item.level, "qualified_at": item.qualified_at, "measured_pct": item.measurement_value_pct,
-                        "evidence_key": ContentHash(item.evidence_id)}
+                        "evidence_id": item.evidence_id}
                        for item in sorted(event.level_milestones, key=lambda item: item.level)],
     }
 
 
 def _events(
     connection: SQLiteConnection, facts: tuple[CompanyFacts, ...], include_positives: bool,
+    receipts: tuple[CompanyRiskReceipt, ...],
 ) -> Iterable[dict[str, object]]:
     entries: list[tuple[str, str, dict[str, object]]] = []
+    confirmed = {(item.code, item.event_id): item.confirmed_at for item in receipts}
     for issuer in facts:
         for risk in issuer.risk_events:
-            entries.append((issuer.code, ContentHash(("risk", risk.event_id)), {"kind": "risk", **_risk(risk)}))
+            fields = _risk(risk, confirmed.get((issuer.code, risk.event_id)))
+            entries.append((issuer.code, ContentHash(("risk", risk.event_id)), {"kind": "risk", **fields}))
         if include_positives:
             for positive in issuer.positive_events:
-                if positive.positive_level and positive.not_eligible_reason is None:
-                    entries.append((issuer.code, ContentHash(("positive", positive.event_id)),
-                                    {"kind": "positive", **_positive(positive)}))
+                entries.append((issuer.code, ContentHash(("positive", positive.event_id)),
+                                {"kind": "positive", **_positive(positive)}))
     for code, reason, stamp, source, key, digest in connection.run(
         "SELECT code,reason,effective_at,source,source_key,evidence_hash FROM company_exclusion"
     ):
         item = CompanyExclusion(code, CompanyExclusionReason(reason), RequireCompanyTime(stamp),
                                 CompanyExclusionSource(source), key, digest)
-        entries.append((item.code, ContentHash(("exclusion", reason, source, key)), {
+        # Arbitrary upstream keys can contain private document references. Retain only public business identities.
+        public_key = key if re.fullmatch(
+            rf"(?:config:blacklist:{code}:[0-9a-zA-Z_.-]+|quote:{code}:[0-9T:.+-]+:(?:delisting|blacklist)"
+            rf"|official-static:{code}:[0-9-]+)", key,
+        ) else ContentHash(key)
+        entries.append((item.code, ContentHash(("exclusion", reason, source, public_key)), {
             "kind": "exclusion", "reason": item.reason.name.lower(), "source": item.source.name.lower(),
+            "source_key": public_key,
             "effective_at": item.effective_at, "evidence_sha256": item.evidence_hash.hex(),
         }))
     for code, event_key, fields in sorted(entries, key=lambda item: (item[0], item[1])):
@@ -176,9 +192,27 @@ def _ratio_references(
     return references
 
 
-def _coverage(facts: CompanyFacts) -> dict[str, object]:
+def _coverage(
+    facts: CompanyFacts, links: Iterable[CompanyPublishedEvidenceLink],
+    identity: CompanyPublicationIdentity | None, include_positives: bool,
+) -> dict[str, object]:
     return {
         "code": facts.code,
+        "publication": None if identity is None else {
+            "sha256": identity.content_hash.hex(), "published_at": identity.published_at,
+            "extraction_sha256": identity.extraction_hash.hex(), "include_positives": include_positives,
+        },
+        "published_at": facts.published_at,
+        "pending_document_count": facts.pending_document_count,
+        "reviews": [{
+            "scope": item.scope, "reason": item.reason_code, "evidence_id": item.evidence_id,
+            "detected_at": item.detected_at,
+        } for item in facts.review_reasons],
+        "links": [{
+            "source": link.source, "record_sha256": link.record_hash, "evidence_id": link.link.evidence_id,
+            "title": link.link.title, "url": link.link.url, "published_at": link.link.published_at,
+            "body_checked": link.link.body_checked,
+        } for link in links],
         "announcement": {
             "state": facts.announcement_state.value, "checked_at": facts.checked_at,
             "start": facts.announcement_coverage_start, "end": facts.announcement_coverage_end,
@@ -199,7 +233,12 @@ def _project(
     for offset in range(0, len(codes), 512):
         check()
         population.extend(ReadCompanyFactRows(connection, codes[offset:offset + 512]))
-    facts = tuple(population)
+    facts = ProjectCompanyEvidenceAdoptions(connection, population, identity.extraction_hash)
+    links: dict[str, list[CompanyPublishedEvidenceLink]] = defaultdict(list)
+    for link in ReadCompanyDocumentLinks(connection, codes):
+        links[link.code].append(link)
+    receipts = ReadCompanyRiskReceipts(connection, codes, identity.extraction_hash, check) if links else ()
+    check()
     selection = ReadCompanyFinancialScoringSelection(connection, codes, identity.published_at, identity.extraction_hash)
     scoring = {row.observation.financial.code: row for row in selection.readable}
     conflicts = {code for code, _ in selection.conflicting_records}
@@ -211,7 +250,7 @@ def _project(
     files = (
         BuildProjectionFile("financial.jsonl", (_financial(item, scoring.get(item.code), item.code in conflicts, references)
                                    for item in facts), check),
-        BuildProjectionFile("risks.jsonl", _events(connection, facts, include_positives), check),
+        BuildProjectionFile("risks.jsonl", _events(connection, facts, include_positives, receipts), check),
         BuildProjectionFile("pledge.jsonl", ({
             "code": item.code, "state": item.pledge_state.value, "reasons": _reasons(item, "pledge"),
             "day": item.pledge.day if item.pledge else None, "ratio_pct": item.pledge.ratio_pct if item.pledge else None,
@@ -223,7 +262,10 @@ def _project(
             "proof_sha256": ratios.get((item.code, "unlock_window", item.unlock_coverage_end), [])
                             if item.unlock_coverage_end else [],
         } for item in facts for row in item.unlock_schedule), check),
-        BuildProjectionFile("coverage.jsonl", (_coverage(item) for item in facts), check),
+        BuildProjectionFile("coverage.jsonl", (
+            _coverage(item, links.get(item.code, ()), identity if position == 0 else None, include_positives)
+            for position, item in enumerate(facts)
+        ), check),
     )
     return CompanyProjection(identity.content_hash.hex(), identity.published_at, files)
 
@@ -250,15 +292,14 @@ def ReadCompanyProjection(
             final = VerifySQLiteFile(database, sqlite_policy=sqlite_policy, file_only=True, check=check, previous=initial)
             if initial != final:
                 raise ValueError("company_projection_publication_changed")
-    for item in projection.files:
-        previous: tuple[str, ...] = ()
-        for raw in item.contents.splitlines():
-            check()
-            key = ValidateCompanyProjectionRow(item.name, json.loads(raw), cutoff=projection.cutoff)
-            if key <= previous:
-                raise ValueError("company_projection_duplicate_or_unordered")
-            previous = key
+    # Run the consumer's cross-file checks before replacing any part of the current batch.
+    replay = ReadCompanyShare(
+        {item.name: item.contents for item in projection.files}, cutoff=projection.cutoff, event_policy=event_policy,
+        include_positives=include_positives, cancel_requested=cancel_requested,
+    )
+    if replay.publication_version() != projection.publication or replay.published_at != projection.cutoff:
+        raise ValueError("company_projection_replay_mismatch")
     return projection
 
 
-__all__ = ["COMPANY_FILES", "CompanyProjection", "ReadCompanyProjection"]
+__all__ = ["CompanyProjection", "ReadCompanyProjection"]

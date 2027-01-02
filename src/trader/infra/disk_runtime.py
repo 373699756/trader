@@ -32,6 +32,7 @@ def InspectDataDisk(
     locations = [
         ("runtime", settings.runtime_dir),
         ("history", paths.history),
+        ("share", paths.share),
         ("reference", paths.reference),
         ("company", paths.company),
         ("company_sources", paths.company_sources),

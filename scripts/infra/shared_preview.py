@@ -16,24 +16,20 @@ from time import monotonic_ns
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.core.reporting import EmitReport
 from scripts.infra.shared_read import ProbeSharedRead, SharedReadError
-from scripts.training.models.model_handoff import ModelHandoffError, ModelInspection, VerifySharedModels
-from trader.download.infra.company_shared_projection import COMPANY_FILES
-from trader.download.infra.reference_shared_projection import REFERENCE_FILES
-from trader.download.infra.shared_projection_file import ProjectionDependencies
+from scripts.training.models.model_handoff import ModelHandoffError, ModelInspection, SharedModelPairs, VerifySharedModels
 from trader.infra.atomic_files.json import AtomicWriteJson
 from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.regular_file import OpenRegularFileLines, ReadRegularFile
 from trader.infra.serialization.canonical import CanonicalJsonBytes
-from trader.infra.serialization.shared_manifest import ManifestEntry, SharedManifestDocument
-from trader.infra.settings import LoadRuntimeSettings
-from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
-
-_MODELS = tuple(
-    f"models/{profile}/{strategy.value}/{name}"
-    for profile in SCORING_PROFILE_IDS for strategy in (Strategy.TOMORROW, Strategy.D25)
-    for name in ("metadata.json", "model.json")
+from trader.infra.serialization.shared_manifest import (
+    COMPANY_FILES,
+    REFERENCE_FILES,
+    ManifestEntry,
+    ProjectionDependencies,
+    SharedManifestDocument,
 )
+from trader.infra.settings import LoadRuntimeSettings
+
 _MANIFEST = "manifest.json"
 
 
@@ -125,10 +121,14 @@ def _inventory(root: Path) -> tuple[_FileState, ...]:
             raise SharedPreviewError("incomplete_reference_group")
         paths.extend(f"meta/{name}" for name in REFERENCE_FILES)
     if "models" in names:
-        # VerifySharedModels owns the full model contract and catches unexpected entries.
-        for parent in sorted({parent for name in _MODELS for parent in (root / name).parents[:3]}):
+        try:
+            pairs = SharedModelPairs(root / "models", allow_subset=True)
+        except ModelHandoffError as exc:
+            raise SharedPreviewError("invalid_shared_model_layout") from exc
+        model_paths = tuple(f"models/{pair.as_posix()}/{name}" for pair in pairs for name in ("metadata.json", "model.json"))
+        for parent in sorted({parent for name in model_paths for parent in (root / name).parents[:3]}):
             _inspect_entry(parent, directory=True)
-        paths.extend(_MODELS)
+        paths.extend(model_paths)
     result: list[_FileState] = []
     for relative in sorted(paths):
         info = _inspect_entry(root / relative, directory=False)
@@ -200,7 +200,11 @@ def _reference_files(
 def _check_company_keys(files: list[SharedFile]) -> None:
     codes = {row.key[0] for item in files if item.path == "company/coverage.jsonl" for row in item.records}
     for item in files:
-        present = {row.key[0] for row in item.records}
+        present = {
+            row.key[0] for row in item.records
+            if not (item.path == "company/risks.jsonl" and row.key[0] not in codes
+                    and _json_object(row.encoded[:-1])["kind"] == "exclusion")
+        }
         if not codes or not present.issubset(codes) or not item.dependencies and present != codes:
             raise SharedPreviewError("inconsistent_company_population")
 
@@ -209,17 +213,25 @@ def _snapshot(root: Path, cutoff: datetime | None, *, build: bool) -> SharedSnap
     inventory = _inventory(root)
     manifest = root / _MANIFEST
     previous = None
+    download_cutoff = None
     if any(item.path == _MANIFEST for item in inventory):
         previous = ReadRegularFile(manifest, maximum_bytes=128 * 1024)
         document = _json_object(previous)
         stored = document.get("cutoff")
         if (
-            set(document) != {"files", "cutoff", "meta"}
+            set(document) != {"files", "cutoff", "download_cutoff", "meta"}
             or document["meta"] is not None and not isinstance(document["meta"], dict)
             or not isinstance(stored, str) or not isinstance(document["files"], list)
         ):
             raise SharedPreviewError("invalid_shared_manifest")
         declared = InShanghaiTime(datetime.fromisoformat(stored))
+        download_time = document["download_cutoff"]
+        if download_time is not None and (not build or cutoff == declared):
+            if not isinstance(download_time, str):
+                raise SharedPreviewError("invalid_shared_manifest")
+            download_cutoff = InShanghaiTime(datetime.fromisoformat(download_time))
+            if download_cutoff > declared:
+                raise SharedPreviewError("invalid_shared_manifest")
         if not build:
             if cutoff is not None and cutoff != declared:
                 raise SharedPreviewError("unexpected_business_cutoff")
@@ -228,14 +240,14 @@ def _snapshot(root: Path, cutoff: datetime | None, *, build: bool) -> SharedSnap
         raise SharedPreviewError("missing_shared_manifest")
     if cutoff is None or cutoff.utcoffset() is None or cutoff.utcoffset() != InShanghaiTime(cutoff).utcoffset():
         raise SharedPreviewError("shanghai_business_cutoff_required")
-    files = [_company_file(root / item.path, cutoff) for item in inventory if item.path.startswith("company/")]
+    files = [_company_file(root / item.path, download_cutoff or cutoff) for item in inventory if item.path.startswith("company/")]
     _check_company_keys(files)
     reference = None
     if any(item.path.startswith("meta/") for item in inventory):
-        reference = _reference_files(root / "meta", cutoff, files)
+        reference = _reference_files(root / "meta", download_cutoff or cutoff, files)
     models = None
     if any(item.path.startswith("models/") for item in inventory):
-        models = VerifySharedModels(root)
+        models = VerifySharedModels(root, allow_subset=True)
         sizes = {item.path: item.size for item in inventory}
         for head in models.heads:
             trained_at = head.get("trained_at")
@@ -244,10 +256,13 @@ def _snapshot(root: Path, cutoff: datetime | None, *, build: bool) -> SharedSnap
             prefix = f"models/{head['profile']}/{head['strategy']}"
             for stem in ("metadata", "model"):
                 name = f"{prefix}/{stem}.json"
-                dependencies = (f"{prefix}/metadata.json",) if stem == "model" else ()
-                files.append(SharedFile(name, str(head[f"{stem}_sha256"]), sizes[name], 1, dependencies))
+                if name not in sizes:
+                    raise SharedPreviewError("shared_input_changed")
+                files.append(SharedFile(name, str(head[f"{stem}_sha256"]), sizes[name], 1, ProjectionDependencies(name)))
+        if 2 * len(models.heads) != sum(item.path.startswith("models/") for item in inventory):
+            raise SharedPreviewError("shared_input_changed")
     ordered = tuple(sorted(files, key=lambda item: item.path))
-    expected = SharedManifestDocument(cutoff, ordered, reference)
+    expected = SharedManifestDocument(cutoff, ordered, reference, download_cutoff=download_cutoff)
     if _inventory(root) != inventory:
         raise SharedPreviewError("shared_input_changed")
     encoded = CanonicalJsonBytes(expected, ascii_only=False)

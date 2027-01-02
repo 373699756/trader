@@ -236,9 +236,15 @@ def InspectModelPair(
 
 def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    combinations = tuple((profile, strategy) for profile in SCORING_PROFILE_IDS
+                         for strategy in (Strategy.TOMORROW, Strategy.D25))
+    parser.add_argument("--pair", action="append", choices=[f"{p}/{s.value}" for p, s in combinations],
+                        help="Probe only these profile/strategy pairs. Repeatable, default all eight.")
     parser.add_argument("--model-root", type=Path, required=True, help="Absolute isolated copy containing v1/v2/v3/v5")
     parser.add_argument("--probe", action="store_true", help="Run a deterministic synthetic input through each predictor")
     args = parser.parse_args()
+    if args.pair and len(args.pair) != len(set(args.pair)):
+        parser.error("duplicate model pair")
     runtime = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
     try:
         root = ExternalPath(args.model_root, "--model-root")
@@ -251,7 +257,7 @@ def Main() -> int:
     resources = LoadTrainingResourceSettings(runtime.project_root, medium)
     rows = [
         InspectModelPair(root, profile, targets.for_profile(profile, strategy), resources.cpu.profile_threads, probe=args.probe)
-        for profile in SCORING_PROFILE_IDS for strategy in (Strategy.TOMORROW, Strategy.D25)
+        for profile, strategy in combinations if not args.pair or f"{profile}/{strategy.value}" in args.pair
     ]
     loaded = sum(row["status"] == "loaded" for row in rows)
     passed = loaded == len(rows)

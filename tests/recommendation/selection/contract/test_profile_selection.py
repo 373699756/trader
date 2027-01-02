@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from itertools import combinations
@@ -10,10 +11,14 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.shared.cold_start import BuildColdStartConfig
+from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
 from trader.download.domain.company_evidence import CompanyEvidenceInput, CompanyFinancial
 from trader.download.domain.company_facts import CompileCompanyFacts
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
+from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.download.infra.sync_projection_export import SyncProjectionExport
 from trader.entrypoints.cli import BuildParser as CliParser
 from trader.entrypoints.cli import Main as CliMain
 from trader.entrypoints.server import BuildParser as ServerParser
@@ -141,10 +146,11 @@ def test_all_profiles_filter_the_shared_published_latest_report_without_using_ol
     )
     group = bootstrap.BuildProfiledSystem(BuildColdStartConfig(tmp_path), profiles=SCORING_PROFILE_IDS)
     primary = group.systems[0]
+    paths = primary.settings.data_paths
+    sqlite_policy = bootstrap.BuildSQLitePolicy(primary.settings)
+    policy = primary.strategy.company_scoring
     writer = SQLiteCompanyFactsIndex(
-        primary.settings.data_paths.company,
-        event_policy=primary.strategy.company_scoring.events,
-        sqlite_policy=bootstrap.BuildSQLitePolicy(primary.settings),
+        paths.company, event_policy=policy.events, sqlite_policy=sqlite_policy,
     )
     writer.initialize()
     facts = []
@@ -165,9 +171,18 @@ def test_all_profiles_filter_the_shared_published_latest_report_without_using_ol
             code, observed_at, observed_at.date() - timedelta(days=365), observed_at.date(),
             "fixture", (), True, (old, latest), None, (), False, (), False, (),
         )
-        facts.append(CompileCompanyFacts(source, primary.strategy.company_scoring.events))
-    writer.publish(tuple(facts), {}, None, observed_at)
+        facts.append(CompileCompanyFacts(source, policy.events))
+    publication = writer.publish(tuple(facts), {}, None, observed_at)
     codes = tuple(item.code for item in facts)
+    prepared = PreparedFixture(observed_at, tuple(
+        ListedSecurity(code, "测试股份", "main", date(1999, 1, 1), None, "exchange_security_master") for code in codes
+    ))
+    SQLiteReferenceIndex(paths.reference_database, sqlite_policy=sqlite_policy).publish(
+        prepared, prepared.st_evidence, completion_clock=lambda: observed_at,
+    )
+    SyncProjectionExport(
+        paths, sqlite_policy, policy.events, policy.enabled, lambda: observed_at, time.monotonic, lambda: False,
+    ).export(prepared, publication.identity.content_hash.hex())
     research = primary.market_data.research
     research.initialize(codes, cancelled=lambda: False)
     assert research.status().entries == 3 and not research.status().last_error

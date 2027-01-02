@@ -7,19 +7,19 @@
 ```bash
 .venv/bin/python3 scripts/tools.py --list
 .venv/bin/python3 scripts/tools.py infra disk profile
-.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/shared --build-manifest --cutoff 2027-01-04T09:00:00+08:00
-.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/shared
-.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/shared --previous-root /external/previous/shared
-.venv/bin/python3 scripts/tools.py infra shared preview --report /external/reader.json -- --shared-root /external/staging/shared --previous-root /external/previous/shared --read-rounds 20
+.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/share --build-manifest --cutoff 2027-01-04T09:00:00+08:00
+.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/share
+.venv/bin/python3 scripts/tools.py infra shared preview -- --shared-root /external/staging/share --previous-root /external/previous/share
+.venv/bin/python3 scripts/tools.py infra shared preview --report /external/reader.json -- --shared-root /external/staging/share --previous-root /external/previous/share --read-rounds 20
 .venv/bin/python3 scripts/tools.py recommendation web health --scoring-profile v3
 .venv/bin/python3 scripts/tools.py download company coverage --company-database-audit
 .venv/bin/python3 scripts/tools.py download company field-coverage
-.venv/bin/python3 scripts/tools.py download company project -- --company-database /external/company_published.sqlite3 --shared-root /external/shared
-.venv/bin/python3 scripts/tools.py download reference project -- --reference-database /external/company_st.sqlite3 --shared-root /external/shared --cutoff 2027-01-01T12:00:00+08:00
+.venv/bin/python3 scripts/tools.py download company project -- --company-database /external/company_published.sqlite3 --shared-root /external/share
+.venv/bin/python3 scripts/tools.py download reference project -- --reference-database /external/company_st.sqlite3 --shared-root /external/share --cutoff 2027-01-01T12:00:00+08:00
 .venv/bin/python3 scripts/tools.py recommendation assets consistency
 ```
 
-`infra shared preview` 在仓库外独立目录处理完整的 Company 五文件、八组模型、`meta/` 下的证券、ST、行业与日历四文件，可按组组合。先用对应投影或模型交接命令准备业务文件，再以实际业务截止替换示例时间。仅显式加 `--build-manifest` 才会原子写入 `shared/manifest.json`，相同内容不重写。清单记录相对路径、SHA-256、字节数、记录数、文件依赖、上海业务截止及参考观测身份。模型和日历按每件一个 JSON 对象计数。
+`infra shared preview` 在仓库外独立目录处理完整的 Company 五文件、成对的模型、`meta/` 下的证券、ST、行业与日历四文件，可按组组合。预览可只核验一个或多个完整模型对，独立交接命令仍核验八组。先用对应投影或模型交接命令准备业务文件，再以实际业务截止替换示例时间。仅显式加 `--build-manifest` 才会原子写入 `share/manifest.json`，相同内容不重写。清单记录相对路径、SHA-256、字节数、记录数、文件依赖、上海业务截止及参考观测身份。模型和日历按每件一个 JSON 对象计数。
 
 默认只读，校验清单、目录、字段、时刻及模型。加 `--previous-root` 后分别核验两份隔离副本，按文件报告新增、修改和删除的记录数。预览不输出业务原文，不导入或切换运行数据。行业按代码、分类、缺失原因和生效日核验。此入口仍拒收正式历史。
 
@@ -53,7 +53,7 @@
 
 只核正式库与生产reader一致性时，选择`download/company/coverage --company-consumer-audit`，可用`--company-evidence-database`指定正式库。该模式不打开采集库、不做dbstat或字段恢复规划，不需要回放目录；与其它company审计模式互斥，并拒绝回放目录和旧风险对照参数。输出`consumer_audit.scope=formal_reader_consistency_only`，事实、字段、正式链接和发布身份逐值一致且读窗未变、预算未耗尽才通过；`collection_checked/recovery_planned/field_correctness_verified/full_market_verified/http_checked`均为false。
 
-同时核对真实HTTP文档链接时，增加`--company-consumer-http`并以`--runtime-config`指定待验收资料目录的真实配置；正式库必须与配置路径一致。唯一组合根按非运行owner构建，只初始化正式参考和公司研究预载，不启动调度器；仅绑定127.0.0.1临时端口，逐值核对全部正式链接及非法请求拒绝，随后停止服务器和资源。handler文件／SQL／网络尝试、任何外网或业务写尝试、身份漂移、资料变化、超时或未能停止均不得通过。公开输出仅白名单摘要，scope为`formal_reader_and_document_http`；HTTP通过仍不代表来源准入、同步全业务终态、生产采用、质量或性能通过。
+同时核对真实HTTP文档链接时，增加`--company-consumer-http`并以`--runtime-config`指定待验收资料目录的真实配置；正式库必须与配置路径一致。`share/` 须包含同一公司发布的完整下载资料与清单，核验前后检查共享资料是否变化。唯一组合根按非运行owner构建，只初始化正式参考和公司研究预载，不启动调度器；仅绑定127.0.0.1临时端口，逐值核对全部正式链接及非法请求拒绝，随后停止服务器和资源。handler文件／SQL／网络尝试、任何外网或业务写尝试、身份漂移、资料变化、超时或未能停止均不得通过。公开输出仅白名单摘要，scope为`formal_reader_and_document_http`；HTTP通过仍不代表来源准入、同步全业务终态、生产采用、质量或性能通过。
 
 仓库外wheel安装核验沿用`engineering/packaging/install`。若明确选择调用环境已有pip，可在原生参数中传`--use-environment-pip`；临时venv从既有依赖site读取该pip，不联网安装另一版本，依然执行实际wheel安装、配置／入口／资源核验和`pip check`，没有跳过检查或自动fallback。默认仍使用ensurepip；失败与不同pip提供者的结果分别保留，不相互改签。
 
@@ -124,7 +124,7 @@ repair已移除手动补缺的联网导出／恢复模式和`--repair-codes`参�
 
 连续回放用`timing_contract`区分候选质量检查的计时口径；旧口径报告不能直接用作新口径基线。每档`stage_ms`单列候选并集规划、共享刷新特征和逐头特征/质量检查，质量仍由生产`PrepareNativeQualityBatch`只计算一次。每头`candidate_preparation`投影动态过滤、候选规划和质量检查的实际计数及原阶段耗时；它们嵌套在对应外层操作中，不与`stage_ms`再次相加。共享刷新特征只在档位计一次，不重复分摊至双头；阶段3仍仅测已取得报价的因子组装，采集/分钟/研究I/O、预载、正式冻结和Web继续排除。
 
-**收盘研究附件容量诊断。** 使用已经隔离的仓库外输入目录，内含完整 `config/` 和 `data/train/{v1,v2,v3,v5}/{tomorrow,d25}/{metadata,model}.json`。配置按项目相对路径指向 `data` 和同目录的 `strategy.json`。输出目录与报告均使用尚不存在的独立仓库外路径，父目录须存在。输入、输出和报告相互分离。
+**收盘研究附件容量诊断。** 使用已经隔离的仓库外输入目录，内含完整 `config/`、`data/share/manifest.json` 及 `data/share/models/{v1,v2,v3,v5}/{tomorrow,d25}/{metadata,model}.json`。清单列出的文件须齐全，临时目录只取核验后的八组模型和配置。配置按项目相对路径指向 `data` 和同目录的 `strategy.json`。输出目录与报告均使用尚不存在的独立仓库外路径，父目录须存在。输入、输出和报告相互分离。
 
 ```bash
 .venv/bin/python3 scripts/tools.py recommendation pipeline close-capture \
@@ -166,8 +166,8 @@ Python 3.14 使用解释器级性能探针。并行或嵌套阶段若具有相�
 .venv/bin/python3 scripts/tools.py engineering skills evaluate -- compare --before /external/before --after /external/after
 .venv/bin/python3 scripts/tools.py training resources memory -- --help
 .venv/bin/python3 scripts/tools.py training models baseline -- --model-root /external/model-copy
-.venv/bin/python3 scripts/tools.py training models handoff -- --model-root /external/model-copy --shared-root /external/staging/shared
-.venv/bin/python3 scripts/tools.py training models handoff -- --shared-root /external/staging/shared
+.venv/bin/python3 scripts/tools.py training models handoff -- --model-root /external/model-copy --shared-root /external/staging/share
+.venv/bin/python3 scripts/tools.py training models handoff -- --shared-root /external/staging/share
 ```
 
 quality/transform 保留明确的 `--format check|preview|write` 与 `--rename check|preview|write`，仍须用户单独授权，普通继续、验证和本次回归不会自动执行这些分支及触发用例。仅命名审计不写文件；改名要求绑定完整路径、内容摘要、基准提交的 manifest，拒绝猜测动态消费者。quality/debt 只运行 Ruff 规则检查及清点，不运行格式检查。
@@ -400,7 +400,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `engineering/skills/trace.py` | Decode Codex exec JSONL conservatively; unknown events never prove a pass. | compare只读；run为显式付费推理与外部合成目录 | `engineering/skills/cli.py`、`tooling/quality/unit/test_skill_evaluation.py` |
 | `engineering/skills/workspace.py` | Disposable repositories, with no production files or original remote copied. | compare只读；run为显式付费推理与外部合成目录 | `engineering/skills/cli.py`、`engineering/skills/scoring.py`、`tooling/quality/unit/test_skill_evaluation.py` |
 | `infra/__init__.py` | Internal checks selected by scripts/tools.py. | 包初始化；导入不执行动作 | 所属包导入 |
-| `infra/shared_preview.py` | 仓库外核验 Company、证券参考和八组模型，预览文件和记录差异。 | 默认只读，显式生成隔离清单 | `core/catalog.py`、`infra/filesystem/unit/test_shared_preview.py` |
+| `infra/shared_preview.py` | 仓库外核验 Company、证券参考和指定的完整模型对，预览文件和记录差异。 | 默认只读，显式生成隔离清单 | `core/catalog.py`、`infra/filesystem/unit/test_shared_preview.py` |
 | `infra/shared_read.py` | 测量隔离读取器预载、内存轮读和压缩估算。 | 仓库外样本只读 | `infra/shared_preview.py`、`infra/filesystem/unit/test_shared_preview.py` |
 | `infra/database/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
 | `infra/database/cli.py` | Parse only the selected infra/database action and validate its inputs. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py` |
@@ -429,7 +429,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `recommendation/long/long_watchlist.py` | Read-only admission audit; supplier coverage never proves absence of unknown risk. | 只读准入；不发布、不评分 | `core/catalog.py`、`recommendation/long/commands.py`、`recommendation/long/unit/test_long_watchlist.py` |
 | `recommendation/long/options.py` | Immutable inputs owned by the recommendation/long diagnostic adapter. | 业务参数/类型/命令；所选动作持有副作用 | `helpers/shared/tool_cli.py`、`recommendation/long/cli.py`、`recommendation/long/commands.py` |
 | `recommendation/long/reporting.py` | Long watchlist admission result projection. | 所选业务状态/字段投影；无独立I/O | `core/catalog.py` |
-| `recommendation/pipeline/close_capture.py` | 八组合成收盘，逐档回读四套正式研究写入路径 | 只读显式输入，在独立新目录写合成记录 | `core/catalog.py` 的 close-capture |
+| `recommendation/pipeline/close_capture.py` | 八组合成收盘，逐档回读四套正式研究写入路径 | 只读显式输入，在独立新目录写合成记录 | `core/catalog.py` 的 close-capture、`recommendation/runtime/unit/test_close_capture.py` |
 | `recommendation/pipeline/cli.py` | Parse only the selected recommendation/pipeline action and validate its inputs. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py`、`recommendation/web/cli.py` |
 | `recommendation/pipeline/commands.py` | Build only the selected recommendation/pipeline invocation. | 业务参数/类型/命令；所选动作持有副作用 | `core/cli.py`、`helpers/shared/tool_cli.py` |
 | `recommendation/pipeline/options.py` | Immutable inputs owned by the recommendation/pipeline diagnostic adapter. | 业务参数/类型/命令；所选动作持有副作用 | `helpers/shared/tool_cli.py`、`recommendation/pipeline/cli.py`、`recommendation/pipeline/commands.py`、`recommendation/web/options.py` |

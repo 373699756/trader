@@ -7,6 +7,7 @@ from tests.helpers.shared.configuration import RuntimeSettingsFixture
 from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from trader.entrypoints.cli import BuildParser
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.share_files import ShareFile, UpdateShare
 from trader.training.application.baseline_identity_audit import BaselineIdentityAuditService
 from trader.training.domain.evaluation.baseline_identity import BaselineIdentityAudit, SourceHash
 from trader.training.infra.research.baseline_identity_sources import LoadBaselineIdentityEvidence
@@ -78,6 +79,11 @@ def test_baseline_audit_requires_distinct_production_models(tmp_path: Path) -> N
         retired.write_text("retired model", encoding="utf-8")
     model = TomorrowV3ModelFixture(runtime.project_root)
     identity = PublishTomorrowProbabilityModel(runtime.data_paths.models, model)
+    local = BaselineIdentityAuditService(LoadBaselineIdentityEvidence(runtime)).execute()
+    assert "tomorrow_probability_v3_target_500" in local.unavailable
+    directory = runtime.data_paths.models / "v3/tomorrow"
+    files = tuple(ShareFile(f"models/v3/tomorrow/{path.name}", path.read_bytes()) for path in directory.iterdir())
+    UpdateShare(runtime.data_paths.share, files, model.trained_at)
 
     result = BaselineIdentityAuditService(LoadBaselineIdentityEvidence(runtime)).execute()
     claim = next(item for item in result.claims if item.name == "tomorrow_probability_v3_target_500")

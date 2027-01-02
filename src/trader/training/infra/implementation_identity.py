@@ -18,6 +18,7 @@ _SHARED_INPUT = (
     "recommendation/domain/outcomes/target_outcome.py", "recommendation/domain/outcomes/tomorrow_target.py", "training/infra/logistic_fitting.py",
     "training/domain/probability_calibration.py", "training/domain/model_quality.py",
     "training/infra/probability_calibration.py",
+    "training/infra/model_bundles/delivery.py", "training/infra/model_bundles/shared_models.py",
 )
 _TOMORROW = (
     "training/infra/tomorrow/probability_model.py", "training/infra/tomorrow/settings.py", "training/infra/tomorrow/training.py",

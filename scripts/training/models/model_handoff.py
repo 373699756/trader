@@ -45,42 +45,47 @@ class ModelInspection:
     heads: tuple[Mapping[str, object], ...]
 
 
-def _require_entries(directory: Path, names: tuple[str, ...]) -> None:
-    if (
-        directory.is_symlink() or not directory.is_dir()
-        or {p.name for p in islice(directory.iterdir(), len(names) + 1)} != set(names)
-    ):
+def _entries(directory: Path, names: tuple[str, ...], *, allow_subset: bool = False) -> tuple[str, ...]:
+    if directory.is_symlink() or not directory.is_dir():
         raise ModelHandoffError("invalid_shared_model_layout")
+    found = {p.name for p in islice(directory.iterdir(), len(names) + 1)}
+    if not found or found - set(names) or not allow_subset and found != set(names):
+        raise ModelHandoffError("invalid_shared_model_layout")
+    return tuple(name for name in names if name in found)
 
 
-def _check_layout(root: Path) -> None:
-    _require_entries(root, SCORING_PROFILE_IDS)
-    for profile in SCORING_PROFILE_IDS:
-        _require_entries(root / profile, (Strategy.TOMORROW.value, Strategy.D25.value))
-    for pair in _PAIRS:
-        _require_entries(root / pair, _NAMES)
+def SharedModelPairs(root: Path, *, allow_subset: bool = False) -> tuple[Path, ...]:
+    """Preview may omit whole pairs, while a handoff always requires all eight."""
+    profiles = _entries(root, SCORING_PROFILE_IDS, allow_subset=allow_subset)
+    strategies = (Strategy.TOMORROW.value, Strategy.D25.value)
+    pairs = tuple(Path(profile) / strategy for profile in profiles
+                  for strategy in _entries(root / profile, strategies, allow_subset=allow_subset))
+    for pair in pairs:
+        _entries(root / pair, _NAMES)
         for name in _NAMES:
             path = root / pair / name
             if path.is_symlink() or not path.is_file():
                 raise ModelHandoffError("invalid_shared_model_file")
+    return pairs
 
 
-def _inspect(root: Path) -> ModelInspection:
+def _inspect(root: Path, pairs: tuple[Path, ...] = _PAIRS) -> ModelInspection:
     """A bounded fresh interpreter reads, validates and uses each pair in scratch."""
     result = ExecuteCommand(DiagnosticCommand(
         "model-baseline", (
             sys.executable, str(PROJECT_ROOT / "scripts/tools.py"), "--internal-worker",
             "scripts.training.models.model_baseline", "--", "--model-root", str(root), "--probe",
+            *(arg for pair in pairs for arg in ("--pair", pair.as_posix())),
         ), timeout_seconds=240,
     ))
     summary = ProjectMapping(result.payload.get("summary")) if result.payload is not None else {}
     rows = summary.get("heads")
     pid = summary.get("worker_pid")
     finished = summary.get("probe_finished_at")
-    if not isinstance(rows, list) or len(rows) != len(_PAIRS) or not isinstance(pid, int) or not isinstance(finished, str):
+    if not isinstance(rows, list) or len(rows) != len(pairs) or not isinstance(pid, int) or not isinstance(finished, str):
         raise ModelHandoffError("model_worker_failed")
     heads = tuple(ProjectMapping(row) for row in rows)
-    for pair, row in zip(_PAIRS, heads, strict=True):
+    for pair, row in zip(pairs, heads, strict=True):
         if (row.get("profile"), row.get("strategy")) != pair.parts:
             raise ModelHandoffError("model_worker_identity_mismatch")
         if row.get("status") != "loaded":
@@ -107,11 +112,11 @@ def _external_input(path: Path, option: str) -> Path:
     return root
 
 
-def VerifySharedModels(shared_root: Path) -> ModelInspection:
+def VerifySharedModels(shared_root: Path, *, allow_subset: bool = False) -> ModelInspection:
     """Check one already isolated batch, leaving the source and its timestamps untouched."""
     root = _external_input(shared_root, "--shared-root") / "models"
-    _check_layout(root)
-    return _inspect(root)
+    pairs = SharedModelPairs(root, allow_subset=allow_subset)
+    return _inspect(root, pairs)
 
 
 def _read_file(path: Path) -> bytes:
@@ -176,7 +181,7 @@ def StageSharedModels(model_root: Path, shared_root: Path) -> tuple[ModelInspect
     destination = shared / "models"
     existing = destination.exists()
     if existing or destination.is_symlink():
-        _check_layout(destination)
+        SharedModelPairs(destination)
     original = _inspect(source)
     changed = _changes(destination, original)
     with TemporaryDirectory(prefix=".model-handoff-", dir=shared.parent) as temporary:
@@ -189,7 +194,7 @@ def StageSharedModels(model_root: Path, shared_root: Path) -> tuple[ModelInspect
         if destination.exists() != existing or destination.is_symlink():
             raise ModelHandoffError("staging_directory_changed")
         if existing:
-            _check_layout(destination)
+            SharedModelPairs(destination)
         if _changes(destination, original) != changed:
             raise ModelHandoffError("staging_directory_changed")
         _install(candidate, destination, changed)

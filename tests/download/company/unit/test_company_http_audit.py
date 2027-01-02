@@ -1,15 +1,66 @@
 """The HTTP acceptance guard fails closed without substituting production services."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from scripts.download.company import company_http_audit as audit
+from tests.helpers.download.company.company_score_ledger import AT, BuildCompanyDocument, BuildCompanyFacts
+from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
+from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
+from trader.download.domain.company_events import CompanyEvidenceLink
+from trader.download.infra.company_facts_index import CompanyInputReceipt
+from trader.download.infra.company_shared_projection import ReadCompanyProjection
+from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.download.infra.reference_shared_projection import ReadReferenceProjection
+from trader.download.infra.shared_projection_stage import DownloadProjectionFiles
+from trader.infra.share_files import ReadShareIdentity, UpdateShare
 from trader.infra.sqlite_connection import SQLiteSession
 
 
 def _guard(tmp_path):
     return audit._IoGuard((tmp_path.resolve(),), float("inf"))
+
+
+def test_http_expected_links_require_a_verified_unchanged_share_without_source_database(tmp_path):
+    policy = CompanyScoringPolicyFixture()
+    sqlite = SQLitePolicyFixture()
+    writer = SQLiteCompanyFactsIndexFixture(tmp_path / "published.sqlite3", event_policy=policy.events)
+    writer.initialize()
+    case = BuildCompanyDocument("case", "关于收到立案告知书的公告", "本公司收到证监会立案告知书〔2026〕调查1号。")
+    fact = BuildCompanyFacts((case,))
+    document = CompanyPublishedEvidenceLink(
+        fact.code, "cninfo", "a" * 64, CompanyEvidenceLink("case", case.disclosure.title, case.disclosure.url, AT, True),
+    )
+    receipt = CompanyInputReceipt("cninfo", "case", fact.code, document.record_hash, writer.extraction_hash, bytes(32), AT)
+    writer.publish((fact,), {"case": "cninfo"}, None, AT, receipts=(receipt,), document_links=(document,))
+    projected = ReadCompanyProjection(
+        writer.path, event_policy=policy.events, sqlite_policy=sqlite, include_positives=policy.enabled,
+        cancel_requested=lambda: False,
+    )
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=sqlite)
+    security = replace(PreparedFixture(AT).official_universe[0], source_version="exchange_security_master")
+    reference = PreparedFixture(AT, (security,))
+    index.publish(reference, reference.st_evidence, completion_clock=lambda: AT)
+    metadata = ReadReferenceProjection(index.path, cutoff=AT, sqlite_policy=sqlite, cancel_requested=lambda: False)
+    root = tmp_path / "share"
+    UpdateShare(root, DownloadProjectionFiles(projected.files, metadata.files), AT)
+    writer.path.rename(tmp_path / "detached.sqlite3")
+    identity = ReadShareIdentity(root)
+    assert identity is not None
+    snapshot = audit._share_links(root, identity, policy, (fact.code,), _guard(tmp_path))
+    assert snapshot.publication_hash == projected.publication and snapshot.links == (document,)
+    assert not writer.path.exists()
+    with pytest.raises(ValueError, match="share_changed"):
+        audit._share_links(root, "0" * 64, policy, (fact.code,), _guard(tmp_path))
+    coverage = root / "company" / "coverage.jsonl"
+    coverage.write_bytes(coverage.read_bytes().replace(b"case", b"fake"))
+    with pytest.raises(ValueError, match="share_file_mismatch"):
+        audit._share_links(root, identity, policy, (fact.code,), _guard(tmp_path))
 
 
 @pytest.mark.parametrize("event,args,counter", [

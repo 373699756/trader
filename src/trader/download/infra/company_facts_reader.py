@@ -64,8 +64,45 @@ _FINANCIAL_FIELDS: tuple[CompanyFinancialField, ...] = (
 )
 
 
+def ReadCompanyRiskReceipts(
+    connection: SQLiteConnection, codes: Sequence[str], extraction_hash: bytes, check: Callable[[], None],
+) -> tuple[CompanyRiskReceipt, ...]:
+    """Date hard risks independently only when every original has an exact checked receipt."""
+    requested = tuple(sorted(set(codes)))
+    sources = ",".join("(?,?)" for _ in EVIDENCE_SOURCES)
+    bindings = tuple(value for pair in EVIDENCE_SOURCES.items() for value in pair)
+    receipts: list[CompanyRiskReceipt] = []
+    for offset in range(0, len(requested), 512):
+        check()
+        batch = requested[offset:offset + 512]
+        slots = ",".join("?" for _ in batch)
+        for row in connection.run(f"""
+            WITH sources(name, id) AS (VALUES {sources})
+            SELECT e.code, e.event_key,
+                   max(e.last_disclosed_at, e.effective_at, max(r.published_at), coalesce(max(a.published_at), 0))
+            FROM company_risk_event e
+            JOIN company_risk_evidence l ON l.risk_id=e.id
+            JOIN company_evidence_ref ref ON ref.id=l.evidence_id
+            LEFT JOIN sources s ON s.id=ref.source
+            LEFT JOIN company_document_link d ON d.code=e.code AND d.source=s.name
+                AND d.evidence_id=ref.source_key AND d.body_checked=1
+            LEFT JOIN company_input_receipt r ON r.code=d.code AND r.source=d.source AND r.source_key=d.evidence_id
+                AND r.record_hash=d.record_hash AND r.extraction_hash=? AND r.outcome='valid'
+                AND length(r.body_hash)=32 AND r.published_at>=d.published_at
+            LEFT JOIN company_input_receipt a ON a.code=r.code AND a.source=r.source AND a.source_key=r.source_key
+                AND a.record_hash=r.record_hash AND a.body_hash=r.body_hash AND a.policy_id GLOB ?
+            WHERE e.level=4 AND e.code IN ({slots})
+            GROUP BY e.id HAVING count(*)=count(r.published_at)
+            ORDER BY e.code, e.event_key
+        """, (*bindings, extraction_hash, COMPANY_RISK_ADOPTION + "*", *batch)):
+            receipts.append(CompanyRiskReceipt(
+                CompanyIdentifier(row[0]), CompanyIdentifier(row[1]), RequireCompanyTime(row[2]),
+            ))
+    return tuple(receipts)
+
+
 class SQLiteCompanyEvidenceReader:
-    """Only the published, indexed projection is visible to recommendation."""
+    """Read sealed SQLite facts for download maintenance and historical research."""
 
     def __init__(
         self, path: Path, *, event_policy: CompanyEventPolicy, sqlite_policy: SQLiteIoPolicy,
@@ -124,49 +161,13 @@ class SQLiteCompanyEvidenceReader:
                 with SQLiteTransaction(connection):
                     version = self._publication_version(connection, check=check)
                     links = ReadCompanyDocumentLinks(connection, codes) if version else ()
-                    receipts = self._risk_receipts(connection, codes, check) if links else ()
+                    receipts = ReadCompanyRiskReceipts(connection, codes, self._extraction_hash, check) if links else ()
                     check()
                     return CompanyDocumentLinkSnapshot(version, links, receipts)
         except sqlite3.Error as exc:
             if cancel_requested is not None and cancel_requested():
                 raise InterruptedError("company_document_link_read_cancelled") from exc
             raise RuntimeError("company_evidence_links_unavailable") from exc
-
-    def _risk_receipts(
-        self, connection: SQLiteConnection, codes: Sequence[str], check: Callable[[], None],
-    ) -> tuple[CompanyRiskReceipt, ...]:
-        """Date hard risks independently only when every original has an exact checked receipt."""
-        requested = tuple(sorted(set(codes)))
-        sources = ",".join("(?,?)" for _ in EVIDENCE_SOURCES)
-        bindings = tuple(value for pair in EVIDENCE_SOURCES.items() for value in pair)
-        receipts: list[CompanyRiskReceipt] = []
-        for offset in range(0, len(requested), 512):
-            check()
-            batch = requested[offset:offset + 512]
-            slots = ",".join("?" for _ in batch)
-            for row in connection.run(f"""
-                WITH sources(name, id) AS (VALUES {sources})
-                SELECT e.code, e.event_key,
-                       max(e.last_disclosed_at, e.effective_at, max(r.published_at), coalesce(max(a.published_at), 0))
-                FROM company_risk_event e
-                JOIN company_risk_evidence l ON l.risk_id=e.id
-                JOIN company_evidence_ref ref ON ref.id=l.evidence_id
-                LEFT JOIN sources s ON s.id=ref.source
-                LEFT JOIN company_document_link d ON d.code=e.code AND d.source=s.name
-                    AND d.evidence_id=ref.source_key AND d.body_checked=1
-                LEFT JOIN company_input_receipt r ON r.code=d.code AND r.source=d.source AND r.source_key=d.evidence_id
-                    AND r.record_hash=d.record_hash AND r.extraction_hash=? AND r.outcome='valid'
-                    AND length(r.body_hash)=32 AND r.published_at>=d.published_at
-                LEFT JOIN company_input_receipt a ON a.code=r.code AND a.source=r.source AND a.source_key=r.source_key
-                    AND a.record_hash=r.record_hash AND a.body_hash=r.body_hash AND a.policy_id GLOB ?
-                WHERE e.level=4 AND e.code IN ({slots})
-                GROUP BY e.id HAVING count(*)=count(r.published_at)
-                ORDER BY e.code, e.event_key
-            """, (*bindings, self._extraction_hash, COMPANY_RISK_ADOPTION + "*", *batch)):
-                receipts.append(CompanyRiskReceipt(
-                    CompanyIdentifier(row[0]), CompanyIdentifier(row[1]), RequireCompanyTime(row[2]),
-                ))
-        return tuple(receipts)
 
     def read(self, codes: Sequence[str]) -> tuple[CompanyFacts, ...]:
         snapshots: list[CompanyFacts] = []

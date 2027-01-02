@@ -53,6 +53,8 @@ from trader.download.infra.history_supplier_router import HistorySupplierRouter
 from trader.download.infra.history_sync_io import HistorySyncIo, HistorySyncResources
 from trader.download.infra.published_history_snapshot import HddHistoryReadAhead, SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
+from trader.download.infra.share_industry import ShareIndustry
+from trader.download.infra.share_inputs import PublishedShareInputs, ShareExclusions
 from trader.download.infra.sync_database_failure import AdaptSyncDatabaseFailures
 from trader.download.infra.sync_projection_export import SyncProjectionExport
 from trader.download.infra.tencent_qfq_supplier import (
@@ -416,8 +418,9 @@ def ExecuteSelectedTraining(
         ConfigureDisk(runtime, additional_paths=tuple(path for path in (history_root, training_root) if path))
     memory_budget = TrainingMemoryBudget(FittingMemoryCapacity(resources.memory))
     sqlite_policy = BuildSQLitePolicy(runtime)
-    industry_reader = (partial(ReadIndustrySnapshot, runtime.data_paths.reference, sqlite_policy=sqlite_policy)
+    industry_reader = (ShareIndustry(runtime.data_paths.share).read
                        if industry_snapshot is None else lambda _as_of: industry_snapshot)
+    production = history_root is None and training_root is None and industry_snapshot is None
     return RunSelectedTraining(
         runtime, scoring_profiles,
         strategy=strategy,
@@ -428,6 +431,7 @@ def ExecuteSelectedTraining(
         fanout_settings=resources.fanout, sample_settings=resources.samples,
         paths=ResolveTrainingLocations(runtime.data_paths, history_root, training_root), sqlite_policy=sqlite_policy,
         prepare_training=partial(SelectedTrainingAdapter, sqlite_policy=sqlite_policy,
+                                 share_root=runtime.data_paths.share if production else None,
                                  load_industry_snapshot=industry_reader, clock=ShanghaiClock(_utc_now).now,
                                  prediction_targets=prediction_targets,
                                  prefetch_history=partial(PrefetchTrainingHistory, resources.memory) if medium == "hdd" else None,
@@ -712,7 +716,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     tomorrow_predictor: LoadedTomorrowProbabilityModel | None = None
     try:
         tomorrow_predictor = LoadTomorrowProbabilityModel(
-            paths.models, profile_id, tomorrow_target, project_root=settings.project_root,
+            paths.shared_models, profile_id, tomorrow_target, project_root=settings.project_root,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).warning(
@@ -737,7 +741,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     model_failure = "production_model_missing"
     try:
         loaded_profile = LoadProductionD25Profile(
-            paths.models, profile_id, d25_target, history_sessions=training_settings.history_sessions,
+            paths.shared_models, profile_id, d25_target, history_sessions=training_settings.history_sessions,
         )
     except ScoringModelsUnavailableError as exc:
         loaded_profile = None
@@ -752,13 +756,13 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     reviewer = DeepSeekReviewer.from_context(context, persistence.budget, DisabledDeepSeekClient(), review_cache)
     loaded_publications, forecast_models = startup_readiness.ReportLoadedModels(loaded_profile, tomorrow_predictor)
     model_publications = PublishedTrainingState(
-        paths.history, paths.models, loaded_publications,
+        paths.history, paths.shared_models, loaded_publications,
         maintenance_path=paths.training_maintenance, owned_profile=profile_id, wall_clock=ShanghaiClock(now).now,
         sqlite_policy=sqlite_policy, prediction_targets=targets,
         tomorrow_settings=LoadTomorrowFitSettings(settings.project_root, profile_id),
         startup_inspections=configuration.startup_profile_inspections if configuration is not None else None,
         load_expectation=HistoryTrainingExpectationReader(
-            partial(ReadIndustrySnapshot, paths.reference, sqlite_policy=sqlite_policy),
+            ShareIndustry(paths.share).read,
             partial(training_config.LoadD25TrainingSettings, settings.project_root),
             lambda: LoadTrainingResourceSettings(settings.project_root, settings.disk_medium or "unknown").cpu.profile_threads,
         ).read,
@@ -948,14 +952,13 @@ def _build_market_inputs(
 ) -> composition_inputs.RuntimeMarketInputs:
     settings, strategy, workers, now = context.settings, context.strategy, context.workers, context.now
     paths = settings.data_paths
-    reference_publication = SQLiteReferenceIndex(paths.reference_database, sqlite_policy=sqlite_policy)
+    policy = strategy.company_scoring
+    source = PublishedShareInputs(paths.share, policy.events, policy.enabled, ShanghaiClock(now).now)
     references = (
         shared_inputs.market.references
         if shared_inputs
         else PublishedReferences(
-            reference_publication.read,
-            reference_publication.identity,
-            CurrentIndustryCache(paths.reference / "industry.sqlite3", sqlite_policy=sqlite_policy).read_reference_rows,
+            source.read, source.identity, source.read_industries,
             max_age_seconds=_fixed_cache_ttl(settings, "security_master_calendar"),
             reserve_bytes=partial(
                 workers.market_cache.reserve_resident, "security_master_calendar", "startup_reference"
@@ -974,21 +977,21 @@ def _build_market_inputs(
         shared_inputs.eligibility
         if shared_inputs
         else CompanyEligibility(
-            PublishCompanyExclusions(
+            PublishCompanyExclusions(ShareExclusions(
+                source,
                 SQLiteCompanyFactsIndex(
-                    paths.company,
-                    event_policy=strategy.company_scoring.events,
+                    paths.recommendation_exclusions, event_policy=policy.events,
                     cancel_requested=lambda: eligibility.write_cancelled, sqlite_policy=sqlite_policy,
-                )
-            ),
+                ),
+            )),
             workers=workers.company_pool,
-            monotonic=time.monotonic,
         )
     )
     market_data = _build_market_data(
         context,
         calendar,
         references,
+        company_reader=source,
         eligibility=eligibility,
         training_settings=training_settings,
         shared_market=shared_inputs.market if shared_inputs else None, sqlite_policy=sqlite_policy, verification_cache=file_verification,
@@ -1146,6 +1149,7 @@ def _build_market_data(
     calendar: ChinaTradingCalendar,
     references: PublishedReferences,
     *,
+    company_reader: PublishedShareInputs,
     training_settings: training_config.ProfileTrainingSettings | V1TrainingSettings,
     eligibility: CompanyEligibility,
     shared_market: market_feature_service.MarketFeatureService | None = None, sqlite_policy: SQLiteIoPolicy,
@@ -1257,9 +1261,6 @@ def _build_market_data(
             source_contracts=settings.market_data.source_contracts,
             config_version=settings.config_version,
             wall_clock=now,
-        )
-        company_reader = company_facts_reader.SQLiteCompanyEvidenceReader(
-            paths.company, event_policy=strategy.company_scoring.events, sqlite_policy=sqlite_policy,
         )
         research = PublishedCompanyResearch(
             company_reader,

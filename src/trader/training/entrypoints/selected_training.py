@@ -430,12 +430,12 @@ def _failure_summary(
         _report_tomorrow_progress(command, exc.tomorrow_probability)
     if not cancelled and (isinstance(exc, SelectedD25IndustryUnavailable) or strategy is Strategy.D25):
         causes = {cause.code for cause in diagnostic.causes}
-        if "current_industry_publication_expired" in causes or "current_industry_not_published" in causes:
+        if causes.intersection({"current_industry_publication_expired", "current_industry_not_published", "share_download_missing"}):
             detail = "已过期" if "current_industry_publication_expired" in causes else "尚未发布"
             scope = f" {','.join(profiles)}"
             command.report_notice(
                 "D25 未开始",
-                f"行业资料{detail}。请沿用原配置执行 ./run.sh sync history，确认行业资料已更新后执行 ./run.sh train{scope} d25",
+                f"行业资料{detail}。请沿用原配置执行 ./run.sh sync，确认 share/meta/ 已更新后执行 ./run.sh train{scope} d25",
                 state="失败",
             )
             return summary

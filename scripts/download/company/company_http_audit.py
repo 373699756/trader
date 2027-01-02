@@ -21,11 +21,14 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 
 from trader import bootstrap
 from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
-from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
+from trader.download.infra.company_share_reader import ReadCompanyShare
 from trader.infra.http_contracts import HttpTransport
+from trader.infra.serialization.shared_manifest import COMPANY_FILES
 from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.share_files import ReadShareDownload, ReadShareIdentity
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.sqlite_connection import SQLiteConnection
+from trader.recommendation.domain.scoring.company import CompanyScoringPolicy
 
 if TYPE_CHECKING:
     from _typeshed.wsgi import StartResponse, WSGIEnvironment
@@ -147,6 +150,25 @@ def _expected(snapshot: CompanyDocumentLinkSnapshot, code: str, identities: tupl
              "published_at": item.published_at.isoformat(), "body_checked": item.body_checked} for item in selected]
 
 
+def _share_links(
+    root: Path, identity: str, policy: CompanyScoringPolicy, codes: tuple[str, ...], guard: _IoGuard,
+) -> CompanyDocumentLinkSnapshot:
+    """Derive the HTTP expectation from the verified download batch seen before application preload."""
+    def cancelled() -> bool:
+        guard.check()
+        return False
+
+    snapshot = ReadShareDownload(root, check=guard.check)
+    if snapshot is None or snapshot.download_cutoff is None or snapshot.identity != identity:
+        raise ValueError("company_http_share_changed")
+    reader = ReadCompanyShare(
+        {name: snapshot.content("company/" + name) for name in COMPANY_FILES},
+        cutoff=snapshot.download_cutoff, event_policy=policy.events, include_positives=policy.enabled,
+        cancel_requested=cancelled,
+    )
+    return reader.read_document_links(codes, cancel_requested=cancelled)
+
+
 def _request(port: int, path: str, guard: _IoGuard, transport: HttpTransport) -> tuple[int, object]:
     guard.check()
     response = transport.get(f"http://127.0.0.1:{port}{path}", timeout=min(5.0, guard.deadline - time.monotonic()),
@@ -177,7 +199,11 @@ def AuditCompanyHttp(
     settings = LoadRuntimeSettings(configuration)
     guard = _IoGuard((settings.data_paths.root.resolve(), settings.runtime_dir.resolve()), deadline)
     _install_hook()
+    # The enclosing formal-reader audit still requires the database, WAL and seal to remain unchanged.
     before = _fingerprints(settings.data_paths.company, guard.check)
+    share = settings.data_paths.share
+    initial_share: str | None = None
+    final_share: str | None = None
     token = _CURRENT.set(guard)
     requests = verified = invalid = 0
     failure: str | None = None
@@ -190,6 +216,9 @@ def AuditCompanyHttp(
     after: tuple[str | None, ...] | None = None
     try:
         guard.check()
+        initial_share = ReadShareIdentity(share, check=guard.check)
+        if initial_share is None:
+            raise ValueError("company_http_share_missing")
         system = bootstrap.BuildSystem(configuration, owns_shared_runtime=False)
         guard.check()
         system.market_data.references.initialize()
@@ -198,9 +227,7 @@ def AuditCompanyHttp(
         loaded_identity = system.market_data.research.loaded_identity
         if loaded_identity != expected_publication_hash:
             raise ValueError("company_http_loaded_identity_mismatch")
-        reader = SQLiteCompanyEvidenceReader(settings.data_paths.company,
-            event_policy=system.strategy.company_scoring.events, sqlite_policy=bootstrap.BuildSQLitePolicy(settings))
-        snapshot = reader.read_document_links(codes, cancel_requested=lambda: time.monotonic() >= deadline)
+        snapshot = _share_links(share, initial_share, system.strategy.company_scoring, codes, guard)
         if snapshot.publication_hash != expected_publication_hash:
             raise ValueError("company_http_formal_identity_mismatch")
         application = system.app.wsgi_app
@@ -300,9 +327,12 @@ def AuditCompanyHttp(
             _CURRENT.reset(token)
         try:
             after = _fingerprints(settings.data_paths.company, guard.check)
-        except TimeoutError:
-            failure = failure or "TimeoutError"
-    unchanged = after is not None and before == after
+            final_share = ReadShareIdentity(share, check=guard.check)
+        except InterruptedError:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            failure = failure or type(exc).__name__
+    unchanged = after is not None and before == after and initial_share is not None and initial_share == final_share
     exhausted = time.monotonic() >= deadline
     counts = (guard.handler_file_attempts, guard.handler_sql_attempts, guard.handler_network_attempts,
               guard.external_network_attempts, guard.business_write_attempts)

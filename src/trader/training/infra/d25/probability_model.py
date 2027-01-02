@@ -57,6 +57,7 @@ from trader.training.infra.model_bundles.profile_publication import (
     PublishStrategyModelFiles,
     RecoverStrategyPublication,
 )
+from trader.training.infra.model_bundles.shared_models import IsSharedModels, ReadSharedModel
 from trader.training.infra.probability_calibration import (
     CalibratedOutcomes,
     DecodeProbabilityCalibration,
@@ -312,6 +313,24 @@ def LoadD25ScoringProfile(
         raise ImportError("D25 V5 requires torch")
     _, publication, model = _read(model_root, profile, target, include_model=True)
     assert model is not None
+    return _scoring_profile(profile, publication, model)
+
+
+def CaptureD25Publication(
+    model_root: Path, profile: ScoringProfileId, target: PredictionTarget, expected_identity: str,
+) -> tuple[bytes, bytes, datetime]:
+    """Verify the model pair and scorer using the receipt from this training run."""
+    documents = _read_documents(model_root, profile, include_model=True, cancel_requested=None)
+    _, publication, model = _decode(documents, profile, target)
+    if model is None or documents.model is None or publication.model_hash != expected_identity:
+        raise ValueError("d25_share_publication_changed")
+    _scoring_profile(profile, publication, model)
+    return documents.model.encode("utf-8"), documents.metadata.encode("utf-8"), model.trained_at
+
+
+def _scoring_profile(
+    profile: ScoringProfileId, publication: ModelPublicationIdentity, model: D25ProbabilityModel,
+) -> LoadedScoringProfile:
     if profile == "v5":
         from trader.training.infra.tra.network import ConfigureTraRuntime
 
@@ -347,20 +366,34 @@ def _model_document(model: D25Model) -> dict[str, object]:
     return EncodeD25Tra(model) if isinstance(model, D25TraModel) else asdict(model)
 
 
+def _read_documents(
+    model_root: Path, profile: ScoringProfileId, *, include_model: bool, cancel_requested: Callable[[], bool] | None,
+) -> D25ModelDocuments:
+    profile_root = model_root / ParseScoringProfile(profile)
+    if IsSharedModels(model_root):
+        pair = ReadSharedModel(
+            model_root, profile, Strategy.D25, include_model=include_model, cancel_requested=cancel_requested,
+        )
+        if pair is None:
+            raise FileNotFoundError("d25_probability_artifact_missing")
+        model, metadata = pair
+        return D25ModelDocuments(metadata.decode("utf-8"), model.decode("utf-8") if model is not None else None)
+    if not model_root.exists():
+        raise FileNotFoundError("d25_probability_artifact_missing")
+    with ProfilePublicationLock(profile_root, 2.0 if include_model else 1.0, cancel_requested=cancel_requested):
+        if profile_root.is_symlink():
+            raise ValueError("d25_probability_directory_invalid")
+        return ReadD25ModelDocuments(profile_root / Strategy.D25.value, include_model=include_model)
+
+
 def _read(
     model_root: Path, profile: ScoringProfileId, target: PredictionTarget | None, *, include_model: bool,
     cancel_requested: Callable[[], bool] | None = None,
 ) -> tuple[D25ProbabilityBinding, ModelPublicationIdentity, D25ProbabilityModel | None]:
     if cancel_requested is not None and cancel_requested():
         raise InterruptedError("model_publication_observation_cancelled")
-    profile_root = model_root / ParseScoringProfile(profile)
-    if not model_root.exists():
-        raise D25ProbabilityModelMissingError("d25_probability_artifact_missing")
     try:
-        with ProfilePublicationLock(profile_root, 2.0 if include_model else 1.0, cancel_requested=cancel_requested):
-            if profile_root.is_symlink():
-                raise ValueError("d25_probability_directory_invalid")
-            documents = ReadD25ModelDocuments(profile_root / Strategy.D25.value, include_model=include_model)
+        documents = _read_documents(model_root, profile, include_model=include_model, cancel_requested=cancel_requested)
         if cancel_requested is not None and cancel_requested():
             raise InterruptedError("model_publication_observation_cancelled")
         decoded = _decode(documents, profile, target)

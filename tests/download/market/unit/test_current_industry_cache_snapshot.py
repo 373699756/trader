@@ -9,17 +9,28 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts.download.market.reference_projection import StageReferenceProjection
+from tests.helpers.download.company.company_score_ledger import BuildCompanyFacts
+from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.download.domain.company_exclusions import CompanyExclusion, CompanyExclusionReason, CompanyExclusionSource
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
+from trader.download.infra.company_shared_projection import ReadCompanyProjection
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.download.infra.reference_shared_projection import ValidateReferenceProjection
+from trader.download.infra.reference_shared_projection import ReadReferenceProjection, ValidateReferenceProjection
+from trader.download.infra.share_industry import ShareIndustry
+from trader.download.infra.share_inputs import PublishedShareInputs, ShareExclusions
+from trader.download.infra.shared_projection_stage import DownloadProjectionFiles
 from trader.infra.http_contracts import HttpResponse
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.serialization.canonical import CanonicalJsonBytes
+from trader.infra.share_files import UpdateShare
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
 
 _AT = datetime(2026, 11, 6, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
 _DECEMBER = datetime(2026, 12, 1, tzinfo=_AT.tzinfo)
@@ -71,6 +82,94 @@ def _index(source):
     return SQLiteIndustryQueryIndex(source.path, "cninfo_industry_queries", sqlite_policy=source.sqlite_policy)
 
 
+def test_service_pins_one_download_and_observes_only_new_identities(publication, tmp_path):
+    source, universe, _now, _calls = publication
+    policy = CompanyEventPolicyFixture()
+    stamp = _AT + timedelta(minutes=1)
+    root = tmp_path / "share"
+    service = PublishedShareInputs(root, policy, True, lambda: stamp)
+    assert not root.exists()
+    reference_index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=source.sqlite_policy)
+    company_index = SQLiteCompanyFactsIndexFixture(tmp_path / "company.sqlite3")
+    company_index.initialize()
+    fact = BuildCompanyFacts(at=_AT)
+    company_index.publish((fact,), {}, None, _AT)
+    original = CompanyExclusion(
+        "600001", CompanyExclusionReason.MANUAL_BLACKLIST, _AT, CompanyExclusionSource.STRATEGY_CONFIG,
+        "config:blacklist:600001:" + "b" * 64, bytes(32),
+    )
+    company_index.record_exclusions((original,))
+    current = _cache(source).read_fresh_snapshot(_AT)
+    security = replace(universe[0], source_version="exchange_security_master")
+
+    def publish(at):
+        issue = security if at == _AT else replace(security, name="更新股份")
+        reference = PreparedFixture(at, (issue,), industry_version="industry-query:" + current.publication_hash)
+        reference_index.publish(reference, reference.st_evidence, completion_clock=lambda: at)
+        meta = ReadReferenceProjection(
+            reference_index.path, cutoff=at, sqlite_policy=source.sqlite_policy, cancel_requested=lambda: False,
+        )
+        company = ReadCompanyProjection(
+            company_index.path, event_policy=policy, sqlite_policy=source.sqlite_policy, include_positives=True,
+            cancel_requested=lambda: False,
+        )
+        UpdateShare(root, DownloadProjectionFiles(company.files, meta.files), at)
+        return reference, company.publication
+
+    first, version = publish(_AT)
+    training = ShareIndustry(root)
+    grouping = training.read(_AT)
+    assert grouping == current.project(("600001",))
+    assert training.read(stamp) is grouping
+    with pytest.raises(ValueError, match="publication_expired"):
+        training.read(_DECEMBER)
+    with pytest.raises(InterruptedError):
+        service.identity(cancel_requested=lambda: True)
+    ticks = iter((0.0, 180.0))
+    with pytest.raises(TimeoutError, match="share_observation_timeout"):
+        PublishedShareInputs(root, policy, True, lambda: stamp, timer=lambda: next(ticks)).read()
+    references = PublishedReferences(service.read, service.identity, service.read_industries, max_age_seconds=3600)
+    references.require_for_preload()
+    assert references.model_industry_health().last_source_time == _cache(source).read_reference_rows(_AT)[0].source_time
+    assert service.read() == first and service.publication_version() == version
+    assert service.read_industries(_AT) == _cache(source).read_reference_rows(_AT)
+    assert service.exclusions == (original,)
+    local = SQLiteCompanyFactsIndexFixture(tmp_path / "local.sqlite3")
+    exclusions = ShareExclusions(service, local)
+    later = replace(original, code="600002", source_key="config:blacklist:600002:" + "b" * 64)
+    assert exclusions.record_exclusions((original, later)) == 1
+    assert local.read_exclusions() == (later,) and exclusions.read_exclusions() == (original, later)
+    with pytest.raises(ValueError, match="conflict"):
+        exclusions.record_exclusions((replace(original, evidence_hash=b"x" * 32),))
+
+    with SQLiteSession(company_index.path) as connection:
+        parent = ReadCompanyPublicationIdentity(connection)
+    company_index.publish((replace(fact, pending_document_count=2),), {}, parent, stamp)
+    second, new_version = publish(stamp)
+    with pytest.raises(ValueError, match="in_future"):
+        training.read(_AT)
+    assert training.read(stamp) == grouping
+    assert service.identity() == second.identity != first.identity
+    assert service.publication_identity() == new_version != version
+    assert service.read() == first and service.publication_version() == version
+    captured = []
+    service.visit(("600001",), captured.append)
+    assert captured[0].pending_document_count == 0
+    assert service.read_document_links(("600001",)).publication_hash == version
+    assert not service.read_financial_scoring_observations(("600001",), as_of=stamp)
+    with pytest.raises(ValueError, match="time_mismatch"):
+        service.read_industries(stamp)
+    with pytest.raises(ValueError, match="after_clock"):
+        PublishedShareInputs(root, policy, True, lambda: _AT).read()
+    damaged = root / "company" / "financial.jsonl"
+    damaged.write_bytes(b"{}\n")
+    with pytest.raises(ValueError, match="size_mismatch"):
+        training.read(stamp)
+    with pytest.raises(ValueError):
+        service.publication_identity()
+    assert service.read() == first and service.publication_version() == version
+
+
 def test_meta_projects_verified_industry_and_gaps_only_for_the_bound_publication(publication, tmp_path):
     source, universe, _now, calls = publication
     calls.clear()
@@ -89,13 +188,20 @@ def test_meta_projects_verified_industry_and_gaps_only_for_the_bound_publication
     restored = ValidateReferenceProjection(files, cutoff=_AT)
     assert restored == staged.projection.snapshot
     assert restored.industry == current.project(("600001", "600002", "600003"))
+    assert restored.industry_rows == _cache(source).read_reference_rows(_AT)
     rows = [json.loads(row) for row in files["industry.jsonl"].splitlines()]
+    observation = rows[0]["observation"]
+    assert observation["response_sha256"] == restored.industry_rows[0].payload_hash
+    assert observation["received_at"] == restored.industry_rows[0].source_time.isoformat()
     assert rows[0] == {
         "code": "600001", "industry_id": "capco:J66货币金融服务", "name": "货币金融服务",
-        "effective_date": "2024-09-30", "reason": None,
+        "effective_date": "2024-09-30", "reason": None, "observation": observation,
     }
     assert [row["reason"] for row in rows[1:]] == ["industry_records_empty", "current_industry_not_published"]
     for change in (
+        {"observation": None},
+        {"observation": observation | {"response_sha256": "0" * 64}},
+        {"observation": observation | {"received_at": (_AT - timedelta(minutes=1)).isoformat()}},
         {"industry_id": "capco:J67资本市场服务", "name": "资本市场服务"},
         {"effective_date": "2024-09-29"}, {"effective_date": "2026-11-07"}, {"reason": "reference_industry_unbound"},
     ):

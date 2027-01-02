@@ -36,6 +36,23 @@ def _file_identities(root: Path) -> dict[Path, tuple[int, int, bytes]]:
     }
 
 
+def test_preview_allows_whole_pairs_only_and_handoff_stays_complete(tmp_path: Path) -> None:
+    shared = tmp_path / "share"
+    models = shared / "models"
+    pair = Path("v3/d25")
+    (models / pair).mkdir(parents=True)
+    (models / pair / "model.json").write_bytes(b"{}")
+    with pytest.raises(model_handoff.ModelHandoffError, match="invalid_shared_model_layout"):
+        model_handoff.SharedModelPairs(models, allow_subset=True)
+    (models / pair / "metadata.json").write_bytes(b"{}")
+    assert model_handoff.SharedModelPairs(models, allow_subset=True) == (pair,)
+    with pytest.raises(model_handoff.ModelHandoffError, match="invalid_shared_model_layout"):
+        model_handoff.VerifySharedModels(shared)
+    (models / "v3" / "other").mkdir()
+    with pytest.raises(model_handoff.ModelHandoffError, match="invalid_shared_model_layout"):
+        model_handoff.SharedModelPairs(models, allow_subset=True)
+
+
 def test_only_validated_changed_bytes_reach_private_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source, shared = tmp_path / "source", tmp_path / "shared"
     shared.mkdir()

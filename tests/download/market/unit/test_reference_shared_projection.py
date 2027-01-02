@@ -14,12 +14,12 @@ from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.reference_shared_projection import (
-    REFERENCE_FILES,
     ReferenceManifestMetadata,
     ValidateReferenceProjection,
     ValidateReferenceProjectionRow,
 )
 from trader.infra.serialization.canonical import CanonicalJsonBytes
+from trader.infra.serialization.shared_manifest import REFERENCE_FILES
 
 _DAY = datetime(2027, 1, 1, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 _COMPLETED = _DAY + timedelta(seconds=30)
@@ -85,7 +85,7 @@ def test_completed_holiday_publication_keeps_source_st_dates_and_unknown_status(
     assert metadata["industry"] is None and snapshot.industry is None
     assert _rows(files["industry.jsonl"]) == [
         {"code": item["code"], "industry_id": None, "name": None, "effective_date": None,
-         "reason": "reference_industry_unbound"} for item in securities
+         "reason": "reference_industry_unbound", "observation": None} for item in securities
     ]
     assert st[0]["status"] == "unknown" and not st[0]["current_st"]
     assert st[1]["status"] == "unknown" and st[1]["current_st"]

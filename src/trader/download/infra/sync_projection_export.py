@@ -8,11 +8,11 @@ from trader.download.application.sync_data import DownloadExport
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.infra.company_shared_projection import ReadCompanyProjection
-from trader.download.infra.reference_shared_projection import ReadReferenceProjection, ReferenceManifestMetadata
-from trader.download.infra.shared_projection_file import DownloadManifest
-from trader.download.infra.shared_projection_stage import DownloadProjectionFiles, StageDownloadProjection
+from trader.download.infra.reference_shared_projection import ReadReferenceProjection
+from trader.download.infra.shared_projection_stage import DownloadProjectionFiles
 from trader.infra.process_lock import ProcessLock
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.share_files import UpdateShare
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
@@ -57,12 +57,9 @@ class SyncProjectionExport:
                 raise ValueError("download_export_reference_changed")
             cutoff = max(company.cutoff, observation.completed_at)
             files = DownloadProjectionFiles(company.files, reference.files)
-            manifest = DownloadManifest(files, cutoff, ReferenceManifestMetadata(reference.snapshot))
-            changed = StageDownloadProjection(
-                self.paths.root / "shared", company.files, reference.files, manifest, check=check,
-            )
+            changed = UpdateShare(self.paths.share, files, cutoff, check=check)
             return DownloadExport(
-                files=(*(item.name for item in files), manifest.name), changed=changed, cutoff=cutoff,
+                files=(*(item.path for item in files), "manifest.json"), changed=changed, cutoff=cutoff,
                 company_published_at=company.cutoff, reference_completed_at=observation.completed_at,
             )
 

@@ -155,7 +155,7 @@ def LoadBaselineIdentityEvidence(runtime: RuntimeSettings) -> PackagedBaselineId
 def _tomorrow_model_claim(
     runtime: RuntimeSettings, profile: ScoringProfileId, target: PredictionTarget,
 ) -> BaselineIdentityClaim:
-    models = runtime.data_paths.models
+    models = runtime.data_paths.shared_models
     source = str(TomorrowProbabilityModelPath(models, profile))
     identity = SourceHash(source)
     actual: str | None = None

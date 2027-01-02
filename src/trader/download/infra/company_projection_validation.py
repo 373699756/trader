@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from typing import cast
+from urllib.parse import urlsplit
 
 from trader.download.domain.company_events import (
     CompanyDataState,
@@ -16,7 +18,8 @@ from trader.download.domain.company_events import (
     RepurchasePurpose,
 )
 from trader.download.domain.company_exclusions import CompanyExclusionReason, CompanyExclusionSource
-from trader.download.infra.company_facts_protocol import REVIEW_REASONS
+from trader.download.infra.company_facts_protocol import REVIEW_REASONS, REVIEW_SCOPES, CompanyIdentifier
+from trader.infra.serialization.canonical import ContentHash
 from trader.infra.serialization.fields import IsFiniteNumber, IsInteger, IsSha256Text
 
 _FIELDS = (
@@ -73,6 +76,50 @@ def _ratio(value: object) -> None:
     _require(value is None or IsFiniteNumber(value) and 0 <= value <= 100)
 
 
+def _identifier(value: object) -> str:
+    identity = CompanyIdentifier(value)
+    _require(not any(char in identity for char in ("\\", "/", "?", "#", "@")))
+    return identity
+
+
+def _coverage(value: Mapping[str, object], cutoff: datetime | None) -> None:
+    row = _object(value, "code announcement unlock publication published_at pending_document_count reviews links")
+    if row["publication"] is not None:
+        publication = _object(row["publication"], "sha256 extraction_sha256 published_at include_positives")
+        _require(IsSha256Text(publication["sha256"]) and IsSha256Text(publication["extraction_sha256"]))
+        _require(type(publication["include_positives"]) is bool)
+        cutoff = _time(publication["published_at"], cutoff)
+    _time(row["published_at"], cutoff)
+    _require(IsInteger(row["pending_document_count"]) and row["pending_document_count"] >= 0)
+    for raw in _items(row["reviews"]):
+        review = _object(raw, "scope reason evidence_id detected_at")
+        _require(review["scope"] in tuple(REVIEW_SCOPES) and review["reason"] in tuple(REVIEW_REASONS))
+        if review["evidence_id"] is not None:
+            _identifier(review["evidence_id"])
+        _time(review["detected_at"], cutoff)
+    for raw in _items(row["links"]):
+        link = _object(raw, "source record_sha256 evidence_id title url published_at body_checked")
+        _identifier(link["evidence_id"])
+        _identifier(link["source"])
+        _require(IsSha256Text(link["record_sha256"]) and type(link["body_checked"]) is bool)
+        _require(isinstance(link["title"], str) and len(link["title"]) <= 4000)
+        url = link["url"]
+        if not isinstance(url, str) or len(url) > 8192:
+            raise ValueError("invalid_company_document_url")
+        if url:
+            parts = urlsplit(url)
+            _require(parts.scheme in ("https", "http") and bool(parts.hostname)
+                     and parts.username is None and not parts.query and not parts.fragment and "\\" not in url)
+        _time(link["published_at"], cutoff)
+    for scope in ("announcement", "unlock"):
+        window = _object(value[scope], "state checked_at end reasons" + (" start" if scope == "announcement" else ""))
+        _status(window)
+        _optional_time(window["checked_at"], cutoff)
+        _optional_day(window["end"])
+        if scope == "announcement":
+            _optional_day(window["start"])
+
+
 def _status(row: Mapping[str, object]) -> None:
     _require(row["state"] in tuple(state.value for state in CompanyDataState))
     reasons = _items(row["reasons"])
@@ -103,7 +150,10 @@ def _financial(value: Mapping[str, object], cutoff: datetime | None) -> None:
             _require("financial" in uses or "latest_financial" in uses)
         _require(("d25" in uses) == (report["scoring_observation"] is not None))
         if "d25" in uses:
-            observation = _object(report["scoring_observation"], "record_sha256 notice_at updated_at observed_at available_at")
+            observation = _object(report["scoring_observation"],
+                                  "record_sha256 security_identity currency notice_at updated_at observed_at available_at")
+            _require(observation["currency"] == "CNY" and isinstance(observation["security_identity"], str)
+                     and re.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)", observation["security_identity"]) is not None)
             _require(IsSha256Text(observation["record_sha256"]))
             _optional_time(observation["updated_at"], cutoff)
             _require(_time(observation["notice_at"]) <= _time(observation["observed_at"]) <= _time(observation["available_at"], cutoff))
@@ -115,11 +165,13 @@ def _positive(row: Mapping[str, object], cutoff: datetime | None) -> None:
     _require(row["type"] in tuple(kind.value for kind in CompanyPositiveType))
     _require(row["status"] in tuple(status.value for status in CompanyPositiveStatus))
     _optional_time(row["cancelled_at"], cutoff)
+    _require(row["not_eligible_reason"] is None or row["not_eligible_reason"] in tuple(REVIEW_REASONS))
     for step in _items(row["milestones"]):
-        milestone = _object(step, "level qualified_at measured_pct evidence_key")
+        milestone = _object(step, "level qualified_at measured_pct evidence_id")
         _require(IsInteger(milestone["level"]) and 1 <= milestone["level"] <= 3)
         _time(milestone["qualified_at"], cutoff)
-        _require(IsFiniteNumber(milestone["measured_pct"]) and IsSha256Text(milestone["evidence_key"]))
+        _require(IsFiniteNumber(milestone["measured_pct"]))
+        _identifier(milestone["evidence_id"])
     if row["type"] == CompanyPositiveType.OPERATING_CONTRACT.value:
         contract = _object(row["measurements"], "amount_cny annual_revenue_cny revenue_report_date revenue_disclosed_at "
                            "amount_to_revenue_pct binding_confirmed amount_basis")
@@ -143,33 +195,44 @@ def _event(value: Mapping[str, object], cutoff: datetime | None) -> str:
     if not IsSha256Text(key):
         raise ValueError("invalid_company_event_key")
     if value.get("kind") == "exclusion":
-        row = _object(value, common + "reason source effective_at evidence_sha256")
+        row = _object(value, common + "reason source source_key effective_at evidence_sha256")
         _require(row["reason"] in tuple(reason.name.lower() for reason in CompanyExclusionReason))
         _require(row["source"] in tuple(source.name.lower() for source in CompanyExclusionSource))
         _time(row["effective_at"])
         _require(IsSha256Text(row["evidence_sha256"]))
+        reason = CompanyExclusionReason[cast(str, row["reason"]).upper()]
+        source = CompanyExclusionSource[cast(str, row["source"]).upper()]
+        _require(ContentHash(("exclusion", int(reason), int(source), _identifier(row["source_key"]))) == key)
         return key
-    common += "type level subject first_disclosed_at last_disclosed_at status evidence_keys "
+    common += "event_id type level subject first_disclosed_at last_disclosed_at status evidence_ids "
     if value.get("kind") == "positive":
-        row = _object(value, common + "cancelled_at measurements milestones")
+        row = _object(value, common + "cancelled_at measurements milestones not_eligible_reason")
         _positive(row, cutoff)
+        _require(IsInteger(row["level"]) and 0 <= row["level"] <= 3)
     else:
-        row = _object(value, common + "effective_at expires_at resolved_at reduction")
+        row = _object(value, common + "effective_at expires_at resolved_at reduction case_id confirmed_at")
+        _require(IsInteger(row["level"]) and 1 <= row["level"] <= 4)
         _require(row["kind"] == "risk" and row["type"] in tuple(kind.value for kind in CompanyRiskType))
         _require(row["status"] in tuple(status.value for status in CompanyEventStatus))
         _time(row["effective_at"])
         _optional_time(row["expires_at"])
         _optional_time(row["resolved_at"], cutoff)
+        if row["case_id"] is not None:
+            _identifier(row["case_id"])
+        if row["confirmed_at"] is not None:
+            _require(row["level"] == 4 and _time(row["confirmed_at"], cutoff)
+                     >= max(_time(row["last_disclosed_at"]), _time(row["effective_at"])))
         if row["reduction"] is not None:
             plan = _object(row["reduction"], "start_date end_date planned_pct completed_at")
             _optional_day(plan["start_date"])
             _optional_day(plan["end_date"])
             _optional_time(plan["completed_at"], cutoff)
             _ratio(plan["planned_pct"])
-    _require(IsInteger(row["level"]) and 1 <= row["level"] <= (4 if row["kind"] == "risk" else 3))
+    _require(ContentHash((row["kind"], _identifier(row["event_id"]))) == key)
     _require(row["subject"] in tuple(subject.value for subject in CompanySubject))
     _require(_time(row["first_disclosed_at"]) <= _time(row["last_disclosed_at"], cutoff))
-    _require(all(IsSha256Text(digest) for digest in _items(row["evidence_keys"])))
+    evidence = [_identifier(item) for item in _items(row["evidence_ids"])]
+    _require(bool(evidence) and len(set(evidence)) == len(evidence))
     return key
 
 
@@ -187,14 +250,7 @@ def ValidateCompanyProjectionRow(
     if name == "financial.jsonl":
         _financial(value, cutoff)
     elif name == "coverage.jsonl":
-        _object(value, "code announcement unlock")
-        for scope in ("announcement", "unlock"):
-            window = _object(value[scope], "state checked_at end reasons" + (" start" if scope == "announcement" else ""))
-            _status(window)
-            _optional_time(window["checked_at"], cutoff)
-            _optional_day(window["end"])
-            if scope == "announcement":
-                _optional_day(window["start"])
+        _coverage(value, cutoff)
     elif name in ("pledge.jsonl", "unlock.jsonl"):
         columns = "code day ratio_pct proof_sha256"
         row = _object(value, columns if name == "unlock.jsonl" else columns + " state reasons denominator")

@@ -476,7 +476,7 @@ def _prepare_profiles(
         training = LoadRuntimeTrainingSettings(settings.project_root, profile_id)
         try:
             loaded = LoadProductionD25Profile(
-                settings.data_paths.models, profile_id, d25_target, history_sessions=training.history_sessions,
+                settings.data_paths.shared_models, profile_id, d25_target, history_sessions=training.history_sessions,
             )
         except ScoringModelsUnavailableError as exc:
             profiles.append(_ProfileLoad(profile_id, exc.reason))
@@ -484,7 +484,7 @@ def _prepare_profiles(
         d25_identity = (Strategy.D25.value, loaded.heads[Strategy.D25].predictor.model_hash)
         try:
             tomorrow = LoadTomorrowProbabilityModel(
-                settings.data_paths.models, profile_id, tomorrow_target, project_root=settings.project_root,
+                settings.data_paths.shared_models, profile_id, tomorrow_target, project_root=settings.project_root,
             )
         except (OSError, ValueError, RuntimeError):
             tomorrow = None

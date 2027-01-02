@@ -8,10 +8,12 @@ import sys
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from shutil import copytree
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from scripts.core.paths import PROJECT_ROOT
 from scripts.infra.shared_preview import (
     BuildSharedManifest,
     Main,
@@ -21,11 +23,13 @@ from scripts.infra.shared_preview import (
     SharedPreviewError,
 )
 from scripts.infra.shared_read import ProbeSharedRead, SharedReadError
+from scripts.training.models.model_handoff import ModelHandoffError, VerifySharedModels
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.reference_shared_projection import ReadReferenceProjection
-from trader.infra.serialization.canonical import CanonicalJsonBytes
+from trader.infra.serialization.canonical import CanonicalJsonBytes, ContentHash
+from trader.infra.share_files import ReadSharePair
 
 _CUTOFF = datetime(2027, 1, 4, 9, tzinfo=ZoneInfo("Asia/Shanghai"))
 
@@ -41,6 +45,10 @@ def _company(root: Path, *, ratio: float = 2.5) -> Path:
     window = {"state": "partial", "reasons": [], "checked_at": _CUTOFF, "end": "2027-06-30"}
     (folder / "coverage.jsonl").write_bytes(_line({
         "code": base["code"], "announcement": {**window, "start": "2026-12-01"}, "unlock": window,
+        "publication": {
+            "sha256": "a" * 64, "extraction_sha256": "b" * 64, "published_at": _CUTOFF, "include_positives": True,
+        },
+        "published_at": _CUTOFF, "pending_document_count": 0, "reviews": [], "links": [],
     }))
     (folder / "financial.jsonl").write_bytes(_line({
         **base, "reports": [], "formal_published_at": None, "d25_state": "unavailable",
@@ -53,6 +61,59 @@ def _company(root: Path, *, ratio: float = 2.5) -> Path:
         "code": base["code"], "day": "2027-04-09", "ratio_pct": ratio, "proof_sha256": [],
     }))
     return root
+
+
+def test_preview_accepts_only_permanent_exclusions_outside_company_coverage(tmp_path: Path) -> None:
+    root = _company(tmp_path)
+    risks = root / "company/risks.jsonl"
+    risks.write_bytes(_line({
+        "kind": "exclusion", "code": "600002", "reason": "manual_blacklist", "source": "strategy_config",
+        "effective_at": _CUTOFF, "source_key": "manual", "evidence_sha256": "a" * 64,
+        "event_key": ContentHash(("exclusion", 1, 1, "manual")),
+    }))
+    BuildSharedManifest(root, cutoff=_CUTOFF)
+    unlock = root / "company/unlock.jsonl"
+    unlock.write_bytes(unlock.read_bytes().replace(b"600001", b"600002"))
+    with pytest.raises(SharedPreviewError, match="inconsistent_company_population"):
+        BuildSharedManifest(root, cutoff=_CUTOFF)
+    unlock.write_bytes(b"")
+    risks.write_bytes(_line({
+        "kind": "risk", "code": "600002", "event_id": "warning", "type": "regulatory_warning",
+        "subject": "issuer", "level": 1, "status": "active", "evidence_ids": ["proof"],
+        "first_disclosed_at": _CUTOFF, "last_disclosed_at": _CUTOFF, "effective_at": _CUTOFF,
+        "expires_at": None, "resolved_at": None, "reduction": None, "case_id": None, "confirmed_at": None,
+        "event_key": ContentHash(("risk", "warning")),
+    }))
+    with pytest.raises(SharedPreviewError, match="inconsistent_company_population"):
+        BuildSharedManifest(root, cutoff=_CUTOFF)
+
+
+def test_single_model_preview_loads_and_probes_without_an_existing_manifest(tmp_path: Path) -> None:
+    from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
+    from trader.training.infra.tomorrow.probability_model import PublishTomorrowProbabilityModel
+
+    source = tmp_path / "source"
+    root = tmp_path / "share"
+    PublishTomorrowProbabilityModel(source, TomorrowV3ModelFixture(PROJECT_ROOT))
+    pair = copytree(source / "v3/tomorrow", root / "models/v3/tomorrow")
+    expected = tuple((pair / name).read_bytes() for name in ("model.json", "metadata.json"))
+    assert not (root / "manifest.json").exists()
+    built = BuildSharedManifest(root, cutoff=_CUTOFF)
+    assert built.models and len(built.models.heads) == 1 and built.models.heads[0]["probe"]
+    assert ReadSharePair(root, "v3", "tomorrow") == expected
+    assert ReadSharedSnapshot(root) == built
+    with pytest.raises(ModelHandoffError, match="invalid_shared_model_layout"):
+        VerifySharedModels(root)
+    manifest = root / "manifest.json"
+    document = json.loads(manifest.read_bytes())
+    assert document["download_cutoff"] is None
+    document["download_cutoff"] = document["cutoff"]
+    manifest.write_bytes(CanonicalJsonBytes(document, ascii_only=False))
+    with pytest.raises(SharedPreviewError, match="shared_manifest_mismatch"):
+        ReadSharedSnapshot(root)
+    (pair / "metadata.json").unlink()
+    with pytest.raises(SharedPreviewError, match="invalid_shared_model_layout"):
+        BuildSharedManifest(root, cutoff=_CUTOFF)
 
 
 def test_preview_binds_reference_metadata_and_revalidates_the_completed_group(tmp_path: Path) -> None:

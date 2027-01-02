@@ -20,6 +20,7 @@ from trader.infra.cache import BoundedLruCache
 from trader.infra.process_memory import ReadPerformanceMemory
 from trader.infra.settings import RuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.share_files import ReadShare, UpdateShare
 from trader.infra.shutdown import ShutdownDeadline
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import ScoredLocalProjection
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
@@ -90,28 +91,24 @@ def _sample() -> _Sample:
 
 
 def _snapshot(inputs: Path, scratch: Path) -> RuntimeSettings:
-    # Production loaders can take locks and recover interrupted publications. They only see these fresh copies.
+    # Validate the source batch together, then isolate only the eight scoring heads.
     deadline = ShutdownDeadline.start(180.0)
 
     def check() -> None:
         if deadline.expired:
             raise _Rejected("input_copy_timeout")
 
-    files = [Path("config") / f"{name}.json" for name in company_capture._CONFIG_FILES]
-    files.extend(
-        Path("data/train") / profile / strategy.value / filename
-        for profile in SCORING_PROFILE_IDS for strategy in _STRATEGIES for filename in ("metadata.json", "model.json")
-    )
     with ExitStack() as readers:
-        for relative in files:
-            limit = 16 if relative.parts[0] == "config" else 160
-            company_capture._copy(
-                inputs / relative,
-                scratch / relative,
-                limit * 1024**2,
-                readers,
-                check,
-            )
+        for name in company_capture._CONFIG_FILES:
+            relative = Path("config") / f"{name}.json"
+            company_capture._copy(inputs / relative, scratch / relative, 16 * 1024**2, readers, check)
+        batch = ReadShare(DataPaths(inputs / "data").share, check=check)
+        if batch is None:
+            raise _Rejected("missing_shared_models")
+        models = tuple(item for item in batch.files if item.path.startswith("models/"))
+        if len(models) != 2 * len(SCORING_PROFILE_IDS) * len(_STRATEGIES):
+            raise _Rejected("incomplete_shared_models")
+        UpdateShare(DataPaths(scratch / "data").share, models, batch.cutoff, check=check)
     settings = LoadCompanyReplayRuntimeSettings(scratch / "config/runtime.json")
     if settings.project_root != scratch or settings.data_paths.root != scratch / "data":
         raise _Rejected("configuration_outside_copy")
@@ -382,7 +379,8 @@ def _run(inputs: Path, output: Path, rows: int | None, report: dict[str, object]
 
 def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--inputs", required=True, type=Path, help="external root containing config/ and data/train/")
+    parser.add_argument("--inputs", required=True, type=Path,
+                        help="external root containing config/ and data/share/ with manifest.json and all eight model pairs")
     parser.add_argument("--output-dir", required=True, type=Path, help="new external directory for synthetic traces")
     parser.add_argument("--rows", type=int, help="bounded fixture size, defaults to the configured market population")
     args = parser.parse_args()

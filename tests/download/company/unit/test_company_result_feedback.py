@@ -59,9 +59,9 @@ def test_sync_reports_local_export_separately_from_the_download(monkeypatch, cap
     assert Main(["--config", str(config), "sync", target]) == (1 if failed or pending else 0)
     captured = capsys.readouterr()
     message = captured.out if target == "company" else captured.err
-    assert "shared/" in message and "前置失败" not in message
+    assert "share/" in message and "前置失败" not in message
     if failed:
-        assert "共享文件导出失败" in message and "shared/ 已核验" not in message
+        assert "共享文件导出失败" in message and "share/ 已核验" not in message
     else:
         assert "共 3 个文件，更新 1 个" in message and cutoff.isoformat() in message
         assert f"公司正式发布时间 {published.isoformat()}" in message
@@ -80,7 +80,7 @@ def test_sync_reports_local_export_separately_from_the_download(monkeypatch, cap
             assert summary["failure"] == "shared_export_failed" and "export" not in summary
         else:
             assert summary["export"] == {
-                "root": "shared/", "cutoff": cutoff.isoformat(), "files": list(files), "changed": [files[0]],
+                "root": "share/", "cutoff": cutoff.isoformat(), "files": list(files), "changed": [files[0]],
                 "company_published_at": published.isoformat(), "reference_completed_at": reference.isoformat(),
             }
 

@@ -49,6 +49,17 @@ def test_baseline_reports_every_bad_pair_without_writing_to_source(
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 
 
+def test_probe_rejects_only_missing_requested_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["baseline", "--model-root", str(tmp_path), "--pair", "v3/d25", "--probe"])
+    assert model_baseline.Main() == 1
+    summary = json.loads(capsys.readouterr().out)["summary"]
+    assert summary["expected"] == 1 and summary["loaded"] == 0
+    head, = summary["heads"]
+    assert (head["profile"], head["strategy"], head["reason"]) == ("v3", "d25", "missing_pair")
+
+
 @pytest.mark.parametrize("current", [True, False])
 def test_d25_load_and_current_fit_contract_are_checked_separately(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, current: bool,

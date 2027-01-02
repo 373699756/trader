@@ -52,6 +52,7 @@ _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}"
         (("v1", "v2", "v3"), None, "current_industry_publication_expired", "./run.sh train v1,v2,v3 d25"),
         (("v1", "v3"), None, "current_industry_not_published", "./run.sh train v1,v3 d25"),
         (("v3",), Strategy.D25, "current_industry_publication_expired", "./run.sh train v3 d25"),
+        (("v5",), Strategy.D25, "share_download_missing", "./run.sh train v5 d25"),
         (("v1",), None, "current_industry_snapshot_invalid", None),
     ),
 )
@@ -105,7 +106,7 @@ def test_industry_failure_reports_separate_strategy_outcomes(
         assert summary["diagnostic"]["causes"][-1]["code"] == reason
         assert "D25 未开始" in text
         if hint:
-            assert "./run.sh sync history" in text and hint in text
+            assert "./run.sh sync，" in text and "share/meta/" in text and hint in text
             assert "SelectedD25IndustryUnavailable" not in text
             assert ("已过期" if reason.endswith("expired") else "尚未发布") in text
         else:

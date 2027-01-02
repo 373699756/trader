@@ -407,19 +407,18 @@ def test_build_system_passes_project_training_root_for_v3(tmp_path, monkeypatch)
     observed: list[Path] = []
     config_path = BuildStrategyProfileConfig(tmp_path, "v3")
     target = PredictionTarget(Strategy.D25, 100)
-    v3_profile = LoadProductionD25Profile(tmp_path / "data/train", "v3", target, history_sessions=61)
 
-    def load(training_root, profile, prediction_target, *, history_sessions):
+    def load(model_root, profile, prediction_target, *, history_sessions):
         assert history_sessions == 61
         assert profile == "v3" and prediction_target == target
-        observed.append(training_root)
-        return v3_profile
+        observed.append(model_root)
+        return LoadProductionD25Profile(model_root, profile, prediction_target, history_sessions=history_sessions)
 
     monkeypatch.setattr("trader.bootstrap.LoadProductionD25Profile", load)
 
     BuildSystem(config_path)
 
-    assert observed == [tmp_path / "data/train"]
+    assert observed == [tmp_path / "data/share/models"]
 
 
 def test_published_reference_initialization_updates_quote_merge() -> None:

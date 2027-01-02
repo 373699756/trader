@@ -12,9 +12,11 @@ from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePol
 from tests.helpers.training.history_training_due import BindDiagnosticRun, HistoryTrainingExpectationFixture
 from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeModelFixture, _publish_profile
 from trader.infra.regular_file import ReadRegularFile
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets, ProfilePredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.application.profile_training import HeadTrainingResult, TrainingRunResult
+from trader.training.application.selected_training import SelectedTrainingOutcome
 from trader.training.domain.model_publication import TrainingAttempt
 from trader.training.infra.d25 import model_document
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -26,8 +28,54 @@ from trader.training.infra.d25.probability_model import (
 )
 from trader.training.infra.history.history_training_due import PublishedTrainingState
 from trader.training.infra.history.profile_inspection import StartupProfileInspections
+from trader.training.infra.model_bundles.delivery import DeliverTrainingModels
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError, ProfilePublicationLock
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+from trader.training.infra.training_attempts import WriteTrainingAttempt
+
+
+def test_single_d25_delivery_keeps_other_models_and_attempts_local(tmp_path):
+    share, local = tmp_path / "share", tmp_path / "train"
+    target = ProfilePredictionTargets(PredictionTarget(Strategy.TOMORROW, 500), D25_TARGET)
+    targets = PredictionTargets(target, target, target, target)
+
+    def publish(profile_id):
+        model = TreeModelFixture(StandardD25Profile(profile_id))
+        identity = PublishD25Probability(local, model)
+        head = HeadTrainingResult(
+            Strategy.D25, "engineering_ready", "complete_manifest", None, model.binding.input_hash,
+            1, 1, "c" * 64, identity, 1, 12, 40, (), probability=model.receipt(identity),
+        )
+        result = TrainingRunResult(None, model.binding.input_hash, 0, (head,))
+        return SelectedTrainingOutcome(profile_id, result)
+
+    def deliver(outcome):
+        return DeliverTrainingModels(share, local, tmp_path, targets, cancelled=lambda: False, d25=(outcome,))
+
+    v2, v3 = publish("v2"), publish("v3")
+    assert deliver(v2)
+    assert not deliver(v2)
+    assert ReadD25Metadata(share / "models", "v3", cancel_requested=lambda: False) is None
+    assert set(deliver(v3)) == {"models/v3/d25/model.json", "models/v3/d25/metadata.json", "manifest.json"}
+    for outcome in (v2, v3):
+        published = LoadD25ScoringProfile(share / "models", outcome.profile, D25_TARGET)
+        assert published.publications[0].model_hash == outcome.result.heads[0].model_hash
+    now = datetime(2026, 8, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
+    attempt = TrainingAttempt(now, None, "trained", None)
+    WriteTrainingAttempt(local, "v3", Strategy.D25, attempt)
+    state = PublishedTrainingState(
+        tmp_path / "history", share / "models", published.publications, maintenance_path=local / "maintenance.sqlite3",
+        owned_profile="v3", load_expectation=HistoryTrainingExpectationFixture,
+        wall_clock=lambda: now, sqlite_policy=SQLitePolicyFixture(), startup_inspections=StartupProfileInspections(),
+    )
+    state.refresh()
+    status = next(item for item in state.status() if item.owned)
+    assert status.latest_attempt == attempt and status.disk == published.publications[0]
+    assert not tuple(share.rglob("*.lock"))
+    payload = share / "models/v3/d25/model.json"
+    payload.write_bytes(b"!" + payload.read_bytes()[1:])
+    with pytest.raises(D25ProbabilityModelInvalidError):
+        LoadD25ScoringProfile(share / "models", "v3", D25_TARGET)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="sharing requires POSIX change-time semantics")

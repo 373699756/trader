@@ -50,6 +50,7 @@ from trader.training.infra.history.profile_inspection import (
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceError, TrainingMaintenanceIndex
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
+from trader.training.infra.model_bundles.shared_models import IsSharedModels
 from trader.training.infra.tomorrow.probability_model import (
     ReadTomorrowPublicationIdentity,
     TomorrowTrainingContract,
@@ -493,6 +494,7 @@ class PublishedTrainingState:
         self._sqlite_policy = sqlite_policy
         self._history_root = history_root
         self._training_root = training_root
+        self._attempt_root = maintenance_path.parent if IsSharedModels(training_root) else training_root
         self._maintenance_path = maintenance_path
         self._loaded = loaded
         self._owned_profile = owned_profile
@@ -695,7 +697,7 @@ class PublishedTrainingState:
         if not item.owned:
             return item
         try:
-            attempt = ReadTrainingAttempt(self._training_root, item.profile_id, item.strategy)
+            attempt = ReadTrainingAttempt(self._attempt_root, item.profile_id, item.strategy)
         except (ValueError, OSError):
             attempt = None
         return replace(item, latest_attempt=attempt)

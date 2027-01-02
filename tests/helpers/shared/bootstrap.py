@@ -6,6 +6,9 @@ from datetime import date
 from pathlib import Path
 
 from tests.helpers.training.profiles.v3.profile import D25_TARGET, _publish_profile
+from trader.infra.serialization.shared_manifest import ReadShareTrainingTime
+from trader.infra.settings.data_paths import DataPaths
+from trader.infra.share_files import ShareFile, UpdateShare
 from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile
 from trader.recommendation.domain.market.return_probabilities import ReturnProbabilities
 from trader.recommendation.domain.publication.models import Strategy
@@ -34,6 +37,20 @@ def LoadD25Fixture(root: Path, profile: ScoringProfileId) -> LoadedScoringProfil
     return LoadD25ScoringProfile(root, profile, D25_TARGET)
 
 
+def ShareBootstrapModels(tmp_path: Path) -> None:
+    """Install only the local model pairs as a verified batch for application startup."""
+    paths = DataPaths(tmp_path / "data")
+    files = []
+    times = []
+    for metadata in sorted(paths.models.glob("*/*/metadata.json")):
+        prefix = "models/" + metadata.parent.relative_to(paths.models).as_posix()
+        contents = metadata.read_bytes()
+        files.append(ShareFile(f"{prefix}/metadata.json", contents))
+        files.append(ShareFile(f"{prefix}/model.json", metadata.with_name("model.json").read_bytes()))
+        times.append(ReadShareTrainingTime(contents))
+    UpdateShare(paths.share, tuple(files), max(times))
+
+
 def BuildBootstrapConfig(tmp_path: Path) -> Path:
     config_dir = tmp_path / "config"
     shutil.copytree(PROJECT_ROOT / "config", config_dir, dirs_exist_ok=True)
@@ -49,6 +66,7 @@ def BuildBootstrapConfig(tmp_path: Path) -> Path:
     reference_dir.mkdir(parents=True, exist_ok=True)
     for profile in (V2_D25_PROFILE, V3_D25_PROFILE):
         _publish_profile(tmp_path / "data/train", profile)
+    ShareBootstrapModels(tmp_path)
     path = config_dir / "runtime.json"
     path.write_text(json.dumps(runtime), encoding="utf-8")
     return path

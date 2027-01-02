@@ -9,6 +9,18 @@ class DataPaths:
     root: Path
 
     @property
+    def share(self) -> Path:
+        return self.root / "share"
+
+    @property
+    def shared_models(self) -> Path:
+        return self.share / "models"
+
+    @property
+    def recommendation_exclusions(self) -> Path:
+        return self.root / "recommendation" / "exclusions.sqlite3"
+
+    @property
     def history(self) -> Path:
         return self.root / "history"
 

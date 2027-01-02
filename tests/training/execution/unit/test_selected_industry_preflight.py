@@ -17,6 +17,7 @@ from tests.helpers.download.qfq import DailyPriceCell
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _settings
+from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
@@ -52,6 +53,7 @@ from trader.training.infra.history.history_training_input import SQLiteHistoryTr
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
+from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel, PublishTomorrowProbabilityModel
 from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
 from trader.training.infra.training_attempts import ReadTrainingAttempt
 
@@ -306,6 +308,35 @@ def test_d25_source_lost_during_tomorrow_is_pinned_until_the_next_run(tmp_path, 
             assert attempt.status == "failed" and attempt.reason == reason and attempt.source_cutoff is None
     finally:
         LaneTrainingImplementationIdentity.cache_clear()
+
+
+def test_tomorrow_only_delivers_reused_pair_without_touching_local_publication(tmp_path):
+    request = replace(_request(tmp_path, industry=False), profiles=("v3",), strategy=Strategy.TOMORROW)
+    model = TomorrowV3ModelFixture(_ROOT)
+    identity = PublishTomorrowProbabilityModel(request.paths.models, model)
+    share = tmp_path / "share"
+    target = model.target
+    ready = TomorrowProbabilityProfileResult(
+        target, "v3", TomorrowProbabilityTrainingResult(model.history_snapshot_hash, identity, TomorrowAlgorithm("v3"), reused=True),
+    )
+    adapter = SelectedTrainingAdapter(
+        request, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _: _CURRENT_INDUSTRY,
+        clock=lambda: _CURRENT_INDUSTRY.observed_at, train_tomorrow=lambda *args, **kwargs: (ready,),
+        prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), share_root=share,
+    )
+    assert adapter.run_tomorrow_only().tomorrow_probability == (ready,)
+    profile = share / "models/v3"
+    assert {item.name for item in profile.iterdir()} == {"tomorrow"}
+    for name in ("model.json", "metadata.json"):
+        assert (profile / "tomorrow" / name).read_bytes() == (request.paths.models / "v3/tomorrow" / name).read_bytes()
+    loaded = LoadTomorrowProbabilityModel(share / "models", "v3", target, project_root=_ROOT)
+    assert loaded is not None and loaded.identity == identity
+    assert not tuple(share.rglob("*.lock"))
+    bad = replace(ready, result=replace(ready.result, model_identity="0" * 64))
+    previous = (share / "manifest.json").read_bytes()
+    with pytest.raises(ValueError, match="tomorrow_share_publication_changed"):
+        replace(adapter, train_tomorrow=lambda *args, **kwargs: (bad,)).run_tomorrow_only()
+    assert (share / "manifest.json").read_bytes() == previous
 
 
 def test_tomorrow_can_read_the_published_prices_before_d25_checks_industry(tmp_path, monkeypatch):

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_records import BuildCommittedRecord
-from tests.helpers.shared.bootstrap import LoadD25Fixture, TomorrowPredictor
+from tests.helpers.shared.bootstrap import LoadD25Fixture, ShareBootstrapModels, TomorrowPredictor
 from tests.helpers.shared.cold_start import BuildColdStartConfig
 from tests.helpers.training.profiles.v3.profile import _publish_profile
 from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
@@ -59,9 +59,28 @@ def test_empty_clone_keeps_web_readable_and_models_inactive(tmp_path, monkeypatc
     assert not (tmp_path / ".runtime").exists()
 
 
+def test_startup_uses_only_delivered_models_even_with_valid_local_pairs(tmp_path):
+    config = BuildColdStartConfig(tmp_path)
+    models = tmp_path / "data/train"
+    _publish_profile(models, V3_D25_PROFILE)
+    PublishTomorrowProbabilityModel(models, TomorrowV3ModelFixture(tmp_path))
+
+    def enabled():
+        system = BuildSystem(config, scoring_profile="v3")
+        heads = system.app.test_client().get("/api/status").get_json()["scoring_profile"]["heads"]
+        return {key for key, head in heads.items() if head["is_enable"]}
+
+    assert enabled() == set()
+    assert not (tmp_path / "data/share").exists()
+    ShareBootstrapModels(tmp_path)
+    assert enabled() == {"tomorrow", "d25"}
+    assert not tuple((tmp_path / "data/share").rglob("*.lock"))
+
+
 def test_missing_profile_does_not_disable_a_complete_other_profile(tmp_path, monkeypatch, caplog):
     config = BuildColdStartConfig(tmp_path)
     _publish_profile(tmp_path / "data/train", V3_D25_PROFILE)
+    ShareBootstrapModels(tmp_path)
     seen = []
 
     def load_target(model_root, profile, target):
@@ -82,18 +101,19 @@ def test_missing_profile_does_not_disable_a_complete_other_profile(tmp_path, mon
     assert seen == [("v3", 100)]
 
 
-def test_default_tomorrow_profiles_load_independently_without_v5(tmp_path, monkeypatch):
+def test_default_tomorrow_profiles_load_independently_from_shared_models(tmp_path, monkeypatch):
     calls = []
 
     def load(model_root, profile, target, *, project_root):
+        assert model_root == tmp_path / "data/share/models"
         calls.append((profile, target.threshold_bps))
         return TomorrowPredictor(profile, profile[-1] * 64)
 
     monkeypatch.setattr("trader.training.infra.tomorrow.probability_model.LoadTomorrowProbabilityModel", load)
     system = BuildProfiledSystem(BuildColdStartConfig(tmp_path))
     client = system.app.test_client()
-    assert sorted(calls) == [(profile, 500) for profile in ("v1", "v2", "v3")]
-    for profile in ("v1", "v2", "v3"):
+    assert sorted(calls) == [(profile, 500) for profile in SCORING_PROFILE_IDS]
+    for profile in SCORING_PROFILE_IDS:
         heads = client.get(f"/api/status?profile={profile}").get_json()["scoring_profile"]["heads"]
         assert heads["tomorrow"]["is_enable"]
         assert heads["tomorrow"]["model_hash"] == profile[-1] * 64
@@ -130,6 +150,7 @@ def test_unreadable_tomorrow_source_isolated_at_startup_and_observation(tmp_path
     models = tmp_path / "data/train"
     _publish_profile(models, V3_D25_PROFILE)
     PublishTomorrowProbabilityModel(models, TomorrowV3ModelFixture(tmp_path))
+    ShareBootstrapModels(tmp_path)
     identity = tomorrow_settings.LaneTrainingImplementationIdentity
 
     def read_source(strategy, selected):
@@ -163,7 +184,9 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
     monkeypatch.setattr("trader.bootstrap._utc_now", lambda: now)
     config = BuildColdStartConfig(tmp_path)
     _publish_profile(tmp_path / "data/train", V3_D25_PROFILE)
-    metadata = tmp_path / "data/train/v3/d25/metadata.json"
+    ShareBootstrapModels(tmp_path)
+    metadata = tmp_path / "data/share/models/v3/d25/metadata.json"
+    document = json.loads(metadata.read_text(encoding="utf-8"))
     metadata.unlink()
     system = BuildSystem(config, scoring_profile="v3")
     scoring = system.app.test_client().get("/api/status").get_json()["scoring_profile"]
@@ -188,8 +211,6 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
 
     before = read_history(system)
 
-    _publish_profile(tmp_path / "data/train", V3_D25_PROFILE)
-    document = json.loads(metadata.read_text(encoding="utf-8"))
     document["metadata_hash"] = "0" * 64
     metadata.write_text(json.dumps(document), encoding="utf-8")
     degraded = BuildSystem(config, scoring_profile="v3")

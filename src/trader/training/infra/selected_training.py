@@ -67,6 +67,7 @@ from trader.training.infra.history.aligned_training_rows import AlignmentReadDat
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.implementation_identity import PrepareLaneTrainingImplementation
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
+from trader.training.infra.model_bundles.delivery import DeliverTrainingModels
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
 from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput, TomorrowHistoryReads, TomorrowTrainerPort
 from trader.training.infra.tra.settings import TraFittingParameters
@@ -166,6 +167,7 @@ class SelectedTrainingAdapter:
     train_tomorrow: TomorrowTrainerPort | None = field(default=None, kw_only=True)
     prefetch_history: Callable[[Callable[[], bool], Path], None] | None = field(default=None, kw_only=True)
     prediction_targets: PredictionTargets = field(kw_only=True)
+    share_root: Path | None = field(default=None, kw_only=True)
     _measurements: TrainingExecutionMeasurements = field(init=False)
     _attempts: _SelectedAttempts = field(init=False)
 
@@ -315,10 +317,21 @@ class SelectedTrainingAdapter:
         with ExitStack() as scope:
             self._hold_inputs(scope)
             tomorrow, reads = self._fit_tomorrow(self.request, LoadPublishedHistorySnapshot)
+            self._deliver(tomorrow)
         return SelectedTrainingRun(
             (), reads.scans, reads.rows, tomorrow_scan_passes=reads.scans, tomorrow_rows_read=reads.rows,
             timing=self._measurements.snapshot(), tomorrow_probability=tomorrow,
         )
+
+    def _deliver(
+        self, tomorrow: tuple[TomorrowProbabilityProfileResult, ...],
+        outcomes: tuple[SelectedTrainingOutcome[SelectedProfileResult], ...] = (),
+    ) -> None:
+        if self.share_root is not None:
+            DeliverTrainingModels(
+                self.share_root, self.request.paths.models, self.request.runtime.project_root, self.prediction_targets,
+                cancelled=self.cancelled, tomorrow=tomorrow, d25=outcomes,
+            )
 
     @contextmanager
     def open(self) -> Iterator[SelectedTrainingSessionPort[SelectedProfileResult]]:
@@ -339,6 +352,7 @@ class SelectedTrainingAdapter:
                 raise
             except (OSError, ValueError, RuntimeError) as exc:
                 if tomorrow:
+                    self._deliver(tomorrow)
                     raise SelectedD25IndustryUnavailable(tomorrow, reads.scans, reads.rows) from exc
                 raise
             history = SQLiteHistoryTrainingInputSnapshot.open(
@@ -350,7 +364,9 @@ class SelectedTrainingAdapter:
                 prediction_targets=self.prediction_targets, clock=self.clock,
             )
             try:
-                yield _SelectedTrainingSession(request, history, factory, self._measurements, stopped, tomorrow, reads)
+                yield _SelectedTrainingSession(
+                    request, history, factory, self._measurements, stopped, tomorrow, reads, self._deliver,
+                )
             except SelectedTrainingDrainError as exc:
                 held = scope.pop_all()
 
@@ -371,6 +387,9 @@ class _SelectedTrainingSession:
     stopped: Event
     tomorrow: tuple[TomorrowProbabilityProfileResult, ...]
     tomorrow_reads: TomorrowHistoryReads
+    deliver: Callable[
+        [tuple[TomorrowProbabilityProfileResult, ...], tuple[SelectedTrainingOutcome[SelectedProfileResult], ...]], None
+    ]
     physical_rows: int = 0
 
     def abort(self) -> ShutdownDeadline:
@@ -445,6 +464,7 @@ class _SelectedTrainingSession:
     def completed(
         self, run: SelectedTrainingRun[SelectedProfileResult],
     ) -> SelectedTrainingRun[SelectedProfileResult]:
+        self.deliver(self.tomorrow, run.outcomes)
         return replace(
             run, history_rows_read=self.physical_rows + self.tomorrow_reads.rows,
             history_scan_passes=run.history_scan_passes + self.tomorrow_reads.scans, timing=self.measurements.snapshot(),

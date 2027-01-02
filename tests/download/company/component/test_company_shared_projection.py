@@ -13,6 +13,7 @@ from scripts.infra.shared_preview import ReadSharedSnapshot
 from tests.helpers.download.company.normalized_round import FINANCIAL_CUTOFF, FinancialObservation
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
 from tests.helpers.download.company_round import CompanySyncRoundFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
 from trader.download.domain.company_events import CompanyDataState
@@ -23,11 +24,13 @@ from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import company_shared_projection
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
+from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_financial_observations import (
     COMPANY_FINANCIAL_SCORING_POLICY_PREFIX,
     CompanyFinancialScoringSourceKey,
 )
 from trader.download.infra.company_projection_validation import ValidateCompanyProjectionRow
+from trader.download.infra.company_share_reader import ReadCompanyShare
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.serialization.canonical import CanonicalJsonBytes
 from trader.infra.settings import LoadRuntimeSettings
@@ -72,7 +75,7 @@ def _publication(root: Path):
         fact.code, CompanyExclusionReason.DELISTING, FINANCIAL_CUTOFF,
         CompanyExclusionSource.SECURITY_MASTER, _SECRET, bytes(32),
     ),))
-    shared = root / "shared"
+    shared = root / "share"
     shared.mkdir()
     return writer, fact, shared
 
@@ -108,7 +111,7 @@ def test_sync_exports_only_committed_groups_and_preserves_pending_status(tmp_pat
     def sync():
         return bootstrap.ExecuteSync(runtime.config_path, target, backfill_announcements=fill)
 
-    shared = tmp_path / "shared"
+    shared = tmp_path / "share"
     if fill:
         shared.mkdir()
     result = sync()
@@ -191,12 +194,41 @@ def test_projection_replays_unchanged_and_localizes_one_field_update(tmp_path):
         assert committed
         result = StageCompanyProjection(database, shared)
         assert wal.read_bytes() == committed
-    assert result.changed == ("financial.jsonl",)
+    assert result.changed == ("financial.jsonl", "coverage.jsonl")
     after = _inventory(shared / "company")
-    assert all(after[name] == before[name] for name in _NAMES - {"financial.jsonl"})
+    assert all(after[name] == before[name] for name in _NAMES - {"financial.jsonl", "coverage.jsonl"})
+    assert after["coverage.jsonl"][1].splitlines()[1:] == before["coverage.jsonl"][1].splitlines()[1:]
     changed = after["financial.jsonl"][1].splitlines()
     assert changed[1] == before["financial.jsonl"][1].splitlines()[1]
     assert json.loads(changed[0])["reports"][1]["values"]["book_value_per_share"] == 7.012345678912345
+
+
+def test_share_preserves_formal_latest_d25_and_exclusion_evidence(tmp_path):
+    writer, fact, shared = _publication(tmp_path)
+    strategy = LoadStrategySettings(PROJECT_ROOT / "config/strategy.json").company_scoring
+    formal = SQLiteCompanyEvidenceReader(writer.path, event_policy=strategy.events, sqlite_policy=SQLitePolicyFixture())
+    StageCompanyProjection(writer.path, shared)
+    files = {path.name: path.read_bytes() for path in (shared / "company").iterdir()}
+    codes = ("600002", fact.code, "600003", fact.code)
+    reader = ReadCompanyShare(files, cutoff=FINANCIAL_CUTOFF, event_policy=strategy.events,
+                              include_positives=strategy.enabled)
+    captured = []
+    reader.visit(codes, captured.append)
+    assert reader.publication_version() == formal.publication_version() == reader.publication_identity()
+    assert tuple(captured) == formal.read(codes)
+    assert reader.read_document_links(codes) == formal.read_document_links(codes)
+    assert reader.read_financial_scoring_observations(codes, as_of=FINANCIAL_CUTOFF) == (
+        formal.read_financial_scoring_observations(codes, as_of=FINANCIAL_CUTOFF)
+    )
+    assert not reader.read_financial_scoring_observations(codes, as_of=FINANCIAL_CUTOFF - timedelta(seconds=1))
+    exclusion, = reader.exclusions
+    assert exclusion.reason == CompanyExclusionReason.DELISTING and exclusion.source_key != _SECRET
+    with pytest.raises(ValueError, match="policy_mismatch"):
+        ReadCompanyShare(files, cutoff=FINANCIAL_CUTOFF, event_policy=strategy.events,
+                         include_positives=not strategy.enabled)
+    with pytest.raises(InterruptedError):
+        ReadCompanyShare(files, cutoff=FINANCIAL_CUTOFF, event_policy=strategy.events,
+                         include_positives=strategy.enabled, cancel_requested=lambda: True)
 
 
 def test_projection_rejects_changed_seal_and_external_path_escape(tmp_path, monkeypatch):

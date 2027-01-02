@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
+from functools import partial
 from pathlib import Path
 from time import monotonic as _monotonic
 from typing import Literal, TypeVar
@@ -230,7 +231,7 @@ class CurrentIndustryPublication:
                 self._check()
                 key = "cninfo:p_stock2110:" + code
                 cut = max(cut, _aware(self.clock()))
-                document = feedback.measure("缓存准备/读取", "读取个股原件", lambda: index.read_source_document(key, cut), code=code)
+                document = feedback.measure("缓存准备/读取", "读取个股原件", partial(index.read_source_document, key, cut), code=code)
                 cut = max(cut, _aware(self.clock()))
                 if document is not None and document.requested_to > day:
                     raise ValueError("current_industry_source_window_in_future")
@@ -242,7 +243,7 @@ class CurrentIndustryPublication:
                     cache_reason = "无原件" if document is None else "起始窗口不足" if document.requested_from > calendar[0] else "已到月度刷新日"
                     start = min(calendar[0], document.requested_from) if document is not None else calendar[0]
                     feedback.source_calls += 1
-                    changes = feedback.measure("接口获取（含解析）", "获取个股行业", lambda: self.client.fetch_changes(code, start, day, cancel_requested=self.cancel_requested),
+                    changes = feedback.measure("接口获取（含解析）", "获取个股行业", partial(self.client.fetch_changes, code, start, day, cancel_requested=self.cancel_requested),
                                                code=code, details=(f"原件缓存未复用 {cache_reason}", f"请求窗口 {start}～{day}"))
                     self._check()
                     document = IndustrySourceDocument(key, start, day, _aware(self.clock()), changes.response_content)
@@ -416,7 +417,7 @@ class CurrentIndustryCache:
         self, observed_at: datetime, *, cancel_requested: Callable[[], bool] = lambda: False,
     ) -> CurrentIndustrySnapshot:
         """Read the latest complete publication, refusing stale or damaged evidence without refresh I/O."""
-        snapshot, _rows = self._validated_publication(observed_at, cancel_requested)
+        snapshot, _rows = self.read_fresh_publication(observed_at, cancel_requested)
         return snapshot
 
     def valid_rows(
@@ -431,7 +432,7 @@ class CurrentIndustryCache:
     ) -> tuple[SourceObservation, ...]:
         """Reuse rows only if the publication is still fresh after verifying its original receipts."""
         try:
-            snapshot, rows = self._validated_publication(
+            snapshot, rows = self.read_fresh_publication(
                 observed_at, cancel_requested, required_start=calendar[0], schedule=schedule,
             )
         except RuntimeError as exc:
@@ -448,7 +449,7 @@ class CurrentIndustryCache:
         selected = tuple(row for row in rows if row.subject_key in codes)
         return selected if _aware(clock()) < snapshot.refresh_after else ()
 
-    def _validated_publication(
+    def read_fresh_publication(
         self, observed_at: datetime, cancel_requested: Callable[[], bool], *, required_start: date | None = None,
         schedule: IndustryRefreshSchedule | None = None,
     ) -> tuple[CurrentIndustrySnapshot, tuple[SourceObservation, ...]]:
@@ -535,7 +536,7 @@ def _query_snapshot(
         cancel_requested=cancel_requested,
     )
     with closing(reads):
-        for code, read in zip(codes, reads):
+        for code, read in zip(codes, reads, strict=True):
             document = read.document
             if document is None or read.failure_category is not None or document.requested_to > query.day:
                 raise ValueError("current_industry_source_evidence_invalid")
@@ -585,6 +586,24 @@ def _payload(query: IndustryQuery) -> dict[str, object]:
     return payload
 
 
+def BuildCurrentIndustryObservation(
+    code: str, reference: CurrentIndustryReference, completed_at: datetime, received_at: datetime,
+    response_sha256: str, source_fields: Mapping[str, JsonScalar],
+) -> SourceObservation:
+    """Keep supplier receipt time separate from the complete industry publication time."""
+    return SourceObservation(
+        source=reference.source, subject_key=code, observed_at=completed_at, source_time=received_at,
+        received_at=completed_at, effective_at=datetime.combine(reference.effective_date, time.min, _SHANGHAI),
+        data_version=reference.data_version, missing_reasons={}, payload_hash=response_sha256,
+        status="success", error_code=None, fields={
+            **source_fields,
+            "model_industry": reference.industry_id, "model_industry_classification": reference.classification,
+            "model_industry_effective_date": reference.effective_date.isoformat(), "model_industry_source": reference.source,
+            "model_industry_data_version": reference.data_version, "industry_record_received_at": received_at.isoformat(),
+        },
+    )
+
+
 def _query_observations(query: IndustryQuery, *, as_of: datetime) -> tuple[SourceObservation, ...]:
     payload = _payload(query)
     as_of = _aware(as_of)
@@ -630,13 +649,10 @@ def _query_observations(query: IndustryQuery, *, as_of: datetime) -> tuple[Sourc
         industry = "capco:" + native_code + native_name
         reference = CurrentIndustryReference(industry, _STANDARD, changed_on, _SOURCE, version)
         fields: dict[str, JsonScalar] = {
-            "model_industry": reference.industry_id, "model_industry_classification": reference.classification,
-            "model_industry_effective_date": reference.effective_date.isoformat(), "model_industry_source": reference.source,
-            "model_industry_data_version": reference.data_version, "industry_native_code": _text(row, "industry_code"),
+            "industry_native_code": _text(row, "industry_code"),
             "industry_standard_code": _text(row, "standard_code"), "industry_latest_marker": str(marker),
             "industry_source_requested_from": _text(row, "requested_from"),
             "industry_source_requested_to": _text(row, "requested_to"),
-            "industry_record_received_at": received_at.isoformat(),
             "industry_taxonomy_received_at": _text(payload, "taxonomy_received_at"),
         }
         for name in ("section_name", "subcategory_name", "category_native_name", "middle_name"):
@@ -645,11 +661,8 @@ def _query_observations(query: IndustryQuery, *, as_of: datetime) -> tuple[Sourc
                 raise ValueError("current_industry_row_invalid")
             fields["industry_" + name] = value
         codes.add(code)
-        result.append(SourceObservation(
-            source=_SOURCE, subject_key=code, observed_at=completed_at, source_time=received_at,
-            received_at=completed_at, effective_at=datetime.combine(changed_on, time.min, _SHANGHAI),
-            data_version=version, fields=fields, missing_reasons={}, payload_hash=_text(row, "response_sha256"),
-            status="success", error_code=None,
+        result.append(BuildCurrentIndustryObservation(
+            code, reference, completed_at, received_at, _text(row, "response_sha256"), fields,
         ))
     for gap in gaps:
         if not isinstance(gap, dict) or set(gap) != {"code", "reason"}:
@@ -664,6 +677,7 @@ def _query_observations(query: IndustryQuery, *, as_of: datetime) -> tuple[Sourc
 
 
 __all__ = [
+    "BuildCurrentIndustryObservation",
     "CurrentIndustryCache",
     "CurrentIndustryDatabaseIncompatibleError",
     "CurrentIndustryPublication",
