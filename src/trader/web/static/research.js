@@ -24,12 +24,10 @@
     selection_unavailable: "选股结果未通过核验",
   });
 
-  function create({ dom, state, hotspots, readOptions, selection, closeDrawer, openDrawer, closeCalendar, renderModelPanel, updateHistoryWatch }) {
+  function create({ dom, state, hotspots, readOptions, selection, closeDrawer, openDrawer, closeCalendar, updateSource, updateHistoryWatch }) {
     const panel = document.getElementById("research-current");
     const tab = document.querySelector('[data-source="gpt"]');
     const table = panel.querySelector("tbody");
-    const title = panel.querySelector("header strong");
-    const status = panel.querySelector('[role="status"]');
     const render = window.TraderRender;
     const local = () => state.source !== "gpt";
     let target = "tomorrow";
@@ -109,6 +107,42 @@
       return row;
     }
 
+    function showStatus() {
+      if (local()) return;
+      const board = latest?.boards[target];
+      const published = board?.status === "published";
+      const items = published ? board.items : [];
+      const missing = items.filter(item => item.quote.status === "missing").length;
+      const stale = items.filter(item => item.quote.status !== "missing" && (failed || item.quote.status === "stale")).length;
+      const quote = items.map(item => item.quote).filter(item => item.status !== "missing" && item.source_time)
+        .sort((a, b) => Date.parse(b.source_time) - Date.parse(a.source_time))[0];
+      const message = failed ? "当前原榜暂不可读" : !board ? "正在读取当日原榜"
+        : board.status === "missing" ? reasons.no_original : reasons[board.reason] || reasons.selection_unavailable;
+      const coverage = board?.coverage;
+      const label = target === "tomorrow" ? "明天" : "D25";
+      dom.strategyDescription.textContent = (target === "tomorrow" ? "面向 T+1" : "面向 T+2 至 T+5") + " · GPT 当日原榜";
+      dom.inputQualityStrategy.textContent = label + " · GPT";
+      dom.quoteSource.textContent = quote ? render.sourceLabel(quote.source) : "行情待确认";
+      dom.quoteTime.dateTime = quote?.source_time || "";
+      dom.quoteFreshness.dataset.quoteStatus = failed || quote?.status === "stale" ? "retained" : "";
+      window.TraderStatusView.updateQuoteAge(dom);
+      dom.inputQualityScoreTime.textContent = published ? render.formatTime(board.published_at) + " 原榜" : message;
+      dom.funnelMeta.textContent = published
+        ? `全市场 ${coverage.total} · 已覆盖合格股 ${coverage.covered} / ${coverage.eligible} · 入选 ${items.length}`
+        : "等待当日选股结果";
+      dom.inputQualityStatus.textContent = !published ? "等待原榜" : failed ? "刷新失败" : missing || stale ? "部分行情不可用" : "行情已更新";
+      dom.inputQualityMeta.textContent = published ? `当前 ${items.length - missing - stale} · 过期 ${stale} · 缺价 ${missing}` : message;
+      dom.sixSeatStatus.textContent = published ? `${items.length} / 6 只` : "待选股";
+      dom.sixSeatMeta.textContent = published
+        ? "GPT 独立选股 · " + (board.news_status === "current" ? "已参考新闻" : "选股时无可靠新闻") : "GPT · " + label;
+      dom.publicationStatus.textContent = published ? failed ? "保留上次原榜" : "当日原榜已发布" : message;
+      dom.publicationStatus.title = dom.publicationStatus.textContent;
+      dom.publicationMeta.className = "";
+      dom.publicationMeta.title = "";
+      dom.publicationMeta.textContent = published ? render.formatDateTime(board.published_at) + " · 未冻结" : day;
+      return message;
+    }
+
     function paint() {
       if (local()) return;
       const board = latest?.boards[target];
@@ -116,11 +150,8 @@
       panel.querySelector("colgroup").innerHTML = definition.columns;
       panel.querySelector("thead").innerHTML = definition.head;
       panel.querySelectorAll("th")[9].textContent = "评分 / 概率";
-      title.textContent = "GPT · " + (target === "tomorrow" ? "明天" : "D25");
+      const message = showStatus();
       if (board?.status !== "published") {
-        const message = failed ? "当前原榜暂不可读" : !board ? "正在读取当日原榜"
-          : board.status === "missing" ? reasons.no_original : "未完成 · " + (reasons[board.reason] || reasons.selection_unavailable);
-        status.textContent = day;
         const row = node("tr", "");
         const cell = node("td", message, "table-state");
         cell.colSpan = 11;
@@ -129,10 +160,6 @@
         if (detail) closeDrawer();
         return;
       }
-      const coverage = board.coverage;
-      status.textContent = (failed ? "刷新失败 · " : "") + render.formatDateTime(board.published_at)
-        + " 原榜 · 全市场 " + coverage.total + " 只 · 已覆盖合格股 " + coverage.covered + " / " + coverage.eligible
-        + " · " + board.items.length + " 席" + (board.news_status === "current" ? "" : " · 选股时无可靠新闻");
       table.replaceChildren(...board.items.map(item => stockRow(item, board)));
       if (detail) {
         const item = board.items.find(entry => entry.code === detail.code);
@@ -251,7 +278,7 @@
       panel.hidden = local();
       setTabs();
       hotspots?.visibility();
-      renderModelPanel();
+      updateSource();
       annotate();
     }
 
@@ -266,7 +293,6 @@
     function leave() {
       if (local()) return;
       changeSource("local");
-      visibility();
     }
 
     function switchStrategy(strategy) {
@@ -283,7 +309,7 @@
       return true;
     }
 
-    return { enter, leave, switchStrategy, refresh, clearPreviousDay, clearDetail, annotate, visibility };
+    return { enter, leave, switchStrategy, refresh, clearPreviousDay, clearDetail, annotate, visibility, showStatus };
   }
 
   window.TraderResearch = Object.freeze({ create });

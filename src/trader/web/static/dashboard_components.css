@@ -68,23 +68,8 @@
 #market-hotspots a + a { margin-left: 8px; display: inline-block; }
 
 .is-research #recommendation-layout,
-.is-research #summary-band,
-.is-research #list-model,
-.is-research #date-control,
-.is-research #strategy-description,
-.is-research .header-market-status,
-.is-research #long-scope-tabs,
-.is-research #outcome-analysis { display: none; }
-#research-current header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--line);
-}
-#research-current header span { color: var(--muted); font-size: 13px; }
+.is-research #list-model details { display: none; }
+.is-research .date-picker-button:disabled { cursor: default; opacity: .55; }
 #research-current .research-reason {
   text-align: left;
   white-space: normal;

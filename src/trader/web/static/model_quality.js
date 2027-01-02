@@ -135,6 +135,11 @@
   }
 
   function render(dom, state) {
+    if (state.source === "gpt") {
+      dom.listModel.hidden = false;
+      dom.listModelTitle.textContent = "GPT 独立选股 · 当日原榜不提供本地模型概率";
+      return;
+    }
     const historical = Boolean(state.date);
     const profile = state.profile;
     const row = !historical && state.statusPayload?.model_overview?.find((item) =>

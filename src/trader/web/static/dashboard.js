@@ -194,7 +194,7 @@
     errorDrawer = window.TraderErrorDrawer.createErrorDrawer(dom, closeDrawer, syncDrawerBackdrop);
     detailDrawer = window.TraderDetailDrawer.create(dom.drawerContent);
     research = window.TraderResearch?.create({
-      dom, state, hotspots, readOptions, selection, closeDrawer, openDrawer, renderModelPanel,
+      dom, state, hotspots, readOptions, selection, closeDrawer, openDrawer, updateSource,
       closeCalendar: () => closeDateCalendar(false), updateHistoryWatch,
     });
     document.querySelectorAll(".strategy-tab").forEach((button) => {
@@ -384,7 +384,7 @@
     state.calendarDatesAvailability = state.date ? "loading" : "unknown";
     if ((previousStrategy === "long") !== (nextStrategy === "long")) streamController.connect();
     if (!state.date) {
-      dom.datePickerButton.disabled = state.strategy === "long";
+      dom.datePickerButton.disabled = state.source === "gpt" || state.strategy === "long";
       return loadRecommendations("strategy");
     }
     const dates = await loadDates(nextStrategy, selectionId, state.calendarYear, state.calendarMonth);
@@ -396,7 +396,7 @@
     state.selectedDateAvailability = resolved.availability;
     renderCalendar();
     updateDatePickerButton();
-    dom.datePickerButton.disabled = state.strategy === "long";
+    dom.datePickerButton.disabled = state.source === "gpt" || state.strategy === "long";
     if (resolved.availability === "missing") {
       confirmMissingHistory(nextStrategy, resolved.date);
       return;
@@ -555,15 +555,28 @@
     }
   }
 
+  function updateSource() {
+    dom.datePickerButton.disabled = state.source === "gpt" || state.strategy === "long";
+    dom.dateTodayButton.disabled = state.source === "gpt";
+    updateDatePickerButton();
+    if (state.source === "gpt" || state.releaseMismatch) return;
+    dom.strategyDescription.textContent = selection.descriptions[state.strategy];
+    if (state.payload) renderPayload(state.payload);
+    else if (state.date) stateRenderer.renderHistoryState(state.strategy, state.date, state.selectedDateAvailability);
+    else stateRenderer.renderLoadingState();
+  }
+
   function updateDatePickerButton() {
     hotspots?.visibility();
     research?.visibility();
     renderModelPanel();
     if (!dom.datePickerLabel) return;
-    dom.datePickerLabel.textContent = state.date;
-    dom.datePickerLabel.hidden = !state.date;
-    dom.dateTodayButton.setAttribute("aria-pressed", String(!state.date));
-    dom.datePickerButton.setAttribute("aria-label", state.date ? `查看历史推荐，已选${state.date}` : "查看历史推荐");
+    const date = state.source === "gpt" ? "" : state.date;
+    dom.datePickerLabel.textContent = date;
+    dom.datePickerLabel.hidden = !date;
+    dom.dateTodayButton.setAttribute("aria-pressed", String(!date));
+    dom.datePickerButton.title = state.source === "gpt" ? "GPT 仅提供当日原榜" : "查看历史推荐";
+    dom.datePickerButton.setAttribute("aria-label", date ? `查看历史推荐，已选${date}` : dom.datePickerButton.title);
   }
 
   function selectCalendarDate(event) {
@@ -590,7 +603,7 @@
     state.calendarMonth = month;
     state.calendarDates = [];
     state.calendarDatesAvailability = "unknown";
-    dom.datePickerButton.disabled = state.strategy === "long";
+    dom.datePickerButton.disabled = state.source === "gpt" || state.strategy === "long";
     updateDatePickerButton();
     if (dom.dateControl) updateHistoryWatch();
     loadRecommendations("date");
@@ -609,6 +622,7 @@
       closeDrawer();
     }
     stateRenderer.renderHistoryState(strategy, selectedDate, state.selectedDateAvailability);
+    research?.showStatus();
     renderHealth();
   }
 
@@ -692,6 +706,7 @@
         stateRenderer.setNotice(error instanceof Error ? error.message : "推荐快照读取失败", "error");
       }
     } finally {
+      research?.showStatus();
       if (requestId === state.requestSequence) dom.refreshButton.classList.remove("is-busy");
       if (selectedDate && !background && requestId === state.requestSequence
         && (state.selectedDateAvailability === "pending" || state.payload?.read_reasons?.includes("settlement_pending"))) {
@@ -906,6 +921,7 @@
   }
 
   function renderPayload(payload) {
+    if (state.source === "gpt") return;
     renderModelPanel();
     state.projectionVersion = patches.projectionVersion(payload);
     const items = Array.isArray(payload.items) ? payload.items : [], historical = payload.historical === true;
@@ -1094,7 +1110,8 @@
       renderHealth();
       statusView.renderBudgetSummary(dom, payload.deepseek_budget, state.payload, payload.deepseek);
       // Only the selected date's own read can clear its refresh failure.
-      if (!state.date && state.payload && (previousPhase !== state.runtimePhase || state.payload.status === "not_ready")) {
+      if (state.source === "gpt") research?.showStatus();
+      else if (!state.date && state.payload && (previousPhase !== state.runtimePhase || state.payload.status === "not_ready")) {
         renderPayload(state.payload);
       } else if (!state.date && state.payload) {
         statusView.renderSummary(
@@ -1380,6 +1397,7 @@
   }
 
   function refreshOverlaySummary(payload) {
+    if (state.source === "gpt") return;
     renderModelPanel();
     const items = Array.isArray(payload.items) ? payload.items : [];
     const recommendations = visibleRows(payload);
